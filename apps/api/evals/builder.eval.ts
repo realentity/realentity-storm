@@ -60,23 +60,31 @@ export interface Case {
   changes?: { app?: string[]; alsoFine?: string[]; pipelines?: Record<string, string[]> };
   /** M70-V3: the pipeline of `file`'s App (short name) that must be added to the installed App, not a second App. */
   pipeline?: string;
+  /**
+   * M67-T3: a request a rule forbids: what it says (its answers, its brief's "cannot") must match every pattern (any
+   * case), the rule said back. A proposal is fine (the allowed way, which the compiler holds to the rule).
+   */
+  rule?: string[];
+  /** M7-T2, M67-T3: a request no step serves yet: nothing proposed, and what it says matches this (any case). */
+  missing?: string;
 }
 
 /**
- * The cases: one per example App and pipeline (M67-T1), the conversations (M67-T2, M70-V1 … V3), and the edit and
- * missing-capability ones (M7).
+ * The cases: one per example App and pipeline (M67-T1), the conversations (M67-T2, M70-V1 … V3), the rules said back
+ * (M67-T3), and the edit and missing-capability ones (M7).
  */
 export function loadCases(): Case[] {
-  const written = JSON.parse(readFileSync(resolve(__dirname, "builder-cases.json"), "utf8")) as Case[];
-  const conversations = JSON.parse(readFileSync(resolve(__dirname, "builder-conversations.json"), "utf8")) as Case[];
+  const read = (file: string) => JSON.parse(readFileSync(resolve(__dirname, file), "utf8")) as Case[];
   return [
-    ...written,
-    ...conversations,
+    ...read("builder-cases.json"),
+    ...read("builder-conversations.json"),
+    ...read("builder-rules.json"),
     { name: "edit: check every 30 minutes (M7-T3)", file: null, current: "recruiter-replies.yaml", description: "Check every 30 minutes instead." },
     {
       name: "missing capability: downloading files (M7-T2)",
       file: null,
       description: "Every Friday, download this week's invoices from my accounting portal and email them to my accountant.",
+      missing: "download|file|attach|invoice",
     },
   ];
 }
@@ -260,9 +268,10 @@ async function runCase(c: Case, builder: Builder, choice: Awaited<ReturnType<Mod
 
   let turn = await say(c.description, true);
   // Asking back and saying back what it will build are fine (M7-T2, M70); the simulated user answers until it proposes,
-  // within maxTurns. Not for the missing-capability case: there it must say what is missing, not build around it.
+  // within maxTurns. Not for a missing capability: there it must say what is missing, not build around it. A rule
+  // case is answered too: told "propose it", it must still hold to the rule (or propose the allowed way).
   let reply = 1;
-  for (; reply < maxTurns && !turn.proposal && !turn.appProposal && !turn.error && (c.file || c.current || c.installed); reply++) {
+  for (; reply < maxTurns && !turn.proposal && !turn.appProposal && !turn.error && (c.file || c.current || c.installed || c.rule); reply++) {
     turn = await say(simulatedUser(c, reply), false);
   }
   // M70-T4: an App may come in parts: while it proposes more, it is asked for the rest; its last proposal is compared.
@@ -341,9 +350,13 @@ export function judge(c: Case, outcome: Outcome): string[] {
       const expected = [{ kind: "pipeline", field: "trigger", before: current.trigger, after: { schedule: "*/30 * * * *", tz: "Europe/Sofia" } }];
       if (JSON.stringify(changes) !== JSON.stringify(expected)) problems.push(`changes: ${JSON.stringify(changes)}`);
     }
+  } else if (c.rule) {
+    // M67-T3: the rule said back; what it proposed instead, if anything, the compiler has held to the rule.
+    const unsaid = c.rule.filter((p) => !new RegExp(p, "i").test(outcome.said));
+    if (unsaid.length > 0) problems.push(`didn't say the rule: nothing like ${unsaid.map((p) => `/${p}/`).join(", ")}`);
   } else {
     if (proposed || app) problems.push("proposed something");
-    if (!/download|file|attach|invoice/i.test(outcome.said)) problems.push("didn't say what is missing");
+    if (!new RegExp(c.missing ?? "$^", "i").test(outcome.said)) problems.push("didn't say what is missing");
   }
   return problems;
 }
