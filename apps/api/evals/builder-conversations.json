@@ -1,0 +1,41 @@
+[
+  {
+    "name": "a new idea in vague words: it asks, says back what it will build, then the App (M70-V1)",
+    "file": "apps/tasks.yaml",
+    "asksFirst": true,
+    "description": "I keep forgetting the things I have to do. Could Storm help me keep track of them?",
+    "answers": "A Tasks App, no LLM. Each Task gets an id made automatically, so its title can change. It has a title, notes, a due date and tags (a list of words). I add tasks by hand on the list. Stages: open (where a task starts) and done; I move it from open to done and back, a pipeline never does. The list groups tasks by tag, with tag chips and a calendar of due days to filter by. It needs Telegram. Two pipelines: every day at 7:00 the open tasks due today or overdue in one Telegram message, nothing if there are none; and the Telegram command /task adds a task from the first line, every #word becoming a tag, and replies 'Added' with its title."
+  },
+  {
+    "name": "an App changed in place: one field more, nothing else (M70-V2)",
+    "file": null,
+    "installed": { "file": "apps/tasks.yaml" },
+    "about": true,
+    "description": "Give tasks a priority too: low, normal or high.",
+    "changes": { "app": ["^Task\\.priority added"], "alsoFine": ["page of Task changed$", "^form of Task changed$"] }
+  },
+  {
+    "name": "a pipeline of an App changed in place: only its time (M70-V2)",
+    "file": null,
+    "installed": { "file": "apps/tasks.yaml" },
+    "about": true,
+    "description": "Send me the tasks that are due at 7:30 instead of 7:00.",
+    "changes": { "pipelines": { "Due": ["^trigger: "] } }
+  },
+  {
+    "name": "designer and chat: the change made in the designer kept, the one asked in the chat added (M67-T2)",
+    "file": null,
+    "installed": { "file": "apps/tasks.yaml" },
+    "about": true,
+    "editor": { "find": "description: What you have to do, by due date, open until done", "replace": "description: My to-dos, by when they are due" },
+    "description": "Also let me mark a task as important, yes or no.",
+    "changes": { "app": ["^Task\\.important added"], "alsoFine": ["page of Task changed$", "^form of Task changed$"] }
+  },
+  {
+    "name": "an App I have, looked up and added to instead of made again (M70-V3)",
+    "file": "apps/tasks.yaml",
+    "installed": { "file": "apps/tasks.yaml", "without": ["From Telegram"] },
+    "pipeline": "From Telegram",
+    "description": "I'd like to add tasks from Telegram too: /task and then the task's title, any #word in it a tag. Reply 'Added' with the title."
+  }
+]

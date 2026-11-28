@@ -2,12 +2,13 @@ import { exampleFiles, exampleYaml } from "@realentity/storm-shared/example-file
 import { config } from "dotenv";
 import { readAppPackage, readAppSource } from "@realentity/storm-shared";
 import { addUsage, ClaudeChat, emptyUsage, ModelRouter, OpenAiApi, OpenAiChat, type ChatMessage, type LlmUsage } from "@realentity/storm-llm";
-import { definitionToSource, type CompiledDefinition } from "@realentity/storm-shared";
+import { definitionToSource, type AppDefinition, type CompiledDefinition } from "@realentity/storm-shared";
 import {
   appDifferences,
   capabilities,
   capabilitiesUsed,
   defaultCatalog,
+  diffApps,
   diffDefinitions,
   pipelineDifferences,
   PipelineCompiler,
@@ -15,6 +16,7 @@ import {
 } from "@realentity/storm-steps";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { resolve } from "node:path";
+import { appLookupText, appsBlock, currentAppBlock, editorDraftBlock } from "../src/builder/blocks";
 import { Builder, type DraftApp, type TurnResult } from "../src/builder/builder";
 import { ExampleLookups } from "../src/builder/example-lookups";
 
@@ -32,7 +34,7 @@ import { ExampleLookups } from "../src/builder/example-lookups";
  */
 config({ path: resolve(__dirname, "../../../.env"), quiet: true });
 
-interface Case {
+export interface Case {
   name: string;
   description: string;
   /** "apps/<id>.yaml": an App; "pipelines/<id>.yaml": a standalone pipeline; null: nothing may be proposed. */
@@ -43,13 +45,33 @@ interface Case {
   recipes?: string;
   /** M67-T2: what the simulated user answers when the builder asks (facts the description left out). */
   answers?: string;
+  /** M67-T2: an example App the user has (in <apps>, read_app gives it), without these of its pipelines (short names). */
+  installed?: { file: string; without?: string[] };
+  /** The chat is about the installed App: it sees it whole (<current_app>), and its pipelines are checked too. */
+  about?: boolean;
+  /** The installed App open in the designer with this change made there, not saved (<editor_draft>). */
+  editor?: { find: string; replace: string };
+  /** M70-V1: the first answer asks or says back what it will build, and a brief comes before the App. */
+  asksFirst?: boolean;
+  /**
+   * M70-V2: an edit of the installed App (as the editor has it, with `editor`): the diff lines that must come out, as
+   * patterns, and the ones that may (`alsoFine`); nothing else may change. Pipelines by short name.
+   */
+  changes?: { app?: string[]; alsoFine?: string[]; pipelines?: Record<string, string[]> };
+  /** M70-V3: the pipeline of `file`'s App (short name) that must be added to the installed App, not a second App. */
+  pipeline?: string;
 }
 
-/** The cases: one per example App and pipeline (M67-T1), and the edit and missing-capability ones (M7). */
+/**
+ * The cases: one per example App and pipeline (M67-T1), the conversations (M67-T2, M70-V1 … V3), and the edit and
+ * missing-capability ones (M7).
+ */
 export function loadCases(): Case[] {
   const written = JSON.parse(readFileSync(resolve(__dirname, "builder-cases.json"), "utf8")) as Case[];
+  const conversations = JSON.parse(readFileSync(resolve(__dirname, "builder-conversations.json"), "utf8")) as Case[];
   return [
     ...written,
+    ...conversations,
     { name: "edit: check every 30 minutes (M7-T3)", file: null, current: "recruiter-replies.yaml", description: "Check every 30 minutes instead." },
     {
       name: "missing capability: downloading files (M7-T2)",
@@ -86,6 +108,34 @@ function compiled(text: string, app?: ReturnType<typeof readAppSource>): Compile
 }
 
 const examplePipeline = (file: string) => compiled(exampleYaml(file.replace(/^pipelines\//, "")));
+
+/** A pipeline's name without its App's ("Tasks · Due" → "Due"). */
+const shortName = (name: string) => name.replace(/^.+? · /, "");
+
+/** An App the user has (M67-T2): as saved, its pipelines, and what the designer has open of it (the saved one without `editor`). */
+export interface Installed {
+  app: AppDefinition;
+  source: string;
+  pipelines: CompiledDefinition[];
+  /** The App as the editor has it: what an edit is compared with. */
+  open: { app: AppDefinition; source: string } | null;
+}
+
+export function installedOf(c: Case): Installed | null {
+  if (!c.installed) return null;
+  const documents = readAppPackage(exampleFiles()[c.installed.file.replace(/^apps\/|\.yaml$/g, "")]).documents;
+  const source = documents[0].source;
+  const app = readAppSource(source);
+  const without = c.installed.without ?? [];
+  const pipelines = documents
+    .slice(1)
+    .map((d) => compiled(d.source, app))
+    .filter((p) => !without.includes(shortName(p.name)));
+  if (!c.editor) return { app, source, pipelines, open: null };
+  if (!source.includes(c.editor.find)) throw new Error(`${c.name}: the App's source has no "${c.editor.find}"`);
+  const edited = source.replace(c.editor.find, c.editor.replace);
+  return { app, source, pipelines, open: { app: readAppSource(edited), source: edited } };
+}
 
 /** M67-T4: each capability, with the cases whose example uses it; the ones no case uses are gaps. */
 function matrix(cases: Case[]): { covered: Record<string, string[]>; gaps: string[] } {
@@ -173,12 +223,32 @@ async function runCase(c: Case, builder: Builder, choice: Awaited<ReturnType<Mod
   let usage = emptyUsage();
   // M70-T3: the examples it may look up, not the one this case rebuilds: the eval measures building, not copying.
   const examples = new ExampleLookups(c.file?.startsWith("apps/") ? [c.file.replace(/^apps\/|\.yaml$/g, "")] : []);
-  const lookups = { examples: () => examples.list(), example: (id: string) => examples.read(id), app: () => Promise.resolve(null) };
-  const say = async (text: string, showCurrent: boolean) => {
-    const shown = showCurrent && current ? `<current_pipeline version="1" id="eval">\n${definitionToSource(current)}</current_pipeline>\n\n` : "";
-    const recipes = showCurrent ? `<saved_recipes>\n${c.recipes ?? "none yet"}\n</saved_recipes>\n\n` : "";
-    const user: ChatMessage = { role: "user", content: [{ type: "text", text: `${shown}${recipes}${text}` }] };
-    const turn = await builder.turn({ choice, history, user, current, runs: null, tokensLeft: 2_000_000, apps: [], lookups, draft });
+  // M67-T2: an App the user has, shown and looked up as the service does it.
+  const installed = installedOf(c);
+  const lookups = {
+    examples: () => examples.list(),
+    example: (id: string) => examples.read(id),
+    app: (name: string) => Promise.resolve(installed && name === installed.app.name ? appLookupText(installed) : null),
+  };
+  const apps = installed ? [installed.app] : [];
+  const about = installed && c.about ? { name: installed.app.name, source: installed.source, pipelines: installed.pipelines } : null;
+  const say = async (text: string, first: boolean) => {
+    const shown = first && current ? `<current_pipeline version="1" id="eval">\n${definitionToSource(current)}</current_pipeline>` : "";
+    const blocks = first && installed ? [appsBlock(apps), about ? currentAppBlock(about) : "", installed.open ? editorDraftBlock(installed.open.source) : ""] : [];
+    const recipes = first ? `<saved_recipes>\n${c.recipes ?? "none yet"}\n</saved_recipes>` : "";
+    const user: ChatMessage = { role: "user", content: [{ type: "text", text: [shown, ...blocks, recipes, text].filter(Boolean).join("\n\n") }] };
+    const turn = await builder.turn({
+      choice,
+      history,
+      user,
+      current,
+      runs: null,
+      tokensLeft: 2_000_000,
+      apps,
+      ...(about ? { appPipelines: about.pipelines } : {}),
+      lookups,
+      draft,
+    });
     usage = addUsage(usage, turn.usage);
     if (turn.transcript) history.push(user, ...turn.transcript);
     turns.push(turn);
@@ -192,12 +262,13 @@ async function runCase(c: Case, builder: Builder, choice: Awaited<ReturnType<Mod
   // Asking back and saying back what it will build are fine (M7-T2, M70); the simulated user answers until it proposes,
   // within maxTurns. Not for the missing-capability case: there it must say what is missing, not build around it.
   let reply = 1;
-  for (; reply < maxTurns && !turn.proposal && !turn.appProposal && !turn.error && (c.file || c.current); reply++) {
+  for (; reply < maxTurns && !turn.proposal && !turn.appProposal && !turn.error && (c.file || c.current || c.installed); reply++) {
     turn = await say(simulatedUser(c, reply), false);
   }
   // M70-T4: an App may come in parts: while it proposes more, it is asked for the rest; its last proposal is compared.
+  // Not an edit, nor a pipeline added to an App I have: those come whole.
   let app = turn.appProposal;
-  for (; app && c.file?.startsWith("apps/") && reply < maxTurns + 2; reply++) {
+  for (; app && c.file?.startsWith("apps/") && !c.pipeline && !c.changes && reply < maxTurns + 2; reply++) {
     const next = await say("Go on: propose what is still missing, or say it is complete.", false);
     if (!next.appProposal || next.error) break;
     app = next.appProposal;
@@ -210,6 +281,7 @@ async function runCase(c: Case, builder: Builder, choice: Awaited<ReturnType<Mod
     app: turn.appProposal && { app: turn.appProposal.app, pipelines: turn.appProposal.pipelines.map((p) => p.definition) },
     // Said in the answer, or in the brief's "cannot" (M70-T2).
     said: turns.map((t) => [t.text, ...(t.brief?.cannot ?? [])].join(" ")).join(" "),
+    order: orderOf(turns.map((t) => ({ proposed: !!(t.proposal || t.appProposal), brief: !!t.brief }))),
   });
   return {
     problems,
@@ -226,19 +298,36 @@ async function runCase(c: Case, builder: Builder, choice: Awaited<ReturnType<Mod
 }
 
 /** What a case's run is judged on: its last proposal (a pipeline or an App), its error, and what it said. */
-interface Outcome {
+export interface Outcome {
   error: string | null;
   proposed: CompiledDefinition | null;
   app: AppWithPipelines | null;
   said: string;
+  /** M70-V1: whether the first answer proposed something, and whether a brief came before the first proposal. */
+  order: { proposedFirst: boolean; briefBefore: boolean };
+}
+
+/** M70-V1: the turns in order, each whether it proposed and whether it stated a brief. */
+function orderOf(turns: { proposed: boolean; brief: boolean }[]): Outcome["order"] {
+  const first = turns.findIndex((t) => t.proposed);
+  return { proposedFirst: turns[0]?.proposed ?? false, briefBefore: first >= 0 && turns.slice(0, first + 1).some((t) => t.brief) };
 }
 
 /** What differs from what the case expects. */
-function judge(c: Case, outcome: Outcome): string[] {
+export function judge(c: Case, outcome: Outcome): string[] {
   const { error, proposed, app } = outcome;
   const problems: string[] = [];
   if (error) problems.push(`error: ${error}`);
-  if (c.file?.startsWith("apps/")) {
+  if (c.asksFirst) {
+    if (outcome.order.proposedFirst) problems.push("proposed in its first answer, without asking or saying back what it will build");
+    if (!outcome.order.briefBefore) problems.push("no brief before the proposal");
+  }
+  const installed = installedOf(c);
+  if (installed && c.changes) {
+    problems.push(...editDifferences(installed, c.changes, outcome));
+  } else if (installed && c.pipeline && c.file) {
+    problems.push(...addedPipelineDifferences(installed, exampleApp(c.file), c.pipeline, outcome));
+  } else if (c.file?.startsWith("apps/")) {
     if (!app) problems.push(proposed ? "proposed a pipeline, not an App" : "no App proposed");
     else problems.push(...appDifferences(exampleApp(c.file), app, catalog));
   } else if (c.file) {
@@ -256,6 +345,69 @@ function judge(c: Case, outcome: Outcome): string[] {
     if (proposed || app) problems.push("proposed something");
     if (!/download|file|attach|invoice/i.test(outcome.said)) problems.push("didn't say what is missing");
   }
+  return problems;
+}
+
+/** Lines and patterns: the ones no pattern allows, and the wanted patterns no line matches. */
+function unmatched(lines: string[], wanted: string[], alsoFine: string[] = []): { extra: string[]; missing: string[] } {
+  const matches = (pattern: string, line: string) => new RegExp(pattern).test(line);
+  return {
+    extra: lines.filter((l) => ![...wanted, ...alsoFine].some((p) => matches(p, l))),
+    missing: wanted.filter((p) => !lines.some((l) => matches(p, l))),
+  };
+}
+
+/** The pipelines an outcome proposed: an App proposal's, else its one pipeline. */
+const proposedPipelines = (outcome: Outcome) => outcome.app?.pipelines ?? (outcome.proposed ? [outcome.proposed] : []);
+
+/**
+ * M70-V2: an edit of an App I have changes only what was asked: the App's diff from what the editor has open (else as
+ * saved), and each pipeline's from its saved version, are the case's lines and nothing more.
+ */
+function editDifferences(installed: Installed, changes: NonNullable<Case["changes"]>, outcome: Outcome): string[] {
+  const problems: string[] = [];
+  const start = installed.open?.app ?? installed.app;
+  if (outcome.app && outcome.app.app.name !== installed.app.name) return [`proposed another App ("${outcome.app.app.name}"), not a change to "${installed.app.name}"`];
+  if (!outcome.app && !outcome.proposed) return ["no proposal"];
+  const { extra, missing } = unmatched(outcome.app ? diffApps(start, outcome.app.app) : [], changes.app ?? [], changes.alsoFine);
+  if (extra.length > 0) problems.push(`the App changed beyond what was asked: ${extra.join("; ")}`);
+  if (missing.length > 0) problems.push(`the App lacks the change asked: ${missing.join("; ")}`);
+  const proposed = proposedPipelines(outcome);
+  for (const p of proposed) {
+    const before = installed.pipelines.find((e) => shortName(e.name) === shortName(p.name));
+    if (!before) {
+      problems.push(`pipeline "${p.name}" added`);
+      continue;
+    }
+    const lines = diffDefinitions(before, p).summary.split("\n").filter(Boolean);
+    const found = unmatched(lines, changes.pipelines?.[shortName(p.name)] ?? []);
+    if (found.extra.length > 0) problems.push(`"${shortName(p.name)}" changed beyond what was asked: ${found.extra.join("; ")}`);
+    if (found.missing.length > 0) problems.push(`"${shortName(p.name)}" lacks the change asked: ${found.missing.join("; ")}`);
+  }
+  for (const name of Object.keys(changes.pipelines ?? {})) {
+    if (!proposed.some((p) => shortName(p.name) === name)) problems.push(`"${name}" wasn't changed`);
+  }
+  return problems;
+}
+
+/**
+ * M70-V3: a pipeline added to an App I have, not a second App: either the pipeline alone (app: that App), or that App
+ * unchanged with it; equivalent to the example's.
+ */
+function addedPipelineDifferences(installed: Installed, example: AppWithPipelines, name: string, outcome: Outcome): string[] {
+  const expected = example.pipelines.find((p) => shortName(p.name) === name);
+  if (!expected) throw new Error(`The example has no pipeline "${name}"`);
+  if (outcome.app && outcome.app.app.name !== installed.app.name) return [`made another App ("${outcome.app.app.name}") instead of adding to "${installed.app.name}"`];
+  const problems: string[] = [];
+  if (outcome.app) {
+    const changed = diffApps(installed.app, outcome.app.app);
+    if (changed.length > 0) problems.push(`"${installed.app.name}" changed: ${changed.join("; ")}`);
+  }
+  const added = proposedPipelines(outcome).filter((p) => !installed.pipelines.some((e) => shortName(e.name) === shortName(p.name)));
+  if (added.length !== 1) return [...problems, `expected one pipeline added, got ${added.length}`];
+  if (added[0].app !== installed.app.name) problems.push(`the pipeline isn't in "${installed.app.name}" (app: ${added[0].app ?? "none"})`);
+  const app = outcome.app?.app ?? installed.app;
+  problems.push(...pipelineDifferences(expected, added[0], catalog, { expected: example.app, actual: app }));
   return problems;
 }
 
@@ -286,12 +438,15 @@ function rescore(file: string): void {
     let problems: string[];
     try {
       const app = lastApp ? readAppSource(lastApp.source) : null;
+      // A pipeline of an App I have compiles against it (M67-T2).
+      const installed = installedOf(c);
       problems = judge(c, {
         // The model's error, as the run said it (it isn't in the turns).
         error: r.problems.find((p) => p.startsWith("error: "))?.slice("error: ".length) ?? null,
-        proposed: lastApp || !lastPipeline ? null : compiled(lastPipeline),
+        proposed: lastApp || !lastPipeline ? null : compiled(lastPipeline, installed?.open?.app ?? installed?.app),
         app: app && lastApp ? { app, pipelines: lastApp.pipelines.map((p) => compiled(p, app)) } : null,
         said: r.turns.map((t) => [t.text, ...(t.brief?.cannot ?? [])].join(" ")).join(" "),
+        order: orderOf(r.turns.map((t) => ({ proposed: !!(t.proposal || t.appProposal), brief: !!t.brief }))),
       });
     } catch (error) {
       // An answer saved before a step or an input was removed: it no longer compiles, which fails the case.
