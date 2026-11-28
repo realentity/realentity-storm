@@ -903,7 +903,7 @@ export const CORE_STEPS: StepDefinition[] = [
       "true when none is missing. Dates and times come as ISO 8601 with the offset the content implies (else " +
       "`timeZone`'s), e.g. 2026-11-12T10:00:00+02:00. `files` (M46): an entity's images and PDFs of the pipeline's App " +
       "({{item.scan}}, {{trigger.item.receipt}}), which the model sees too: a receipt's merchant, a warranty's date; " +
-      "an empty one is skipped.",
+      "an empty one is skipped. Not for a score or how well something fits criteria: that is llm.score.",
     sideEffect: false,
     llm: true,
     llmOutput: true,

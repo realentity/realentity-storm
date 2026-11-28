@@ -87,6 +87,27 @@ describe("the builder's eval: equivalent to an example (M67)", () => {
     const classified = structuredClone(replies);
     classified.steps.push({ id: "score", type: "llm.score", with: { items: "{{fetch.messages}}", instruction: "How urgent?" } });
     expect(pipelineDifferences(replies, classified, catalog)).toEqual([expect.stringMatching(/^steps: .*"llm\.score"/)]);
+    // The reply's text written by llm.generate instead of drafted in its thread: another design (a draft reads the
+    // thread and the topic's memory). The other way round, a draft where the example writes the text: the same.
+    const drafted = replies.steps.find((s) => s.type === "email.draftReply")!;
+    const written = structuredClone(replies);
+    written.steps = written.steps.map((s) => (s.id === drafted.id ? { id: s.id, type: "llm.generate", forEach: s.forEach, with: { instruction: "Write a reply." } } : s));
+    expect(pipelineDifferences(replies, written, catalog)).toEqual([expect.stringMatching(/^steps: .*"email\.draftReply"/)]);
+    expect(pipelineDifferences(written, replies, catalog).filter((p) => p.startsWith("steps"))).toEqual([]);
+
+    // A CV kept from the email and its kept file read, or the email's attachments read: the same reading.
+    const hiring = exampleApp("hiring").pipelines[0];
+    const fromEmail = structuredClone(hiring);
+    fromEmail.steps = fromEmail.steps.map((s) =>
+      s.type === "file.read" ? { id: s.id, type: "email.attachments", with: { messages: "{{triage.kept}}", maxFiles: 3 } } : s,
+    );
+    expect(pipelineDifferences(hiring, fromEmail, catalog)).toEqual([]);
+    // Where the example reads a stored document, reading an email's attachments isn't that.
+    const stored = structuredClone(fromEmail);
+    stored.steps = stored.steps.filter((s) => s.type !== "file.keep");
+    const storedExample = structuredClone(hiring);
+    storedExample.steps = storedExample.steps.filter((s) => s.type !== "file.keep");
+    expect(pipelineDifferences(storedExample, stored, catalog)).toEqual([expect.stringMatching(/^steps: .*"email\.attachments"/)]);
     const elsewhere = structuredClone(replies);
     elsewhere.steps.find((s) => s.id === send.id)!.with = { ...send.with, to: "{{draft.subject}}" };
     expect(pipelineDifferences(replies, elsewhere, catalog)).toEqual([expect.stringMatching(/^side effects: .*to from email\.draftReply/)]);
