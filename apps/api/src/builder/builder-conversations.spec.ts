@@ -1,0 +1,98 @@
+import { readAppPackage, readAppSource, type CompiledDefinition } from "@realentity/storm-shared";
+import { exampleFiles } from "@realentity/storm-shared/example-files";
+import { defaultCatalog, PipelineCompiler } from "@realentity/storm-steps";
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
+import { installedOf, judge, type Case, type Outcome } from "../../evals/builder.eval";
+
+const conversations = JSON.parse(readFileSync(resolve(__dirname, "../../evals/builder-conversations.json"), "utf8")) as Case[];
+const compiler = new PipelineCompiler(defaultCatalog());
+const named = (part: string) => conversations.find((c) => c.name.includes(part))!;
+
+/** An outcome with nothing in it but what is given. */
+const outcome = (part: Partial<Outcome>): Outcome => ({
+  error: null,
+  proposed: null,
+  app: null,
+  said: "",
+  order: { proposedFirst: false, briefBefore: true },
+  ...part,
+});
+
+const tasks = readAppPackage(exampleFiles().tasks).documents;
+/** The Tasks App as saved, with these changes to its source. */
+function tasksApp(...edits: [string, string][]) {
+  let source = tasks[0].source;
+  for (const [find, replace] of edits) {
+    expect(source).toContain(find);
+    source = source.replace(find, replace);
+  }
+  return readAppSource(source);
+}
+function pipeline(short: string, edit?: [string, string]): CompiledDefinition {
+  const doc = tasks.find((d) => d.source.includes(`name: Tasks · ${short}`))!;
+  const result = compiler.compileText(edit ? doc.source.replace(...edit) : doc.source, { app: readAppSource(tasks[0].source) });
+  if (!result.ok) throw new Error(result.errors.map((e) => e.message).join("; "));
+  return result.definition;
+}
+const PRIORITY = ["      due: { type: date }", "      due: { type: date }\n      priority: { type: enum, values: [low, normal, high] }"] as [string, string];
+
+// M67-T2: conversations as cases, judged by what changed (M70-V1 … V3)
+describe("the builder's conversation cases (M67-T2)", () => {
+  it("each is named once, said in plain words, and what it starts from is there", () => {
+    expect(new Set(conversations.map((c) => c.name)).size).toBe(conversations.length);
+    for (const c of conversations) {
+      expect([c.name, /\{\{|\bforEach\b|propose_|<[a-z_]+>/.test(c.description)]).toEqual([c.name, false]);
+      // The installed App, its pipelines left out and the designer's change: each found (installedOf throws if not).
+      const installed = installedOf(c);
+      if (c.installed) expect(installed!.pipelines.length).toBe(tasks.length - 1 - (c.installed.without?.length ?? 0));
+      expect([c.name, !!c.changes || !!c.pipeline || !c.installed]).toEqual([c.name, true]);
+    }
+  });
+
+  it("an edit: only what was asked may change, in the App and in its pipelines", () => {
+    const field = named("one field more");
+    expect(judge(field, outcome({ app: { app: tasksApp(PRIORITY), pipelines: [] } }))).toEqual([]);
+    // On the form too: fine. Anything else changed, or the field left out: not.
+    const onForm = tasksApp(PRIORITY, ["form: Task\n    fields: [ title, notes, due, tag ]", "form: Task\n    fields: [ title, notes, due, priority, tag ]"]);
+    expect(judge(field, outcome({ app: { app: onForm, pipelines: [] } }))).toEqual([]);
+    const more = tasksApp(PRIORITY, ["description: What you have to do, by due date, open until done", "description: To-dos"]);
+    expect(judge(field, outcome({ app: { app: more, pipelines: [] } }))).toEqual([expect.stringMatching(/^the App changed beyond what was asked: description/)]);
+    expect(judge(field, outcome({ app: { app: tasksApp(), pipelines: [] } }))).toEqual([expect.stringMatching(/^the App lacks the change asked/)]);
+    expect(judge(field, outcome({}))).toEqual(["no proposal"]);
+
+    const time = named("only its time");
+    const later = pipeline("Due", ["0 7 * * *", "30 7 * * *"]);
+    expect(judge(time, outcome({ proposed: later }))).toEqual([]);
+    expect(judge(time, outcome({ app: { app: tasksApp(), pipelines: [later] } }))).toEqual([]);
+    expect(judge(time, outcome({ proposed: pipeline("Due") }))).toEqual([expect.stringMatching(/^"Due" lacks the change asked/)]);
+    const both = pipeline("Due", ["0 7 * * *", "30 7 * * *"]);
+    both.description = "Another description";
+    expect(judge(time, outcome({ proposed: both }))).toEqual([expect.stringMatching(/^"Due" changed beyond what was asked: description/)]);
+    expect(judge(time, outcome({ app: { app: tasksApp(), pipelines: [pipeline("From Telegram")] } }))).toEqual(['"Due" wasn\'t changed']);
+  });
+
+  it("designer and chat: the change is told against what the editor has, so losing the designer's is a change", () => {
+    const c = named("designer and chat");
+    const important = ["      due: { type: date }", "      due: { type: date }\n      important: { type: yesno }"] as [string, string];
+    const designer = ["description: What you have to do, by due date, open until done", "description: My to-dos, by when they are due"] as [string, string];
+    expect(judge(c, outcome({ app: { app: tasksApp(designer, important), pipelines: [] } }))).toEqual([]);
+    expect(judge(c, outcome({ app: { app: tasksApp(important), pipelines: [] } }))).toEqual([expect.stringMatching(/^the App changed beyond what was asked: description/)]);
+  });
+
+  it("an App I have: the pipeline added to it, not a second App", () => {
+    const c = named("looked up");
+    const telegram = pipeline("From Telegram");
+    expect(judge(c, outcome({ proposed: telegram }))).toEqual([]);
+    expect(judge(c, outcome({ app: { app: tasksApp(), pipelines: [telegram] } }))).toEqual([]);
+    const second = readAppSource(tasks[0].source.replace("name: Tasks", "name: My tasks"));
+    expect(judge(c, outcome({ app: { app: second, pipelines: [] } }))).toEqual([expect.stringMatching(/^made another App \("My tasks"\)/)]);
+    expect(judge(c, outcome({ proposed: pipeline("Due") }))).toEqual(["expected one pipeline added, got 0"]);
+  });
+
+  it("a new idea: asked or said back first, a brief before the App", () => {
+    const c = named("vague words");
+    const problems = judge(c, outcome({ order: { proposedFirst: true, briefBefore: false } }));
+    expect(problems).toEqual(expect.arrayContaining([expect.stringMatching(/^proposed in its first answer/), "no brief before the proposal", "no App proposed"]));
+  });
+});

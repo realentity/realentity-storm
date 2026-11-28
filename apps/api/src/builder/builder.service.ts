@@ -31,6 +31,7 @@ import { PrismaService } from "../database/prisma.service";
 import { EventsService } from "../events/events.service";
 import { PipelinesService } from "../pipelines/pipelines.service";
 import { RunsService } from "../runs/runs.service";
+import { appLookupText, appsBlock, currentAppBlock, editorDraftBlock } from "./blocks";
 import { Builder, tokensOf, type BuilderRuns, type DraftApp } from "./builder";
 import { runData, runList } from "./run-data";
 
@@ -274,18 +275,18 @@ export class BuilderService {
     }
     // M34: the user's Apps (names and their types' fields), and the App this chat is about, whole, with its pipelines.
     const appsList = await this.apps.definitions(userId);
-    const appsBlock = `<apps>\n${appsList.map((a) => `${a.name}: ${Object.entries(a.types).map(([t, d]) => `${t} (${Object.keys(d.fields).join(", ")})`).join("; ")}`).join("\n") || "none yet"}\n</apps>`;
-    if (appsBlock !== lastShown(history, "apps")) parts.push(appsBlock);
+    const appsShown = appsBlock(appsList);
+    if (appsShown !== lastShown(history, "apps")) parts.push(appsShown);
     const about = chat.appId ? await this.apps.forBuilder(userId, chat.appId) : null;
     if (about) {
-      const block = `<current_app name="${about.name}">\n${about.source}${about.pipelines.map((p) => `\n<app_pipeline>\n${definitionToSource(p)}</app_pipeline>`).join("")}\n</current_app>`;
+      const block = currentAppBlock(about);
       if (block !== lastShown(history, "current_app")) parts.push(block);
     }
     const recipes = await this.recipesBlock(userId);
     if (recipes !== lastShown(history, "saved_recipes")) parts.push(recipes);
     // M38-T5: what the editor has open, when it changed since the builder last saw it, and what the user is on there.
     if (body.editor) {
-      const draft = `<editor_draft>\n${body.editor.source.replace(/\n*$/, "\n")}</editor_draft>`;
+      const draft = editorDraftBlock(body.editor.source);
       if (draft !== lastShown(history, "editor_draft")) parts.push(draft);
       if (body.editor.focus) parts.push(`<editor_focus>${body.editor.focus}</editor_focus>`);
     }
@@ -316,9 +317,7 @@ export class BuilderService {
         app: async (name) => {
           const found = await this.apps.byName(userId, name);
           const app = found && (await this.apps.forBuilder(userId, found.appId));
-          return app && `${app.source}${app.pipelines.map((p) => `
----
-${definitionToSource(p)}`).join("")}`;
+          return app && appLookupText(app);
         },
       },
       draftType: async (runId, stepKey) => {
