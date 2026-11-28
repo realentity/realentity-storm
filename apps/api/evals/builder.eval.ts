@@ -283,14 +283,20 @@ function rescore(file: string): void {
     }
     const lastApp = r.turns.findLast((t) => t.appProposal)?.appProposal ?? null;
     const lastPipeline = r.turns.findLast((t) => t.proposal)?.proposal ?? null;
-    const app = lastApp ? readAppSource(lastApp.source) : null;
-    const problems = judge(c, {
-      // The model's error, as the run said it (it isn't in the turns).
-      error: r.problems.find((p) => p.startsWith("error: "))?.slice("error: ".length) ?? null,
-      proposed: lastApp || !lastPipeline ? null : compiled(lastPipeline),
-      app: app && lastApp ? { app, pipelines: lastApp.pipelines.map((p) => compiled(p, app)) } : null,
-      said: r.turns.map((t) => [t.text, ...(t.brief?.cannot ?? [])].join(" ")).join(" "),
-    });
+    let problems: string[];
+    try {
+      const app = lastApp ? readAppSource(lastApp.source) : null;
+      problems = judge(c, {
+        // The model's error, as the run said it (it isn't in the turns).
+        error: r.problems.find((p) => p.startsWith("error: "))?.slice("error: ".length) ?? null,
+        proposed: lastApp || !lastPipeline ? null : compiled(lastPipeline),
+        app: app && lastApp ? { app, pipelines: lastApp.pipelines.map((p) => compiled(p, app)) } : null,
+        said: r.turns.map((t) => [t.text, ...(t.brief?.cannot ?? [])].join(" ")).join(" "),
+      });
+    } catch (error) {
+      // An answer saved before a step or an input was removed: it no longer compiles, which fails the case.
+      problems = [`no longer compiles: ${error instanceof Error ? error.message : String(error)}`];
+    }
     if (problems.length === 0) passing++;
     console.log(`${problems.length === 0 ? "PASS" : "FAIL"} ${r.name}${problems.length === 0 ? "" : `\n  ${problems.join("\n  ")}`}`);
   }
