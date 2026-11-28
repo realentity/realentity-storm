@@ -13,6 +13,7 @@ app:
   setup:
     - { kind: email, label: "An email account, to ask for quotes and read the answers" }
     - { kind: entities, type: Supplier, label: "Your suppliers, with their email addresses (Suppliers)" }
+    - { kind: telegram, label: "Telegram, for each quote that comes in" }
 types:
   # Who you ask: written by you, so its address is one an email may go to.
   Supplier:
