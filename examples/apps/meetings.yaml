@@ -13,6 +13,7 @@ app:
   setup:
     - { kind: email, label: "An email account, to read the requests and answer them" }
     - { kind: google-calendar, label: "Google Calendar, for your free times and the events" }
+    - { kind: telegram, label: "Telegram, for an answer that picked no time" }
 types:
   # A request to meet, by its email thread: written by meetings (proposed, then booked) and meeting-nudge.
   Meeting:
