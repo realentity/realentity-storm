@@ -1,4 +1,4 @@
-import { Integrations, type Prisma, type Takeover } from "@realentity/storm-db";
+import { Integrations, realEvent, type Prisma, type Takeover } from "@realentity/storm-db";
 import { JobQueue } from "@realentity/storm-queue";
 import {
   type CompiledDefinition,
@@ -11,7 +11,7 @@ import {
   type StepUsageView,
   type TakeoverView,
 } from "@realentity/storm-shared";
-import { exampleTriggerData, StepCatalog } from "@realentity/storm-steps";
+import { exampleTriggerData, StepCatalog, tryEventWanted } from "@realentity/storm-steps";
 import { ConflictException, Injectable, NotFoundException } from "@nestjs/common";
 import { ControlsService } from "../controls/controls.service";
 import { PrismaService } from "../database/prisma.service";
@@ -71,6 +71,11 @@ export class RunsService {
     const version = await this.prisma.client.pipelineVersion.findUniqueOrThrow({ where: { pipelineVersionId } });
     if (!version.savedAt && !dryRun) throw new ConflictException("A draft only gets dry runs; save it first");
     const definition = version.definition as unknown as CompiledDefinition;
+    // A pipeline started by an event or a webhook gets one in a dry run, so {{trigger.*}} has values: a real one when
+    // there is one (its last real event, a start scheduled for it, an item of the type it watches), else an example.
+    const tried = dryRun
+      ? exampleTriggerData(definition.trigger, await realEvent(this.prisma.client, userId, version.pipelineId, tryEventWanted(definition)))
+      : null;
 
     const run = await this.prisma.client.run.create({
       data: {
@@ -79,10 +84,7 @@ export class RunsService {
         trigger: dryRun ? "dry-run" : trigger,
         dryRun,
         ...(dryRun && stopAfter ? { stopAfter } : {}),
-        // A pipeline started by an event or a webhook gets an example of one in a dry run, so {{trigger.*}} has values.
-        ...(dryRun && exampleTriggerData(definition.trigger)
-          ? { triggerData: exampleTriggerData(definition.trigger) as Prisma.InputJsonValue }
-          : {}),
+        ...(tried ? { triggerData: tried as Prisma.InputJsonValue } : {}),
         ...(triggerData && !dryRun ? { triggerData: triggerData as Prisma.InputJsonValue } : {}),
         headed: this.catalog.needsHeaded(definition.steps),
         status: "QUEUED",

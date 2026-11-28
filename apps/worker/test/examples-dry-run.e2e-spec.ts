@@ -1,8 +1,8 @@
 import { exampleFiles, examplePipelineFiles, exampleYaml } from "@realentity/storm-shared/example-files";
-import { createPrismaConnection, type PrismaConnection } from "@realentity/storm-db";
+import { createPrismaConnection, realEvent, type Prisma, type PrismaConnection } from "@realentity/storm-db";
 import { emptyUsage, ModelRouter, type LlmClient, type LlmUsage, type StructuredRequest } from "@realentity/storm-llm";
-import { readAppPackage, readAppSource, type AppDefinition, type CompiledDefinition } from "@realentity/storm-shared";
-import { defaultCatalog, exampleTriggerData, PipelineCompiler } from "@realentity/storm-steps";
+import { readAppPackage, readAppSource, type AppDefinition, type CompiledDefinition, type EntityField } from "@realentity/storm-shared";
+import { defaultCatalog, exampleTriggerData, PipelineCompiler, tryEventWanted } from "@realentity/storm-steps";
 import { TestEnvironment } from "@realentity/storm-testing";
 import { z } from "zod";
 import { PipelineRunner } from "../src/runner/pipeline-runner";
@@ -79,7 +79,13 @@ class PlainModel implements LlmClient {
   calls = 0;
   structured<S extends z.ZodObject>(request: StructuredRequest<S>): Promise<{ output: z.infer<S>; usage: LlmUsage }> {
     this.calls++;
-    return Promise.resolve({ output: sampleOf(request.schema), usage: { ...emptyUsage(), calls: 1 } });
+    const output = sampleOf(request.schema) as Record<string, unknown>;
+    // A step that asks about items ({"index":N} each) gets a result for each of them.
+    const indexes = [...new Set([...request.prompt.matchAll(/"index":\s*(\d+)/g)].map(([, index]) => Number(index)))];
+    if (Array.isArray(output.results) && output.results.length > 0 && indexes.length > 0) {
+      output.results = indexes.map((index) => ({ ...(output.results as Record<string, unknown>[])[0], index }));
+    }
+    return Promise.resolve({ output: request.schema.parse(output), usage: { ...emptyUsage(), calls: 1 } });
   }
 }
 
@@ -91,6 +97,52 @@ class StandIn implements StepExecutor {
   ) {}
   execute(): Promise<unknown> {
     return Promise.resolve(sampleOf(this.output));
+  }
+}
+
+/** A field's value in an App that has been used a while: plain, and the same "example" for a name and a ref to it. */
+function fieldSample(field: EntityField): unknown {
+  switch (field.type) {
+    case "number":
+    case "money":
+      return 1;
+    case "date":
+      return new Date().toISOString().slice(0, 10);
+    case "datetime":
+      return new Date().toISOString();
+    case "url":
+      return "https://example.com/item";
+    case "email":
+      return "someone@example.com";
+    case "yesno":
+      return true;
+    case "enum":
+      return field.values?.[0] ?? "example";
+    case "list":
+      return ["example"];
+    case "file":
+    case "image":
+    case "credential":
+      return null;
+    default:
+      return "example";
+  }
+}
+
+/** One item of each of its types, as a used App has: what pipelines wrote, the fields of mine, its first stage. */
+async function addItems(db: PrismaConnection, appId: string, app: AppDefinition): Promise<void> {
+  for (const [type, definition] of Object.entries(app.types)) {
+    const value: Record<string, unknown> = {};
+    const mine: Record<string, unknown> = {};
+    for (const [name, field] of Object.entries(definition.fields)) {
+      const sample = fieldSample(field);
+      if (sample !== null) (field.mine || definition.mine ? mine : value)[name] = sample;
+    }
+    const sampled = value[definition.key] ?? mine[definition.key];
+    const key = typeof sampled === "string" || typeof sampled === "number" ? String(sampled) : "example";
+    await db.client.dataEntity.create({
+      data: { appId, type, key, value: value as Prisma.InputJsonObject, mine: mine as Prisma.InputJsonObject, stage: definition.stages?.initial ?? null },
+    });
   }
 }
 
@@ -148,6 +200,7 @@ describe("every example runs as a dry run", () => {
       const created = await db.client.app.create({ data: { userId, name: app.name } });
       const version = await db.client.appVersion.create({ data: { appId: created.appId, version: 1, definition: {}, source } });
       await db.client.app.update({ where: { appId: created.appId }, data: { currentVersionId: version.appVersionId } });
+      await addItems(db, created.appId, app);
       apps.push({ id, app, sources: documents.slice(1).map((d) => d.source) });
     }
     for (const { id, app, sources } of apps) installed.push({ example: id, pipelines: await save(sources, app) });
@@ -175,9 +228,11 @@ describe("every example runs as a dry run", () => {
     return saved;
   }
 
-  /** A dry run of it, as Try does: with an example of its trigger's event. What went wrong, if anything. */
+  /** A dry run of it, as Try does: with a real event when there is one, else an example. What went wrong, if anything. */
   async function dryRun(pipeline: Installed["pipelines"][number]): Promise<string[]> {
-    const triggerData = exampleTriggerData(pipeline.definition.trigger);
+    const { pipelineId } = await db.client.pipelineVersion.findUniqueOrThrow({ where: { pipelineVersionId: pipeline.versionId } });
+    const real = await realEvent(db.client, userId, pipelineId, tryEventWanted(pipeline.definition));
+    const triggerData = exampleTriggerData(pipeline.definition.trigger, real);
     const runId = await runner.start(pipeline.versionId, { trigger: "dry-run", dryRun: true, ...(triggerData ? { triggerData } : {}) });
     const status = await runner.advance(runId);
     const failed = await db.client.step.findMany({ where: { runId, status: "FAILED" }, orderBy: { startedAt: "asc" } });
@@ -194,13 +249,11 @@ describe("every example runs as a dry run", () => {
   });
 
   /**
-   * Started by an event whose example (exampleTriggerData) has no item or data, so Try stops early, as it does for you:
-   * each only for this reason. Anything else that fails is a broken example.
+   * Started by flow.later with nothing scheduled for it yet, so Try has only the example's empty data and stops early, as
+   * it does for you: only for this reason. Anything else that fails is a broken example.
    */
   const emptyEvent: Record<string, RegExp> = {
-    // entity.changed's example item is {}: no GitHub owner to find, and the pipeline says so.
-    "Lockbox · Sync": /The bundle's GitHub owner is gone/,
-    // flow.later's example data is {}: no trip, so no destination to look up.
+    // Only Countdown schedules it, with a trip's data: until then, no destination to look up.
     "Trips · Briefing": /query\.name expected string, received undefined/,
   };
 

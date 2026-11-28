@@ -120,7 +120,9 @@ transformed only as `http.request` sends it, after its gate. A credential (`{{cr
 - **One headed browser.** Runs that use the watchable (headed) browser run one at a time.
 - **Dry run.** Every pipeline can be dry-run first: it reads for real, but sends, saves and schedules nothing.
   On the editor's cards, *Try up to here* dry-runs it up to one step: the steps after it don't run, the step shows what
-  it gave, and the cards after it pick from that.
+  it gave, and the cards after it pick from that. A pipeline started by an event or a webhook gets one: the event its
+  last real run got, else for `flow.later` a start scheduled for it, for `entity.changed` and `entity.action` the
+  newest item of the type in its App, else a made-up example of the event (example.com addresses, an empty item).
 
 ### 2.4 A pipeline's own list (`collection`)
 
