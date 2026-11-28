@@ -23,5 +23,8 @@ export function appLookupText(app: { source: string; pipelines: CompiledDefiniti
 
 /** <editor_draft>: what the user has open in the editor now, not saved yet. */
 export function editorDraftBlock(source: string): string {
-  return `<editor_draft>\n${source.replace(/\n*$/, "\n")}</editor_draft>`;
+  // Ending in one newline, however many it had (a loop: a regex for it is slow on many newlines).
+  let end = source.length;
+  while (end > 0 && source[end - 1] === "\n") end--;
+  return `<editor_draft>\n${source.slice(0, end)}\n</editor_draft>`;
 }
