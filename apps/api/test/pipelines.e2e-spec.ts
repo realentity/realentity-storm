@@ -171,6 +171,49 @@ steps:
       expect(((await agent.get(`/api/runs/${scheduled.run.runId}`).expect(200)).body as { triggerData: unknown }).triggerData).toBeNull();
     });
 
+    // Try with what is real: an item of the type it watches, a start scheduled for it, the event its last real run got
+    it("a dry run takes a real event when there is one: an item of its type, a scheduled start, its last real event", async () => {
+      const triggerOf = async (runId: string) => ((await agent.get(`/api/runs/${runId}`).expect(200)).body as { triggerData: Record<string, unknown> }).triggerData;
+      const trips = [
+        "name: Trips",
+        "types:",
+        "  Trip:",
+        "    key: name",
+        "    fields:",
+        "      name: { type: text, required: true }",
+        "      destination: { type: text }",
+        "      notes: { type: longtext, mine: true }",
+      ].join("\n");
+      const { appId } = (await agent.post("/api/apps").send({ source: trips }).expect(201)).body as { appId: string };
+      try {
+        const changed = ["name: On a trip", "app: Trips", "trigger: { on: entity.changed, type: Trip }", "steps:", '  - { id: tell, type: notify.telegram, with: { text: "{{trigger.item.destination}}" } }'].join("\n");
+        // No Trip yet: the example.
+        expect(await triggerOf((await dryRun(changed)).run.runId)).toMatchObject({ key: "example", item: {} });
+        await db.client.dataEntity.create({ data: { appId, type: "Trip", key: "Lisbon", value: { name: "Lisbon", destination: "Lisbon" }, mine: { notes: "window seat" } } });
+        const { run } = await dryRun(changed);
+        expect(await triggerOf(run.runId)).toMatchObject({ app: "Trips", type: "Trip", key: "Lisbon", item: { destination: "Lisbon", notes: "window seat" }, by: "me" });
+
+        // Its last real run's event comes first.
+        const saved = (await agent.post("/api/pipelines").send({ source: changed.replace("On a trip", "On a trip, saved") }).expect(201)).body as PipelineDetailView;
+        const event = { app: "Trips", type: "Trip", key: "Porto", item: { name: "Porto", destination: "Porto" }, before: null, changed: ["destination"], by: "pipeline", stage: null };
+        const { userId } = await db.client.pipeline.findUniqueOrThrow({ where: { pipelineId: saved.pipelineId } });
+        await db.client.run.create({ data: { userId, pipelineVersionId: saved.current!.pipelineVersionId, trigger: "event", status: "DONE", triggerData: event } });
+        const tried = (await agent.post(`/api/pipelines/${saved.pipelineId}/runs`).send({ dryRun: true }).expect(202)).body as { runId: string };
+        expect(await triggerOf(tried.runId)).toEqual(event);
+
+        // flow.later: the data a start was scheduled with.
+        const later = ["name: Trip briefing", "trigger: { on: flow.later }", "steps:", '  - { id: tell, type: notify.telegram, with: { text: "{{trigger.data}}" } }'].join("\n");
+        const briefing = (await agent.post("/api/pipelines").send({ source: later }).expect(201)).body as PipelineDetailView;
+        await db.client.scheduledStart.create({ data: { userId, pipelineId: briefing.pipelineId, key: "Lisbon", data: { trip: { destination: "Lisbon" } }, fireAt: new Date("2026-12-01T09:00:00Z") } });
+        const brief = (await agent.post(`/api/pipelines/${briefing.pipelineId}/runs`).send({ dryRun: true }).expect(202)).body as { runId: string };
+        expect(await triggerOf(brief.runId)).toEqual({ data: { trip: { destination: "Lisbon" } }, key: "Lisbon", scheduledAt: "2026-12-01T09:00:00.000Z", scheduledByRunId: null });
+      } finally {
+        await db.client.run.deleteMany();
+        await db.client.pipeline.deleteMany();
+        await db.client.app.deleteMany();
+      }
+    });
+
     it("a new pipeline: dry run its draft, save it as v1 (keeping the dry run), then enable it", async () => {
       const { pipeline, run } = await dryRun(V1);
       expect(pipeline).toMatchObject({ name: "Morning digest", currentVersion: null, hasDraft: true, current: null, versions: [] });
