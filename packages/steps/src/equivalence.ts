@@ -54,8 +54,9 @@ export function pipelineDifferences(expected: CompiledDefinition, actual: Compil
   same("trigger", triggerShape(expected, apps.expected), triggerShape(actual, apps.actual));
   const kinds = (d: CompiledDefinition) => [...new Set(d.steps.map((s) => s.type).filter((t) => !SHAPING.has(t)))].sort();
   const [wanted, used] = [kinds(expected), kinds(actual)];
-  const missing = wanted.filter((t) => !used.includes(t));
-  const extra = used.filter((t) => !wanted.includes(t) && !ONE_MORE_IS_FINE.has(t));
+  const standsIn = standInsFor(expected);
+  const missing = wanted.filter((t) => !used.includes(t) && !used.some((u) => standsIn[u] === t));
+  const extra = used.filter((t) => !wanted.includes(t) && !ONE_MORE_IS_FINE.has(t) && !standsIn[t]);
   if (missing.length > 0 || extra.length > 0) problems.push(`steps: expected ${JSON.stringify(wanted)}, got ${JSON.stringify(used)}`);
   const [e, a] = [shape(expected, catalog), shape(actual, catalog)];
   same("side effects", e.sideEffects, a.sideEffects);
@@ -166,6 +167,20 @@ function usesOf(app: AppDefinition): string[] {
 
 /** A pipeline's name without its App's ("Releases · Watch" is "Watch"): an App's pipelines may be named either way. */
 const shortName = (name: string) => name.replace(/^.+? · /, "");
+
+/**
+ * Steps of the proposal that stand in for one of the example's, the same design (by step type: the one it stands in
+ * for). A reply drafted in its thread where the example writes the text itself; not the other way round, since a draft
+ * reads the thread and what the topic's memory says. An email's attachments read where the example keeps them and
+ * reads the kept file; not where it reads a stored document.
+ */
+function standInsFor(expected: CompiledDefinition): Partial<Record<string, string>> {
+  const has = (type: string, field: string) => expected.steps.some((s) => s.type === type && s.with[field] !== undefined);
+  return {
+    ...(expected.steps.some((s) => s.type === "llm.generate") ? { "email.draftReply": "llm.generate" } : {}),
+    ...(has("file.keep", "message") && has("file.read", "file") ? { "email.attachments": "file.read" } : {}),
+  };
+}
 
 /** A trigger's kind and what it points at: not a command's help text; a field by its kind; another pipeline by its short name. */
 function triggerShape(definition: CompiledDefinition, app: AppDefinition | null | undefined): unknown {
