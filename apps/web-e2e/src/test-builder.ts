@@ -1,10 +1,20 @@
+import { readAppPackage } from "@realentity/storm-shared";
+import { exampleFiles } from "@realentity/storm-shared/example-files";
 import { parse } from "yaml";
+
+/** M67-T5: the App the chat proposes to run: the starter example (its feeds read by the http.fetch stand-in), named its own. */
+export const CHAT_APP = "Chat releases";
+function chatApp(): { summary: string; app: string; pipelines: unknown[] } {
+  const renamed = (source: string) => source.replaceAll("Releases to read", CHAT_APP);
+  const [app, ...pipelines] = readAppPackage(exampleFiles()["releases-to-read"]).documents;
+  return { summary: "New releases of the projects you follow, to read", app: renamed(app.source), pipelines: pipelines.map((p) => parse(renamed(p.source)) as unknown) };
+}
 
 /**
  * The builder's model in the browser tests (the shape of @realentity/storm-llm's LlmChat): nothing goes to Claude. Asked to
  * "also include <place>", it adds the place to the search query of the pipeline it was shown and proposes that;
  * after a tool result it answers in one sentence; "a new idea: …" gets a brief back (M70-T2); anything else gets a
- * question back. An editor's draft (M38-T5) wins
+ * question back. "A new idea to run: …" gets the brief of an App to run, and "Agreed" then that App (M67-T5). An editor's draft (M38-T5) wins
  * over the saved version.
  */
 export const TEST_BUILDER_LLM = {
@@ -22,9 +32,11 @@ export const TEST_BUILDER_LLM = {
     if (last.some((b) => b.type === "tool_result")) {
       const failed = last.some((b) => b.type === "tool_result" && b.is_error);
       const briefed = last.some((b) => b.type === "tool_result" && String(b.content).startsWith("Shown to the user as the brief"));
+      const app = last.some((b) => b.type === "tool_result" && String(b.content).startsWith("Compiled. The user sees the App"));
       let text = "The search now includes it.";
       if (failed) text = "That didn't compile.";
       else if (briefed) text = "That's what I'd build: agreed?";
+      else if (app) text = "Here it is: save it, then try it.";
       return Promise.resolve({
         content: [{ type: "text", text }],
         stopReason: "end_turn",
@@ -44,6 +56,20 @@ export const TEST_BUILDER_LLM = {
       )
       .filter(Boolean)
       .at(-1);
+    // M67-T5: a new idea to run: a brief of the starter's kind; agreed, the starter proposed as an App of its own.
+    if (/a new idea to run:/i.test(texts.at(-1) ?? "")) {
+      const brief = {
+        summary: "Reads the release feeds of the projects you follow and keeps each new release to read.",
+        app: { name: CHAT_APP, types: [{ name: "Release", about: "a release of a project you follow", fields: ["its title", "its page"] }] },
+        pipelines: [{ name: "Read feeds", trigger: "every day at 9:00, and its Check now button", does: "reads each feed", sends: "nothing" }],
+        setup: [],
+        cannot: [],
+      };
+      return Promise.resolve({ content: [{ type: "tool_use", id: "toolu_run_brief", name: "state_brief", input: brief }], stopReason: "tool_use", usage });
+    }
+    if (/\bagreed: propose it/i.test(texts.at(-1) ?? "") && texts.some((t) => /a new idea to run:/i.test(t))) {
+      return Promise.resolve({ content: [{ type: "tool_use", id: "toolu_run_app", name: "propose_app", input: chatApp() }], stopReason: "tool_use", usage });
+    }
     // M70-T2: a new idea is said back as a brief first.
     if (/a new idea:/i.test(texts.at(-1) ?? "")) {
       const brief = {
