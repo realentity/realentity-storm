@@ -138,7 +138,8 @@ async function addItems(db: PrismaConnection, appId: string, app: AppDefinition)
       const sample = fieldSample(field);
       if (sample !== null) (field.mine || definition.mine ? mine : value)[name] = sample;
     }
-    const key = String(value[definition.key] ?? mine[definition.key] ?? "example");
+    const sampled = value[definition.key] ?? mine[definition.key];
+    const key = typeof sampled === "string" || typeof sampled === "number" ? String(sampled) : "example";
     await db.client.dataEntity.create({
       data: { appId, type, key, value: value as Prisma.InputJsonObject, mine: mine as Prisma.InputJsonObject, stage: definition.stages?.initial ?? null },
     });
