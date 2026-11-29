@@ -13,8 +13,10 @@ import {
   type BuilderDryRunResponse,
   type BuilderMessageRequest,
   type BuilderMessageView,
-  type BuilderBrief,
-  BuilderBriefSchema,
+  type BuilderPlan,
+  BuilderPlanSchema,
+  type BuilderPlanPartStatus,
+  type BuilderPlanView,
   type BuilderProposalStatus,
   type BuilderProposalView,
   type CompiledDefinition,
@@ -34,7 +36,7 @@ import { PipelinesService } from "../pipelines/pipelines.service";
 import { RunsService } from "../runs/runs.service";
 import { AppDraftsService, type OpenDraft } from "./app-drafts.service";
 import { appLookupText, appsBlock, currentAppBlock, editorDraftBlock } from "./blocks";
-import { Builder, tokensOf, type BuilderRuns, type DraftApp } from "./builder";
+import { Builder, PLAN_TOOLS, tokensOf, type BuilderRuns, type DraftApp } from "./builder";
 import { runData, runList } from "./run-data";
 
 /** The builder's LLM: the model servers of Settings → AI, looked up at each call (M62). */
@@ -132,6 +134,7 @@ export class BuilderService {
     const current = (version?.definition as unknown as CompiledDefinition | undefined) ?? null;
     const apps = await this.apps.definitions(userId);
     const appPipelines = await this.pipelineDefinitions(userId);
+    const plans = plansOf(messages);
     return {
       ...summary(
         chat,
@@ -142,7 +145,8 @@ export class BuilderService {
       tokensUsed: chat.tokensUsed,
       tokenCap: await this.tokenCap(userId),
       costUsd: round(messages.reduce((sum, m) => sum + (usageOf(m)?.costUsd ?? 0), 0)),
-      messages: messages.map((m) => messageView(m, current, apps, appPipelines)),
+      messages: messages.map((m) => messageView(m, current, apps, appPipelines, plans.get(m.builderMessageId) ?? null)),
+      plan: await this.planView(userId, chat, messages, plans),
       suggestions: suggestions.map((s) => ({
         suggestionId: s.suggestionId,
         pipelineId: s.pipelineId,
@@ -154,6 +158,32 @@ export class BuilderService {
       })),
       available: await this.integrations.configured(userId),
     };
+  }
+
+  /**
+   * M72-T3: the chat's plan as it is now (its latest version), each part built when the chat's draft (an App's) or its
+   * latest proposal (a pipeline's) has it, saved when that was saved.
+   */
+  private async planView(userId: string, chat: BuilderChat, messages: BuilderMessage[], plans: Map<string, StatedPlan>): Promise<BuilderPlanView | null> {
+    const last = messages.findLast((m) => plans.has(m.builderMessageId));
+    if (!last) return null;
+    const { version, plan } = plans.get(last.builderMessageId)!;
+    const draft = chat.appDraftId ? await this.drafts.get(userId, chat.appDraftId).catch(() => null) : null;
+    const proposed = messages
+      .map((m) => m.proposal as unknown as (StoredProposal & { kind?: undefined }) | StoredAppProposal | null)
+      .findLast((p): p is StoredProposal & { kind?: undefined } => p !== null && p.kind !== "app");
+    const statusOf = (name: string): BuilderPlanPartStatus => {
+      if (draft?.pipelines.some((p) => sameName(name, p))) return draft.status === "saved" ? "saved" : "built";
+      if (proposed && sameName(name, proposed.definition.name)) return proposed.status === "saved" ? "saved" : "built";
+      return "planned";
+    };
+    const parts: BuilderPlanView["parts"] = [];
+    if (plan.app) {
+      const built = draft && sameName(plan.app.name, draft.name);
+      parts.push({ kind: "app", name: plan.app.name, status: built ? (draft.status === "saved" ? "saved" : "built") : "planned" });
+    }
+    for (const p of plan.pipelines) parts.push({ kind: "pipeline", name: p.name, status: statusOf(p.name) });
+    return { version, plan, parts, dateUpdated: last.dateCreated.toISOString() };
   }
 
   /** M62: a chat's token limit, from Settings → AI. */
@@ -513,7 +543,13 @@ function summary(chat: BuilderChat, first: BuilderMessage | undefined): BuilderC
   };
 }
 
-function messageView(message: BuilderMessage, current: CompiledDefinition | null, apps: AppDefinition[], pipelines: CompiledDefinition[]): BuilderMessageView {
+function messageView(
+  message: BuilderMessage,
+  current: CompiledDefinition | null,
+  apps: AppDefinition[],
+  pipelines: CompiledDefinition[],
+  plan: StatedPlan | null,
+): BuilderMessageView {
   const raw = message.proposal as unknown as (StoredProposal & { kind?: undefined }) | StoredAppProposal | null;
   const appProposal = raw?.kind === "app" ? appProposalView(raw, apps, pipelines) : null;
   const stored = raw?.kind === "app" ? null : raw;
@@ -534,7 +570,7 @@ function messageView(message: BuilderMessage, current: CompiledDefinition | null
     text: message.text,
     proposal,
     appProposal,
-    brief: message.role === "assistant" ? briefOf(message.transcript as ChatMessage[] | null) : null,
+    plan,
     compileErrors: (message.compileErrors as CompileIssue[] | null) ?? null,
     error: message.error,
     costUsd: usageOf(message)?.costUsd ?? null,
@@ -547,14 +583,39 @@ function draftApp(draft: OpenDraft | null): DraftApp | null {
   return draft && { app: readAppSource(draft.source), source: draft.source, pipelines: draft.pipelines.map((p) => p.definition) };
 }
 
-/** M70-T2: the brief the builder stated in a turn (its last one), as it is kept in the turn's transcript. */
-function briefOf(transcript: ChatMessage[] | null): BuilderBrief | null {
-  const uses = (transcript ?? []).flatMap((m) => (m.role === "assistant" ? m.content : [])).filter((b) => b.type === "tool_use" && b.name === "state_brief");
+/** M72-T3: a plan the builder stated in a message, and which version of the chat's plan it is. */
+interface StatedPlan {
+  version: number;
+  plan: BuilderPlan;
+}
+
+/**
+ * M72-T3: the plans stated in a chat, kept in its messages' transcripts (M70-T2's briefs too): each message's last one
+ * that holds, numbered in order as the versions of the chat's plan.
+ */
+function plansOf(messages: BuilderMessage[]): Map<string, StatedPlan> {
+  const plans = new Map<string, StatedPlan>();
+  for (const message of messages) {
+    if (message.role !== "assistant") continue;
+    const plan = planOf(message.transcript as ChatMessage[] | null);
+    if (plan) plans.set(message.builderMessageId, { version: plans.size + 1, plan });
+  }
+  return plans;
+}
+
+function planOf(transcript: ChatMessage[] | null): BuilderPlan | null {
+  const uses = (transcript ?? []).flatMap((m) => (m.role === "assistant" ? m.content : [])).filter((b) => b.type === "tool_use" && PLAN_TOOLS.has(b.name));
   for (const use of uses.reverse()) {
-    const parsed = BuilderBriefSchema.safeParse((use as { input?: unknown }).input);
+    const parsed = BuilderPlanSchema.safeParse((use as { input?: unknown }).input);
     if (parsed.success) return parsed.data;
   }
   return null;
+}
+
+/** M72-T3: a part of the plan and what was built, by name: the same, or one the other's with its App's ("Papers · Read"). */
+function sameName(planned: string, built: string): boolean {
+  const [a, b] = [planned.trim().toLowerCase(), built.trim().toLowerCase()];
+  return a === b || b.endsWith(` · ${a}`) || a.endsWith(` · ${b}`);
 }
 
 /** An App proposal against the user's Apps and pipelines as they are now: another version may have been saved since. */

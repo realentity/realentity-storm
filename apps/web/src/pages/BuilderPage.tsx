@@ -1,6 +1,9 @@
+import { type BuilderPlanView } from "@realentity/storm-shared";
 import { IconMessagePlus } from "@tabler/icons-react";
+import { useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { BuilderChat } from "../components/BuilderChat";
+import { PlanBeside } from "../components/PlanCard";
 import { PageHeader } from "../components/ui";
 import { api } from "../lib/endpoints";
 import { formatDateTime } from "../lib/format";
@@ -14,6 +17,8 @@ export function BuilderPage() {
   const { chatId } = useParams();
   const navigate = useNavigate();
   const recent = useLoad(() => api.builder.list(), [chatId]);
+  // M72-T3: the chat's plan, beside it.
+  const [plan, setPlan] = useState<BuilderPlanView | null>(null);
 
   return (
     <>
@@ -38,11 +43,13 @@ export function BuilderPage() {
                 placeholder='e.g. "Every weekday at 8, summarize new emails from my bank and send them to me on Telegram"'
                 onCreated={(id) => void navigate(`/builder/${id}`, { replace: true })}
                 onSaved={(chat) => chat.pipelineId && void navigate(`/pipelines/${chat.pipelineId}`)}
+                onPlan={setPlan}
               />
             </div>
           </div>
         </div>
-        <div className="col-xl-4">
+        <div className="col-xl-4 d-flex flex-column gap-3">
+          {plan && <PlanBeside plan={plan} />}
           <div className="card">
             <div className="card-header">
               <h3 className="card-title">Unsaved chats</h3>

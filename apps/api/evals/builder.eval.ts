@@ -303,9 +303,9 @@ async function runCase(c: Case, builder: Builder, choice: Awaited<ReturnType<Mod
     error: turn.error,
     proposed: turn.proposal?.compiled.definition ?? null,
     app: turn.appProposal && { app: turn.appProposal.app, pipelines: turn.appProposal.pipelines.map((p) => p.definition) },
-    // Said in the answer, or in the brief's "cannot" (M70-T2).
-    said: turns.map((t) => [t.text, ...(t.brief?.cannot ?? [])].join(" ")).join(" "),
-    order: orderOf(turns.map((t) => ({ proposed: !!(t.proposal || t.appProposal), brief: !!t.brief }))),
+    // Said in the answer, or in the plan's "cannot" (M70-T2, M72-T3).
+    said: turns.map((t) => [t.text, ...(t.plan?.cannot ?? [])].join(" ")).join(" "),
+    order: orderOf(turns.map((t) => ({ proposed: !!(t.proposal || t.appProposal), brief: !!t.plan }))),
   });
   return {
     problems,
@@ -314,7 +314,8 @@ async function runCase(c: Case, builder: Builder, choice: Awaited<ReturnType<Mod
       text: t.text,
       proposal: t.proposal && definitionToSource(t.proposal.compiled.definition),
       appProposal: t.appProposal && { source: t.appProposal.source, pipelines: t.appProposal.pipelines.map((p) => definitionToSource(p.definition)) },
-      brief: t.brief,
+      // The plan, under the name results files and recordings have kept it by since M70.
+      brief: t.plan,
       compileErrors: t.compileErrors,
       costUsd: t.usage.costUsd,
     })),
