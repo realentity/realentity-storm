@@ -1,5 +1,5 @@
 import { createPrismaConnection, type PrismaConnection } from "@realentity/storm-db";
-import { type AppDetailView, type AppDriftView, type BuilderChatView, type PipelineDetailView } from "@realentity/storm-shared";
+import { type AppDetailView, type AppDriftView, type BuilderChatView, type ChecklistView, type PipelineDetailView } from "@realentity/storm-shared";
 import { TestEnvironment } from "@realentity/storm-testing";
 import type request from "supertest";
 import { callTools, say, ScriptedChat, stateBrief, toolResults, userText } from "./support/scripted-chat";
@@ -116,7 +116,22 @@ describe("the builder and Apps", () => {
     await agent.post(`/api/builder/chats/${chat.chatId}/messages/${answered.messages[3].messageId}/save-app`).expect(409);
   });
 
-  it("T2: a chat about an App sees it and its pipelines; a change that breaks one it leaves alone is refused", async () => {
+  // M67-T7: what has to be set up, said on the proposal and, once saved, on the App's checklist
+  it("T7: an App from the chat says what it needs set up, before it is saved and on its checklist after", async () => {
+    const told = { ...COLLECT, steps: [...COLLECT.steps, { id: "tell", type: "notify.telegram", with: { text: "New books" } }] };
+    llm.answer(proposeApp(READING, [told]), say("A reading list that tells you of new books."));
+    const chat = await briefedChat();
+    const answered = await send(chat.chatId, "Keep the books from this feed and tell me of new ones.");
+    const message = answered.messages.at(-1)!;
+    expect(message.appProposal!.setup).toEqual(['Telegram, for "Book feed"']);
+
+    const saved = (await agent.post(`/api/builder/chats/${chat.chatId}/messages/${message.messageId}/save-app`).expect(201)).body as BuilderChatView;
+    const checklist = (await agent.get(`/api/examples/apps/${saved.appId}/checklist`).expect(200)).body as ChecklistView;
+    expect(checklist).toMatchObject({ example: null, done: false });
+    expect(checklist.items.map((i) => i.label)).toEqual(['Telegram, for "Book feed"', 'Try "Book feed": a dry run, which sends and saves nothing']);
+  });
+
+  it("T2:a chat about an App sees it and its pipelines; a change that breaks one it leaves alone is refused", async () => {
     const app = (
       await agent
         .post("/api/apps")

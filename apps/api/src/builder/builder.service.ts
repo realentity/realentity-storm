@@ -23,7 +23,7 @@ import {
   type EffortName,
   BUILDER_CHAT_MAX_TOKENS,
 } from "@realentity/storm-shared";
-import { diffApps, diffDefinitions, RecipeSchema } from "@realentity/storm-steps";
+import { diffApps, diffDefinitions, RecipeSchema, setupOf } from "@realentity/storm-steps";
 import { readAppSource, type AppProposalView } from "@realentity/storm-shared";
 import { AppsService } from "../apps/apps.service";
 import { BadRequestException, ConflictException, Inject, Injectable, NotFoundException, ServiceUnavailableException } from "@nestjs/common";
@@ -575,6 +575,7 @@ function appProposalView(stored: StoredAppProposal, apps: AppDefinition[], pipel
       };
     }),
     changedSince: stored.changedSince ?? null,
+    setup: setupOf(stored.pipelines).map((n) => n.label),
     savedAppId: stored.savedAppId,
   };
 }

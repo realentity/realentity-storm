@@ -75,6 +75,7 @@ describe("examples", () => {
       ["The products to watch, added on its page", false],
       ["The shops that sell them, a page each, added on its page", false],
       ["Telegram, to tell you about drops", setup.telegram],
+      ["The LLM, to read a shop's page that has no product data", setup.llm],
       ['Try "Prices · Check prices": a dry run, which sends and saves nothing', false],
       ['Switch "Prices · Check prices" on', false],
     ]);
@@ -88,16 +89,22 @@ describe("examples", () => {
     await agent.post("/api/pipelines/dry-run").send({ source, pipelineId: pipeline.pipelineId }).expect(202);
     await agent.patch(`/api/pipelines/${pipeline.pipelineId}`).send({ enabled: true }).expect(200);
     const after = await checklist();
-    expect(after.items.slice(3).map((i) => i.done)).toEqual([true, true]);
+    expect(after.items.slice(4).map((i) => i.done)).toEqual([true, true]);
 
-    // An App not installed from an example has none.
+    // M67-T7: an App not installed from an example (made in the chat or by hand): what its pipelines' steps need.
     const other = (
       await agent
         .post("/api/apps")
         .send({ source: "name: Plain\ntypes:\n  Item:\n    key: name\n    fields:\n      name: { type: text, required: true }\n" })
         .expect(201)
     ).body as { appId: string };
-    expect((await agent.get(`/api/examples/apps/${other.appId}/checklist`).expect(200)).body).toEqual({});
+    expect((await agent.get(`/api/examples/apps/${other.appId}/checklist`).expect(200)).body).toEqual({ example: null, items: [], done: true });
+    const news = ["name: Plain · News", "app: Plain", "trigger: manual", "steps:", "  - { id: tell, type: notify.telegram, with: { text: Hi } }"].join("\n");
+    const created = (await agent.post("/api/pipelines").send({ source: news }).expect(201)).body as { pipelineId: string };
+    expect(((await agent.get(`/api/examples/apps/${other.appId}/checklist`).expect(200)).body as ChecklistView).items).toEqual([
+      { label: 'Telegram, for "News"', done: setup.telegram, link: null, note: "Set on the server (.env)" },
+      { label: 'Try "Plain · News": a dry run, which sends and saves nothing', done: false, link: `/pipelines/${created.pipelineId}` },
+    ]);
   });
 
   it("installed twice: a second App and pipelines, under free names", async () => {

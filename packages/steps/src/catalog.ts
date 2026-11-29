@@ -82,6 +82,8 @@ export interface StepDefinition {
    * user typed, as `checks`): then its host is read though not in allowedDomains, at a public address only.
    */
   ownAddress?: string;
+  /** M67-T7: what has to be set up before it can run (an email account, Google Calendar, Telegram): an App's checklist. */
+  setup?: "email" | "google-calendar" | "telegram";
   input: z.ZodObject;
   output: z.ZodObject;
 }
@@ -938,6 +940,7 @@ export const CORE_STEPS: StepDefinition[] = [
   },
   {
     type: "notify.telegram",
+    setup: "telegram",
     description: "Sends the user a Telegram message (to the user only).",
     sideEffect: false,
     saasSafe: true,
@@ -946,6 +949,7 @@ export const CORE_STEPS: StepDefinition[] = [
   },
   {
     type: "notify.digest",
+    setup: "telegram",
     description: "Sends the user a Telegram digest of the last `hours`: what ran, what waits for the user, what failed.",
     sideEffect: false,
     saasSafe: true,
@@ -954,6 +958,7 @@ export const CORE_STEPS: StepDefinition[] = [
   },
   {
     type: "email.fetch",
+    setup: "email",
     // M50-T16: which mailbox it reads is shown up front.
     primary: ["mailbox", "account"],
     description:
@@ -997,6 +1002,7 @@ export const CORE_STEPS: StepDefinition[] = [
   },
   {
     type: "email.attachments",
+    setup: "email",
     description:
       "Reads the text of each email's readable attachments (PDFs, Word documents, text files), M71: `messages` come " +
       "back with `files` (filename, contentType, text, truncated) and `attachmentText`, all of it in one text, for " +
@@ -1232,6 +1238,7 @@ export const CORE_STEPS: StepDefinition[] = [
   },
   {
     type: "email.awaiting",
+    setup: "email",
     description:
       "The user's sent emails that got no answer (M22): threads whose last message is the user's (the Sent folder), older than " +
       "`afterDays`, with nothing from the other side in `mailbox` since. Every such thread, each run: keeping track is the " +
@@ -1286,6 +1293,7 @@ export const CORE_STEPS: StepDefinition[] = [
   },
   {
     type: "email.send",
+    setup: "email",
     description:
       "Sends an email from one of the user's email accounts (SMTP); with `inReplyTo` (and the original's `references`) a reply in " +
       "the same thread: the message replied to is added to the references. A reply goes from the account the email came to: " +
@@ -1309,6 +1317,7 @@ export const CORE_STEPS: StepDefinition[] = [
   },
   {
     type: "calendar.find",
+    setup: "google-calendar",
     description:
       "The user's Google Calendar's events between `from` and `to` (default: the next 7 days), optionally only those matching " +
       "`query` (title, description, location, guests): each with id, title, start, end, allDay, location, link, " +
@@ -1335,6 +1344,7 @@ export const CORE_STEPS: StepDefinition[] = [
   },
   {
     type: "calendar.create",
+    setup: "google-calendar",
     description:
       "Creates an event in the user's Google Calendar: `title`, `start`, `end` or `durationMinutes`, `timeZone` (for a time " +
       "without an offset), `description`, `location`, `meet` (a Google Meet link). With `attendees`, Google emails them " +

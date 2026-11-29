@@ -4,10 +4,10 @@ import { api } from "../lib/endpoints";
 import { useLoad } from "../lib/use-load";
 
 /**
- * M40-T3: an App installed from an example: what is left before it works (what it needs set up, then each pipeline
- * tried and switched on), each ticked as it is done; gone once all is.
+ * M40-T3: what is left before an App works (what it needs set up, then each pipeline tried and switched on), each
+ * ticked as it is done; gone once all is. An example's needs are its file's; another App's, its pipelines' (M67-T7).
  */
-export function ExampleChecklist({ appId }: Readonly<{ appId: string }>) {
+export function AppChecklist({ appId }: Readonly<{ appId: string }>) {
   const checklist = useLoad(
     () => api.examples.checklist(appId),
     [appId],
@@ -18,7 +18,7 @@ export function ExampleChecklist({ appId }: Readonly<{ appId: string }>) {
   if (!view?.items || view.done) return null;
   const left = view.items.filter((i) => !i.done).length;
   return (
-    <div className="card mb-3 border-primary" data-testid="example-checklist">
+    <div className="card mb-3 border-primary" data-testid="app-checklist">
       <div className="card-header">
         <h3 className="card-title">
           <IconListCheck size={18} className="me-1" />

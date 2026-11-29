@@ -12,6 +12,7 @@ app:
     - { kind: entities, type: Product, label: "The products to watch, added on its page" }
     - { kind: entities, type: Shop, label: "The shops that sell them, a page each, added on its page" }
     - { kind: telegram, label: "Telegram, to tell you about drops" }
+    - { kind: llm, label: "The LLM, to read a shop's page that has no product data" }
 types:
   Product:
     mine: true                     # mine: added and edited on its page; pipelines only read it

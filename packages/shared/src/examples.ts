@@ -53,9 +53,10 @@ export interface SetupView {
   recipes: string[];
 }
 
-/** M40-T3: what is left before an installed example works: its needs, then trying and switching on its pipelines. */
+/** M40-T3: what is left before an App works: its needs, then trying and switching on its pipelines. */
 export interface ChecklistView {
-  example: string;
+  /** The example it was installed from; null for one made in the chat or by hand (M67-T7). */
+  example: string | null;
   items: { label: string; done: boolean; /** Where it is done. */ link: string | null; /** Said when there is no link. */ note?: string }[];
   done: boolean;
 }
