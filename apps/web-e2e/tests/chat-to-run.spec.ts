@@ -26,6 +26,9 @@ test("from the chat to a run: briefed, proposed, saved, tried and run", async ({
   await page.waitForURL(/\/apps\/[0-9a-f-]{36}$/);
   const appId = new URL(page.url()).pathname.split("/").pop()!;
   await expect(page.getByTestId("pipelines-off").getByTestId("pipeline-off")).toHaveCount(1);
+  // M67-T7: made in the chat, it has a checklist too: nothing to set up for a feed, its pipeline to try.
+  const checklist = page.getByTestId("app-checklist");
+  await expect(checklist.getByTestId("checklist-item").first()).toContainText(`Try "${CHAT_APP} · Read feeds"`);
 
   // Tried: a dry run of its pipeline is DONE, and keeps nothing.
   const pipelines = (await (await page.request.get("/api/pipelines")).json()) as { pipelineId: string; name: string }[];

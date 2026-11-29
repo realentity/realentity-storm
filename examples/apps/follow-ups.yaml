@@ -11,6 +11,7 @@ app:
     drafted for each, approved as one batch before anything is sent. Snooze a thread for two weeks, or Drop it.
   setup:
     - { kind: email, label: "An email account, to find the unanswered emails and send the nudges" }
+    - { kind: llm, label: "The LLM, to write the nudges" }
 types:
   # A thread whose last message is yours: written by follow-ups, moved by you (Snooze, Drop) or by it (nudged; snoozed
   # when you untick its nudge; waiting again after two weeks).

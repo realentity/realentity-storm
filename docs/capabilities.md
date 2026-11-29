@@ -377,7 +377,7 @@ app:
   name: Lockbox
   description: GitHub variables and secrets, kept here and synced when you press Sync
   icon: lock
-  setup:                     # what to set up first: the checklist on the App's page
+  setup:                     # what to set up first: the checklist on the App's page (without it: what its steps need)
     - { kind: entities, type: GitHubOwner, label: "A GitHub owner with its token" }
 types: { ... }
 pages:
@@ -394,7 +394,9 @@ pipelines:
 A pipeline's key is the file's own: a button's `run:`, a `run.finished` trigger's `pipeline` and a `flow.later` step's
 `pipeline` may use it, and the import puts the pipeline there by id. `app:` also takes the App's `needs` (its slots, §2.6).
 `fullName` instead of `name` saves a pipeline under exactly that name. A name that isn't a key of the file is looked up as
-a pipeline you have. Files with an App and its pipelines as documents with `---` between them still import.
+a pipeline you have. An App without `setup` (one made in the chat or by hand) still gets a checklist, from what its
+pipelines' steps need: an email account, Google Calendar, Telegram, the LLM, each recipe they read. The chat's proposal
+says it before the App is saved. Files with an App and its pipelines as documents with `---` between them still import.
 
 Pipelines that depend on each other belong in the same App file, linked by their keys. A link to another App's pipeline
 uses its saved name, and Storm holds it by id once both exist. A standalone pipeline is one that connects to nothing.

@@ -6,7 +6,7 @@ import { useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { AppMap } from "../components/AppMap";
 import { DeleteButton } from "../components/DeleteButton";
-import { ExampleChecklist } from "../components/ExampleChecklist";
+import { AppChecklist } from "../components/AppChecklist";
 import { ExportYaml } from "../components/ImportYaml";
 import { toast } from "react-toastify";
 import { Empty, ErrorAlert, Loading, PageHeader } from "../components/ui";
@@ -102,7 +102,7 @@ export function AppPage() {
       />
       {data.definition.description && <p className="text-secondary">{data.definition.description}</p>}
       <PipelinesOff pipelines={data.pipelines} />
-      <ExampleChecklist appId={appId} />
+      <AppChecklist appId={appId} />
       <div className="mb-3">
         <NeedsCard
           title="What it needs (shared by its pipelines)"

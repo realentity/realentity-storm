@@ -109,6 +109,8 @@ export interface AppProposalView {
   pipelines: { name: string; source: string; isNew: boolean; changes: string[] }[];
   /** M70-T4: what changed since the chat's last proposal of it (changed in place); null: the first one. */
   changedSince: string[] | null;
+  /** M67-T7: what its pipelines need set up before they run (an email account, Telegram, a recipe), as said. */
+  setup: string[];
   /** Once saved: the App's id. */
   savedAppId: string | null;
 }

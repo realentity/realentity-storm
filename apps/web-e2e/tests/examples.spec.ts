@@ -64,7 +64,7 @@ test("the starter: installed, tried, switched on and run; its releases on its pa
   await page.goto(appUrl);
 
   // Needs nothing: what is left is its pipeline, tried and switched on.
-  const checklist = page.getByTestId("example-checklist");
+  const checklist = page.getByTestId("app-checklist");
   await expect(checklist.getByTestId("checklist-item")).toHaveCount(2);
   await expect(checklist).toContainText("2 of 2 left");
 
@@ -82,7 +82,7 @@ test("the starter: installed, tried, switched on and run; its releases on its pa
   await page.getByTestId("confirm-enable").click();
   await expect(page.getByTestId("enable-pipeline")).toBeChecked();
   await page.goto(appUrl);
-  await expect(page.getByTestId("example-checklist")).toHaveCount(0);
+  await expect(page.getByTestId("app-checklist")).toHaveCount(0);
   await expect(page.getByTestId("pipelines-off")).toHaveCount(0);
   await page.goto("/");
   await expect(tile).toBeVisible();

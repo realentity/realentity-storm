@@ -9,6 +9,7 @@ import {
   type SetupView,
 } from "@realentity/storm-shared";
 import { Integrations } from "@realentity/storm-db";
+import { setupOf } from "@realentity/storm-steps";
 import { Inject, Injectable, NotFoundException } from "@nestjs/common";
 import { AppUsesService } from "../apps/app-uses.service";
 import { AppsService } from "../apps/apps.service";
@@ -65,15 +66,18 @@ export class ExamplesService {
     };
   }
 
-  /** M40-T3: an App installed from an example: what is left; null for one that wasn't. */
-  async checklist(userId: string, appId: string): Promise<ChecklistView | null> {
+  /**
+   * M40-T3: what is left before an App works. One installed from an example (or a file) says what it needs; another
+   * (made in the chat or by hand) gets it from its pipelines' steps (M67-T7).
+   */
+  async checklist(userId: string, appId: string): Promise<ChecklistView> {
     const app = await this.prisma.client.app.findFirst({ where: { appId, userId } });
     if (!app) throw new NotFoundException();
     const example = app.example as { id: string; needs: ExampleNeed[] } | null;
-    if (!example) return null;
+    const needs = example?.needs ?? setupOf((await this.apps.forBuilder(userId, appId)).pipelines);
     const setup = await this.setup(userId);
     const items: ChecklistView["items"] = [];
-    for (const need of example.needs) {
+    for (const need of needs) {
       const entities =
         need.kind === "entities" ? await this.prisma.client.dataEntity.count({ where: { appId, type: need.type!, removedAt: null } }) : 0;
       const problem = need.kind === "email" && setup.emailProblem ? { note: `The last mail read failed: ${setup.emailProblem}` } : {};
@@ -87,7 +91,7 @@ export class ExamplesService {
       // One started by a button or by hand isn't switched on: it runs when started.
       if (runsOnItsOwn) items.push({ label: `Switch "${name}" on`, done: enabled, link: `/pipelines/${pipelineId}` });
     }
-    return { example: example.id, items, done: items.every((i) => i.done) };
+    return { example: example?.id ?? null, items, done: items.every((i) => i.done) };
   }
 
   /** M66: each use of another App's type: which of my Apps fills it, and whether it still fits. */

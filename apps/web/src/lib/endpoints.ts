@@ -405,7 +405,7 @@ export const api = {
   },
   examples: {
     setup: () => request<SetupView>("GET", "/examples/setup"),
-    checklist: (appId: string) => request<ChecklistView | null>("GET", `/examples/apps/${appId}/checklist`),
+    checklist: (appId: string) => request<ChecklistView>("GET", `/examples/apps/${appId}/checklist`),
   },
   builder: {
     /** Without a pipeline: chats about new pipelines, not saved yet. */

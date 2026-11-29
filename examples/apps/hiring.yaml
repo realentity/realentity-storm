@@ -11,6 +11,7 @@ app:
     pick who to invite, and the invitations and a kind no to the others go out after you approve them, as batches.
   setup:
     - { kind: email, label: "An email account, where applications arrive" }
+    - { kind: llm, label: "The LLM, to read and score the applications and write the answers" }
     - { kind: entities, type: Role, label: "Your open roles, with what each needs (Roles)" }
 types:
   # A role you're hiring for, written by you: what an applicant is scored against.

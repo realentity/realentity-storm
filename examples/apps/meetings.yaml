@@ -12,6 +12,7 @@ app:
     for your approval.
   setup:
     - { kind: email, label: "An email account, to read the requests and answer them" }
+    - { kind: llm, label: "The LLM, to read the requests and write the answers" }
     - { kind: google-calendar, label: "Google Calendar, for your free times and the events" }
     - { kind: telegram, label: "Telegram, for an answer that picked no time" }
 types:

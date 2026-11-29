@@ -1,4 +1,5 @@
 import { type BuilderChatView, type BuilderMessageView } from "@realentity/storm-shared";
+import { AppChecklist } from "./AppChecklist";
 import { NeedsCard } from "./NeedsCard";
 import { IconDeviceFloppy, IconPencil } from "@tabler/icons-react";
 import { Link } from "react-router-dom";
@@ -74,6 +75,18 @@ export function AppProposal({
       </div>
       <div className="card-body d-flex flex-column gap-2">
         <ErrorAlert error={action.error} />
+        {/* M67-T7: what has to be set up before it works: said before it is saved, then ticked off once it is. */}
+        {open && proposal.setup.length > 0 && (
+          <div data-testid="app-proposal-setup">
+            <div className="fw-bold mb-1">To make it work, once saved</div>
+            <ul className="small mb-0 ps-3">
+              {proposal.setup.map((s) => (
+                <li key={s}>{s}</li>
+              ))}
+            </ul>
+          </div>
+        )}
+        {proposal.savedAppId && <AppChecklist appId={proposal.savedAppId} />}
         {proposal.savedAppId && (
           <NeedsCard
             title="What it needs (shared by its pipelines)"
