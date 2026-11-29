@@ -171,7 +171,9 @@ describe("Tasks and Papers", () => {
       );
     });
 
-    const proposals = (runId: string): Promise<Proposal[]> => db.client.proposal.findMany({ where: { runId }, orderBy: [{ itemIndex: "asc" }] });
+    // In the order they were made: a run's review and its email are two gates with no item, so itemIndex alone ties.
+    const proposals = (runId: string): Promise<Proposal[]> =>
+      db.client.proposal.findMany({ where: { runId }, orderBy: [{ itemIndex: "asc" }, { dateCreated: "asc" }] });
     const approve = async (proposal: Proposal, edit = (p: Record<string, unknown>) => p) => {
       const finalPayload = edit(structuredClone(proposal.originalPayload as Record<string, unknown>));
       await db.client.proposal.update({
