@@ -64,18 +64,34 @@ test("a proposal from the editor's chat goes onto the cards with its changes mar
   expect(saved.current.definition.steps[0].with.query).toBe("dotnet Plovdiv");
 });
 
-// M70-T2: a new idea is said back as a brief, shown in the chat, before anything is proposed
-test("a new idea in the chat: the builder says back what it will make, as a brief, and proposes nothing yet", async ({ page }) => {
+// M70-T2: a new idea is said back as its plan, shown in the chat, before anything is proposed; M72-T3: the plan beside
+// the chat, changed by what the user says
+test("a new idea in the chat: the builder says back what it will make, as its plan, and proposes nothing yet; the plan beside the chat changes with what I say", async ({ page }) => {
   await page.goto("/builder");
   await page.getByTestId("builder-input").fill("A new idea: tell me when a product I watch gets cheaper.");
   await page.getByTestId("builder-send").click();
-  const brief = page.getByTestId("builder-brief");
-  await expect(brief).toContainText("What I'll make");
-  await expect(brief.getByTestId("brief-app")).toContainText("The App: Prices");
-  await expect(brief.getByTestId("brief-app")).toContainText("Product: a product you watch, by its page");
-  await expect(brief.getByTestId("brief-pipelines")).toContainText("Watch (every day at 8:00): reads each product's price");
-  await expect(brief.getByTestId("brief-setup")).toContainText("Telegram");
-  await expect(brief.getByTestId("brief-cannot")).toContainText("buying for you");
+  const plan = page.getByTestId("builder-plan");
+  await expect(plan).toContainText("What I'll make");
+  await expect(plan).toContainText("I'll propose it after your answer");
+  await expect(plan.getByTestId("plan-app")).toContainText("The App: Prices");
+  await expect(plan.getByTestId("plan-app")).toContainText("Product: a product you watch, by its page");
+  await expect(plan.getByTestId("plan-pipelines")).toContainText("Watch (every day at 8:00): reads each product's price");
+  await expect(plan.getByTestId("plan-setup")).toContainText("Telegram");
+  await expect(plan.getByTestId("plan-cannot")).toContainText("buying for you");
   await expect(page.getByTestId("builder-answer").last()).toContainText("agreed?");
   await expect(page.getByTestId("builder-proposal")).toHaveCount(0);
+
+  const beside = page.getByTestId("plan-beside");
+  await expect(beside.getByTestId("plan-progress")).toHaveText("version 1, 0 of 2 built");
+  await expect(beside.getByTestId("plan-part")).toHaveText([/App\s*Prices\s*planned/, /Pipeline\s*Watch\s*planned/]);
+
+  // A change of mind is the plan stated again: beside the chat it is the current one.
+  await page.getByTestId("builder-input").fill("Weekly, not daily.");
+  await page.getByTestId("builder-send").click();
+  await expect(plan.last()).toContainText("The plan, changed (version 2)");
+  await expect(plan.last()).not.toContainText("I'll propose it after your answer");
+  await expect(page.getByTestId("builder-answer").last()).toContainText("The plan says weekly now.");
+  await expect(beside.getByTestId("plan-progress")).toHaveText("version 2, 0 of 2 built");
+  await beside.getByTestId("plan-toggle").click();
+  await expect(beside.getByTestId("plan-pipelines")).toContainText("Watch (every Monday at 8:00)");
 });

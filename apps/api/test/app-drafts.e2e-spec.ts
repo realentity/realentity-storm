@@ -4,7 +4,7 @@ import { TestEnvironment } from "@realentity/storm-testing";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import type request from "supertest";
-import { callTools, say, ScriptedChat, stateBrief } from "./support/scripted-chat";
+import { callTools, say, ScriptedChat, statePlan } from "./support/scripted-chat";
 import { createTestApp, type TestApp } from "./support/test-app";
 
 const MIGRATION = join(__dirname, "../../../packages/db/prisma/migrations/20270607000000_app_drafts/migration.sql");
@@ -71,7 +71,7 @@ describe("App drafts (M72-T2)", () => {
   /** A new chat whose brief was agreed: it may propose. */
   const briefedChat = async () => {
     const chat = await newChat();
-    llm.first(...stateBrief({ summary: "A reading list.", app: { name: "Reading list", types: [{ name: "Book", about: "a book", fields: ["title"] }] }, pipelines: [] }));
+    llm.first(...statePlan({ summary: "A reading list.", app: { name: "Reading list", types: [{ name: "Book", about: "a book", fields: ["title"] }] }, pipelines: [] }));
     await send(chat.chatId, "I have an idea.");
     return chat;
   };

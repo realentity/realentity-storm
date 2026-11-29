@@ -36,11 +36,12 @@ export const BuilderMessageSchema = z
 export type BuilderMessageRequest = z.infer<typeof BuilderMessageSchema>;
 
 /**
- * M70-T2: what the builder says it will make, before it proposes a new idea: the App with its types and the fields that
- * matter, each pipeline (what starts it, what it does, what waits for me, what it sends), what I set up after, and what
- * Storm can't do of what I asked. I agree or change it; then it proposes. It stays in the chat as what was agreed.
+ * M72-T3: the plan, grown from M70-T2's brief: what the builder will make (the App with its types and the fields that
+ * matter, its pages, each pipeline: what starts it, what it does, what waits for me, what it sends), for a change what
+ * changes and what stays as it is, what I set up after, and what Storm can't do of what I asked. A new idea is built only
+ * after I agree to it. Stated again, whole, when I change my mind: the latest is what is current, shown beside the chat.
  */
-export const BuilderBriefSchema = z
+export const BuilderPlanSchema = z
   .object({
     summary: z.string().trim().min(1).max(500).describe("One or two sentences: what it is for."),
     app: z
@@ -57,6 +58,7 @@ export const BuilderBriefSchema = z
               .strict(),
           )
           .max(20),
+        pages: z.array(z.string().trim().min(1).max(200)).max(20).default([]).describe("Its pages and reports, in words: a board of Papers by stage."),
       })
       .strict()
       .optional()
@@ -74,11 +76,29 @@ export const BuilderBriefSchema = z
           .strict(),
       )
       .max(10),
+    changes: z
+      .array(z.string().trim().min(1).max(300))
+      .max(20)
+      .default([])
+      .describe("For a change of what exists: what changes, each in words (add vat, money, to Receipt; Read receipts fills it)."),
+    keeps: z.array(z.string().trim().min(1).max(300)).max(20).default([]).describe("For a change: what stays as it is."),
     setup: z.array(z.string().trim().min(1).max(200)).max(10).default([]).describe("What I set up after saving: an account, a credential, a setting."),
     cannot: z.array(z.string().trim().min(1).max(300)).max(10).default([]).describe("What of what I asked Storm can't do, said plainly."),
   })
   .strict();
-export type BuilderBrief = z.output<typeof BuilderBriefSchema>;
+export type BuilderPlan = z.output<typeof BuilderPlanSchema>;
+
+/** M72-T3: a part of the plan: planned; built (in the chat's draft or its proposal); saved (that saved). */
+export type BuilderPlanPartStatus = "planned" | "built" | "saved";
+
+/** M72-T3: the chat's plan as it is now: its latest version, and how far each of its parts is. */
+export interface BuilderPlanView {
+  /** 1 for the first plan stated in the chat, one more for each time it was stated again. */
+  version: number;
+  plan: BuilderPlan;
+  parts: { kind: "app" | "pipeline"; name: string; status: BuilderPlanPartStatus }[];
+  dateUpdated: string;
+}
 
 /** open: can be saved; saved: became a version; superseded: a later proposal in the chat replaced it. */
 export type BuilderProposalStatus = "open" | "saved" | "superseded";
@@ -122,8 +142,8 @@ export interface BuilderMessageView {
   proposal: BuilderProposalView | null;
   /** M34: an App and its pipelines proposed together. */
   appProposal: AppProposalView | null;
-  /** M70-T2: what it said it will make, before proposing a new idea. */
-  brief: BuilderBrief | null;
+  /** M72-T3: the plan it stated in this message (M70-T2's brief), and which version of the chat's plan that is. */
+  plan: { version: number; plan: BuilderPlan } | null;
   /** The builder's last attempt didn't compile (M7-U1): what the compiler said. */
   compileErrors: CompileIssue[] | null;
   /** The turn failed (API error, token cap, refusal). */
@@ -153,6 +173,8 @@ export interface BuilderChatView extends BuilderChatSummaryView {
   tokenCap: number;
   costUsd: number;
   messages: BuilderMessageView[];
+  /** M72-T3: the plan as it is now, shown beside the chat; null before one is stated. */
+  plan: BuilderPlanView | null;
   /** Open reflection suggestions for the pipeline (docs/design.md §2.5). */
   suggestions: PipelineSuggestionView[];
   /** A model is set up: Claude or a model server, on, in Settings → AI (M62). */

@@ -37,6 +37,10 @@ test("a proposed App is a draft on the Apps page, gone on with in its chat; save
   await page.waitForURL(chatUrl);
   const proposal = page.getByTestId("app-proposal");
   await expect(proposal).toHaveCount(1);
+  // M72-T3: beside the chat, the plan's parts are built: they are in the draft.
+  const beside = page.getByTestId("plan-beside");
+  await expect(beside.getByTestId("plan-progress")).toHaveText("version 1, 2 of 2 built");
+  await expect(beside.getByTestId("plan-part")).toHaveText([new RegExp(`App\\s*${name}\\s*built`), /Pipeline\s*Read feeds\s*built/]);
 
   // Meanwhile an App of that name is saved (as an import would): Save all says so and saves only when told.
   const draft = (await (await page.request.get(`/api/app-drafts/${(await draftOf(page, name)).draftId}`)).json()) as AppDraftView;
@@ -48,6 +52,7 @@ test("a proposed App is a draft on the Apps page, gone on with in its chat; save
   await conflict.getByTestId("save-app-over-changes").click();
   await expect(proposal).toContainText("Saved");
   await expect(conflict).toHaveCount(0);
+  await expect(beside.getByTestId("plan-part")).toHaveText([new RegExp(`App\\s*${name}\\s*saved`), /Pipeline\s*Read feeds\s*saved/]);
 
   await page.goto("/apps");
   await expect(page.getByTestId("app-draft-card").filter({ hasText: `Draft: ${name}` })).toHaveCount(0);

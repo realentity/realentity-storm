@@ -10,7 +10,7 @@ import {
   type LlmUsage,
   type ModelChoice,
 } from "@realentity/storm-llm";
-import { AppDefinitionSchema, BuilderBriefSchema, NeedsSchema, PipelineDefinitionSchema, plainIssues, type AppDefinition, type BuilderBrief, type CompiledDefinition, type CompileIssue, type CompileResult } from "@realentity/storm-shared";
+import { AppDefinitionSchema, BuilderPlanSchema, NeedsSchema, PipelineDefinitionSchema, plainIssues, type AppDefinition, type BuilderPlan, type CompiledDefinition, type CompileIssue, type CompileResult } from "@realentity/storm-shared";
 import { describeFormat, describeIndex, describeSteps, diffApps, diffDefinitions, type PipelineCompiler, type StepCatalog } from "@realentity/storm-steps";
 import { parse, stringify } from "yaml";
 import { z } from "zod";
@@ -84,8 +84,8 @@ export interface TurnResult {
   text: string;
   proposal: { summary: string; compiled: Compiled } | null;
   appProposal: AppProposal | null;
-  /** M70-T2: the brief it stated this turn: what it will make. */
-  brief: BuilderBrief | null;
+  /** M72-T3: the plan it stated this turn (its last one): what it will make, or what changes and what stays. */
+  plan: BuilderPlan | null;
   /** The last proposal didn't compile and the builder gave up on it (M7-U1). */
   compileErrors: CompileIssue[] | null;
   error: string | null;
@@ -145,13 +145,15 @@ export class Builder {
       input: ProposeAppInput,
     },
     {
-      name: "state_brief",
+      name: "state_plan",
       description:
-        "Say back what you will make, before proposing a new idea: the App and its types (what identifies each, its " +
-        "stages, the fields that matter and which the user types), each pipeline (what starts it, what it does, what " +
-        "waits for the user, what it sends and to whom), what the user sets up after, and what Storm can't do of what " +
-        "they asked. The user sees it as a card and agrees or changes it; propose only after their answer.",
-      input: BuilderBriefSchema,
+        "The plan, whole: what you will make (the App and its types: what identifies each, its stages, the fields that " +
+        "matter and which the user types; its pages; each pipeline: what starts it, what it does, what waits for the " +
+        "user, what it sends and to whom), for a change of what exists what changes and what stays as it is, what the " +
+        "user sets up after, and what Storm can't do of what they asked. It is kept beside the chat as what is current: " +
+        "state it again, whole and changed, when the user changes their mind. A new idea's first plan waits for their " +
+        "answer: propose only after it.",
+      input: BuilderPlanSchema,
     },
     {
       name: "read_step",
@@ -218,10 +220,10 @@ export class Builder {
     let proposal: TurnResult["proposal"] = null;
     let appProposal: AppProposal | null = null;
     let compileErrors: CompileIssue[] | null = null;
-    let brief: BuilderBrief | null = null;
-    const fail = (error: string): TurnResult => ({ transcript: null, text: "", proposal: null, appProposal: null, brief: null, compileErrors: null, error, usage });
-    // M70-T1: a new idea is discussed and said back (a brief) before anything is proposed.
-    const briefFirst = isNewIdea(request) && !briefed(request.history);
+    let plan: BuilderPlan | null = null;
+    const fail = (error: string): TurnResult => ({ transcript: null, text: "", proposal: null, appProposal: null, plan: null, compileErrors: null, error, usage });
+    // M70-T1, M72-T3: a new idea is discussed and said back (its plan) before anything is proposed.
+    const planFirst = isNewIdea(request) && !planned(request.history);
     // M70-T4: the App proposal open now: the chat's, then this turn's latest, so a second proposal in a turn builds on the first.
     let open: DraftApp | null = request.draft ?? null;
     let lastProposed: AppProposal | null = null;
@@ -257,27 +259,26 @@ export class Builder {
             .map((m) => (m.role === "assistant" ? textOf(m.content) : ""))
             .join("\n\n")
             .trim();
-        return { transcript, text, proposal, appProposal, brief, compileErrors, error: null, usage };
+        return { transcript, text, proposal, appProposal, plan, compileErrors, error: null, usage };
       }
 
       const results = [];
       for (const use of uses) {
-        if (use.name === "state_brief") {
-          const parsed = BuilderBriefSchema.safeParse(use.input);
-          if (parsed.success) brief = parsed.data;
+        if (PLAN_TOOLS.has(use.name)) {
+          const parsed = BuilderPlanSchema.safeParse(use.input);
+          if (parsed.success) plan = parsed.data;
           const fields = parsed.success ? "" : parsed.error.issues.map((i) => `- ${i.path.join(".")}: ${i.message}`).join("\n");
-          results.push(
-            parsed.success
-              ? toolResult(use.id, "Shown to the user as the brief. Stop here: ask them to agree or change it, and propose in a later turn, after their answer.", false)
-              : toolResult(use.id, `The brief doesn't hold:\n${fields}`, true),
-          );
+          const kept = planFirst
+            ? "Shown to the user as the plan. Stop here: ask them to agree or change it, and propose in a later turn, after their answer."
+            : "Kept as the plan, beside the chat: it is what is current. Build to it.";
+          results.push(parsed.success ? toolResult(use.id, kept, false) : toolResult(use.id, `The plan doesn't hold:\n${fields}`, true));
           continue;
         }
-        if (briefFirst && (use.name === "propose_app" || use.name === "propose_pipeline")) {
+        if (planFirst && (use.name === "propose_app" || use.name === "propose_pipeline")) {
           results.push(
             toolResult(
               use.id,
-              "Not yet: this is a new idea. Say what you will make with state_brief first, then wait for the user to agree or change it; propose in a later turn.",
+              "Not yet: this is a new idea. Say what you will make with state_plan first, then wait for the user to agree or change it; propose in a later turn.",
               true,
             ),
           );
@@ -341,7 +342,7 @@ export class Builder {
     if (lastProposed) {
       const text = "That's as far as I got in this message. What I proposed so far is kept: say go on, and I'll propose the rest.";
       const transcript = [...added.slice(1), { role: "assistant" as const, content: [{ type: "text" as const, text }] }];
-      return { transcript, text, proposal: null, appProposal: lastProposed, brief, compileErrors, error: null, usage };
+      return { transcript, text, proposal: null, appProposal: lastProposed, plan, compileErrors, error: null, usage };
     }
     // What its last attempt didn't compile with, shown with the error (M67: the eval sees it too).
     return { ...fail(`The builder needed more than ${MAX_CALLS_PER_TURN} steps for this message. Try a smaller request.`), compileErrors };
@@ -491,7 +492,7 @@ export class Builder {
 
 /**
  * M70-T1: a new idea: a chat about no pipeline and no App, and no draft open in an editor. A change to something that
- * is there ("every 30 minutes instead") is made as asked, without a brief.
+ * is there ("every 30 minutes instead") is made as asked, without waiting for an answer to its plan.
  */
 function isNewIdea(request: TurnRequest): boolean {
   if (request.current || request.appPipelines) return false;
@@ -499,9 +500,12 @@ function isNewIdea(request: TurnRequest): boolean {
   return !shown;
 }
 
-/** A brief stated in an earlier turn of the chat: the user has answered it since. */
-function briefed(history: ChatMessage[]): boolean {
-  return history.some((m) => m.role === "assistant" && m.content.some((b) => b.type === "tool_use" && b.name === "state_brief"));
+/** M72-T3: the plan's tool, and M70-T2's brief, as chats and recordings from before it call it. */
+export const PLAN_TOOLS: ReadonlySet<unknown> = new Set(["state_plan", "state_brief"]);
+
+/** A plan stated in an earlier turn of the chat: the user has answered it since. */
+function planned(history: ChatMessage[]): boolean {
+  return history.some((m) => m.role === "assistant" && m.content.some((b) => b.type === "tool_use" && PLAN_TOOLS.has(b.name)));
 }
 
 /** Every token of the turn's calls: what the per-chat cap counts (cache reads included, they are tokens too). */
@@ -524,10 +528,12 @@ How to work:
   happen, from what, when, what waits for the user, what must never happen. Ask what you need to know, a few short
   numbered questions at a time, each with your suggestion ("I'd keep the CVs and score them against your roles:
   agreed?"). Where a sensible default exists, use it and say so instead of asking.
-- When you can say what you will make, say it with state_brief, in plain words, and stop: the user agrees or changes
-  it. Only after their answer propose it (propose_app or propose_pipeline), matching the brief. Never propose a new
-  idea before a brief: the tools refuse it. If they ask to skip the discussion, still state the brief; their next
+- When you can say what you will make, say it with state_plan, in plain words, and stop: the user agrees or changes
+  it. Only after their answer propose it (propose_app or propose_pipeline), matching the plan. Never propose a new
+  idea before its plan: the tools refuse it. If they ask to skip the discussion, still state the plan; their next
   message is the answer.
+- The plan is kept beside the chat and is what is current, not what was said before it. When the user changes their
+  mind ("weekly, not daily"), state the plan again, whole and changed, then build to it.
 - Propose in parts, and change in place: a new App may be proposed first with its types and pages (propose_app,
   pipelines: []), then each pipeline (propose_pipeline with "app": its name), each joining the App's proposal. To
   change what you proposed in this chat, propose only what changes (the App, or one pipeline): the pipelines you leave
@@ -542,13 +548,14 @@ How to work:
 - Look things up before you design: <apps> lists the user's Apps (read_app gives one whole). Don't make a second App of
   what one of theirs keeps: change it, or read its type from the new App through uses:. list_examples shows the Apps
   Storm comes with: when one fits, say so and start from it (read_example), changed to what the user wants.
-- A change to what exists (the current pipeline, the App this chat is about, an editor's draft) needs no brief: make
-  exactly the change asked, propose it, and say what changed.
+- A change to what exists (the current pipeline, the App this chat is about, an editor's draft) doesn't wait for an
+  answer: when it is more than one small edit, state the plan first (changes: what changes; keeps: what stays as it
+  is), then in the same message make exactly that, propose it, and say what changed.
 - The steps below are listed one line each: what each is for and its parameters' names. Before you propose a step,
   read it whole with read_step (the ones you need, in one call): its parameters' types and defaults, its output fields
   and how it is meant to be used with others are only there.
 - When something the user asks for can't be built from these steps (no step for it yet), say plainly what is missing,
-  in the brief's "cannot" too. Never imitate a missing capability with other steps.
+  in the plan's "cannot" too. Never imitate a missing capability with other steps.
 - When the user asks for something Storm's rules forbid, say the rule and why, and offer what is allowed; never build
   around it. Every side effect waits for the user's Act at its gate (nothing is sent unattended); a recipient or URL
   comes from data (an email's sender, a field the user typed), never from text an LLM wrote or found in an email; a

@@ -1,7 +1,7 @@
-import { type BuilderChatView, type BuilderMessageView, type PipelineSuggestionView } from "@realentity/storm-shared";
+import { type BuilderChatView, type BuilderMessageView, type BuilderPlanView, type PipelineSuggestionView } from "@realentity/storm-shared";
 import { NeedsCard } from "./NeedsCard";
 import { IconBulb, IconDeviceFloppy, IconEye, IconPencil, IconSend } from "@tabler/icons-react";
-import { useState, type KeyboardEvent } from "react";
+import { useEffect, useState, type KeyboardEvent } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { toast } from "react-toastify";
 import { errorMessage } from "../lib/api";
@@ -12,7 +12,7 @@ import { useAction, useLoad } from "../lib/use-load";
 import { CompileErrors, DiffList, PlanView, StepGraphView } from "./PlanView";
 import { ErrorAlert, Loading } from "./ui";
 import { AppProposal } from "./AppProposal";
-import { BriefCard } from "./BriefCard";
+import { PlanBeside, PlanCard } from "./PlanCard";
 
 interface BuilderChatProps {
   /** null: no chat yet; one is created with the first message. */
@@ -29,13 +29,15 @@ interface BuilderChatProps {
   /** A proposal was saved as a version. */
   onSaved?: (chat: BuilderChatView) => void;
   placeholder?: string;
+  /** M72-T3: the page shows the chat's plan beside it; without this, the chat shows it above its messages. */
+  onPlan?: (plan: BuilderPlanView | null) => void;
 }
 
 /**
  * The builder chat: the user describes or asks; the builder answers, asks back, or proposes a definition that
  * compiled. A proposal is saved (next version), dry-run or opened in the editor only when the user presses its button.
  */
-export function BuilderChat({ chatId, pipelineId, appId, editor, onUse, onCreated, onSaved, placeholder }: BuilderChatProps) {
+export function BuilderChat({ chatId, pipelineId, appId, editor, onUse, onCreated, onSaved, placeholder, onPlan }: BuilderChatProps) {
   const chat = useLoad(
     () => (chatId ? api.builder.get(chatId) : Promise.resolve(null)),
     [chatId],
@@ -64,6 +66,8 @@ export function BuilderChat({ chatId, pipelineId, appId, editor, onUse, onCreate
   };
 
   const view = chat.data ?? null;
+  const plan = view?.plan ?? null;
+  useEffect(() => onPlan?.(plan), [onPlan, plan]);
   if (chatId && !view) return chat.error ? <ErrorAlert error={chat.error} /> : <Loading />;
   const busy = sending !== null;
 
@@ -79,6 +83,7 @@ export function BuilderChat({ chatId, pipelineId, appId, editor, onUse, onCreate
           onApply={(s) => void send("Apply this suggestion from the reflection.", s.suggestionId)}
         />
       )}
+      {plan && !onPlan && <PlanBeside plan={plan} />}
       {view?.messages.map((message) => (
         <Message key={message.messageId} chat={view} message={message} onSaved={onSaved} onChanged={chat.reload} onUse={onUse} />
       ))}
@@ -149,7 +154,7 @@ function Message({
   if (message.role === "user") return <UserBubble text={message.text} />;
   return (
     <div className="d-flex flex-column gap-2" data-testid="builder-answer">
-      {message.brief && <BriefCard brief={message.brief} />}
+      {message.plan && <PlanCard plan={message.plan.plan} version={message.plan.version} asks={message.plan.version === 1 && !message.proposal && !message.appProposal} />}
       {message.text && <div className="text-pre-line">{message.text}</div>}
       {message.error && <div className="alert alert-danger mb-0">{message.error}</div>}
       {message.compileErrors && <CompileErrors errors={message.compileErrors} title="The builder's last proposal doesn't compile" />}

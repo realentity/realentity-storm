@@ -93,13 +93,13 @@ export function userText(request: ChatRequest): string {
   return typeof block?.text === "string" ? block.text : "";
 }
 
-/** M70-T2: a brief the builder states before it proposes a new idea. */
-export const BRIEF = {
+/** M70-T2, M72-T3: a plan the builder states before it proposes a new idea. */
+export const PLAN = {
   summary: "Drafts a reply to each recruiter who writes to me, for me to approve.",
   pipelines: [{ name: "Recruiter replies", trigger: "every 15 minutes", does: "reads new email, keeps recruiters', drafts a reply", waitsForMe: "each reply", sends: "the reply, to the sender" }],
 };
 
-/** The builder states the brief and asks: the turn before a new idea is proposed (M70-T1). */
-export function stateBrief(brief: unknown = BRIEF): Reply[] {
-  return [callTools({ name: "state_brief", input: brief }), say("That's what I'd build: agreed?")];
+/** The builder states the plan and asks: the turn before a new idea is proposed (M70-T1). */
+export function statePlan(brief: unknown = PLAN): Reply[] {
+  return [callTools({ name: "state_plan", input: brief }), say("That's what I'd build: agreed?")];
 }

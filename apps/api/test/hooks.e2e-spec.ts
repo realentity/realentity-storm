@@ -10,7 +10,7 @@ import { z } from "zod";
 import { TelegramBot } from "../src/telegram/telegram-bot";
 import { TELEGRAM_CHAT_IDLE_MS } from "../src/telegram/telegram-builder";
 import { TELEGRAM_FETCH } from "../src/telegram/telegram-notices";
-import { propose, say, ScriptedChat, stateBrief } from "./support/scripted-chat";
+import { propose, say, ScriptedChat, statePlan } from "./support/scripted-chat";
 import { freeName } from "./support/names";
 import { createTestApp, withTelegram, type TestApp } from "./support/test-app";
 
@@ -532,7 +532,7 @@ describe("M12: the Storm bot and webhooks", () => {
     const chats = () => db.client.builderChat.findMany({ orderBy: { dateCreated: "asc" }, include: { messages: true } });
     /** M70-T1: a new idea is said back first (a brief); the answers scripted already come after it. */
     async function briefed(): Promise<Call> {
-      llm.first(...stateBrief());
+      llm.first(...statePlan());
       return talk("I have an idea.");
     }
 
