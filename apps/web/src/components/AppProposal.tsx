@@ -5,7 +5,7 @@ import { IconDeviceFloppy, IconPencil } from "@tabler/icons-react";
 import { useState } from "react";
 import { Link } from "react-router-dom";
 import { toast } from "react-toastify";
-import { ApiError } from "../lib/api";
+import { conflictOf } from "../lib/draft-conflict";
 import { api } from "../lib/endpoints";
 import { useAction } from "../lib/use-load";
 import { ErrorAlert } from "./ui";
@@ -143,13 +143,6 @@ export function AppProposal({
       </div>
     </div>
   );
-}
-
-/** A Save refused because the saved App changed since its draft began, with what changed; null: any other error. */
-function conflictOf(error: unknown): AppDraftConflictView | null {
-  if (!(error instanceof ApiError) || error.status !== 409) return null;
-  const body = error.body as Partial<AppDraftConflictView> | null;
-  return Array.isArray(body?.changedSince) ? { message: error.message, changedSince: body.changedSince } : null;
 }
 
 function Part({ title, isNew, changes, source }: { title: string; isNew: boolean; changes: string[]; source: string }) {

@@ -1,4 +1,11 @@
-import { SaveAppDraftSchema, type AppDraftSummaryView, type AppDraftView, type SaveAppDraftRequest } from "@realentity/storm-shared";
+import {
+  AddAppDraftVersionSchema,
+  SaveAppDraftSchema,
+  type AddAppDraftVersionRequest,
+  type AppDraftSummaryView,
+  type AppDraftView,
+  type SaveAppDraftRequest,
+} from "@realentity/storm-shared";
 import { Body, Controller, Get, HttpCode, Param, ParseUUIDPipe, Post } from "@nestjs/common";
 import { CurrentUser, type AuthenticatedUser } from "../auth/public.decorator";
 import { ZodBodyPipe } from "../common/zod-body.pipe";
@@ -17,6 +24,17 @@ export class AppDraftsController {
 
   @Get(":draftId")
   get(@CurrentUser() user: AuthenticatedUser, @Param("draftId", ParseUUIDPipe) draftId: string): Promise<AppDraftView> {
+    return this.drafts.get(user.userId, draftId);
+  }
+
+  /** A change made by hand (the designer), as its next version. */
+  @Post(":draftId/versions")
+  async addVersion(
+    @CurrentUser() user: AuthenticatedUser,
+    @Param("draftId", ParseUUIDPipe) draftId: string,
+    @Body(new ZodBodyPipe(AddAppDraftVersionSchema)) body: AddAppDraftVersionRequest,
+  ): Promise<AppDraftView> {
+    await this.drafts.addVersion(user.userId, draftId, body.source);
     return this.drafts.get(user.userId, draftId);
   }
 

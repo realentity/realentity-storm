@@ -431,5 +431,7 @@ export const api = {
     get: (draftId: string) => request<AppDraftView>("GET", `/app-drafts/${draftId}`),
     save: (draftId: string, overChanges = false) => request<AppDraftView>("POST", `/app-drafts/${draftId}/save`, { overChanges }),
     discard: (draftId: string) => request<void>("POST", `/app-drafts/${draftId}/discard`),
+    /** A change made by hand (the designer), as the draft's next version. */
+    addVersion: (draftId: string, source: string) => request<AppDraftView>("POST", `/app-drafts/${draftId}/versions`, { source }),
   },
 };

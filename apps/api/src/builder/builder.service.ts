@@ -216,7 +216,7 @@ export class BuilderService {
     if (chat.appDraftId && draft?.draftId !== chat.appDraftId) throw new ConflictException(`The draft of "${stored.appName}" was saved or discarded since`);
     if (draft && draft.name !== stored.appName) draft = null;
     if (draft && draft.messageId !== messageId) {
-      throw new ConflictException(`The draft of "${stored.appName}" changed since this proposal (in another chat): save it from there`);
+      throw new ConflictException(`The draft of "${stored.appName}" changed since this proposal (in another chat, or in the designer): save it from there`);
     }
     if (!draft) {
       // A proposal from before drafts: it becomes one, unless another chat's draft of the App is open.
