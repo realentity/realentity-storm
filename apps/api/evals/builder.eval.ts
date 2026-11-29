@@ -2,7 +2,7 @@ import { exampleFiles, exampleYaml } from "@realentity/storm-shared/example-file
 import { config } from "dotenv";
 import { readAppPackage, readAppSource } from "@realentity/storm-shared";
 import { addUsage, ClaudeChat, emptyUsage, ModelRouter, OpenAiApi, OpenAiChat, type ChatMessage, type LlmUsage } from "@realentity/storm-llm";
-import { definitionToSource, type AppDefinition, type CompiledDefinition } from "@realentity/storm-shared";
+import { defaultTimeZone, definitionToSource, type AppDefinition, type CompiledDefinition } from "@realentity/storm-shared";
 import {
   appDifferences,
   capabilities,
@@ -15,6 +15,7 @@ import {
   type AppWithPipelines,
 } from "@realentity/storm-steps";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { parse as parseYaml } from "yaml";
 import { resolve } from "node:path";
 import { appLookupText, appsBlock, currentAppBlock, editorDraftBlock } from "../src/builder/blocks";
 import { Builder, type DraftApp, type TurnResult } from "../src/builder/builder";
@@ -109,10 +110,22 @@ function exampleApp(file: string): AppWithPipelines {
   return { app, pipelines: documents.slice(1).map((d) => compiled(d.source, app)) };
 }
 
+/**
+ * M67-T6: the zone a schedule written without one gets: the machine's when the builder runs here (what it was told
+ * too), a recording's when its answers are judged again, wherever that is (CI runs in UTC).
+ */
+let zoneOfDefaults: string | null = null;
+
 function compiled(text: string, app?: ReturnType<typeof readAppSource>): CompiledDefinition {
   const result = compiler.compileText(text, app ? { app } : {});
   if (!result.ok) throw new Error(`An example doesn't compile: ${result.errors.map((e) => e.message).join("; ")}`);
-  return result.definition;
+  const trigger = (parseYaml(text) as { trigger?: unknown } | null)?.trigger;
+  const written = typeof trigger === "object" && trigger !== null && "tz" in trigger;
+  const definition = result.definition;
+  if (zoneOfDefaults && !written && typeof definition.trigger === "object" && "schedule" in definition.trigger) {
+    return { ...definition, trigger: { ...definition.trigger, tz: zoneOfDefaults } };
+  }
+  return definition;
 }
 
 const examplePipeline = (file: string) => compiled(exampleYaml(file.replace(/^pipelines\//, "")));
@@ -443,10 +456,24 @@ export interface SavedRun {
   name: string;
   problems: string[];
   turns: SavedTurn[];
+  /**
+   * A recording's: the time zone it was made in, which the builder was told as the default and which an example's
+   * schedule without one gets. Replayed in it.
+   */
+  timeZone?: string;
 }
 
 /** A run's saved answers judged by the eval's rules as they are now: its last App proposal, or its last pipeline's. */
 export function rejudge(c: Case, r: SavedRun): string[] {
+  zoneOfDefaults = r.timeZone ?? null;
+  try {
+    return rejudged(c, r);
+  } finally {
+    zoneOfDefaults = null;
+  }
+}
+
+function rejudged(c: Case, r: SavedRun): string[] {
   const lastApp = r.turns.findLast((t) => t.appProposal)?.appProposal ?? null;
   const lastPipeline = r.turns.findLast((t) => t.proposal)?.proposal ?? null;
   try {
@@ -481,6 +508,7 @@ function recorded(c: Case, r: SavedRun): SavedRun {
   return {
     name: r.name,
     problems: [],
+    timeZone: r.timeZone ?? defaultTimeZone(),
     turns: r.turns.map((t) => ({ text: said ? t.text : "", proposal: t.proposal, appProposal: t.appProposal, brief: t.brief && { cannot: t.brief.cannot ?? [] } })),
   };
 }
