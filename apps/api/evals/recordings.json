@@ -566,6 +566,43 @@
     ]
   },
   {
+    "name": "Releases of my server's stack",
+    "problems": [],
+    "timeZone": "Europe/Sofia",
+    "turns": [
+      {
+        "text": "",
+        "proposal": null,
+        "appProposal": null,
+        "brief": {
+          "cannot": [
+            "Upgrade notes can only use what the feed gives: the release's title and summary. Storm doesn't read the full changelog from the release page, so a short feed summary means short notes.",
+            "pgvector publishes tags rather than GitHub releases, so I'd read its tags feed. That gives a version and a date but almost no text."
+          ]
+        }
+      },
+      {
+        "text": "",
+        "proposal": null,
+        "appProposal": {
+          "source": "{\"name\": \"Releases\", \"description\": \"Releases of what runs on your server, and whether you've upgraded\", \"icon\": \"package\", \"types\": {\"Release\": {\"key\": \"id\", \"title\": \"title\", \"fields\": {\"id\": {\"type\": \"text\", \"required\": true, \"label\": \"Entry id\"}, \"title\": {\"type\": \"text\", \"required\": true}, \"published\": {\"type\": \"datetime\"}, \"link\": {\"type\": \"url\"}, \"feed\": {\"type\": \"text\", \"label\": \"Feed\"}, \"summary\": {\"type\": \"longtext\"}, \"upgraded\": {\"type\": \"yesno\", \"mine\": true, \"label\": \"Upgraded\"}}}}, \"pages\": [{\"list\": \"Release\", \"menu\": {\"label\": \"Releases\", \"icon\": \"package\"}, \"columns\": [\"title\", \"feed\", \"published\", \"upgraded\"], \"filters\": [\"upgraded\"], \"sort\": \"-published\", \"actions\": [{\"label\": \"Check now\", \"run\": \"Watch\"}]}, {\"view\": \"Release\", \"sections\": [{\"title\": \"Release\", \"fields\": [\"title\", \"published\", \"link\", \"feed\", \"upgraded\"]}, {\"title\": \"Summary\", \"fields\": [\"summary\"]}], \"actions\": [{\"label\": \"Upgrade notes\", \"run\": \"Notes\"}]}, {\"form\": \"Release\", \"fields\": [\"upgraded\"]}]}",
+          "pipelines": [
+            "name: Failed run issue\ndescription: When Watch fails, opens an issue in your GitHub repository saying what went wrong.\napp: Releases\ntrigger:\n  on: run.finished\n  pipeline: Watch\n  status:\n    - FAILED\nneeds:\n  github:\n    kind: credential\n    type: api_key\n    for: api.github.com\n    label: GitHub, to open issues\n  repository:\n    kind: text\n    label: The repository for issues (owner/name)\n    example: me/homelab\nlimits:\n  http.request: 5/day\nsteps:\n  - id: issue\n    type: http.request\n    with:\n      method: POST\n      url: https://api.github.com/repos/{{setting.repository}}/issues\n      headers:\n        Authorization: Bearer {{cred:github}}\n        Accept: application/vnd.github+json\n        X-GitHub-Api-Version: 2022-11-28\n      body:\n        title: \"Storm: the Releases Watch pipeline failed\"\n        body: |-\n          The Watch pipeline of the Releases App failed.\n\n          Run: {{trigger.runId}}\n\n          What went wrong:\n          {{trigger.summary}}\n        labels:\n          - storm\n",
+            "name: Notes\ndescription: What upgrading to a release means, summarized and sent to you on Telegram.\napp: Releases\ntrigger:\n  on: entity.action\n  type: Release\nsteps:\n  - id: notes\n    type: llm.summarize\n    with:\n      content: \"{{trigger.item}}\"\n      instruction: \"Summarize what upgrading to this release means for someone running it on their own server: security fixes, breaking changes, required migrations or config changes, and anything to check after upgrading. Only use what the release says; if it says little, say so.\"\n      maxWords: 200\n  - id: tell\n    type: notify.telegram\n    with:\n      text: |-\n        Upgrade notes: {{trigger.item.title}}\n\n        {{notes.summary}}\n\n        {{trigger.item.link}}\n",
+            "name: Watch\ndescription: Every day, the release feeds of your stack kept as Releases, and the new ones summarized for upgrading on Telegram.\napp: Releases\ntrigger:\n  schedule: 0 9 * * *\n  tz: Europe/Sofia\npolicy:\n  allowedDomains:\n    - github.com\n    - www.postgresql.org\nsteps:\n  - id: feeds\n    type: http.fetch\n    retries: 2\n    with:\n      urls:\n        - https://github.com/nodejs/node/releases.atom\n        - https://github.com/prisma/prisma/releases.atom\n        - https://github.com/microsoft/playwright/releases.atom\n        - https://github.com/caddyserver/caddy/releases.atom\n        - https://github.com/pgvector/pgvector/tags.atom\n        - https://github.com/timgates42/pg-boss/releases.atom\n        - https://github.com/n8n-io/n8n/releases.atom\n        - https://github.com/paperless-ngx/paperless-ngx/releases.atom\n        - https://github.com/usememos/memos/releases.atom\n        - https://github.com/tailscale/tailscale/releases.atom\n        - https://www.postgresql.org/news.rss\n      maxItems: 300\n  - id: shape\n    type: data.map\n    with:\n      from: \"{{feeds.items}}\"\n      expression: '$.{ \"id\": id, \"title\": title, \"published\": published, \"link\": url, \"feed\": source, \"summary\": summary }'\n  - id: save\n    type: data.save\n    with:\n      items: \"{{shape.items}}\"\n      type: Release\n  - id: lines\n    type: llm.generate\n    when: \"{{save.added}}\"\n    with:\n      instruction: \"These are new releases of software running on my server. Write one line per project and version: the project, the version, and what matters when upgrading — security fixes, breaking changes, required migrations or config changes. If nothing of that kind is mentioned, say 'routine' for it. Only use what the entries say; don't invent details. Plain text, no preamble.\"\n      context: \"{{save.added}}\"\n  - id: tell\n    type: notify.telegram\n    when: \"{{save.added}}\"\n    with:\n      text: |-\n        New releases on your stack:\n\n        {{lines.text}}\n"
+          ]
+        },
+        "brief": null
+      },
+      {
+        "text": "",
+        "proposal": null,
+        "appProposal": null,
+        "brief": null
+      }
+    ]
+  },
+  {
     "name": "Server ops: monitors, incidents, fixes and GitHub issues",
     "problems": [],
     "timeZone": "Europe/Sofia",

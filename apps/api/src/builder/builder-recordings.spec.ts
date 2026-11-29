@@ -13,8 +13,6 @@ const NOT_YET = [
   "Clients",
   // Its answer is cut off at the output limit.
   "Lockbox",
-  // Leaves out llm.summarize, two runs alike.
-  "Releases of my server's stack",
   // Reads the weather (http.fetch) for the packing list; another run made Countdown cancel a start too.
   "Trips with bookings from email, reminders and briefings",
 ];

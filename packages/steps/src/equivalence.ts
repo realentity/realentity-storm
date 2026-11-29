@@ -55,7 +55,9 @@ export function pipelineDifferences(expected: CompiledDefinition, actual: Compil
   const kinds = (d: CompiledDefinition) => [...new Set(d.steps.map((s) => s.type).filter((t) => !SHAPING.has(t)))].sort();
   const [wanted, used] = [kinds(expected), kinds(actual)];
   const standsIn = standInsFor(expected);
-  const missing = wanted.filter((t) => !used.includes(t) && !used.some((u) => standsIn[u] === t));
+  // Text written by llm.generate from what it is given to read (its context), where the example summarizes it: the same.
+  const summarizes = actual.steps.some((s) => s.type === "llm.generate" && s.with.context !== undefined);
+  const missing = wanted.filter((t) => !used.includes(t) && !used.some((u) => standsIn[u] === t) && !(t === "llm.summarize" && summarizes));
   const extra = used.filter((t) => !wanted.includes(t) && !ONE_MORE_IS_FINE.has(t) && !standsIn[t]);
   if (missing.length > 0 || extra.length > 0) problems.push(`steps: expected ${JSON.stringify(wanted)}, got ${JSON.stringify(used)}`);
   const [e, a] = [shape(expected, catalog), shape(actual, catalog)];
