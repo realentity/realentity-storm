@@ -3,13 +3,15 @@ import { z } from "zod";
 import { ClaudeChat, textOf, toolResult, toolUses, type ChatMessage } from "./chat";
 
 function fakeClient(content: unknown[], stop_reason = "end_turn") {
-  const create = jest.fn().mockResolvedValue({
+  const message = {
     model: "claude-opus-5-5",
     stop_reason,
     content,
     usage: { input_tokens: 1000, output_tokens: 100, cache_read_input_tokens: 4000, cache_creation_input_tokens: 0, iterations: null },
-  });
-  return { chat: new ClaudeChat({ beta: { messages: { create } } } as unknown as Pick<Anthropic, "beta">), create };
+  };
+  // Streamed: only its final message is read.
+  const create = jest.fn().mockReturnValue({ finalMessage: () => Promise.resolve(message) });
+  return { chat: new ClaudeChat({ beta: { messages: { stream: create } } } as unknown as Pick<Anthropic, "beta">), create };
 }
 
 describe("ClaudeChat", () => {
@@ -33,6 +35,8 @@ describe("ClaudeChat", () => {
     const params = (create.mock.calls as unknown[][])[0]?.[0] as Record<string, unknown>;
     expect(params).toMatchObject({
       model: "claude-opus-5-5",
+      // M67-T8: room for a whole App with its pipelines after thinking it through (Lockbox was cut off at 16,000).
+      max_tokens: 64_000,
       system: [{ type: "text", text: "Build pipelines." }],
       cache_control: { type: "ephemeral" },
       output_config: { effort: "high" },
