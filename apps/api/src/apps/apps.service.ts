@@ -161,7 +161,11 @@ export class AppsService {
       throw new ConflictException(`${names} ${pipelines.length === 1 ? "belongs" : "belong"} to "${app.name}": delete or move ${pipelines.length === 1 ? "it" : "them"} first`);
     }
     await this.files.removeApp(appId);
-    await this.prisma.client.app.delete({ where: { appId } });
+    // M72-T2: its open draft is discarded with it (kept, never deleted), not left as a new App's.
+    await this.prisma.client.$transaction([
+      this.prisma.client.appDraft.updateMany({ where: { appId, status: "open" }, data: { status: "discarded" } }),
+      this.prisma.client.app.delete({ where: { appId } }),
+    ]);
   }
 
   /** M34: the App of that name, with its id and current version's definition; null when there is none. */

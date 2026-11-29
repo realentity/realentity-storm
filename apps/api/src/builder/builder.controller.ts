@@ -2,12 +2,14 @@ import {
   BuilderChatFilterSchema,
   BuilderMessageSchema,
   CreateBuilderChatSchema,
+  SaveAppDraftSchema,
   type BuilderChatFilter,
   type BuilderChatSummaryView,
   type BuilderChatView,
   type BuilderDryRunResponse,
   type BuilderMessageRequest,
   type CreateBuilderChatRequest,
+  type SaveAppDraftRequest,
 } from "@realentity/storm-shared";
 import { Body, Controller, Get, HttpCode, Param, ParseUUIDPipe, Post, Query } from "@nestjs/common";
 import { CurrentUser, type AuthenticatedUser } from "../auth/public.decorator";
@@ -63,14 +65,15 @@ export class BuilderController {
     return this.builder.save(user.userId, chatId, messageId);
   }
 
-  /** M34: an App proposal saved: the App and its pipelines. */
+  /** M34: an App proposal saved: the App and its pipelines (M72-T2: its App's draft, asking when the App changed since). */
   @Post(":chatId/messages/:messageId/save-app")
   saveApp(
     @CurrentUser() user: AuthenticatedUser,
     @Param("chatId", ParseUUIDPipe) chatId: string,
     @Param("messageId", ParseUUIDPipe) messageId: string,
+    @Body(new ZodBodyPipe(SaveAppDraftSchema.default({ overChanges: false }))) body: SaveAppDraftRequest,
   ): Promise<BuilderChatView> {
-    return this.builder.saveApp(user.userId, chatId, messageId);
+    return this.builder.saveApp(user.userId, chatId, messageId, body);
   }
 
   @Post(":chatId/messages/:messageId/dry-run")

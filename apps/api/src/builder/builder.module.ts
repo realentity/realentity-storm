@@ -6,13 +6,15 @@ import { Module } from "@nestjs/common";
 import { PrismaService } from "../database/prisma.service";
 import { PipelinesModule } from "../pipelines/pipelines.module";
 import { RunsModule } from "../runs/runs.module";
+import { AppDraftsController } from "./app-drafts.controller";
+import { AppDraftsService } from "./app-drafts.service";
 import { Builder } from "./builder";
 import { BuilderController } from "./builder.controller";
 import { BUILDER_LLM, BuilderService } from "./builder.service";
 
 @Module({
   imports: [AppsModule, PipelinesModule, RunsModule],
-  controllers: [BuilderController],
+  controllers: [BuilderController, AppDraftsController],
   providers: [
     // M62: the builder's model is looked up at each turn in Settings → AI (Claude, a model server).
     { provide: BUILDER_LLM, inject: [Integrations], useFactory: (integrations: Integrations): LlmChat => llmOver(integrations).chat },
@@ -30,6 +32,7 @@ import { BUILDER_LLM, BuilderService } from "./builder.service";
       inject: [BUILDER_LLM, PipelineCompiler, StepCatalog],
       useFactory: (llm: LlmChat, compiler: PipelineCompiler, catalog: StepCatalog) => new Builder(llm, compiler, catalog),
     },
+    AppDraftsService,
     BuilderService,
   ],
   exports: [BuilderService],

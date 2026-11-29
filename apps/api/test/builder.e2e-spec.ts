@@ -42,6 +42,7 @@ describe("builder chat", () => {
   afterEach(async () => {
     llm.reset();
     await db.client.builderChat.deleteMany();
+    await db.client.appDraft.deleteMany();
     await db.client.run.deleteMany();
     await db.client.pipeline.deleteMany();
     await db.client.$executeRaw`DELETE FROM pgboss.job`;

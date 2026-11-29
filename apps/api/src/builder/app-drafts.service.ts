@@ -1,0 +1,259 @@
+import { Prisma, type AppDraft, type AppDraftVersion } from "@realentity/storm-db";
+import {
+  definitionToSource,
+  readAppSource,
+  type AppDraftStatus,
+  type AppDraftSummaryView,
+  type AppDraftView,
+  type CompiledDefinition,
+  type DraftPipeline,
+  type SaveAppDraftRequest,
+} from "@realentity/storm-shared";
+import { diffApps, diffDefinitions } from "@realentity/storm-steps";
+import { BadRequestException, ConflictException, Injectable, NotFoundException } from "@nestjs/common";
+import { AppsService } from "../apps/apps.service";
+import { PrismaService } from "../database/prisma.service";
+import { PipelinesService } from "../pipelines/pipelines.service";
+
+/** An open draft at its latest version, as the builder changes it and Save applies it. */
+export interface OpenDraft {
+  draftId: string;
+  name: string;
+  appId: string | null;
+  baseVersionId: string | null;
+  version: number;
+  source: string;
+  pipelines: DraftPipeline[];
+  /** The builder's message that made its latest version; null: made by hand. */
+  messageId: string | null;
+}
+
+/** What a chat proposed for an App: the App as written and its new or changed pipelines, each whole. */
+export interface DraftChange {
+  appName: string;
+  appSource: string;
+  pipelines: CompiledDefinition[];
+  summary: string | null;
+}
+
+type Db = Prisma.TransactionClient | PrismaService["client"];
+
+/**
+ * M72-T2: App drafts (docs/design.md §2.1): one open draft per App, a saved App's by its id, a new App's by its name;
+ * each change is a version of it, from any chat about the App. Save applies the latest version whole, after saying
+ * what changed in the saved App since the draft began. Nothing here is ever deleted: a draft saved or discarded is kept.
+ */
+@Injectable()
+export class AppDraftsService {
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly apps: AppsService,
+    private readonly pipelines: PipelinesService,
+  ) {}
+
+  /** The open draft a chat works on: its own, else its App's. */
+  async ofChat(userId: string, chat: { appDraftId: string | null; appId: string | null }): Promise<OpenDraft | null> {
+    const own = chat.appDraftId ? await this.prisma.client.appDraft.findFirst({ where: { appDraftId: chat.appDraftId, userId, status: "open" } }) : null;
+    const draft = own ?? (chat.appId ? await this.prisma.client.appDraft.findFirst({ where: { appId: chat.appId, userId, status: "open" } }) : null);
+    return draft && this.latest(this.prisma.client, draft);
+  }
+
+  /** The open draft of the App of that name: the saved App's, else a new App's. */
+  async openByName(userId: string, name: string): Promise<OpenDraft | null> {
+    const draft = await this.draftOfName(this.prisma.client, userId, name);
+    return draft && this.latest(this.prisma.client, draft);
+  }
+
+  /**
+   * A change a chat proposed, as the next version of the App's open draft (a new one when it has none); the chat works
+   * on that draft from now on. Each pipeline keeps the version it changes: the one it had in the draft, else the saved
+   * pipeline's of its name. In the transaction that stores the chat's message.
+   */
+  async record(tx: Prisma.TransactionClient, userId: string, chatId: string, messageId: string | null, change: DraftChange): Promise<string> {
+    const app = await this.savedApp(tx, userId, change.appName);
+    let draft = await this.draftOfName(tx, userId, change.appName);
+    draft ??= await tx.appDraft.create({
+      data: { userId, appId: app?.appId ?? null, name: change.appName, baseVersionId: app?.currentVersionId ?? null },
+    });
+    const before = await this.latest(tx, draft);
+    const pipelines: DraftPipeline[] = [];
+    for (const definition of change.pipelines) {
+      const kept = before?.pipelines.find((p) => p.definition.name === definition.name);
+      const base = kept ? kept.baseVersionId : await this.savedVersionOf(tx, userId, definition.name);
+      pipelines.push({ definition, baseVersionId: base });
+    }
+    await tx.appDraftVersion.create({
+      data: {
+        appDraftId: draft.appDraftId,
+        version: (before?.version ?? 0) + 1,
+        source: change.appSource,
+        pipelines: pipelines as unknown as Prisma.InputJsonValue,
+        summary: change.summary,
+        builderChatId: chatId,
+        builderMessageId: messageId,
+      },
+    });
+    // A new version is a change of the draft: listed first.
+    await tx.appDraft.update({ where: { appDraftId: draft.appDraftId }, data: { dateUpdated: new Date() } });
+    await tx.builderChat.update({ where: { builderChatId: chatId }, data: { appDraftId: draft.appDraftId } });
+    return draft.appDraftId;
+  }
+
+  /** The user's open drafts, the latest changed first. */
+  async list(userId: string): Promise<AppDraftSummaryView[]> {
+    const drafts = await this.prisma.client.appDraft.findMany({ where: { userId, status: "open" }, orderBy: { dateUpdated: "desc" } });
+    return Promise.all(drafts.map(async (d) => this.summary(d, await this.latest(this.prisma.client, d))));
+  }
+
+  async get(userId: string, draftId: string): Promise<AppDraftView> {
+    const draft = await this.find(userId, draftId);
+    const latest = await this.latest(this.prisma.client, draft);
+    const row = await this.prisma.client.appDraftVersion.findFirst({ where: { appDraftId: draftId }, orderBy: { version: "desc" } });
+    return {
+      ...(await this.summary(draft, latest)),
+      source: latest?.source ?? "",
+      summary: row?.summary ?? null,
+      pipelineSources: (latest?.pipelines ?? []).map((p) => ({ name: p.definition.name, source: definitionToSource(p.definition), isNew: p.baseVersionId === null })),
+    };
+  }
+
+  /** Discarded: no longer open, and kept (never deleted). The App, saved or not, is as it was. */
+  async discard(userId: string, draftId: string): Promise<void> {
+    const draft = await this.find(userId, draftId);
+    if (draft.status !== "open") throw new ConflictException(`This draft was ${draft.status}`);
+    await this.prisma.client.appDraft.update({ where: { appDraftId: draftId }, data: { status: "discarded" } });
+  }
+
+  /**
+   * Saves the draft's latest version: the App (new, or its next version when it changed), then each pipeline (new, or
+   * its next version when it changed). Everything is checked against the App before anything is written, so it is
+   * saved whole or, on a refusal, not at all. When the saved App or a pipeline changed since the draft began, it is
+   * refused with what changed, until the user saves over it (`overChanges`).
+   */
+  async save(userId: string, draftId: string, { overChanges }: SaveAppDraftRequest, chatId: string | null): Promise<{ appId: string }> {
+    const draft = await this.find(userId, draftId);
+    if (draft.status !== "open") throw new ConflictException(`This draft was ${draft.status}`);
+    const latest = await this.latest(this.prisma.client, draft);
+    if (!latest) throw new ConflictException("This draft has nothing in it yet");
+
+    if (!overChanges) {
+      const changedSince = await this.changedSince(userId, draft, latest);
+      if (changedSince.length > 0) {
+        throw new ConflictException({ message: `"${draft.name}" changed since this draft began: saving it replaces those changes`, changedSince });
+      }
+    }
+
+    // Checked first, together: the App, and every pipeline against it.
+    const app = readAppSource(latest.source);
+    const sources = latest.pipelines.map((p) => definitionToSource(p.definition));
+    const checked = await Promise.all(sources.map((source) => this.apps.compileWith(source, app)));
+    const problems = checked.flatMap((r, i) => (r.ok ? [] : r.errors.map((e) => ({ path: `${latest.pipelines[i].definition.name}: ${e.path}`, message: e.message }))));
+    if (problems.length > 0) throw new BadRequestException({ message: "The draft no longer compiles", errors: problems });
+
+    const existing = await this.apps.byName(userId, app.name);
+    let appId = existing?.appId ?? null;
+    if (!existing) appId = (await this.apps.create(userId, latest.source)).appId;
+    else if (diffApps(existing.definition, app).length > 0) await this.apps.save(userId, existing.appId, latest.source);
+    const byName = new Map((await this.prisma.client.pipeline.findMany({ where: { userId } })).map((p) => [p.name, p]));
+    for (const [i, { definition }] of latest.pipelines.entries()) {
+      const pipeline = byName.get(definition.name);
+      if (!pipeline?.currentVersionId) {
+        await this.pipelines.create(userId, sources[i], chatId ?? undefined);
+        continue;
+      }
+      const current = await this.prisma.client.pipelineVersion.findUniqueOrThrow({ where: { pipelineVersionId: pipeline.currentVersionId } });
+      if (diffDefinitions(current.definition as unknown as CompiledDefinition, definition).changes.length > 0) {
+        await this.pipelines.addVersion(userId, pipeline.pipelineId, sources[i], chatId ?? undefined);
+      }
+    }
+    await this.prisma.client.appDraft.update({ where: { appDraftId: draftId }, data: { status: "saved", appId } });
+    return { appId: appId! };
+  }
+
+  /** What changed in the saved App and its pipelines since the draft began, as lines. */
+  private async changedSince(userId: string, draft: AppDraft, latest: OpenDraft): Promise<string[]> {
+    const lines: string[] = [];
+    const appVersion = (id: string | null) => (id ? this.prisma.client.appVersion.findUnique({ where: { appVersionId: id } }) : Promise.resolve(null));
+    const pipelineVersion = (id: string | null) =>
+      id ? this.prisma.client.pipelineVersion.findUnique({ where: { pipelineVersionId: id } }) : Promise.resolve(null);
+    const app = draft.appId ? await this.prisma.client.app.findFirst({ where: { appId: draft.appId, userId } }) : null;
+    if (app && app.currentVersionId !== draft.baseVersionId) {
+      const [base, current] = await Promise.all([appVersion(draft.baseVersionId), appVersion(app.currentVersionId)]);
+      const changes = base && current ? diffApps(readAppSource(base.source), readAppSource(current.source)) : [];
+      lines.push(...(changes.length > 0 ? changes.map((c) => `the App: ${c}`) : ["the App was saved again"]));
+    }
+    // A new App's name taken since, by another App.
+    if (!draft.appId && (await this.apps.byName(userId, latest.name))) lines.push(`an App named "${latest.name}" was saved meanwhile`);
+    for (const { definition, baseVersionId } of latest.pipelines) {
+      const now = await this.savedVersionOf(this.prisma.client, userId, definition.name);
+      if (now === baseVersionId) continue;
+      if (!baseVersionId) {
+        lines.push(`"${definition.name}" was saved meanwhile, as a pipeline of its own`);
+        continue;
+      }
+      const [base, current] = await Promise.all([pipelineVersion(baseVersionId), pipelineVersion(now)]);
+      if (!current) {
+        lines.push(`"${definition.name}" was deleted`);
+        continue;
+      }
+      const summary = base ? diffDefinitions(base.definition as unknown as CompiledDefinition, current.definition as unknown as CompiledDefinition).summary : "";
+      lines.push(...(summary ? summary.split("\n").filter(Boolean).map((l) => `"${definition.name}": ${l}`) : [`"${definition.name}" was saved again`]));
+    }
+    return lines;
+  }
+
+  /** The user's saved App of that name; null: none. */
+  private async savedApp(db: Db, userId: string, name: string) {
+    const app = await db.app.findUnique({ where: { userId_name: { userId, name } } });
+    return app?.currentVersionId ? app : null;
+  }
+
+  /** The open draft of the App of that name: the saved App's by its id, else a new App's by the name. */
+  private async draftOfName(db: Db, userId: string, name: string): Promise<AppDraft | null> {
+    const app = await this.savedApp(db, userId, name);
+    return app
+      ? db.appDraft.findFirst({ where: { appId: app.appId, status: "open" } })
+      : db.appDraft.findFirst({ where: { userId, appId: null, name, status: "open" } });
+  }
+
+  /** The current version of the user's saved pipeline of that name; null: none. */
+  private async savedVersionOf(db: Db, userId: string, name: string): Promise<string | null> {
+    const pipeline = await db.pipeline.findFirst({ where: { userId, name, currentVersionId: { not: null } } });
+    return pipeline?.currentVersionId ?? null;
+  }
+
+  private async latest(db: Db, draft: AppDraft): Promise<OpenDraft | null> {
+    const version: AppDraftVersion | null = await db.appDraftVersion.findFirst({ where: { appDraftId: draft.appDraftId }, orderBy: { version: "desc" } });
+    if (!version) return null;
+    return {
+      draftId: draft.appDraftId,
+      name: draft.name,
+      appId: draft.appId,
+      baseVersionId: draft.baseVersionId,
+      version: version.version,
+      source: version.source,
+      pipelines: version.pipelines as unknown as DraftPipeline[],
+      messageId: version.builderMessageId,
+    };
+  }
+
+  private async find(userId: string, draftId: string): Promise<AppDraft> {
+    const draft = await this.prisma.client.appDraft.findFirst({ where: { appDraftId: draftId, userId } });
+    if (!draft) throw new NotFoundException();
+    return draft;
+  }
+
+  private async summary(draft: AppDraft, latest: OpenDraft | null): Promise<AppDraftSummaryView> {
+    const chats = await this.prisma.client.builderChat.findMany({ where: { appDraftId: draft.appDraftId }, orderBy: { dateUpdated: "desc" }, select: { builderChatId: true } });
+    return {
+      draftId: draft.appDraftId,
+      name: draft.name,
+      appId: draft.appId,
+      status: draft.status as AppDraftStatus,
+      version: latest?.version ?? 0,
+      pipelines: (latest?.pipelines ?? []).map((p) => p.definition.name),
+      chatIds: chats.map((c) => c.builderChatId),
+      dateUpdated: draft.dateUpdated.toISOString(),
+    };
+  }
+}
