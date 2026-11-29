@@ -1,5 +1,6 @@
 import { Prisma, type AppDraft, type AppDraftVersion } from "@realentity/storm-db";
 import {
+  checkAppSource,
   definitionToSource,
   readAppSource,
   type AppDraftStatus,
@@ -115,6 +116,31 @@ export class AppDraftsService {
       summary: row?.summary ?? null,
       pipelineSources: (latest?.pipelines ?? []).map((p) => ({ name: p.definition.name, source: definitionToSource(p.definition), isNew: p.baseVersionId === null })),
     };
+  }
+
+  /**
+   * A change made by hand (in the designer): the App as written, as the draft's next version, its pipelines as they
+   * are in it. Only an App that holds, and under the draft's name: a new App's draft is found by it.
+   */
+  async addVersion(userId: string, draftId: string, source: string): Promise<void> {
+    const draft = await this.find(userId, draftId);
+    if (draft.status !== "open") throw new ConflictException(`This draft was ${draft.status}`);
+    const { definition, errors } = checkAppSource(source);
+    if (!definition) throw new BadRequestException({ message: "The App doesn't hold together", errors });
+    if (definition.name !== draft.name) throw new BadRequestException(`A draft keeps its App's name ("${draft.name}"): rename the App once it is saved`);
+    const before = await this.latest(this.prisma.client, draft);
+    await this.prisma.client.$transaction([
+      this.prisma.client.appDraftVersion.create({
+        data: {
+          appDraftId: draftId,
+          version: (before?.version ?? 0) + 1,
+          source,
+          pipelines: (before?.pipelines ?? []) as unknown as Prisma.InputJsonValue,
+          summary: "Changed in the designer",
+        },
+      }),
+      this.prisma.client.appDraft.update({ where: { appDraftId: draftId }, data: { dateUpdated: new Date() } }),
+    ]);
   }
 
   /** Discarded: no longer open, and kept (never deleted). The App, saved or not, is as it was. */

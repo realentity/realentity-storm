@@ -1,4 +1,4 @@
-import { IconMessage, IconTrash } from "@tabler/icons-react";
+import { IconMessage, IconPencil, IconTrash } from "@tabler/icons-react";
 import { Link } from "react-router-dom";
 import { toast } from "react-toastify";
 import { api } from "../lib/endpoints";
@@ -7,8 +7,8 @@ import { useAction, useLoad } from "../lib/use-load";
 import { ErrorAlert } from "./ui";
 
 /**
- * M72-T2: the App drafts, changed in a chat and not saved yet, one per App: each goes on in its latest chat, where Save
- * all saves it whole. Discarded, it is kept (never deleted) and the App stays as it was.
+ * M72-T2: the App drafts, changed in a chat or the designer and not saved yet, one per App: each goes on in its latest
+ * chat or in the designer, where Save all saves it whole. Discarded, it is kept (never deleted) and the App stays as it was.
  */
 export function AppDrafts({ onChanged }: { onChanged?: () => void }) {
   const drafts = useLoad(() => api.appDrafts.list(), []);
@@ -58,6 +58,10 @@ export function AppDrafts({ onChanged }: { onChanged?: () => void }) {
                     Go on in the chat
                   </Link>
                 )}
+                <Link to={d.appId ? `/apps/${d.appId}/edit?draft=${d.draftId}` : `/apps/new?draft=${d.draftId}`} className="btn" data-testid="app-draft-design">
+                  <IconPencil size={18} className="me-1" />
+                  Open in the designer
+                </Link>
                 <button
                   type="button"
                   className="btn"

@@ -51,3 +51,7 @@ export const SaveAppDraftSchema = z
   })
   .strict();
 export type SaveAppDraftRequest = z.infer<typeof SaveAppDraftSchema>;
+
+/** A change made by hand (the designer): the App as written, the draft's next version. */
+export const AddAppDraftVersionSchema = z.object({ source: z.string().min(1).max(200_000) }).strict();
+export type AddAppDraftVersionRequest = z.infer<typeof AddAppDraftVersionSchema>;

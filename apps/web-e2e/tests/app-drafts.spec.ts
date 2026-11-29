@@ -54,6 +54,36 @@ test("a proposed App is a draft on the Apps page, gone on with in its chat; save
   await expect(page.getByTestId("app-card").filter({ hasText: name })).toHaveCount(1);
 });
 
+test("a draft opened in the designer: a change made there kept as its version, then saved with its pipelines", async ({ page }) => {
+  const name = unique("Designed releases");
+  await proposed(page, name);
+  await page.goto("/apps");
+  await page.getByTestId("app-draft-card").filter({ hasText: `Draft: ${name}` }).getByTestId("app-draft-design").click();
+  await page.waitForURL(/\/apps\/new\?draft=[0-9a-f-]{36}$/);
+  await expect(page.getByTestId("draft-note")).toContainText(`the draft of the new App "${name}", version 1`);
+  await expect(page.getByTestId("draft-note")).toContainText(`Save all saves its pipelines too: ${name} · Read feeds`);
+  await expect(page.getByTestId("keep-in-draft")).toBeDisabled();
+
+  await page.getByTestId("tab-yaml").click();
+  const box = page.getByTestId("app-source");
+  const source = await box.inputValue();
+  expect(source).toContain("kept until you have read them");
+  await box.fill(source.replace("kept until you have read them", "changed by hand"));
+  await page.getByTestId("keep-in-draft").click();
+  await expect(page.getByTestId("keep-in-draft")).toBeDisabled();
+  const kept = (await (await page.request.get(`/api/app-drafts/${(await draftOf(page, name)).draftId}`)).json()) as AppDraftView;
+  expect(kept).toMatchObject({ version: 2, pipelines: [`${name} · Read feeds`] });
+  expect(kept.source).toContain("changed by hand");
+
+  await page.getByTestId("save-draft").click();
+  await page.waitForURL(/\/apps\/[0-9a-f-]{36}$/);
+  const appId = new URL(page.url()).pathname.split("/").pop()!;
+  const app = (await (await page.request.get(`/api/apps/${appId}`)).json()) as { source: string };
+  expect(app.source).toContain("changed by hand");
+  const pipelines = (await (await page.request.get("/api/pipelines")).json()) as { name: string }[];
+  expect(pipelines.map((p) => p.name)).toContain(`${name} · Read feeds`);
+});
+
 test("a draft discarded, asking first: no longer on the Apps page, nothing of it saved", async ({ page }) => {
   const name = unique("Discarded releases");
   await proposed(page, name);

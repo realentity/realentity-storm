@@ -145,7 +145,7 @@ describe("App drafts (M72-T2)", () => {
     expect((await draft(open.draftId)).source).toMatch(/year[\s\S]*pages/);
 
     const older = await saveApp(year).expect(409);
-    expect((older.body as { message: string }).message).toContain("changed since this proposal (in another chat)");
+    expect((older.body as { message: string }).message).toContain("changed since this proposal (in another chat, or in the designer)");
     await saveApp(pages).expect(201);
     const fields = (await agent.get(`/api/apps/${appId}`).expect(200)).body as { source: string };
     expect(fields.source).toMatch(/year[\s\S]*pages/);
@@ -169,6 +169,34 @@ describe("App drafts (M72-T2)", () => {
     const saved = (await agent.get(`/api/apps/${appId}`).expect(200)).body as { source: string };
     expect(saved.source).toContain("year");
     expect(saved.source).not.toContain("isbn");
+  });
+
+  it("a change made by hand is the draft's next version, its pipelines kept; the chat goes on from it, its older proposal not saved over it", async () => {
+    llm.answer(proposeApp(READING, [COLLECT]), say("Here it is."));
+    const chat = await briefedChat();
+    const proposedOne = await send(chat.chatId, "Keep my books.");
+    const [open] = await drafts();
+
+    // Refused: an App that doesn't hold, and one under another name (a new App's draft is found by its name).
+    const broken = await agent.post(`/api/app-drafts/${open.draftId}/versions`).send({ source: "name: Reading list\ntypes: {}\n" }).expect(400);
+    expect((broken.body as { message: string }).message).toBe("The App doesn't hold together");
+    const renamed = await agent.post(`/api/app-drafts/${open.draftId}/versions`).send({ source: JSON.stringify({ ...READING, name: "Books" }) }).expect(400);
+    expect((renamed.body as { message: string }).message).toContain(`A draft keeps its App's name ("Reading list")`);
+
+    const byHand = (await agent.post(`/api/app-drafts/${open.draftId}/versions`).send({ source: JSON.stringify(withField("isbn")) }).expect(201)).body as AppDraftView;
+    expect(byHand).toMatchObject({ version: 2, pipelines: ["Book feed"], summary: "Changed in the designer" });
+    expect(byHand.source).toContain("isbn");
+    const row = await db.client.appDraftVersion.findFirstOrThrow({ where: { appDraftId: open.draftId, version: 2 } });
+    expect([row.builderChatId, row.builderMessageId]).toEqual([null, null]);
+
+    // The chat's proposal from before it can't be saved over it; the chat's next proposal builds on it.
+    const older = await saveApp(proposedOne).expect(409);
+    expect((older.body as { message: string }).message).toContain("changed since this proposal (in another chat, or in the designer)");
+    llm.answer(proposeApp(withField("year", withField("isbn")), [], "The year"), say("Added the year."));
+    const next = await send(chat.chatId, "Add the year.");
+    expect(JSON.stringify(llm.requests.at(-1)!.messages)).toMatch(/Changed since the draft's last version:\\n[^"]*year/);
+    expect((await drafts())[0]).toMatchObject({ version: 3, pipelines: ["Book feed"] });
+    await saveApp(next).expect(201);
   });
 
   it("discarded: no longer open, kept, the App as it was; deleting an App discards its draft", async () => {

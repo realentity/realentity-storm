@@ -1,7 +1,7 @@
-import { checkAppSource, tabOf, type AppCheckView, type AppDesignerTab, type AppIssue, type AppUsedByView } from "@realentity/storm-shared";
+import { checkAppSource, tabOf, type AppCheckView, type AppDesignerTab, type AppDraftConflictView, type AppIssue, type AppUsedByView } from "@realentity/storm-shared";
 import { IconAlertTriangle, IconArrowBackUp, IconCircleCheck, IconDeviceFloppy, IconFile, IconLoader2 } from "@tabler/icons-react";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Link, useNavigate, useParams } from "react-router-dom";
+import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { toast } from "react-toastify";
 import { parseDocument } from "yaml";
 import { Issues } from "../components/AppIssues";
@@ -15,6 +15,7 @@ import { StagesDesigner } from "../components/StagesDesigner";
 import { AppProperties, TypesDesigner, type DesignerEdit } from "../components/TypesDesigner";
 import { ErrorAlert, Loading, Modal, PageHeader } from "../components/ui";
 import { APP_TEMPLATES, EMPTY_APP } from "../lib/apps";
+import { conflictOf } from "../lib/draft-conflict";
 import { api } from "../lib/endpoints";
 import { asObject, loose, text } from "../lib/loose-app";
 import { useAction, useLoad } from "../lib/use-load";
@@ -40,6 +41,11 @@ export function AppEditorPage() {
   const { appId } = useParams();
   const navigate = useNavigate();
   const existing = useLoad(() => (appId ? api.apps.get(appId) : Promise.resolve(null)), [appId]);
+  // M72-T2: an App's draft opened here (?draft=): its latest version, what is kept in it, Save all saving it whole.
+  const draftId = useSearchParams()[0].get("draft");
+  const draft = useLoad(() => (draftId ? api.appDrafts.get(draftId) : Promise.resolve(null)), [draftId]);
+  const [kept, setKept] = useState<string | null>(null);
+  const [conflict, setConflict] = useState<AppDraftConflictView | null>(null);
   const [source, setSource] = useState<string | null>(null);
   const [tab, setTab] = useState<Tab>("types");
   const [line, setLine] = useState<number | null>(null);
@@ -54,10 +60,19 @@ export function AppEditorPage() {
   const [asking, setAsking] = useState<AppUsedByView[] | null>(null);
 
   useEffect(() => {
-    if (existing.data && source === null) setSource(existing.data.source);
-  }, [existing.data, source]);
+    if (source !== null) return;
+    if (!draftId) {
+      if (existing.data) setSource(existing.data.source);
+    } else if (draft.data) {
+      setSource(draft.data.source);
+      setKept(draft.data.source);
+    }
+  }, [existing.data, draft.data, draftId, source]);
 
-  if (appId && source === null) return existing.error ? <ErrorAlert error={existing.error} /> : <Loading />;
+  if ((appId || draftId) && source === null) {
+    const error = existing.error ?? draft.error;
+    return error ? <ErrorAlert error={error} /> : <Loading />;
+  }
   if (source === null) return <StartFrom onStart={setSource} />;
 
   const app = loose(source);
@@ -93,12 +108,46 @@ export function AppEditorPage() {
     toast.success(`Saved as v${saved.version}`);
     void navigate(`/apps/${saved.appId}`);
   };
+  /** M72-T2: what is here kept as the draft's next version (when it changed since). */
+  const keep = async () => {
+    if (!draftId || source === kept) return draft.data;
+    const next = await api.appDrafts.addVersion(draftId, source);
+    setKept(source);
+    return next;
+  };
+  const keepInDraft = async () => {
+    const next = await action.run(keep);
+    if (next) toast.success(`Kept in the draft as version ${next.version}`);
+  };
+  /** M72-T2: the draft saved whole (its pipelines too), asking first when the saved App changed since it began. */
+  const saveDraft = async (sure = false, overChanges = false) => {
+    const breaks = check.result?.usedBy ?? [];
+    if (!sure && breaks.length > 0) return setAsking(breaks);
+    setAsking(null);
+    setConflict(null);
+    const saved = await action.run(
+      async () => {
+        await keep();
+        return api.appDrafts.save(draftId!, overChanges);
+      },
+      (error) => setConflict(conflictOf(error)),
+    );
+    if (!saved?.appId) return;
+    toast.success(`Saved "${saved.name}" and ${saved.pipelines.length} pipeline(s)`);
+    void navigate(`/apps/${saved.appId}`);
+  };
 
   return (
     <>
       <PageHeader
         pretitle={existing.data ? <Link to={`/apps/${existing.data.appId}`}>{existing.data.name}</Link> : <Link to="/apps">Apps</Link>}
-        title={existing.data ? `Design: next is v${(existing.data.version ?? 0) + 1}` : `New App: ${app.name ?? "…"}`}
+        title={
+          draft.data
+            ? `Draft: ${draft.data.name}${source === kept ? "" : ", changed here"}`
+            : existing.data
+              ? `Design: next is v${(existing.data.version ?? 0) + 1}`
+              : `New App: ${app.name ?? "…"}`
+        }
         actions={
           <div className="btn-list">
             <button
@@ -115,23 +164,61 @@ export function AppEditorPage() {
               <IconArrowBackUp size={18} className="me-1" />
               Undo
             </button>
-            <button
-              type="button"
-              className="btn btn-primary"
-              disabled={action.busy || !source.trim()}
-              onClick={() => void save()}
-              data-testid="save-app"
-            >
-              <IconDeviceFloppy size={18} className="me-1" />
-              Save
-            </button>
+            {draftId ? (
+              <>
+                <button type="button" className="btn" disabled={action.busy || source === kept} onClick={() => void keepInDraft()} data-testid="keep-in-draft">
+                  Keep in the draft
+                </button>
+                <button type="button" className="btn btn-primary" disabled={action.busy || !source.trim()} onClick={() => void saveDraft()} data-testid="save-draft">
+                  <IconDeviceFloppy size={18} className="me-1" />
+                  Save all
+                </button>
+              </>
+            ) : (
+              <button
+                type="button"
+                className="btn btn-primary"
+                disabled={action.busy || !source.trim()}
+                onClick={() => void save()}
+                data-testid="save-app"
+              >
+                <IconDeviceFloppy size={18} className="me-1" />
+                Save
+              </button>
+            )}
           </div>
         }
       />
       <div className="row g-3">
         {/* M38-T1: the diagram and the pages take the page's width; the check goes under them. */}
         <div className={wide ? "col-12" : "col-xl-8"}>
-          <ErrorAlert error={action.error} />
+          {draft.data && (
+            <div className="alert alert-info" data-testid="draft-note">
+              Not saved yet: the draft of {draft.data.appId ? `"${draft.data.name}"` : `the new App "${draft.data.name}"`}, version {draft.data.version}.
+              {draft.data.pipelines.length > 0 && ` Save all saves its pipelines too: ${draft.data.pipelines.join(", ")}.`} A change here is kept in
+              it with Keep in the draft, and its chat goes on from there.
+            </div>
+          )}
+          {conflict ? (
+            <div className="alert alert-warning" data-testid="draft-conflict">
+              <div className="fw-bold mb-1">{conflict.message}</div>
+              <ul className="small mb-2 ps-3">
+                {conflict.changedSince.map((c) => (
+                  <li key={c}>{c}</li>
+                ))}
+              </ul>
+              <div className="btn-list">
+                <button type="button" className="btn btn-warning" disabled={action.busy} onClick={() => void saveDraft(true, true)} data-testid="save-draft-over-changes">
+                  Save over them
+                </button>
+                <button type="button" className="btn" onClick={() => setConflict(null)}>
+                  Keep them, don't save
+                </button>
+              </div>
+            </div>
+          ) : (
+            <ErrorAlert error={action.error} />
+          )}
           <Issues issues={general} onLine={showLine} testId="app-issues" />
           <div className="card">
             <AppProperties
@@ -212,7 +299,7 @@ export function AppEditorPage() {
                   <button type="button" className="btn" onClick={() => setAsking(null)}>
                     Keep editing
                   </button>
-                  <button type="button" className="btn btn-warning" onClick={() => void save(true)} data-testid="save-anyway">
+                  <button type="button" className="btn btn-warning" onClick={() => void (draftId ? saveDraft(true) : save(true))} data-testid="save-anyway">
                     Save anyway
                   </button>
                 </>
