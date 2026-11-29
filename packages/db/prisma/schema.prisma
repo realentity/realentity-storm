@@ -116,6 +116,7 @@ model User {
   webhooks         Webhook[]
   dataRecords      DataRecord[]
   apps             App[]
+  appDrafts        AppDraft[]
   dataPoints       DataPoint[]
   httpCaches       HttpCache[]
   alertStates      AlertState[]
@@ -307,6 +308,9 @@ model BuilderChat {
   /// M34: the App this chat changes (null: none).
   appId         String?   @db.Uuid
   app           App?      @relation(fields: [appId], references: [appId], onDelete: SetNull)
+  /// M72-T2: the App draft this chat works on (a new App's, before it is saved; a saved App's changes).
+  appDraftId    String?   @db.Uuid
+  appDraft      AppDraft? @relation(fields: [appDraftId], references: [appDraftId], onDelete: SetNull)
   model         String
   effort        String
   /// The system prompt the chat started with (catalog included), kept for its lifetime: earlier thinking blocks are
@@ -797,6 +801,7 @@ model App {
   entities     DataEntity[]
   builderChats BuilderChat[]
   files        AppFile[]
+  drafts       AppDraft[]
   bindings     Binding[]
   /// M66: the other Apps' types it uses, and which App fills each.
   uses         AppUse[] @relation("AppUses")
@@ -851,6 +856,52 @@ model AppFile {
 }
 
 /// A saved version of an App's definition; immutable, a change is a new one.
+/// M72-T2: an App's draft: what the builder (or the user) changed and hasn't saved yet. One open draft per App: a
+/// saved App's by its id, a new App's by its name (partial unique indexes in its migration, which Prisma can't
+/// express). Every change is a version of it; Save applies the latest, whole. Saved or discarded, it is kept.
+model AppDraft {
+  appDraftId    String   @id @default(uuid()) @db.Uuid
+  userId        String   @db.Uuid
+  user          User     @relation(fields: [userId], references: [userId], onDelete: Cascade)
+  /// The saved App it changes; null: a new App, until it is saved.
+  appId         String?  @db.Uuid
+  app           App?     @relation(fields: [appId], references: [appId], onDelete: SetNull)
+  /// The App's name in its latest version.
+  name          String
+  /// The App's version it started from (null: a new App): Save shows what changed there since.
+  baseVersionId String?  @db.Uuid
+  /// open | saved | discarded
+  status        String   @default("open")
+  dateCreated   DateTime @default(now())
+  dateUpdated   DateTime @updatedAt
+
+  versions AppDraftVersion[]
+  chats    BuilderChat[]
+
+  @@index([userId, status])
+  @@map("AppDrafts")
+}
+
+/// M72-T2: one version of an App draft: the App as written and its pipelines that are new or changed, each whole.
+model AppDraftVersion {
+  appDraftVersionId String   @id @default(uuid()) @db.Uuid
+  appDraftId        String   @db.Uuid
+  draft             AppDraft @relation(fields: [appDraftId], references: [appDraftId], onDelete: Cascade)
+  version           Int
+  /// The App's YAML, as written.
+  source            String
+  /// DraftPipeline[]: { definition, baseVersionId } each; baseVersionId null: a new pipeline.
+  pipelines         Json
+  summary           String?
+  /// The chat and its message that made it; null: the user, by hand.
+  builderChatId     String?  @db.Uuid
+  builderMessageId  String?  @db.Uuid
+  dateCreated       DateTime @default(now())
+
+  @@unique([appDraftId, version])
+  @@map("AppDraftVersions")
+}
+
 model AppVersion {
   appVersionId  String   @id @default(uuid()) @db.Uuid
   appId         String   @db.Uuid

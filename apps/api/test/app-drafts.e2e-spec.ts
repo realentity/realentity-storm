@@ -1,0 +1,239 @@
+import { createPrismaConnection, type PrismaConnection } from "@realentity/storm-db";
+import { type AppDraftConflictView, type AppDraftSummaryView, type AppDraftView, type BuilderChatView } from "@realentity/storm-shared";
+import { TestEnvironment } from "@realentity/storm-testing";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import type request from "supertest";
+import { callTools, say, ScriptedChat, stateBrief } from "./support/scripted-chat";
+import { createTestApp, type TestApp } from "./support/test-app";
+
+const MIGRATION = join(__dirname, "../../../packages/db/prisma/migrations/20270607000000_app_drafts/migration.sql");
+
+const BOOK = {
+  key: "url",
+  title: "title",
+  fields: {
+    url: { type: "url", required: true },
+    title: { type: "text", required: true },
+    author: { type: "text" },
+  },
+};
+const READING = { name: "Reading list", icon: "book", types: { Book: BOOK } };
+/** The App with one field more. */
+const withField = (field: string, app = READING) => ({ ...app, types: { Book: { ...app.types.Book, fields: { ...app.types.Book.fields, [field]: { type: "text" } } } } });
+const COLLECT = {
+  name: "Book feed",
+  app: "Reading list",
+  policy: { allowedDomains: ["books.example.org"] },
+  steps: [
+    { id: "feed", type: "http.fetch", with: { url: "https://books.example.org/new.atom" } },
+    { id: "save", type: "data.save", with: { items: "{{feed.items}}", type: "Book" } },
+  ],
+};
+const proposeApp = (app: unknown, pipelines: unknown[], summary = "A reading list") => callTools({ name: "propose_app", input: { summary, app, pipelines } });
+
+// M72-T2: an App's draft, stored: one per App, every change a version, Save applies it whole
+describe("App drafts (M72-T2)", () => {
+  let api: TestApp;
+  let agent: ReturnType<typeof request.agent>;
+  let db: PrismaConnection;
+  let userId: string;
+  const llm = new ScriptedChat();
+
+  beforeAll(async () => {
+    api = await createTestApp({ builderLlm: llm });
+    agent = await api.signedIn();
+    db = createPrismaConnection();
+    userId = (await db.client.user.findUniqueOrThrow({ where: { email: TestEnvironment.ADMIN_EMAIL } })).userId;
+  });
+
+  afterEach(async () => {
+    llm.reset();
+    await db.client.builderChat.deleteMany();
+    await db.client.appDraft.deleteMany();
+    await db.client.run.deleteMany();
+    await db.client.pipeline.deleteMany();
+    await db.client.app.deleteMany();
+  });
+
+  afterAll(async () => {
+    await db.close();
+    await api.close();
+  });
+
+  const newChat = async (body: object = {}) => (await agent.post("/api/builder/chats").send(body).expect(201)).body as BuilderChatView;
+  const send = async (chatId: string, text: string) =>
+    (await agent.post(`/api/builder/chats/${chatId}/messages`).send({ text }).expect(200)).body as BuilderChatView;
+  const drafts = async () => (await agent.get("/api/app-drafts").expect(200)).body as AppDraftSummaryView[];
+  const draft = async (draftId: string) => (await agent.get(`/api/app-drafts/${draftId}`).expect(200)).body as AppDraftView;
+  const lastMessage = (chat: BuilderChatView) => chat.messages.at(-1)!.messageId;
+  const saveApp = (chat: BuilderChatView, body: object = {}) => agent.post(`/api/builder/chats/${chat.chatId}/messages/${lastMessage(chat)}/save-app`).send(body);
+  /** A new chat whose brief was agreed: it may propose. */
+  const briefedChat = async () => {
+    const chat = await newChat();
+    llm.first(...stateBrief({ summary: "A reading list.", app: { name: "Reading list", types: [{ name: "Book", about: "a book", fields: ["title"] }] }, pipelines: [] }));
+    await send(chat.chatId, "I have an idea.");
+    return chat;
+  };
+  /** The Reading list App with its Book feed, built in a chat and saved. */
+  const savedApp = async () => {
+    llm.answer(proposeApp(READING, [COLLECT]), say("Here it is."));
+    const chat = await send((await briefedChat()).chatId, "Keep my books.");
+    await saveApp(chat).expect(201);
+    llm.reset();
+    return (await db.client.app.findFirstOrThrow({ where: { userId, name: "Reading list" } })).appId;
+  };
+
+  it("a proposal is its App's draft; a change in the chat is the draft's next version, with the pipelines kept", async () => {
+    llm.answer(proposeApp(READING, [COLLECT]), say("Here it is."));
+    const chat = await briefedChat();
+    const first = await send(chat.chatId, "Keep my books.");
+    expect(await drafts()).toEqual([
+      expect.objectContaining({ name: "Reading list", appId: null, status: "open", version: 1, pipelines: ["Book feed"], chatIds: [chat.chatId] }),
+    ]);
+
+    llm.answer(proposeApp(withField("year"), []), say("Added the year."));
+    await send(chat.chatId, "Add the year.");
+    const [summary] = await drafts();
+    expect(summary).toMatchObject({ version: 2, pipelines: ["Book feed"] });
+    const detail = await draft(summary.draftId);
+    expect(detail.source).toContain("year");
+    expect(detail.pipelineSources).toEqual([expect.objectContaining({ name: "Book feed", isNew: true })]);
+    // Every version kept, each with the message that made it.
+    const versions = await db.client.appDraftVersion.findMany({ where: { appDraftId: summary.draftId }, orderBy: { version: "asc" } });
+    expect(versions.map((v) => [v.version, v.builderChatId, v.builderMessageId !== null])).toEqual([
+      [1, chat.chatId, true],
+      [2, chat.chatId, true],
+    ]);
+    expect(versions[0].builderMessageId).toBe(lastMessage(first));
+  });
+
+  it("Save applies the draft: the App and its pipeline saved, the draft kept as saved; a change after is a new draft of the App", async () => {
+    const appId = await savedApp();
+    expect(await drafts()).toEqual([]);
+    const saved = await db.client.appDraft.findFirstOrThrow({ where: { userId } });
+    expect(saved).toMatchObject({ status: "saved", appId });
+    expect(await db.client.pipeline.count({ where: { userId, name: "Book feed", currentVersionId: { not: null } } })).toBe(1);
+
+    // A chat about the saved App: its draft starts from the App's version and the pipeline's.
+    const app = await db.client.app.findUniqueOrThrow({ where: { appId } });
+    const feed = await db.client.pipeline.findFirstOrThrow({ where: { userId, name: "Book feed" } });
+    llm.answer(proposeApp(withField("year"), [{ ...COLLECT, description: "New books from the feed" }], "The year"), say("Added."));
+    await send((await newChat({ appId })).chatId, "Add the year, and describe the feed.");
+    const [open] = await drafts();
+    expect(open).toMatchObject({ appId, version: 1, pipelines: ["Book feed"] });
+    expect(open.draftId).not.toBe(saved.appDraftId);
+    const row = await db.client.appDraft.findUniqueOrThrow({ where: { appDraftId: open.draftId } });
+    expect(row.baseVersionId).toBe(app.currentVersionId);
+    const version = await db.client.appDraftVersion.findFirstOrThrow({ where: { appDraftId: open.draftId } });
+    expect((version.pipelines as { baseVersionId: string }[])[0].baseVersionId).toBe(feed.currentVersionId);
+  });
+
+  it("one draft per App: a second chat about it goes on with the same draft; an older proposal can't be saved over it", async () => {
+    const appId = await savedApp();
+    const first = await newChat({ appId });
+    llm.answer(proposeApp(withField("year"), [], "The year"), say("Added the year."));
+    const year = await send(first.chatId, "Add the year.");
+    const second = await newChat({ appId });
+    llm.answer(proposeApp(withField("pages", withField("year")), [], "The pages"), say("Added the pages."));
+    const pages = await send(second.chatId, "Add the number of pages.");
+    // The second chat's builder was given the draft as the first left it.
+    expect(JSON.stringify(llm.requests.at(-1)!.messages)).toContain("Changed since the draft's last version");
+
+    const [open] = await drafts();
+    expect(open).toMatchObject({ appId, version: 2, chatIds: [second.chatId, first.chatId] });
+    expect((await draft(open.draftId)).source).toMatch(/year[\s\S]*pages/);
+
+    const older = await saveApp(year).expect(409);
+    expect((older.body as { message: string }).message).toContain("changed since this proposal (in another chat)");
+    await saveApp(pages).expect(201);
+    const fields = (await agent.get(`/api/apps/${appId}`).expect(200)).body as { source: string };
+    expect(fields.source).toMatch(/year[\s\S]*pages/);
+  });
+
+  it("an App changed since its draft began: Save says what changed there, and saves over it only when asked", async () => {
+    const appId = await savedApp();
+    const chat = await newChat({ appId });
+    llm.answer(proposeApp(withField("year"), [], "The year"), say("Added the year."));
+    const proposed = await send(chat.chatId, "Add the year.");
+    // Meanwhile, in the designer.
+    await agent.put(`/api/apps/${appId}`).send({ source: JSON.stringify(withField("isbn")) }).expect(200);
+
+    const refused = await saveApp(proposed).expect(409);
+    const conflict = refused.body as AppDraftConflictView;
+    expect(conflict.message).toContain('"Reading list" changed since this draft began');
+    expect(conflict.changedSince).toEqual([expect.stringMatching(/^the App: .*isbn/)]);
+    expect(await drafts()).toHaveLength(1);
+
+    await saveApp(proposed, { overChanges: true }).expect(201);
+    const saved = (await agent.get(`/api/apps/${appId}`).expect(200)).body as { source: string };
+    expect(saved.source).toContain("year");
+    expect(saved.source).not.toContain("isbn");
+  });
+
+  it("discarded: no longer open, kept, the App as it was; deleting an App discards its draft", async () => {
+    const appId = await savedApp();
+    const chat = await newChat({ appId });
+    llm.answer(proposeApp(withField("year"), [], "The year"), say("Added the year."));
+    const proposed = await send(chat.chatId, "Add the year.");
+    const [open] = await drafts();
+    await agent.post(`/api/app-drafts/${open.draftId}/discard`).expect(204);
+    expect(await drafts()).toEqual([]);
+    expect(await db.client.appDraft.findUniqueOrThrow({ where: { appDraftId: open.draftId } })).toMatchObject({ status: "discarded" });
+    expect(await db.client.appDraftVersion.count({ where: { appDraftId: open.draftId } })).toBe(1);
+    await saveApp(proposed).expect(409);
+    await agent.post(`/api/app-drafts/${open.draftId}/discard`).expect(409);
+    expect(((await agent.get(`/api/apps/${appId}`).expect(200)).body as { source: string }).source).not.toContain("year");
+
+    // A new draft of it, then the App deleted (its pipeline first): the draft is discarded with it, not left open.
+    llm.answer(proposeApp(withField("pages"), [], "The pages"), say("Added."));
+    await send(chat.chatId, "Add the pages.");
+    expect(await drafts()).toHaveLength(1);
+    const feed = await db.client.pipeline.findFirstOrThrow({ where: { userId, name: "Book feed" } });
+    await agent.delete(`/api/pipelines/${feed.pipelineId}`).expect(204);
+    await agent.delete(`/api/apps/${appId}`).expect(204);
+    expect(await drafts()).toEqual([]);
+    expect(await db.client.appDraft.count({ where: { userId, status: "discarded" } })).toBe(2);
+  });
+
+  it("the migration: each App's latest open proposal is its draft, its pipelines with the versions they change", async () => {
+    const appId = await savedApp();
+    const feed = await db.client.pipeline.findFirstOrThrow({ where: { userId, name: "Book feed" } });
+    const app = await db.client.app.findUniqueOrThrow({ where: { appId } });
+    // Two chats about the App, the second proposing later; and a new App's proposal in a third.
+    const older = await newChat({ appId });
+    llm.answer(proposeApp(withField("year"), [], "The year"), say("Added."));
+    await send(older.chatId, "Add the year.");
+    const later = await newChat({ appId });
+    llm.answer(proposeApp(withField("pages"), [{ ...COLLECT, description: "New books" }], "The pages"), say("Added."));
+    await send(later.chatId, "Add the pages.");
+    llm.answer(proposeApp({ ...READING, name: "Films", types: { Film: BOOK } }, [], "Films"), say("Here."));
+    const films = await send((await briefedChat()).chatId, "And my films.");
+
+    // As it was before drafts: the proposals on the messages only.
+    await db.client.builderChat.updateMany({ data: { appDraftId: null } });
+    await db.client.appDraft.deleteMany();
+    await db.client.$executeRawUnsafe(`DROP INDEX "AppDrafts_appId_open_key"`);
+    await db.client.$executeRawUnsafe(`DROP INDEX "AppDrafts_userId_name_new_open_key"`);
+    const sql = readFileSync(MIGRATION, "utf8").replace(/^--.*$/gm, "");
+    const from = sql.indexOf('CREATE UNIQUE INDEX "AppDrafts_appId_open_key"');
+    for (const statement of sql.slice(from).split(/;\s*\n/).filter((s) => s.trim())) await db.client.$executeRawUnsafe(statement);
+
+    const rows = await db.client.appDraft.findMany({ where: { userId }, include: { versions: true, chats: true }, orderBy: { name: "asc" } });
+    expect(rows.map((d) => [d.name, d.appId, d.baseVersionId, d.status, d.versions.length])).toEqual([
+      ["Films", null, null, "open", 1],
+      ["Reading list", appId, app.currentVersionId, "open", 1],
+    ]);
+    const reading = rows[1];
+    expect(reading.versions[0].source).toContain("pages");
+    expect(reading.versions[0].builderChatId).toBe(later.chatId);
+    expect((reading.versions[0].pipelines as { definition: { name: string }; baseVersionId: string }[]).map((p) => [p.definition.name, p.baseVersionId])).toEqual([
+      ["Book feed", feed.currentVersionId],
+    ]);
+    expect(reading.chats.map((c) => c.builderChatId)).toEqual([later.chatId]);
+    expect(rows[0].versions[0].builderMessageId).toBe(lastMessage(films));
+    expect(rows[0].versions[0].pipelines).toEqual([]);
+    // The indexes hold from now on: a second open draft of the App is refused.
+    await expect(db.client.appDraft.create({ data: { userId, appId, name: "Reading list" } })).rejects.toThrow();
+  });
+});

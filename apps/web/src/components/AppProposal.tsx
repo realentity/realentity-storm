@@ -94,7 +94,7 @@ export function AppProposal({
             save={(body) => api.apps.setBindings(proposal.savedAppId!, body)}
           />
         )}
-        {/* M70-T4: changed in place: what this one changes against the chat's last proposal of it. */}
+        {/* M70-T4: changed in place: what this one changes against the draft's last version (M72-T2). */}
         {proposal.changedSince && (
           <div data-testid="app-proposal-since">
             <div className="fw-bold mb-1">Changed since the last proposal</div>

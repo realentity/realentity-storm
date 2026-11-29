@@ -61,6 +61,7 @@ describe("the builder and Apps", () => {
   afterEach(async () => {
     llm.reset();
     await db.client.builderChat.deleteMany();
+    await db.client.appDraft.deleteMany();
     await db.client.run.deleteMany();
     await db.client.pipeline.deleteMany();
     await db.client.app.deleteMany();
@@ -188,7 +189,7 @@ describe("the builder and Apps", () => {
     const third = (await send(chat.chatId, "Keep the ISBN too.")).messages.at(-1)!.appProposal!;
     expect(third.pipelines.map((p) => p.name)).toEqual([COLLECT.name]);
     expect(third.changedSince).toEqual([expect.stringMatching(/isbn/)]);
-    expect(toolResults(llm.last)[0].content).toContain("Changed since the last proposal in this chat:");
+    expect(toolResults(llm.last)[0].content).toContain("Changed since the draft's last version:");
 
     // A change that breaks the pipeline proposed before is sent back, naming it.
     const noBook = { ...READING, types: { Novel: READING.types.Book } };

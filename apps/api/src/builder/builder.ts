@@ -400,7 +400,7 @@ export class Builder {
     if (JSON.stringify(parsed.data).length > MAX_DEFINITION_CHARS) return refuse([{ path: "", message: "the proposal is too large" }]);
     const appResult = AppDefinitionSchema.safeParse(parsed.data.app);
     const named = (d: DraftApp | null | undefined) => (d && d.app.name === (appResult.success ? appResult.data.name : undefined) ? d : null);
-    // The chat's last proposal of it (what changed since is told against that one), and the one open now (its pipelines stay).
+    // The draft's last version (what changed since is told against that one, M72-T2), and the one open now (its pipelines stay).
     const [draft, kept] = [named(request.draft), named(open)];
     if (!appResult.success) {
       return refuse(plainIssues(appResult.error.issues, ["app"]).map(({ path, message }) => ({ path: path.join("."), message })));
@@ -445,9 +445,9 @@ export class Builder {
     // The App as written: the draft's own YAML when it was given as that (its comments kept).
     const given = (input as { app?: unknown }).app;
     const source = typeof given === "string" ? given : stringify(parsed.data.app, { lineWidth: 0 });
-    // M70-T4: what changed since the chat's last proposal of it, for the builder and on the proposal's card.
+    // M70-T4: what changed since the draft's last version (M72-T2: from any chat about the App), for the builder and on the proposal's card.
     const changedSince = draft ? changesSince(draft, app, pipelines.map((p) => p.definition)) : null;
-    if (changedSince) lines.push(`Changed since the last proposal in this chat:\n${changedSince.join("\n") || "nothing"}`);
+    if (changedSince) lines.push(`Changed since the draft's last version:\n${changedSince.join("\n") || "nothing"}`);
     return { ok: true, proposal: { summary: parsed.data.summary.trim().slice(0, 300), app, source, pipelines, changedSince }, message: lines.join("\n") };
   }
 

@@ -7,6 +7,7 @@ import {
   withCurrentNames,
   EFFORTS,
   type BuilderChatFilter,
+  type SaveAppDraftRequest,
   type BuilderChatSummaryView,
   type BuilderChatView,
   type BuilderDryRunResponse,
@@ -31,6 +32,7 @@ import { PrismaService } from "../database/prisma.service";
 import { EventsService } from "../events/events.service";
 import { PipelinesService } from "../pipelines/pipelines.service";
 import { RunsService } from "../runs/runs.service";
+import { AppDraftsService, type OpenDraft } from "./app-drafts.service";
 import { appLookupText, appsBlock, currentAppBlock, editorDraftBlock } from "./blocks";
 import { Builder, tokensOf, type BuilderRuns, type DraftApp } from "./builder";
 import { runData, runList } from "./run-data";
@@ -51,7 +53,7 @@ interface StoredAppProposal {
   appSource: string;
   pipelines: CompiledDefinition[];
   savedAppId: string | null;
-  /** M70-T4: what changed since the chat's last proposal of it; null (or missing, before M70): the first one. */
+  /** M70-T4: what changed since the draft's last version (M72-T2: from any chat about the App); null (or missing, before M70): the first one. */
   changedSince?: string[] | null;
 }
 
@@ -88,6 +90,7 @@ export class BuilderService {
     private readonly runs: RunsService,
     private readonly events: EventsService,
     private readonly apps: AppsService,
+    private readonly drafts: AppDraftsService,
   ) {}
 
   /** Recent chats about one pipeline, or (without one) about new pipelines not saved yet. */
@@ -198,40 +201,32 @@ export class BuilderService {
   }
 
   /**
-   * M34: an App proposal saved: the App (new, or its next version when it changed), then each pipeline (new, or its
-   * next version when it changed). Everything is checked against the App before anything is written, so it is saved
-   * whole or, on a refusal, not at all.
+   * M34: an App proposal saved: since M72-T2, its App's draft, which the proposal is the latest version of (a proposal
+   * from before drafts becomes one first). AppDraftsService.save checks it whole and saves it, or refuses.
    */
-  async saveApp(userId: string, chatId: string, messageId: string): Promise<BuilderChatView> {
-    await this.findChat(userId, chatId);
+  async saveApp(userId: string, chatId: string, messageId: string, body: SaveAppDraftRequest = { overChanges: false }): Promise<BuilderChatView> {
+    const chat = await this.findChat(userId, chatId);
     const message = await this.prisma.client.builderMessage.findFirst({ where: { builderMessageId: messageId, builderChatId: chatId } });
     const stored = message?.proposal as unknown as StoredAppProposal | null | undefined;
     if (!message || stored?.kind !== "app") throw new NotFoundException();
     if (stored.status !== "open") throw new ConflictException(`This proposal was ${stored.status}`);
 
-    // Checked first, together: the App, and every pipeline against it (also those it leaves as they are).
-    const app = readAppSource(stored.appSource);
-    const existing = await this.apps.byName(userId, stored.appName);
-    const sources = stored.pipelines.map((p) => definitionToSource(p));
-    const checked = await Promise.all(sources.map((source) => this.apps.compileWith(source, app)));
-    const problems = checked.flatMap((r, i) => (r.ok ? [] : r.errors.map((e) => ({ path: `${stored.pipelines[i].name}: ${e.path}`, message: e.message }))));
-    if (problems.length > 0) throw new BadRequestException({ message: "The proposal no longer compiles", errors: problems });
-
-    let appId = existing?.appId ?? null;
-    if (!existing) appId = (await this.apps.create(userId, stored.appSource)).appId;
-    else if (diffApps(existing.definition, app).length > 0) await this.apps.save(userId, existing.appId, stored.appSource);
-    const byName = new Map((await this.prisma.client.pipeline.findMany({ where: { userId } })).map((p) => [p.name, p]));
-    for (const [i, definition] of stored.pipelines.entries()) {
-      const pipeline = byName.get(definition.name);
-      if (!pipeline?.currentVersionId) {
-        await this.pipelines.create(userId, sources[i], chatId);
-        continue;
-      }
-      const current = await this.prisma.client.pipelineVersion.findUniqueOrThrow({ where: { pipelineVersionId: pipeline.currentVersionId } });
-      if (diffDefinitions(current.definition as unknown as CompiledDefinition, definition).changes.length > 0) {
-        await this.pipelines.addVersion(userId, pipeline.pipelineId, sources[i], chatId);
-      }
+    // The draft this proposal is the latest version of. Never an older proposal over a newer draft.
+    let draft = await this.drafts.ofChat(userId, chat);
+    if (chat.appDraftId && draft?.draftId !== chat.appDraftId) throw new ConflictException(`The draft of "${stored.appName}" was saved or discarded since`);
+    if (draft && draft.name !== stored.appName) draft = null;
+    if (draft && draft.messageId !== messageId) {
+      throw new ConflictException(`The draft of "${stored.appName}" changed since this proposal (in another chat): save it from there`);
     }
+    if (!draft) {
+      // A proposal from before drafts: it becomes one, unless another chat's draft of the App is open.
+      if (await this.drafts.openByName(userId, stored.appName)) throw new ConflictException(`A newer draft of "${stored.appName}" is open in another chat`);
+      const change = { appName: stored.appName, appSource: stored.appSource, pipelines: stored.pipelines, summary: stored.summary };
+      const draftId = await this.prisma.client.$transaction((tx) => this.drafts.record(tx, userId, chatId, messageId, change));
+      draft = await this.drafts.ofChat(userId, { appDraftId: draftId, appId: null });
+    }
+
+    const { appId } = await this.drafts.save(userId, draft!.draftId, body, chatId);
     await this.prisma.client.$transaction([
       this.prisma.client.builderMessage.update({ where: { builderMessageId: messageId }, data: { proposal: json({ ...stored, status: "saved", savedAppId: appId }) } }),
       this.prisma.client.builderChat.update({ where: { builderChatId: chatId }, data: { appId } }),
@@ -308,8 +303,8 @@ export class BuilderService {
       tokensLeft: (await this.tokenCap(userId)) - chat.tokensUsed,
       apps: appsList,
       ...(about ? { appPipelines: about.pipelines } : {}),
-      // M70-T4: the chat's open App proposal, changed in place by the next one.
-      draft: draftOf(earlier),
+      // M70-T4, M72-T2: the App draft the chat works on, changed in place by the next proposal.
+      draft: draftApp(await this.drafts.ofChat(userId, chat)),
       // M70-T3: the examples, and the user's Apps whole.
       lookups: {
         examples: () => this.examples.list(),
@@ -360,7 +355,7 @@ export class BuilderService {
           dateCreated: new Date(now),
         },
       });
-      await tx.builderMessage.create({
+      const answer = await tx.builderMessage.create({
         data: {
           builderChatId: chat.builderChatId,
           role: "assistant",
@@ -378,6 +373,15 @@ export class BuilderService {
         where: { builderChatId: chat.builderChatId },
         data: { tokensUsed: { increment: tokensOf(result.usage) } },
       });
+      // M72-T2: an App proposal is the next version of its App's draft.
+      if (appProposal) {
+        await this.drafts.record(tx, userId, chat.builderChatId, answer.builderMessageId, {
+          appName: appProposal.appName,
+          appSource: appProposal.appSource,
+          pipelines: appProposal.pipelines,
+          summary: appProposal.summary,
+        });
+      }
     });
     await this.changed(userId, chat.builderChatId, false);
     return this.get(userId, chat.builderChatId);
@@ -538,13 +542,9 @@ function messageView(message: BuilderMessage, current: CompiledDefinition | null
   };
 }
 
-/** M70-T4: the chat's open App proposal (not saved), as the next proposal changes it. */
-function draftOf(messages: BuilderMessage[]): DraftApp | null {
-  const open = messages
-    .map((m) => m.proposal as unknown as StoredAppProposal | null)
-    .filter((p): p is StoredAppProposal => p?.kind === "app" && p.status === "open")
-    .at(-1);
-  return open ? { app: readAppSource(open.appSource), source: open.appSource, pipelines: open.pipelines } : null;
+/** M72-T2: a draft as the builder changes it: the App and its pipelines, each whole. */
+function draftApp(draft: OpenDraft | null): DraftApp | null {
+  return draft && { app: readAppSource(draft.source), source: draft.source, pipelines: draft.pipelines.map((p) => p.definition) };
 }
 
 /** M70-T2: the brief the builder stated in a turn (its last one), as it is kept in the turn's transcript. */
