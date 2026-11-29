@@ -1,6 +1,6 @@
 import { emptyUsage, type ChatRequest, type ChatResponse, type LlmChat } from "@realentity/storm-llm";
-import { TRIGGER_EVENTS } from "@realentity/storm-shared";
-import { defaultCatalog, describeCatalog, PipelineCompiler } from "@realentity/storm-steps";
+import { AppDefinitionSchema, FIELD_KINDS, NeedsSchema, PipelineDefinitionSchema, TRIGGER_EVENTS } from "@realentity/storm-shared";
+import { defaultCatalog, describeCatalog, describeFormat, PipelineCompiler } from "@realentity/storm-steps";
 import { Builder } from "./builder";
 
 const catalog = defaultCatalog();
@@ -53,7 +53,15 @@ describe("the builder's system prompt (M72-U1)", () => {
     const index = system.slice(system.indexOf("\nSteps ("));
     expect(index.match(/^- [a-z]+\.[a-zA-Z]+( \[side effect\])?: /gm)).toHaveLength(types.size);
     expect(index).toContain("- email.send [side effect]: Sends an email");
-    expect(system.length).toBeLessThan(describeCatalog(catalog).length / 1.5);
+    // The whole catalog alone was 54,000 characters, the prompt with it 67,000.
+    expect(system.length).toBeLessThan(40_000);
+  });
+
+  it("has the formats generated from their schemas, so a change of a schema reaches it", () => {
+    expect(system).toContain(describeFormat(PipelineDefinitionSchema));
+    expect(system).toContain(describeFormat(AppDefinitionSchema, { Needs: NeedsSchema }));
+    for (const kind of FIELD_KINDS) expect(system).toContain(`"${kind}"`);
+    for (const event of TRIGGER_EVENTS) expect(system).toContain(`on: "${event}"`);
   });
 
   it("is the same for every builder: nothing in it changes during a chat", () => {
