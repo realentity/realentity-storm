@@ -15,6 +15,9 @@ const NOT_YET = [
   // No longer cut off (64,000 tokens, streamed); one request's URL taken from its item where the example's map
   // builds it: the same design, which the eval doesn't see through yet.
   "Lockbox",
+  // Its recorded answer put a number in http.fetch's query (count: 1), which the compiler now refuses (M67-I1): it
+  // would have failed on its first run. Recorded again from a paid run.
+  "Trips with bookings from email, reminders and briefings",
 ];
 
 // M67-T6 (with M70-T8): the builder's good answers, recorded from paid runs (eval:builder --record), judged again on

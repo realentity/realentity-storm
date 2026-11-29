@@ -358,6 +358,21 @@ steps:
     });
   });
 
+  // M67-I1: found by running the recorded answers: `count: 1` beside a reference compiled, and its first run refused it
+  it("checks a value's literal parts even when another part of it is a reference; only those wait for the run", () => {
+    const fetch = (query: Record<string, unknown>) =>
+      compiler.compile({
+        name: "Geo",
+        trigger: { on: "flow.later" },
+        policy: { allowedDomains: ["geo.example.org"] },
+        steps: [{ id: "geo", type: "http.fetch", with: { url: "https://geo.example.org/search", query } }],
+      });
+    expect(errorsOf(fetch({ name: "{{trigger.data.place}}", count: 1 }))).toEqual([expect.stringMatching(/^steps\[0\]\.with\.query\.count: .*string/)]);
+    ok(fetch({ name: "{{trigger.data.place}}", count: "1" }));
+    // A reference where text goes is the runner's to check, once resolved.
+    ok(fetch({ name: "{{trigger.data.place}}", count: "{{trigger.data.count}}" }));
+  });
+
   // M2-U5
   it("classifies every catalog step that takes files as a side effect", () => {
     // M46: an App entity's stored file, read inside Storm (file.read's text) or shown to the model as any content is
