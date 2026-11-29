@@ -1,4 +1,6 @@
 import {
+  type AppDraftSummaryView,
+  type AppDraftView,
   type IntegrationCreate,
   type IntegrationTestView,
   type IntegrationUpdate,
@@ -419,7 +421,15 @@ export const api = {
     save: (chatId: string, messageId: string) => request<BuilderChatView>("POST", `/builder/chats/${chatId}/messages/${messageId}/save`),
     dryRun: (chatId: string, messageId: string) =>
       request<BuilderDryRunResponse>("POST", `/builder/chats/${chatId}/messages/${messageId}/dry-run`),
-    saveApp: (chatId: string, messageId: string) =>
-      request<BuilderChatView>("POST", `/builder/chats/${chatId}/messages/${messageId}/save-app`),
+    /** M72-T2: its App's draft saved; `overChanges`: over what changed in the saved App since the draft began. */
+    saveApp: (chatId: string, messageId: string, overChanges = false) =>
+      request<BuilderChatView>("POST", `/builder/chats/${chatId}/messages/${messageId}/save-app`, { overChanges }),
+  },
+  /** M72-T2: the App drafts, changed and not saved yet: one per App. */
+  appDrafts: {
+    list: () => request<AppDraftSummaryView[]>("GET", "/app-drafts"),
+    get: (draftId: string) => request<AppDraftView>("GET", `/app-drafts/${draftId}`),
+    save: (draftId: string, overChanges = false) => request<AppDraftView>("POST", `/app-drafts/${draftId}/save`, { overChanges }),
+    discard: (draftId: string) => request<void>("POST", `/app-drafts/${draftId}/discard`),
   },
 };

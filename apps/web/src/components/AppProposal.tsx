@@ -1,9 +1,11 @@
-import { type BuilderChatView, type BuilderMessageView } from "@realentity/storm-shared";
+import { type AppDraftConflictView, type BuilderChatView, type BuilderMessageView } from "@realentity/storm-shared";
 import { AppChecklist } from "./AppChecklist";
 import { NeedsCard } from "./NeedsCard";
 import { IconDeviceFloppy, IconPencil } from "@tabler/icons-react";
+import { useState } from "react";
 import { Link } from "react-router-dom";
 import { toast } from "react-toastify";
+import { ApiError } from "../lib/api";
 import { api } from "../lib/endpoints";
 import { useAction } from "../lib/use-load";
 import { ErrorAlert } from "./ui";
@@ -27,8 +29,14 @@ export function AppProposal({
   const proposal = message.appProposal!;
   const action = useAction();
   const open = proposal.status === "open";
-  const save = async () => {
-    const saved = await action.run(() => api.builder.saveApp(chat.chatId, message.messageId));
+  // M72-T2: the saved App changed since its draft began: what changed there, until the user decides.
+  const [conflict, setConflict] = useState<AppDraftConflictView | null>(null);
+  const save = async (overChanges = false) => {
+    setConflict(null);
+    const saved = await action.run(
+      () => api.builder.saveApp(chat.chatId, message.messageId, overChanges),
+      (error) => setConflict(conflictOf(error)),
+    );
     if (!saved) return;
     toast.success(`Saved "${proposal.app.name}" and ${proposal.pipelines.length} pipeline(s)`);
     onChanged();
@@ -74,7 +82,26 @@ export function AppProposal({
         </div>
       </div>
       <div className="card-body d-flex flex-column gap-2">
-        <ErrorAlert error={action.error} />
+        {conflict ? (
+          <div className="alert alert-warning mb-0" data-testid="app-proposal-conflict">
+            <div className="fw-bold mb-1">{conflict.message}</div>
+            <ul className="small mb-2 ps-3">
+              {conflict.changedSince.map((c) => (
+                <li key={c}>{c}</li>
+              ))}
+            </ul>
+            <div className="btn-list">
+              <button type="button" className="btn btn-warning" disabled={action.busy} onClick={() => void save(true)} data-testid="save-app-over-changes">
+                Save over them
+              </button>
+              <button type="button" className="btn" onClick={() => setConflict(null)}>
+                Keep them, don't save
+              </button>
+            </div>
+          </div>
+        ) : (
+          <ErrorAlert error={action.error} />
+        )}
         {/* M67-T7: what has to be set up before it works: said before it is saved, then ticked off once it is. */}
         {open && proposal.setup.length > 0 && (
           <div data-testid="app-proposal-setup">
@@ -116,6 +143,13 @@ export function AppProposal({
       </div>
     </div>
   );
+}
+
+/** A Save refused because the saved App changed since its draft began, with what changed; null: any other error. */
+function conflictOf(error: unknown): AppDraftConflictView | null {
+  if (!(error instanceof ApiError) || error.status !== 409) return null;
+  const body = error.body as Partial<AppDraftConflictView> | null;
+  return Array.isArray(body?.changedSince) ? { message: error.message, changedSince: body.changedSince } : null;
 }
 
 function Part({ title, isNew, changes, source }: { title: string; isNew: boolean; changes: string[]; source: string }) {

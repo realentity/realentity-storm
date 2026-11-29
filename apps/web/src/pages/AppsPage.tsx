@@ -1,5 +1,6 @@
 import { IconPlus } from "@tabler/icons-react";
 import { Link } from "react-router-dom";
+import { AppDrafts } from "../components/AppDrafts";
 import { ExamplesGallery } from "../components/ExamplesGallery";
 import { ImportYaml } from "../components/ImportYaml";
 import { Empty, ErrorAlert, Loading, PageHeader } from "../components/ui";
@@ -25,6 +26,8 @@ export function AppsPage() {
         }
       />
       <ErrorAlert error={apps.error} />
+      {/* M72-T2: what was changed in a chat and not saved yet. */}
+      <AppDrafts onChanged={apps.reload} />
       {!apps.data && !apps.error && <Loading />}
       {apps.data?.length === 0 && <Empty>No Apps yet. An App groups data types and the pipelines that write, read and watch them.</Empty>}
       <div className="row row-cards">
