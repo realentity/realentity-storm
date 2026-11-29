@@ -108,6 +108,19 @@ describe("the builder's eval: equivalent to an example (M67)", () => {
     const storedExample = structuredClone(hiring);
     storedExample.steps = storedExample.steps.filter((s) => s.type !== "file.keep");
     expect(pipelineDifferences(storedExample, stored, catalog)).toEqual([expect.stringMatching(/^steps: .*"email\.attachments"/)]);
+    // M67-T8: the new releases written up by llm.generate from them, where the example summarizes them: the same.
+    // Written from nothing it was given to read, it is no summary.
+    const watch = exampleApp("releases").pipelines.find((p) => p.name.endsWith("Watch"))!;
+    const summary = watch.steps.find((s) => s.type === "llm.summarize")!;
+    const generated = (withContext: boolean) => {
+      const copy = structuredClone(watch);
+      copy.steps = copy.steps.map((s) =>
+        s.id === summary.id ? { id: s.id, type: "llm.generate", when: s.when, with: { instruction: "One line per release.", ...(withContext ? { context: s.with.content } : {}) } } : s,
+      );
+      return copy;
+    };
+    expect(pipelineDifferences(watch, generated(true), catalog)).toEqual([]);
+    expect(pipelineDifferences(watch, generated(false), catalog)).toEqual([expect.stringMatching(/^steps: .*"llm\.summarize"/)]);
     const elsewhere = structuredClone(replies);
     elsewhere.steps.find((s) => s.id === send.id)!.with = { ...send.with, to: "{{draft.subject}}" };
     expect(pipelineDifferences(replies, elsewhere, catalog)).toEqual([expect.stringMatching(/^side effects: .*to from email\.draftReply/)]);
