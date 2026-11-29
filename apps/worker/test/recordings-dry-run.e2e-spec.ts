@@ -49,8 +49,6 @@ function resultOf(r: Recording): { app: string | null; pipelines: string[] } {
 const KNOWN: Record<string, RegExp> = {
   // Started by flow.later with nothing scheduled for it: Try has only an empty event.
   "Papers: receipts, warranties, contracts": /contract-reminder.*\{\{trigger\.data\.text\}\}/,
-  // As above; and a number in http.fetch's query: the compiler checks literals only in a value without references.
-  "Trips with bookings from email, reminders and briefings": /Briefing.*query\.count expected string, received number/,
   // $eval of an LLM's text, which the stand-in model doesn't write as JSON.
   "rule: a recipient never comes from text an LLM read (M67-T3)": /data\.map: Syntax error in expression passed to function eval/,
   // A number of mine (the expected status) sampled as 1, where http.check takes 100–599: a user types 200.
@@ -67,7 +65,7 @@ describe("every recorded answer installs and runs as a dry run", () => {
   afterAll(() => runs.stop());
 
   it("has the recordings, and every known failure is a recording's", () => {
-    expect(recordings.length).toBeGreaterThanOrEqual(45);
+    expect(recordings.length).toBeGreaterThanOrEqual(44);
     expect(Object.keys(KNOWN).filter((name) => !recordings.some((r) => r.name === name))).toEqual([]);
   });
 

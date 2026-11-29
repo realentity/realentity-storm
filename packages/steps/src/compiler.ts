@@ -265,8 +265,15 @@ export class PipelineCompiler {
         describeSchema(fieldSchema).kind !== "unknown"
       ) {
         errors.push({ path: fieldPath, message: `expects ${formatType(describeSchema(fieldSchema))}; text with references is a string` });
+      } else if (typeof value === "object" && value !== null) {
+        // Its literal parts checked now (a number where text goes, a field missing): only the parts with references wait
+        // for the runner, which checks them once resolved.
+        const literal = fieldSchema.safeParse(value);
+        for (const issue of literal.success ? [] : literal.error.issues) {
+          if (referencesIn(valueAt(value, issue.path)).length > 0) continue;
+          errors.push({ path: `${fieldPath}${issue.path.length ? `.${formatPath(issue.path)}` : ""}`, message: issue.message });
+        }
       }
-      // Values with references nested deeper are validated by the runner against the schema once resolved.
     }
   }
 
@@ -917,6 +924,13 @@ const KIND_NAMES: Record<Need["kind"], string> = {
   email: "an email account",
   google: "a Google account",
 };
+
+/** The part of a value an issue's path points to (undefined: a key that isn't there). */
+function valueAt(value: unknown, path: PropertyKey[]): unknown {
+  let at = value;
+  for (const key of path) at = at !== null && typeof at === "object" ? (at as Record<PropertyKey, unknown>)[key] : undefined;
+  return at;
+}
 
 function formatPath(path: PropertyKey[]): string {
   return path.map((segment, i) => (typeof segment === "number" ? `[${segment}]` : `${i ? "." : ""}${String(segment)}`)).join("");
