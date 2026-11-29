@@ -91,11 +91,12 @@ export const TEST_BUILDER_LLM = {
     if (!shown || !place) {
       return Promise.resolve({ content: [{ type: "text", text: "Which place should I add?" }], stopReason: "end_turn", usage });
     }
-    const pipeline = parse(shown) as { steps: { id: string; with: Record<string, unknown> }[] };
+    // M72-T4: the change made at its place with edit_part, on the pipeline as shown (the editor's draft first).
+    const pipeline = parse(shown) as { name: string; steps: { id: string; with: Record<string, unknown> }[] };
     const search = pipeline.steps.find((s) => s.id === "search");
-    if (search) search.with.query = `${String(search.with.query)} ${place}`;
+    const edits = search ? [{ op: "set", at: "steps.search.with.query", value: `${String(search.with.query)} ${place}` }] : [];
     return Promise.resolve({
-      content: [{ type: "tool_use", id: "toolu_e2e", name: "propose_pipeline", input: { summary: `Also search in ${place}`, pipeline } }],
+      content: [{ type: "tool_use", id: "toolu_e2e", name: "edit_part", input: { summary: `Also search in ${place}`, part: pipeline.name, edits } }],
       stopReason: "tool_use",
       usage,
     });

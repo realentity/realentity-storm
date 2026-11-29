@@ -1,0 +1,193 @@
+import { createPrismaConnection, type PrismaConnection } from "@realentity/storm-db";
+import { type AppDraftView, type BuilderChatView, type PipelineDetailView } from "@realentity/storm-shared";
+import type request from "supertest";
+import { parse } from "yaml";
+import { callTools, say, ScriptedChat, statePlan, toolResults } from "./support/scripted-chat";
+import { createTestApp, type TestApp } from "./support/test-app";
+
+// M72-T4: the builder works on parts: create_part writes one whole, edit_part changes one at named places (nothing else
+// in it changes), read_part shows one as it is now, remove_part takes out one added in the chat. Each change is a
+// proposal as before: an App's draft's next version, or a pipeline's.
+
+const READING = `name: Reading list
+icon: book
+# what I read
+types:
+  Book:
+    key: url
+    title: title
+    fields:
+      url: { type: url, required: true }
+      title: { type: text, required: true }
+`;
+const COLLECT = {
+  name: "Book feed",
+  app: "Reading list",
+  policy: { allowedDomains: ["books.example.org"] },
+  steps: [
+    { id: "feed", type: "http.fetch", with: { url: "https://books.example.org/new.atom" } },
+    { id: "save", type: "data.save", with: { items: "{{feed.items}}", type: "Book" } },
+  ],
+};
+const FEED = {
+  name: "Release feed",
+  policy: { allowedDomains: ["releases.example.org"] },
+  steps: [{ id: "feed", type: "http.fetch", with: { url: "https://releases.example.org/feed.atom" } }],
+};
+
+const create = (kind: "app" | "pipeline", part: unknown, summary = "A part") => callTools({ name: "create_part", input: { summary, kind, part } });
+const edit = (part: string, edits: unknown[], summary = "A change") => callTools({ name: "edit_part", input: { summary, part, edits } });
+
+describe("the builder's part tools", () => {
+  let api: TestApp;
+  let agent: ReturnType<typeof request.agent>;
+  let db: PrismaConnection;
+  const llm = new ScriptedChat();
+
+  beforeAll(async () => {
+    api = await createTestApp({ builderLlm: llm });
+    agent = await api.signedIn();
+    db = createPrismaConnection();
+  });
+
+  afterEach(async () => {
+    llm.reset();
+    await db.client.builderChat.deleteMany();
+    await db.client.appDraft.deleteMany();
+    await db.client.pipeline.deleteMany();
+    await db.client.app.deleteMany();
+  });
+
+  afterAll(async () => {
+    await db.close();
+    await api.close();
+  });
+
+  const newChat = async (body: object = {}) => (await agent.post("/api/builder/chats").send(body).expect(201)).body as BuilderChatView;
+  const send = async (chatId: string, text: string, editor?: { source: string }) =>
+    (await agent.post(`/api/builder/chats/${chatId}/messages`).send({ text, ...(editor ? { editor } : {}) }).expect(200)).body as BuilderChatView;
+  /** A new chat whose plan is stated: the next message answers it, and it may build. */
+  const plannedChat = async () => {
+    const chat = await newChat();
+    llm.first(...statePlan({ summary: "A reading list filled from a feed.", app: { name: "Reading list", types: [{ name: "Book", about: "a book", fields: ["title"] }] }, pipelines: [] }));
+    await send(chat.chatId, "I have an idea.");
+    llm.requests.length = 0;
+    return chat;
+  };
+  const draftOf = async (chat: BuilderChatView) => {
+    const drafts = (await agent.get("/api/app-drafts").expect(200)).body as { draftId: string; name: string }[];
+    return (await agent.get(`/api/app-drafts/${drafts.find((d) => d.name === "Reading list")!.draftId}`).expect(200)).body as AppDraftView & { chatIds: string[] };
+  };
+  const lastAnswer = (chat: BuilderChatView) => chat.messages.at(-1)!;
+
+  it("a new App built part by part: the App, then its pipeline joining its draft; then each changed at a place, nothing else", async () => {
+    const chat = await plannedChat();
+    llm.answer(create("app", READING, "The reading list"), create("pipeline", COLLECT, "Fills it from the feed"), say("The App and its feed."));
+    const built = await send(chat.chatId, "Agreed.");
+    expect(toolResults(llm.requests[1])[0]).toMatchObject({ content: expect.stringContaining('A new App "Reading list".') as unknown });
+    expect(lastAnswer(built).appProposal).toMatchObject({ app: { name: "Reading list", isNew: true }, pipelines: [{ name: "Book feed", isNew: true }] });
+    expect(built.plan?.parts).toEqual([{ kind: "app", name: "Reading list", status: "built" }]);
+
+    // A field added to the App and the pipeline's url changed: each at its place, the rest (its comment too) kept.
+    llm.requests.length = 0;
+    llm.answer(
+      edit("Reading list", [{ op: "add", at: "types.Book.fields.year", value: { type: "number" } }], "Books get their year"),
+      edit("Book feed", [{ op: "set", at: "steps.feed.with.url", value: "https://books.example.org/all.atom" }], "The whole feed"),
+      say("Year added, and the whole feed."),
+    );
+    const changed = await send(chat.chatId, "Keep each book's year, and read the whole feed.");
+    const results = [toolResults(llm.requests[1])[0], toolResults(llm.requests[2])[0]];
+    expect(results[0].content).toMatch(/^Applied: add types\.Book\.fields\.year\.\nCompiled\./);
+    expect(results[0].content).toContain("Changed since the draft's last version:");
+    expect(results[1].content).toMatch(/^Applied: change steps\.feed\.with\.url\.\nCompiled\./);
+    const proposal = lastAnswer(changed).appProposal!;
+    expect(proposal.app.source).toContain("# what I read");
+    expect(parse(proposal.app.source)).toEqual({ ...(parse(READING) as object), types: { Book: { ...(parse(READING) as { types: { Book: object } }).types.Book, fields: { ...(parse(READING) as { types: { Book: { fields: object } } }).types.Book.fields, year: { type: "number" } } } } });
+    expect(proposal.pipelines).toHaveLength(1);
+    expect(proposal.pipelines[0].source).toContain("https://books.example.org/all.atom");
+
+    // One version per turn: what the turn ended with.
+    const draft = await draftOf(changed);
+    expect(draft.version).toBe(2);
+    expect(parse(draft.source)).toMatchObject({ types: { Book: { fields: { year: { type: "number" } } } } });
+  });
+
+  it("read_part: a part as it is now; edits that don't apply, or don't compile, come back and change nothing", async () => {
+    const chat = await plannedChat();
+    llm.answer(create("app", READING), say("The App."));
+    await send(chat.chatId, "Agreed.");
+
+    llm.requests.length = 0;
+    llm.answer(
+      callTools({ name: "read_part", input: { part: "Reading list" } }),
+      callTools({ name: "read_part", input: { part: "Book feed" } }),
+      edit("Reading list", [{ op: "set", at: "types.Book.fields.isbn", value: { type: "text" } }]),
+      edit("Reading list", [{ op: "set", at: "types.Book.key", value: "isbn" }]),
+      say("Neither held."),
+    );
+    const after = await send(chat.chatId, "Key the books by isbn.");
+    expect(toolResults(llm.requests[1])[0]).toMatchObject({ content: expect.stringMatching(/^"Reading list" as it is in this chat's draft:\nname: Reading list/) as unknown });
+    expect(toolResults(llm.requests[2])[0]).toEqual(expect.objectContaining({ is_error: true, content: 'No part "Book feed" here. The parts: "Reading list".' }));
+    expect(toolResults(llm.requests[3])[0]).toEqual(
+      expect.objectContaining({ is_error: true, content: 'No edit applied:\n- types.Book.fields.isbn: no "isbn" in types.Book.fields (there are: url, title)' }),
+    );
+    expect(toolResults(llm.requests[4])[0]).toMatchObject({ is_error: true, content: expect.stringMatching(/^Applied: change types\.Book\.key\. But then:\nIt doesn't hold together:\n- types\.Book\.key: "isbn" is not one of the fields/) as unknown });
+    expect(lastAnswer(after)).toMatchObject({ appProposal: null, compileErrors: [{ path: "types.Book.key" }] });
+    expect((await draftOf(after)).version).toBe(1);
+  });
+
+  it("remove_part: a pipeline added in the chat's draft taken out; a saved one is deleted on its page", async () => {
+    const chat = await plannedChat();
+    llm.answer(create("app", READING), create("pipeline", COLLECT), say("The App and its feed."));
+    await send(chat.chatId, "Agreed.");
+    llm.answer(callTools({ name: "remove_part", input: { summary: "Not needed", part: "Book feed" } }), say("Just the App."));
+    const removed = await send(chat.chatId, "No feed after all.");
+    expect(toolResults(llm.last)[0].content).toContain('pipeline "Book feed" removed');
+    expect(lastAnswer(removed).appProposal?.pipelines).toEqual([]);
+
+    llm.answer(callTools({ name: "remove_part", input: { summary: "x", part: "Book feed" } }), say("Not there."));
+    await send(chat.chatId, "Remove the feed.");
+    expect(toolResults(llm.last)[0]).toMatchObject({ is_error: true, content: expect.stringContaining("isn't a pipeline added in this chat's draft") as unknown });
+  });
+
+  it("a saved App and its pipeline, changed in its chat at named places", async () => {
+    const app = (await agent.post("/api/apps").send({ source: READING }).expect(201)).body as { appId: string };
+    await agent.post("/api/pipelines").send({ source: JSON.stringify(COLLECT) }).expect(201);
+    const chat = await newChat({ appId: app.appId });
+    llm.answer(
+      edit("Reading list", [{ op: "add", at: "types.Book.fields.author", value: { type: "text" } }]),
+      edit("Book feed", [{ op: "set", at: "steps[feed].with.url", value: "https://books.example.org/all.atom" }]),
+      say("Author added, and the whole feed."),
+    );
+    const changed = await send(chat.chatId, "Keep the author, and read the whole feed.");
+    expect(toolResults(llm.requests[1])[0].content).toContain('Changes to "Reading list":');
+    // The saved pipeline, changed from what it is, joins the App's draft: the turn keeps both changes.
+    expect(toolResults(llm.requests[2])[0].content).toMatch(/^Applied: change steps\[feed\]\.with\.url\.\nCompiled\./);
+    const proposal = lastAnswer(changed).appProposal!;
+    expect(parse(proposal.app.source)).toMatchObject({ types: { Book: { fields: { author: { type: "text" } } } } });
+    expect(proposal.pipelines).toMatchObject([{ name: "Book feed", isNew: false }]);
+    expect(proposal.pipelines[0].source).toContain("https://books.example.org/all.atom");
+
+    llm.answer(callTools({ name: "read_part", input: { part: "Book feed" } }), say("There it is."));
+    await send(chat.chatId, "Show me the feed.");
+    expect(toolResults(llm.last)[0].content).toMatch(/^"Book feed" as it is in this chat's draft:\nname: Book feed\napp: Reading list/);
+  });
+
+  it("a pipeline's chat: an edit builds on the chat's open proposal; the editor's unsaved draft comes before both", async () => {
+    const pipeline = (await agent.post("/api/pipelines").send({ source: JSON.stringify(FEED) }).expect(201)).body as PipelineDetailView;
+    const chat = await newChat({ pipelineId: pipeline.pipelineId });
+    llm.answer(edit("Release feed", [{ op: "add", at: "description", value: "New releases" }]), say("Described."));
+    const first = await send(chat.chatId, "Describe it.");
+    expect(lastAnswer(first).proposal).toMatchObject({ status: "open", definition: { description: "New releases" } });
+
+    llm.answer(edit("Release feed", [{ op: "set", at: "steps.feed.with.url", value: "https://releases.example.org/all.atom" }]), say("The whole feed."));
+    const second = await send(chat.chatId, "Read the whole feed.");
+    expect(lastAnswer(second).proposal).toMatchObject({ definition: { description: "New releases", steps: [{ with: { url: "https://releases.example.org/all.atom" } }] } });
+
+    const unsaved = `name: Release feed\ndescription: Mine, not saved\npolicy: { allowedDomains: [releases.example.org] }\nsteps:\n  - id: feed\n    type: http.fetch\n    with: { url: "https://releases.example.org/feed.atom" }\n`;
+    llm.answer(edit("Release feed", [{ op: "add", at: "policy.allowedDomains", value: "cdn.example.org" }]), say("The CDN too."));
+    const edited = await send(chat.chatId, "Allow the CDN too.", { source: unsaved });
+    expect(toolResults(llm.requests.at(-1)!)[0].content).toMatch(/^Applied: add policy\.allowedDomains\.\nCompiled\./);
+    expect(lastAnswer(edited).proposal).toMatchObject({ definition: { description: "Mine, not saved", policy: { allowedDomains: ["releases.example.org", "cdn.example.org"] } } });
+  });
+});

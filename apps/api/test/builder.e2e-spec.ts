@@ -120,8 +120,10 @@ describe("builder chat", () => {
     expect(system).toContain("- email.send [side effect]: Sends an email");
     expect(system).not.toContain("shell");
     expect(tools.map((t) => t.name)).toEqual([
-      "propose_pipeline",
-      "propose_app",
+      "read_part",
+      "create_part",
+      "edit_part",
+      "remove_part",
       "state_plan",
       "read_step",
       "draft_type",
@@ -227,7 +229,7 @@ describe("builder chat", () => {
     expect(first.plan).toBeNull();
 
     // Stated and proposed in the same turn: the plan is shown, the proposal still waits for the answer.
-    llm.answer(callTools({ name: "state_plan", input: PLAN }, { name: "propose_pipeline", input: { summary: "x", pipeline: replies() } }), say("Agreed?"));
+    llm.answer(callTools({ name: "state_plan", input: PLAN }, { name: "create_part", input: { summary: "x", kind: "pipeline", part: replies() } }), say("Agreed?"));
     const briefed = await send(chat.chatId, "Go on.");
     expect(briefed.messages[3]).toMatchObject({ proposal: null, plan: { version: 1, plan: { summary: PLAN.summary, changes: [], keeps: [], setup: [], cannot: [] } } });
     expect(toolResults(llm.last)[1]).toMatchObject({ is_error: true });
@@ -281,7 +283,7 @@ describe("builder chat", () => {
     expect(lastProposal(await send(chat.chatId, "Read Work instead.")).proposal).toMatchObject({ status: "open" });
     // Its plan says what changes and what stays, and it is made in the same message.
     const plan = { summary: "Reads Archive.", pipelines: [], changes: ["read the Archive folder"], keeps: ["the replies, as they are"] };
-    llm.answer(callTools({ name: "state_plan", input: plan }, { name: "propose_pipeline", input: { summary: "Archive", pipeline: replies(undefined, "Archive") } }), say("Archive now."));
+    llm.answer(callTools({ name: "state_plan", input: plan }, { name: "create_part", input: { summary: "Archive", kind: "pipeline", part: replies(undefined, "Archive") } }), say("Archive now."));
     const changed = await send(chat.chatId, "Read Archive, and keep the replies.");
     expect(toolResults(llm.requests.at(-1)!)).toMatchObject([{ content: expect.stringContaining("Kept as the plan") as unknown }, { content: expect.stringContaining("Compiled.") as unknown }]);
     expect(changed.plan).toMatchObject({ version: 1, plan: { changes: plan.changes, keeps: plan.keeps }, parts: [] });
