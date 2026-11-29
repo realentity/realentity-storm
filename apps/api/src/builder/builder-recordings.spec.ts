@@ -9,13 +9,12 @@ const cases = loadCases();
  * one leaves this list.
  */
 const NOT_YET = [
-  // Scores leads (llm.score) and leaves out a text field of mine on Lead, two runs alike.
+  // Scores leads with llm.score, and a Lead's client is a ref to the Client where the example keeps its name as text:
+  // three runs alike, both Storm capabilities the example doesn't use (for the example Apps' review).
   "Clients",
   // No longer cut off (64,000 tokens, streamed); one request's URL taken from its item where the example's map
   // builds it: the same design, which the eval doesn't see through yet.
   "Lockbox",
-  // Reads the weather (http.fetch) for the packing list; another run made Countdown cancel a start too.
-  "Trips with bookings from email, reminders and briefings",
 ];
 
 // M67-T6 (with M70-T8): the builder's good answers, recorded from paid runs (eval:builder --record), judged again on
