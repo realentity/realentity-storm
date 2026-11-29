@@ -4,8 +4,8 @@ import { parse } from "yaml";
 
 /** M67-T5: the App the chat proposes to run: the starter example (its feeds read by the http.fetch stand-in), named its own. */
 export const CHAT_APP = "Chat releases";
-function chatApp(): { summary: string; app: string; pipelines: unknown[] } {
-  const renamed = (source: string) => source.replaceAll("Releases to read", CHAT_APP);
+function chatApp(name = CHAT_APP): { summary: string; app: string; pipelines: unknown[] } {
+  const renamed = (source: string) => source.replaceAll("Releases to read", name);
   const [app, ...pipelines] = readAppPackage(exampleFiles()["releases-to-read"]).documents;
   return { summary: "New releases of the projects you follow, to read", app: renamed(app.source), pipelines: pipelines.map((p) => parse(renamed(p.source)) as unknown) };
 }
@@ -56,19 +56,22 @@ export const TEST_BUILDER_LLM = {
       )
       .filter(Boolean)
       .at(-1);
-    // M67-T5: a new idea to run: a brief of the starter's kind; agreed, the starter proposed as an App of its own.
-    if (/a new idea to run:/i.test(texts.at(-1) ?? "")) {
+    // M67-T5: a new idea to run: a brief of the starter's kind; agreed, the starter proposed as an App of its own,
+    // named as the idea said ("a new idea to run as <name>: …", M72-T2), else CHAT_APP.
+    const idea = texts.map((t) => /a new idea to run(?: as ([^:]+))?:/i.exec(t)).filter(Boolean).at(-1);
+    const named = idea?.[1]?.trim() ?? CHAT_APP;
+    if (/a new idea to run(?: as [^:]+)?:/i.test(texts.at(-1) ?? "")) {
       const brief = {
         summary: "Reads the release feeds of the projects you follow and keeps each new release to read.",
-        app: { name: CHAT_APP, types: [{ name: "Release", about: "a release of a project you follow", fields: ["its title", "its page"] }] },
+        app: { name: named, types: [{ name: "Release", about: "a release of a project you follow", fields: ["its title", "its page"] }] },
         pipelines: [{ name: "Read feeds", trigger: "every day at 9:00, and its Check now button", does: "reads each feed", sends: "nothing" }],
         setup: [],
         cannot: [],
       };
       return Promise.resolve({ content: [{ type: "tool_use", id: "toolu_run_brief", name: "state_brief", input: brief }], stopReason: "tool_use", usage });
     }
-    if (/\bagreed: propose it/i.test(texts.at(-1) ?? "") && texts.some((t) => /a new idea to run:/i.test(t))) {
-      return Promise.resolve({ content: [{ type: "tool_use", id: "toolu_run_app", name: "propose_app", input: chatApp() }], stopReason: "tool_use", usage });
+    if (/\bagreed: propose it/i.test(texts.at(-1) ?? "") && idea) {
+      return Promise.resolve({ content: [{ type: "tool_use", id: "toolu_run_app", name: "propose_app", input: chatApp(named) }], stopReason: "tool_use", usage });
     }
     // M70-T2: a new idea is said back as a brief first.
     if (/a new idea:/i.test(texts.at(-1) ?? "")) {
