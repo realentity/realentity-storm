@@ -1,0 +1,47 @@
+import { expect, test } from "@playwright/test";
+import { CHAT_APP } from "../src/test-builder";
+
+// M67-T5: from the chat to a run. A new idea in the builder's chat, said back as a brief, agreed, proposed as an App
+// with its pipeline, saved; then tried (a dry run saves nothing) and run from its list's button, which keeps what it read.
+// The model is scripted (src/test-builder.ts) and the feeds are read by the http.fetch stand-in (src/test-steps.ts).
+test("from the chat to a run: briefed, proposed, saved, tried and run", async ({ page }) => {
+  await page.goto("/builder");
+  await page.getByTestId("builder-input").fill("A new idea to run: keep the new releases of the projects I follow, for me to read.");
+  await page.getByTestId("builder-send").click();
+  await expect(page.getByTestId("builder-brief").getByTestId("brief-app")).toContainText(`The App: ${CHAT_APP}`);
+  await expect(page.getByTestId("builder-answer").last()).toContainText("agreed?");
+  await expect(page.getByTestId("app-proposal")).toHaveCount(0);
+
+  // Agreed: the App and its pipeline, one proposal, saved together.
+  await page.getByTestId("builder-input").fill("Agreed: propose it.");
+  await page.getByTestId("builder-send").click();
+  const proposal = page.getByTestId("app-proposal");
+  await expect(proposal).toHaveCount(1);
+  await expect(proposal.getByTestId("app-proposal-part")).toHaveCount(2);
+  await expect(proposal).toContainText(`App: ${CHAT_APP}`);
+  await expect(proposal).toContainText(`Pipeline: ${CHAT_APP} · Read feeds`);
+  await proposal.getByTestId("save-app-proposal").click();
+  await expect(proposal).toContainText("Saved");
+  await proposal.getByRole("link", { name: "Open the App" }).click();
+  await page.waitForURL(/\/apps\/[0-9a-f-]{36}$/);
+  const appId = new URL(page.url()).pathname.split("/").pop()!;
+  await expect(page.getByTestId("pipelines-off").getByTestId("pipeline-off")).toHaveCount(1);
+
+  // Tried: a dry run of its pipeline is DONE, and keeps nothing.
+  const pipelines = (await (await page.request.get("/api/pipelines")).json()) as { pipelineId: string; name: string }[];
+  const pipeline = pipelines.find((p) => p.name === `${CHAT_APP} · Read feeds`)!;
+  expect(pipeline).toBeDefined();
+  await page.goto(`/pipelines/${pipeline.pipelineId}`);
+  await page.getByRole("button", { name: "Dry run" }).click();
+  await expect(page.getByText("DONE").first()).toBeVisible({ timeout: 20_000 });
+  await page.goto(`/a/${appId}/Release`);
+  await expect(page.getByTestId("entity-row")).toHaveCount(0);
+
+  // Run from its list's button: what the feed gave is kept, each release new, to read.
+  await page.getByRole("button", { name: "Check now" }).click();
+  await page.waitForURL(/\/runs\//);
+  await expect(page.getByText("DONE").first()).toBeVisible({ timeout: 20_000 });
+  await page.goto(`/a/${appId}/Release`);
+  await expect(page.getByTestId("entity-row")).toHaveCount(2);
+  await expect(page.getByTestId("entity-row").first()).toContainText("new");
+});
