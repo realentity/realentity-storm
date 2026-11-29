@@ -10,9 +10,15 @@ This repository is public. Everything committed here, in every commit, is visibl
 - One small branch per change, from an up-to-date `main`, named by kind: `feat/…`, `fix/…`, `docs/…`, `chore/…`.
 - The branch goes to GitHub with a pull request to `main`; CI runs on it (the browser tests only run on pull
   requests). It is squash-merged: one commit on `main` per change, the pull request's title as its message, so the
-  title says what changed. `main` stays linear.
+  title says what changed. `main` stays linear, but for the merge commits of integration branches (below).
 - After the merge the branch is deleted, on GitHub and locally (`git branch -D`, since a squashed branch doesn't look
   merged; `git fetch --prune`).
+- A milestone's work goes through an integration branch, so `main` never has half of one: `feat/m72-<name>`, from an
+  up-to-date `main`. Each of its changes is a small branch from the integration branch, with a pull request into it,
+  CI (browser tests included) and a squash merge there, as above. `main` is merged into it now and then, so it
+  doesn't drift. When the milestone is done, one pull request from it to `main`, merged with a merge commit, so each
+  change keeps its own commit on `main`; then the integration branch is deleted too. A fix or change outside a
+  milestone goes straight to `main`, as above.
 - Before committing: `pnpm lint`, `pnpm typecheck`, `pnpm test`; for changes to the api or worker also
   `pnpm test:e2e` (Docker); for the web app `pnpm test:web`.
 
