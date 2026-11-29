@@ -169,6 +169,8 @@ async function main(): Promise<void> {
   const { covered, gaps } = matrix(loadCases());
   const saved = flag("--rescore");
   if (saved) return rescore(saved);
+  // M67-T6: --record <results files…>: every argument after it.
+  if (args.includes("--record")) return record(args.slice(args.indexOf("--record") + 1));
   if (args.includes("--list")) {
     for (const c of cases) console.log(`${c.name}${c.file ? ` (${c.file})` : ""}`);
     console.log(`\n${cases.length} cases. Capabilities no case uses (${gaps.length}): ${gaps.join(", ") || "none"}`);
@@ -425,7 +427,7 @@ function addedPipelineDifferences(installed: Installed, example: AppWithPipeline
 }
 
 /** A turn as the results file keeps it. */
-interface SavedTurn {
+export interface SavedTurn {
   text: string;
   proposal: string | null;
   appProposal: { source: string; pipelines: string[] } | null;
@@ -436,8 +438,79 @@ interface SavedTurn {
  * M67-V1: --rescore <results file>: each run's saved answers judged again by the eval's rules as they are now, without
  * calling the model (a change of the rules costs nothing to try). Its last App proposal, or its last pipeline's.
  */
+/** A run as a results file keeps it, and as a recording does (M67-T6). */
+export interface SavedRun {
+  name: string;
+  problems: string[];
+  turns: SavedTurn[];
+}
+
+/** A run's saved answers judged by the eval's rules as they are now: its last App proposal, or its last pipeline's. */
+export function rejudge(c: Case, r: SavedRun): string[] {
+  const lastApp = r.turns.findLast((t) => t.appProposal)?.appProposal ?? null;
+  const lastPipeline = r.turns.findLast((t) => t.proposal)?.proposal ?? null;
+  try {
+    const app = lastApp ? readAppSource(lastApp.source) : null;
+    // A pipeline of an App I have compiles against it (M67-T2).
+    const installed = installedOf(c);
+    return judge(c, {
+      // The model's error, as the run said it (it isn't in the turns).
+      error: r.problems.find((p) => p.startsWith("error: "))?.slice("error: ".length) ?? null,
+      proposed: lastApp || !lastPipeline ? null : compiled(lastPipeline, installed?.open?.app ?? installed?.app),
+      app: app && lastApp ? { app, pipelines: lastApp.pipelines.map((p) => compiled(p, app)) } : null,
+      said: r.turns.map((t) => [t.text, ...(t.brief?.cannot ?? [])].join(" ")).join(" "),
+      order: orderOf(r.turns.map((t) => ({ proposed: !!(t.proposal || t.appProposal), brief: !!t.brief }))),
+    });
+  } catch (error) {
+    // An answer saved before a step or an input was removed: it no longer compiles, which fails the case.
+    return [`no longer compiles: ${error instanceof Error ? error.message : String(error)}`];
+  }
+}
+
+/** M67-T6: the recorded good answers, one per case, replayed in CI (builder-recordings.spec.ts). */
+export const RECORDINGS = resolve(__dirname, "recordings.json");
+
+/**
+ * M67-T6: --record <results files…>: of the runs in these files (oldest first), each case's newest one that passes by
+ * the rules as they are now, kept in recordings.json with the ones already there that still pass. What a run's turns
+ * keep is what judging needs: its texts, briefs and proposals.
+ */
+/** A run as recorded: its proposals; its texts only where they are judged (a rule, a missing capability); a brief's cannot. */
+function recorded(c: Case, r: SavedRun): SavedRun {
+  const said = !!(c.rule || c.missing);
+  return {
+    name: r.name,
+    problems: [],
+    turns: r.turns.map((t) => ({ text: said ? t.text : "", proposal: t.proposal, appProposal: t.appProposal, brief: t.brief && { cannot: t.brief.cannot ?? [] } })),
+  };
+}
+
+function record(files: string[]): void {
+  const cases = loadCases();
+  const kept = new Map<string, SavedRun>();
+  try {
+    for (const r of JSON.parse(readFileSync(RECORDINGS, "utf8")) as SavedRun[]) kept.set(r.name, r);
+  } catch {
+    // None yet.
+  }
+  for (const file of [...files].sort()) {
+    const saved = JSON.parse(readFileSync(resolve(file), "utf8")) as { results: SavedRun[] };
+    for (const r of saved.results) {
+      const c = cases.find((k) => k.name === r.name);
+      if (c && rejudge(c, r).length === 0) kept.set(r.name, recorded(c, r));
+    }
+  }
+  const recordings = cases.flatMap((c) => {
+    const r = kept.get(c.name);
+    return r && rejudge(c, r).length === 0 ? [r] : [];
+  });
+  writeFileSync(RECORDINGS, `${JSON.stringify(recordings, null, 2)}\n`);
+  const missing = cases.filter((c) => !recordings.some((r) => r.name === c.name)).map((c) => c.name);
+  console.log(`${recordings.length}/${cases.length} cases recorded in ${RECORDINGS}${missing.length > 0 ? `\nNot yet:\n  ${missing.join("\n  ")}` : ""}`);
+}
+
 function rescore(file: string): void {
-  const saved = JSON.parse(readFileSync(resolve(file), "utf8")) as { results: { name: string; run: number; problems: string[]; turns: SavedTurn[] }[] };
+  const saved = JSON.parse(readFileSync(resolve(file), "utf8")) as { results: SavedRun[] };
   const cases = loadCases();
   let passing = 0;
   for (const r of saved.results) {
@@ -446,25 +519,7 @@ function rescore(file: string): void {
       console.log(`SKIP ${r.name}: no such case now`);
       continue;
     }
-    const lastApp = r.turns.findLast((t) => t.appProposal)?.appProposal ?? null;
-    const lastPipeline = r.turns.findLast((t) => t.proposal)?.proposal ?? null;
-    let problems: string[];
-    try {
-      const app = lastApp ? readAppSource(lastApp.source) : null;
-      // A pipeline of an App I have compiles against it (M67-T2).
-      const installed = installedOf(c);
-      problems = judge(c, {
-        // The model's error, as the run said it (it isn't in the turns).
-        error: r.problems.find((p) => p.startsWith("error: "))?.slice("error: ".length) ?? null,
-        proposed: lastApp || !lastPipeline ? null : compiled(lastPipeline, installed?.open?.app ?? installed?.app),
-        app: app && lastApp ? { app, pipelines: lastApp.pipelines.map((p) => compiled(p, app)) } : null,
-        said: r.turns.map((t) => [t.text, ...(t.brief?.cannot ?? [])].join(" ")).join(" "),
-        order: orderOf(r.turns.map((t) => ({ proposed: !!(t.proposal || t.appProposal), brief: !!t.brief }))),
-      });
-    } catch (error) {
-      // An answer saved before a step or an input was removed: it no longer compiles, which fails the case.
-      problems = [`no longer compiles: ${error instanceof Error ? error.message : String(error)}`];
-    }
+    const problems = rejudge(c, r);
     if (problems.length === 0) passing++;
     console.log(`${problems.length === 0 ? "PASS" : "FAIL"} ${r.name}${problems.length === 0 ? "" : `\n  ${problems.join("\n  ")}`}`);
   }

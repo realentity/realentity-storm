@@ -1,0 +1,44 @@
+import { readFileSync } from "node:fs";
+import { loadCases, RECORDINGS, rejudge, type SavedRun } from "../../evals/builder.eval";
+
+const recordings = JSON.parse(readFileSync(RECORDINGS, "utf8")) as SavedRun[];
+const cases = loadCases();
+
+// M67-T6 (with M70-T8): the builder's good answers, recorded from paid runs (eval:builder --record), judged again on
+// every change: a change to the catalog, the compiler or what makes an answer equivalent that breaks one fails here.
+// A change to the prompt is the real-model suite's to find (eval:builder, by hand).
+/**
+ * The cases with no good answer yet: the real model's differs from the example in what matters (M67-T8). Recorded,
+ * one leaves this list.
+ */
+const NOT_YET = [
+  // Scores leads (llm.score) and leaves out a text field of mine on Lead, two runs alike.
+  "Clients",
+  // Its answer is cut off at the output limit.
+  "Lockbox",
+  // Leaves out llm.summarize, two runs alike.
+  "Releases of my server's stack",
+  // Reads the weather (http.fetch) for the packing list; another run made Countdown cancel a start too.
+  "Trips with bookings from email, reminders and briefings",
+];
+
+describe("the builder's recorded answers (M67-T6)", () => {
+  it("every case has one but the ones not yet, and every one is a case's", () => {
+    expect(cases.filter((c) => !recordings.some((r) => r.name === c.name)).map((c) => c.name)).toEqual(NOT_YET);
+    expect(recordings.filter((r) => !cases.some((c) => c.name === r.name)).map((r) => r.name)).toEqual([]);
+  });
+
+  it("a recording that no longer fits fails: its proposal gone, or its pipeline's trigger changed", () => {
+    const tables = recordings.find((r) => r.name.startsWith("Tables"))!;
+    const c = cases.find((k) => k.name === tables.name)!;
+    expect(rejudge(c, { ...tables, turns: tables.turns.map((t) => ({ ...t, proposal: null, appProposal: null })) })).toEqual(["no App proposed"]);
+    const app = tables.turns.findLast((t) => t.appProposal)!.appProposal!;
+    const daily = { ...app, pipelines: app.pipelines.map((p) => p.replace(/schedule: .*/, 'schedule: "0 7 * * *"')) };
+    expect(daily.pipelines).not.toEqual(app.pipelines);
+    expect(rejudge(c, { ...tables, turns: [{ ...tables.turns.at(-1)!, appProposal: daily }] })).toEqual([expect.stringMatching(/trigger: /)]);
+  });
+
+  it.each(recordings.map((r) => [r.name, r] as const))("%s: still equivalent to what the case expects", (name, r) => {
+    expect(rejudge(cases.find((c) => c.name === name)!, r)).toEqual([]);
+  });
+});
