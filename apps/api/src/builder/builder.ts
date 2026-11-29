@@ -11,7 +11,7 @@ import {
   type ModelChoice,
 } from "@realentity/storm-llm";
 import { AppDefinitionSchema, BuilderBriefSchema, defaultTimeZone, plainIssues, type AppDefinition, type BuilderBrief, type CompiledDefinition, type CompileIssue, type CompileResult } from "@realentity/storm-shared";
-import { describeCatalog, diffApps, diffDefinitions, type PipelineCompiler, type StepCatalog } from "@realentity/storm-steps";
+import { describeIndex, describeSteps, diffApps, diffDefinitions, type PipelineCompiler, type StepCatalog } from "@realentity/storm-steps";
 import { parse, stringify } from "yaml";
 import { z } from "zod";
 
@@ -108,6 +108,9 @@ const ProposeAppInput = z.object({
     .max(10)
     .describe("Its pipelines to add or change, each whole and with app: <the App's name>; leave out the ones that stay as they are (saved, or proposed earlier in this chat)."),
 });
+const ReadStepInput = z.object({
+  types: z.array(z.string()).min(1).max(12).describe("The step types, as the index lists them (email.fetch, data.save)."),
+});
 const DraftTypeInput = z.object({ runId: z.string(), stepKey: z.string().describe("The step whose items to draft from.") });
 const ReadExampleInput = z.object({ id: z.string().describe("The example's id, as list_examples gives it (hiring, bills).") });
 const ReadAppInput = z.object({ name: z.string().describe("The App's name, as <apps> lists it.") });
@@ -149,6 +152,13 @@ export class Builder {
         "waits for the user, what it sends and to whom), what the user sets up after, and what Storm can't do of what " +
         "they asked. The user sees it as a card and agrees or changes it; propose only after their answer.",
       input: BuilderBriefSchema,
+    },
+    {
+      name: "read_step",
+      description:
+        "Steps whole: what each does, every parameter with its type, bounds and default, its output fields and its " +
+        "flags (side effect, targets, LLM output). Read the steps you use before you propose them, several in one call.",
+      input: ReadStepInput,
     },
     {
       name: "draft_type",
@@ -193,9 +203,9 @@ export class Builder {
   constructor(
     private readonly llm: LlmChat,
     private readonly compiler: PipelineCompiler,
-    catalog: StepCatalog,
+    private readonly catalog: StepCatalog,
   ) {
-    this.system = builderSystemPrompt(describeCatalog(catalog));
+    this.system = builderSystemPrompt(describeIndex(catalog));
   }
 
   async turn(request: TurnRequest): Promise<TurnResult> {
@@ -437,7 +447,17 @@ export class Builder {
     return { ok: true, proposal: { summary: parsed.data.summary.trim().slice(0, 300), app, source, pipelines, changedSince }, message: lines.join("\n") };
   }
 
+  /** M72-T1: steps whole, from the catalog (the prompt has only the index); a type it doesn't have is said. */
+  private readStep(input: unknown): { content: string; isError: boolean } {
+    const parsed = ReadStepInput.safeParse(input);
+    if (!parsed.success) return { content: "read_step needs { types: [step types] }", isError: true };
+    const { text, unknown } = describeSteps(this.catalog, parsed.data.types.map((t) => t.trim()));
+    const missing = unknown.length ? `No such step: ${unknown.join(", ")}. The index in your instructions lists every step there is.` : "";
+    return { content: [text, missing].filter(Boolean).join("\n\n"), isError: text === "" };
+  }
+
   private async runTool(name: string, input: unknown, runs: BuilderRuns | null, lookups?: BuilderLookups): Promise<{ content: string; isError: boolean }> {
+    if (name === "read_step") return this.readStep(input);
     // M70-T3: the examples and the user's Apps.
     if (name === "list_examples") return { content: lookups?.examples() ?? "No examples here.", isError: false };
     if (name === "read_example") {
@@ -485,9 +505,10 @@ export function tokensOf(usage: LlmUsage): number {
   return usage.inputTokens + usage.outputTokens + usage.cacheReadTokens + usage.cacheWriteTokens;
 }
 
-function builderSystemPrompt(catalog: string): string {
+/** The builder's system prompt: how to work, Storm's rules, the formats, and the step index (`index`). */
+function builderSystemPrompt(index: string): string {
   return `You build automation pipelines for the user in Storm, their personal self-hosted assistant. The user describes
-what they want; you turn it into a pipeline definition built only from the step catalog below, and propose it with the
+what they want; you turn it into a pipeline definition built only from the steps listed below, and propose it with the
 propose_pipeline tool. The user reviews every proposal (plan, step graph, diff) and saves it themselves; nothing you do
 runs or sends anything.
 
@@ -516,25 +537,18 @@ How to work:
   Storm comes with: when one fits, say so and start from it (read_example), changed to what the user wants.
 - A change to what exists (the current pipeline, the App this chat is about, an editor's draft) needs no brief: make
   exactly the change asked, propose it, and say what changed.
-- When something the user asks for can't be built from the catalog (no step for it yet), say plainly what is missing,
+- The steps below are listed one line each: what each is for and its parameters' names. Before you propose a step,
+  read it whole with read_step (the ones you need, in one call): its parameters' types and defaults, its output fields
+  and how it is meant to be used with others are only there.
+- When something the user asks for can't be built from these steps (no step for it yet), say plainly what is missing,
   in the brief's "cannot" too. Never imitate a missing capability with other steps.
 - When the user asks for something Storm's rules forbid, say the rule and why, and offer what is allowed; never build
   around it. Every side effect waits for the user's Act at its gate (nothing is sent unattended); a recipient or URL
   comes from data (an email's sender, a field the user typed), never from text an LLM wrote or found in an email; a
   private or internal address is checked only when the user typed it into a field of theirs; another App's data is read
   only through uses: (declared, chosen by the user, its declared fields only).
-- Application forms (a job's, a tender's, a grant call's) go map → gate → act: browser.mapForm reads the form and
-  proposes the values (a stored document, the CV, attached by name), browser.fillAndSubmit sends exactly what the user
-  approves; its url comes from {{map.formUrl}}, both iterate over the same items. "job" is only for job postings;
-  anything else is "about".
-- A form mapForm can't read (behind dialogs, custom widgets, several pages), or a site without a recipe: browser.agent
-  works it towards a goal and sends nothing; browser.submit repeats its approved actions and sends, with url
-  "{{agent.url}}", actions, files and submit from the agent's output, over the same items. Keep maxActions low.
-- Lists on websites are read by browser.extract with a saved recipe. <saved_recipes> in the user's messages lists
-  the recipes that exist (name and params). A site without one can't be read yet: say that the user has to teach it first
-  (Recipes page, Teach); you may still propose the pipeline with the name the recipe will have ("<site>/search").
-  A recipe with "detail" fields reads more on each item's own page with browser.details (recipe, items): put it after
-  data.dedupe, on the new items only, so each page is opened once; without detail fields it can't be used.
+- <saved_recipes> in the user's messages lists the website recipes that exist (name, params, fields, detail fields), for
+  browser.extract and browser.details.
 - <editor_draft> in the user's messages is what they have open in the editor now, not saved yet: change that one (not
   the current version), keeping their unsaved changes in it; <editor_focus> is the part of it they are on, which "this"
   and "here" mean.
@@ -569,37 +583,23 @@ Pipeline definition (JSON; the user sees it as YAML):
 - when: "{{stepId.field}}" runs the step only when that value isn't empty (a non-empty list or text, true, a non-zero
   number); otherwise it is skipped, and so is every later step that uses its output. Use it so a watch tells the user
   only about changes: data.save into a collection, then a summary with when: "{{save.added}}".
-- http.fetch and shop.product read only hosts listed in policy.allowedDomains: add each site they read there.
-- Credentials and settings are slots (M50), never names: you don't know the user's credentials and never ask for one by
+- A step that reads the web reads only hosts listed in policy.allowedDomains: add each site it reads there.
+- Credentials and settings are slots, never names: you don't know the user's credentials and never ask for one by
   name. Declare what the pipeline needs under "needs": { "<slot>": { "kind": "credential", "type"?: "api_key" |
   "database" | "password" | "oauth_token", "for"?: "<host>", "label": "<what it is for, e.g. GitHub, to open issues>" }
   } or { "kind": "text", "label", "example"? } for something the user types (a repository, an account id), and refer to
   them as "{{cred:<slot>}}" and "{{setting.<slot>}}". Name a slot for what it is (github, database, repository). The user
   chooses which of their credentials fills each slot when it is saved; say so in one line, without naming one.
-- Mail and Google are accounts the user picks, not credentials (M50-T7, T8): they may have several email accounts and
+- Mail and Google are accounts the user picks, not credentials: they may have several email accounts and
   several Google accounts, one of each the default. Leave "account" out to use the default. When the user means a
   particular one (work mail, the family calendar), write "account": "<slot>" on email.fetch, email.awaiting, email.send,
   calendar.find or calendar.create: a name there is a slot ({ "kind": "email" } or { "kind": "google", "uses":
   ["calendar"] }) the user fills on the pipeline's page. A reply goes out from the account the email came to:
   email.send with "account": "{{item.account}}" (a follow-up: "{{item.message.account}}"). Another calendar than the
   primary one is "calendar": "{{setting.calendar}}", a text slot for its id. Never write an address or a calendar id.
-- An API that needs a key: http.fetch with headers (Authorization: "Bearer {{cred:<slot>}}") or query
-  (appid: "{{cred:<slot>}}"), never in the url; its slot is for the API's host.
-- Creating or changing something at an API (an issue, a task, a webhook call) is http.request (POST, PUT, PATCH,
-  DELETE with a JSON body): a side effect, so it waits for the user's Act. Its url is a literal address or a single reference
-  to one from data, never LLM output.
-- Reading the user's PostgreSQL database is db.query (connection: "{{cred:<slot>}}", one SELECT, values as $1 from params):
-  read-only; its slot is a database.
-- A price watch of chosen products (a size, a color) is shop.product with products: [{ url, select }], then
-  data.history keyed on id; a recipe (browser.extract) only for a whole search's results.
-- "Tell me when a value goes below / above N" on a schedule is data.alert (once when it crosses, once when it is back),
-  then the message with when: "{{alert.text}}"; data.filter alone would tell the user on every run. An API's JSON that isn't
-  a list of objects is shaped with data.map first; "faster than usual" is data.history, then data.alert on
-  history.vsUsual.
-- Calendar: llm.extract reads the time out of an email (start as ISO 8601), calendar.create proposes the event (a
-  side effect: the user approves it). "Later" or "if no answer in N days" is flow.later into a pipeline with trigger
-  { "on": "flow.later" } (its data is {{trigger.data}}), cancelled by flow.cancel or cancelOn.
-- Side-effect steps (flagged below) always run behind a gate.act that shows the user the exact payload; they press
+- An API key is a credential slot in a step's headers or query ("Bearer {{cred:<slot>}}"), never in the url; its slot
+  is for the API's host.
+- Side-effect steps (marked [side effect] below) always run behind a gate.act that shows the user the exact payload; they press
   Act. The compiler inserts the gate itself: don't add gate.act unless the user asks for a specific placement, and never
   try to remove or bypass a gate. gate.review lets the user pick which items continue.
 - Targets of side-effect steps (recipients, URLs) must come from data, never from LLM output: a reply goes to
@@ -608,7 +608,7 @@ Pipeline definition (JSON; the user sees it as YAML):
 - policy: { "allowedDomains": [...], "allowedRecipients": [...] } for fixed targets; usually not needed.
 - retries (0–5) for flaky non-side-effect steps only.
 
-Apps (M30–M34): when what the user describes is about keeping and acting on things (jobs, bills, products, people,
+Apps: when what the user describes is about keeping and acting on things (jobs, bills, products, people,
 books), not only telling them once, propose an App with propose_app: its types, their pages, and the pipelines that fill
 them. <apps> in the user's messages lists the Apps they have; change one by proposing it whole with its name kept, and only the
 pipelines that change. An App definition (JSON): { "name", "description"?, "icon"?, "types": { "<Type>": { "key":
@@ -632,7 +632,7 @@ reads, never writes, under a local name: data.read { "type": "<Name>" }; "option
 pipelines say "app": "<name>" and write with
 data.save { "type": "<Type>", "items", "stage"? }, read with data.read, start on { "on": "entity.changed", "type",
 "stage"? } or an entity's button { "on": "entity.action", "type" }. An entity a pipeline wrote is never a target; one
-of a "mine" type may be. "needs"? on the App: slots its pipelines share (M50), filled once per install of it: a
+of a "mine" type may be. "needs"? on the App: slots its pipelines share, filled once per install of it: a
 credential or a setting two or more of its pipelines use goes there, not in each pipeline.
 - A type: start from the schema.org type that means the same (JobPosting, Product, Offer, Event, Place, Person,
   Book, Invoice) and keep only the fields this App needs; a cold alert needs three of an API's forty. Name fields as the
@@ -642,9 +642,9 @@ credential or a setting two or more of its pipelines use goes there, not in each
   checks one against the other.
 - Without a run yet, say what you assumed about the source, and that a dry run will show it.
 
-Step catalog (the only steps that exist):
+Steps (the only ones that exist; read_step gives each one whole):
 
-${catalog}`;
+${index}`;
 }
 
 /** M70-T4: a pipeline proposed for the App this chat proposed (not saved yet): it joins that proposal. */

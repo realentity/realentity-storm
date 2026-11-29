@@ -1,0 +1,105 @@
+import { emptyUsage, type ChatRequest, type ChatResponse, type LlmChat } from "@realentity/storm-llm";
+import { TRIGGER_EVENTS } from "@realentity/storm-shared";
+import { defaultCatalog, describeCatalog, PipelineCompiler } from "@realentity/storm-steps";
+import { Builder } from "./builder";
+
+const catalog = defaultCatalog();
+const types = new Set(catalog.list().map((s) => s.type));
+const namespaces = new Set([...types].map((t) => t.split(".")[0]));
+
+/** A model that answers from a script and keeps what it was sent. */
+class Script implements LlmChat {
+  readonly requests: ChatRequest[] = [];
+  constructor(private readonly replies: ChatResponse[]) {}
+  send(request: ChatRequest): Promise<ChatResponse> {
+    this.requests.push({ ...request, messages: structuredClone(request.messages) });
+    const next = this.replies.shift();
+    return next ? Promise.resolve(next) : Promise.reject(new Error("The script has no more answers"));
+  }
+}
+
+const builder = (llm: LlmChat = new Script([])) => new Builder(llm, new PipelineCompiler(catalog), catalog);
+
+/** The words in a text that read as a step type (data.save, browser.mapForm), references ({{save.added}}) left out. */
+function stepNames(text: string): string[] {
+  const words = text.replace(/\{\{[^}]*\}\}/g, "").matchAll(/\b([a-z]+)\.([a-z][a-zA-Z]*)\b/g);
+  return [...words].map((m) => m[0]).filter((word) => namespaces.has(word.split(".")[0]));
+}
+
+// M72-T1, M72-U1: the prompt from the code, naming only what exists
+describe("the builder's system prompt (M72-U1)", () => {
+  const { system, tools } = builder();
+
+  it("names only steps that exist, and triggers' events", () => {
+    const named = stepNames(system);
+    expect(named.length).toBeGreaterThan(types.size);
+    expect(named.filter((name) => !types.has(name) && !(TRIGGER_EVENTS as readonly string[]).includes(name))).toEqual([]);
+  });
+
+  it("names only tools it has", () => {
+    const tools_ = new Set(tools.map((t) => t.name));
+    const named = [...system.matchAll(/\b(?:propose|read|list|state|draft)_[a-z]+\b/g)].map((m) => m[0]);
+    expect(named.length).toBeGreaterThan(5);
+    expect(named.filter((name) => !tools_.has(name))).toEqual([]);
+  });
+
+  it("has no milestone ids or design-doc sections, nor do the steps read_step gives", () => {
+    const ids = /\bM\d{1,3}(-[A-Z]\d+)?\b|docs\/|§/;
+    expect(system).not.toMatch(ids);
+    expect(describeCatalog(catalog).split("\n").filter((line) => ids.test(line))).toEqual([]);
+  });
+
+  it("lists every step in one line, not whole: a fraction of the catalog", () => {
+    const index = system.slice(system.indexOf("\nSteps ("));
+    expect(index.match(/^- [a-z]+\.[a-zA-Z]+( \[side effect\])?: /gm)).toHaveLength(types.size);
+    expect(index).toContain("- email.send [side effect]: Sends an email");
+    expect(system.length).toBeLessThan(describeCatalog(catalog).length / 1.5);
+  });
+
+  it("is the same for every builder: nothing in it changes during a chat", () => {
+    expect(builder().system).toBe(system);
+  });
+});
+
+describe("read_step (M72-T1)", () => {
+  const reply = (content: ChatResponse["content"], stopReason: string): ChatResponse => ({ content, stopReason, usage: emptyUsage() });
+
+  async function readStep(input: unknown) {
+    const llm = new Script([
+      reply([{ type: "tool_use", id: "t1", name: "read_step", input }], "tool_use"),
+      reply([{ type: "text", text: "Done." }], "end_turn"),
+    ]);
+    const result = await builder(llm).turn({
+      choice: { model: "claude-opus-5-5", effort: "high" },
+      history: [],
+      user: { role: "user", content: [{ type: "text", text: "Tell me about these steps" }] },
+      current: { name: "Mail", trigger: "manual", steps: [], limits: {}, policy: { allowedDomains: [], allowedRecipients: [] } },
+      runs: null,
+      tokensLeft: 1_000_000,
+      apps: [],
+    });
+    expect(result.error).toBeNull();
+    const sent = llm.requests[1].messages.at(-1)!.content[0];
+    return { content: String(sent.content), isError: sent.is_error === true };
+  }
+
+  it("gives each step named whole, with the shared types they use", async () => {
+    const { content, isError } = await readStep({ types: ["email.fetch", "email.send"] });
+    expect(isError).toBe(false);
+    expect(content).toMatch(/^## email\.fetch\n/);
+    expect(content).toContain("\n## email.send\n");
+    expect(content).toMatch(/Flags: SIDE EFFECT .*; targets: to \(recipient\)/);
+    expect(content).toMatch(/\nShared types:\nEmailMessage:\n {2}uid: integer/);
+  });
+
+  it("says which ones don't exist, and is an error when none does", async () => {
+    const some = await readStep({ types: ["data.save", "data.teleport"] });
+    expect(some.isError).toBe(false);
+    expect(some.content).toContain("## data.save");
+    expect(some.content).not.toContain("Shared types");
+    expect(some.content).toContain("No such step: data.teleport.");
+    const none = await readStep({ types: ["mail.send"] });
+    expect(none).toEqual({ content: "No such step: mail.send. The index in your instructions lists every step there is.", isError: true });
+    expect((await readStep({ types: [] })).isError).toBe(true);
+  });
+});

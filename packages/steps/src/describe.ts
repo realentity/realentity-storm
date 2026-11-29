@@ -23,6 +23,51 @@ export function describeCatalog(catalog: StepCatalog): string {
   return [...catalog.list().map(describeStep), `Shared types:\n${named}`].join("\n\n");
 }
 
+/**
+ * The step index for the builder's system prompt (M72-T1): one line per step, what it is for and its parameters' names,
+ * so the model knows every step there is without reading each one whole; `describeSteps` gives the ones it uses.
+ */
+export function describeIndex(catalog: StepCatalog): string {
+  return catalog
+    .list()
+    .map((step) => {
+      const shape = step.input.shape as Record<string, z.ZodType>;
+      const params = Object.entries(shape).map(([key, schema]) => `${key}${unwrap(schema).optional ? "?" : ""}`);
+      const flag = step.sideEffect ? " [side effect]" : "";
+      return `- ${step.type}${flag}: ${firstClause(step.description)}${params.length ? ` (${params.join(", ")})` : ""}`;
+    })
+    .join("\n");
+}
+
+/**
+ * The steps named, each whole (what `describeCatalog` gives for every step), with the shared types they use; `unknown`:
+ * the types the catalog doesn't have.
+ */
+export function describeSteps(catalog: StepCatalog, types: string[]): { text: string; unknown: string[] } {
+  const steps = [...new Set(types)].map((type) => catalog.get(type) ?? type);
+  const unknown = steps.filter((s): s is string => typeof s === "string");
+  const found = steps.filter((s): s is StepDefinition => typeof s !== "string").map(describeStep);
+  const used = NAMED.filter(([name]) => found.some((text) => new RegExp(`\\b${name}\\b`).test(text)));
+  const shared = used.map(([name, schema]) => `${name}:\n${fields(schema as z.ZodObject, "  ")}`);
+  return { text: [...found, ...(shared.length ? [`Shared types:\n${shared.join("\n")}`] : [])].join("\n\n"), unknown };
+}
+
+/** A description's first clause: up to its first ". ", ": " or "; " outside brackets and code, at most 200 characters. */
+function firstClause(text: string): string {
+  let depth = 0;
+  let code = false;
+  for (let i = 0; i < text.length; i++) {
+    const c = text[i];
+    if (c === "`") code = !code;
+    else if (!code && "({[".includes(c)) depth++;
+    else if (!code && ")}]".includes(c)) depth = Math.max(0, depth - 1);
+    else if (!code && depth === 0 && ".:;".includes(c) && (text[i + 1] === " " || i === text.length - 1)) return clip(text.slice(0, i));
+  }
+  return clip(text);
+}
+
+const clip = (text: string) => (text.length > 200 ? `${text.slice(0, 199).trimEnd()}…` : text);
+
 export function describeStep(step: StepDefinition): string {
   const flags = [
     step.sideEffect && "SIDE EFFECT (runs only after the user presses Act at its gate)",

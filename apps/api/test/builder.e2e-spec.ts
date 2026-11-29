@@ -114,12 +114,22 @@ describe("builder chat", () => {
     expect(chat.messages[3].proposal).toBeNull();
     expect(await db.client.pipeline.count()).toBe(0);
 
-    // What it builds from: every catalog step with its parameters, nothing else.
+    // What it builds from: every catalog step in the index (M72-T1), each whole through read_step, nothing else.
     const { system, tools } = llm.requests[0];
-    expect(system).toContain("## email.send");
-    expect(system).toContain("to: string (email)");
+    expect(system).toContain("- email.send [side effect]: Sends an email");
     expect(system).not.toContain("shell");
-    expect(tools.map((t) => t.name)).toEqual(["propose_pipeline", "propose_app", "state_brief", "draft_type", "list_examples", "read_example", "read_app", "list_runs", "read_run"]);
+    expect(tools.map((t) => t.name)).toEqual([
+      "propose_pipeline",
+      "propose_app",
+      "state_brief",
+      "read_step",
+      "draft_type",
+      "list_examples",
+      "read_example",
+      "read_app",
+      "list_runs",
+      "read_run",
+    ]);
   });
 
   it("M7-S2: a builder-made pipeline still gets the gate before its side effect; saving it makes v1 of a new pipeline", async () => {
