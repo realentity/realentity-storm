@@ -99,46 +99,58 @@ export const EventTriggerSchema = z.discriminatedUnion("on", [
   z
     .object({
       on: z.literal("run.finished"),
-      /** The pipeline whose runs start this one, by name. */
-      pipeline: z.string().trim().min(1).max(100),
-      /** Default: only runs that finished DONE. */
-      status: list(z.enum(["DONE", "FAILED"])),
+      pipeline: z.string().trim().min(1).max(100).describe("the pipeline whose runs start this one, by name"),
+      status: list(z.enum(["DONE", "FAILED"])).describe("default: only runs that finished DONE"),
     })
-    .strict(),
-  z.object({ on: z.literal("recipe.broken"), site: z.string().trim().toLowerCase().min(1).optional() }).strict(),
-  /** One event per email an email.classify step labelled; `label` filters them. */
-  z.object({ on: z.literal("email.classified"), label: list(z.string().min(1)) }).strict(),
-  /** Started by another pipeline's flow.later (M14-T3), with the data it gave: {{trigger.data}}. */
-  z.object({ on: z.literal("flow.later") }).strict(),
-  /**
-   * An entity of the pipeline's App was added or changed (M30): by another pipeline's data.save, or by the user (M32).
-   * `field` limits it to changes of that field.
-   */
+    .strict()
+    .describe("another pipeline's run ended. {{trigger.*}}: runId, pipeline, status, summary, outputs (by step id); never a target"),
+  z
+    .object({ on: z.literal("recipe.broken"), site: z.string().trim().toLowerCase().min(1).optional().describe("a host") })
+    .strict()
+    .describe("a website recipe stopped matching its site. {{trigger.*}}: site, recipe, version, reason, fixProposed"),
+  z
+    .object({ on: z.literal("email.classified"), label: list(z.string().min(1)).describe("only these labels") })
+    .strict()
+    .describe("an email.classify step labelled an email, one event each. {{trigger.*}}: label, reason, message (the email: its addresses may be targets)"),
+  // M14-T3
+  z
+    .object({ on: z.literal("flow.later") })
+    .strict()
+    .describe("another pipeline's flow.later fired. {{trigger.*}}: data (what it gave; never a target), key, scheduledAt"),
+  // M30, M32 (by the user; stage)
   z
     .object({
       on: z.literal("entity.changed"),
       type: z.string().regex(TYPE_NAME),
-      field: z.string().regex(ENTITY_FIELD).optional(),
-      /** Only a move into this stage (M32). */
-      stage: z.string().trim().min(1).max(40).optional(),
+      field: z.string().regex(ENTITY_FIELD).optional().describe("only changes of this field"),
+      stage: z.string().trim().min(1).max(40).optional().describe("only a move into this stage"),
     })
-    .strict(),
-  /** An entity's button on its page (M32), with the entity: {{trigger.item}}. `type` limits it to one. */
-  z.object({ on: z.literal("entity.action"), type: z.string().regex(TYPE_NAME).optional() }).strict(),
-  /**
-   * M49: a command sent to the Storm bot, /task Buy milk: {{trigger.text}} is what follows it, {{trigger.file}} a photo
-   * or a file sent with it (the command as its caption). Only from the user's own chat, and only while the pipeline is
-   * on; one pipeline per command (refused when switching on a second).
-   */
+    .strict()
+    .describe(
+      "an entity of the pipeline's App was added or changed, by a pipeline's data.save or by the user. {{trigger.*}}: " +
+        "type, key, item, before (null when added), changed (field names), by, stage (from, to)",
+    ),
+  // M32
+  z
+    .object({ on: z.literal("entity.action"), type: z.string().regex(TYPE_NAME).optional() })
+    .strict()
+    .describe("an entity's button on its page. {{trigger.*}}: type, key, item, action"),
+  /** M49: only from the user's own chat, and only while the pipeline is on; one pipeline per command. */
   z
     .object({
       on: z.literal("telegram.command"),
-      command: z.string().regex(TELEGRAM_COMMAND, "lowercase letters, digits and _, at most 32, e.g. task"),
-      /** In the bot's menu. */
-      description: z.string().trim().min(3).max(200).optional(),
+      command: z
+        .string()
+        .regex(TELEGRAM_COMMAND, "lowercase letters, digits and _, at most 32, e.g. task")
+        .describe(`never one of the bot's own: ${BUILT_IN_COMMANDS.map((b) => b.command).join(", ")}`),
+      description: z.string().trim().min(3).max(200).optional().describe("in the bot's menu"),
     })
     .strict()
-    .refine((t) => !BUILT_IN_COMMANDS.some((b) => b.command === t.command), { message: "that is one of the Storm bot's own commands", path: ["command"] }),
+    .refine((t) => !BUILT_IN_COMMANDS.some((b) => b.command === t.command), { message: "that is one of the Storm bot's own commands", path: ["command"] })
+    .describe(
+      "the user sends /task Buy milk to the Storm bot, maybe as a photo's caption. {{trigger.*}}: text (what follows " +
+        "it, never a target), file (a photo or file sent with it, for file.keep's telegram)",
+    ),
 ]);
 export type EventTrigger = z.infer<typeof EventTriggerSchema>;
 
@@ -146,16 +158,25 @@ export type EventTrigger = z.infer<typeof EventTriggerSchema>;
  * A call from the Internet (M12-T2): `hmac-sha256` checks a GitHub-style X-Hub-Signature-256 over the body,
  * `token` an Authorization: Bearer header. The body is {{trigger.body}}.
  */
-export const WebhookTriggerSchema = z.object({ webhook: z.enum(["hmac-sha256", "token"]) }).strict();
+export const WebhookTriggerSchema = z
+  .object({ webhook: z.enum(["hmac-sha256", "token"]).describe("hmac-sha256: a GitHub-style signature; token: a bearer token") })
+  .strict()
+  .describe("an HTTP call from the internet. {{trigger.*}}: body, event, receivedAt; never a target");
 export type WebhookTrigger = z.infer<typeof WebhookTriggerSchema>;
 
-export const ScheduleTriggerSchema = z.object({
-  schedule: z.string().trim().regex(CRON, 'a five-field cron expression, e.g. "0 8 * * 1-5"'),
-  /** Without one: the server's zone (TZ), see defaultTimeZone. */
-  tz: z.string().default(defaultTimeZone).refine(isTimeZone, "an IANA time zone, e.g. Europe/London"),
-});
+export const ScheduleTriggerSchema = z
+  .object({
+    schedule: z.string().trim().regex(CRON, 'a five-field cron expression, e.g. "0 8 * * 1-5"').describe("a five-field cron"),
+    /** Without one: the server's zone (TZ), see defaultTimeZone. */
+    tz: z
+      .string()
+      .default(defaultTimeZone)
+      .refine(isTimeZone, "an IANA time zone, e.g. Europe/London")
+      .describe("an IANA time zone: the user's (the default) unless they say otherwise"),
+  })
+  .describe("on a schedule");
 
-export const TriggerSchema = z.union([z.literal("manual"), ScheduleTriggerSchema, EventTriggerSchema, WebhookTriggerSchema]);
+export const TriggerSchema = z.union([z.literal("manual").describe("Run, or /run <name> on Telegram (the default)"), ScheduleTriggerSchema, EventTriggerSchema, WebhookTriggerSchema]);
 export type Trigger = z.infer<typeof TriggerSchema>;
 
 export function isEventTrigger(trigger: Trigger): trigger is EventTrigger {
@@ -171,22 +192,30 @@ export const PipelineStepSchema = z
     id: z
       .string()
       .regex(STEP_ID, "letters, digits and _, starting with a lowercase letter (max 40)")
-      .refine((id) => !(RESERVED_STEP_IDS as readonly string[]).includes(id), "is reserved"),
-    type: z.string().regex(/^[a-z]+\.[a-zA-Z]+$/, "a step type from the catalog, e.g. llm.score"),
-    forEach: z.string().regex(WHOLE_REFERENCE, 'a single reference to a list, e.g. "{{search.items}}"').optional(),
-    /**
-     * Runs the step only when this value isn't empty: a non-empty list or text, true, a number other than 0, an
-     * object (M13). Otherwise it is skipped, and so is every later step that uses its output.
-     */
-    when: z.string().regex(WHOLE_REFERENCE, 'a single reference, e.g. "{{save.added}}"').optional(),
-    with: z.record(z.string(), z.unknown()).default({}),
-    retries: z.number().int().min(0).max(5).optional(),
-    /**
-     * M54-T5: with forEach, `continue`: an item that fails (after its retries) is recorded and the other items still
-     * run; the item's later steps over the same list are skipped, and the run ends done, saying how many failed.
-     * Default `stop`: the first failure fails the run.
-     */
-    onError: z.enum(["stop", "continue"]).optional(),
+      .refine((id) => !(RESERVED_STEP_IDS as readonly string[]).includes(id), "is reserved")
+      .describe(`lowercase start, letters, digits and _; not ${RESERVED_STEP_IDS.join(", ")}`),
+    type: z.string().regex(/^[a-z]+\.[a-zA-Z]+$/, "a step type from the catalog, e.g. llm.score").describe("a step type from the index"),
+    forEach: z
+      .string()
+      .regex(WHOLE_REFERENCE, 'a single reference to a list, e.g. "{{search.items}}"')
+      .optional()
+      .describe('"{{stepId.listField}}": once per item, {{item}} the current one'),
+    // M13
+    when: z
+      .string()
+      .regex(WHOLE_REFERENCE, 'a single reference, e.g. "{{save.added}}"')
+      .optional()
+      .describe(
+        "runs only when this value isn't empty (a non-empty list or text, true, a number other than 0); otherwise it is " +
+          "skipped, and so is every later step that uses its output",
+      ),
+    with: z.record(z.string(), z.unknown()).default({}).describe("the step's parameters, nothing else"),
+    retries: z.number().int().min(0).max(5).optional().describe("for a flaky step that isn't a side effect"),
+    // M54-T5
+    onError: z
+      .enum(["stop", "continue"])
+      .optional()
+      .describe("with forEach, continue: an item that fails is recorded and the others still run; default stop: the run fails"),
   })
   .strict()
   .refine((step) => step.onError !== "continue" || step.forEach !== undefined, {
@@ -200,8 +229,11 @@ export const LIMIT = /^(\d{1,5})\/(hour|day)$/;
 
 export const PipelinePolicySchema = z
   .object({
-    allowedDomains: z.array(z.string().trim().toLowerCase().regex(HOST_PATTERN, "an exact host or *.host")).default([]),
-    allowedRecipients: z.array(z.email().toLowerCase()).default([]),
+    allowedDomains: z
+      .array(z.string().trim().toLowerCase().regex(HOST_PATTERN, "an exact host or *.host"))
+      .default([])
+      .describe("the hosts its steps read and send to: each site a step reads goes here"),
+    allowedRecipients: z.array(z.email().toLowerCase()).default([]).describe("fixed recipients; usually not needed"),
   })
   .strict();
 export type PipelinePolicy = z.infer<typeof PipelinePolicySchema>;
@@ -209,18 +241,18 @@ export type PipelinePolicy = z.infer<typeof PipelinePolicySchema>;
 export const PipelineDefinitionSchema = z
   .object({
     name: z.string().trim().min(1).max(100),
-    description: z.string().max(2000).optional(),
-    /** The App it belongs to (M30), by name: its steps write, read and watch that App's types. */
-    app: z.string().trim().regex(APP_NAME).optional(),
+    description: z.string().max(2000).optional().describe("one sentence"),
+    // M30
+    app: z.string().trim().regex(APP_NAME).optional().describe("the App it belongs to, by name: its steps write, read and watch that App's types"),
     trigger: TriggerSchema.default("manual"),
-    steps: z.array(PipelineStepSchema).min(1).max(50),
-    limits: z.record(z.string(), z.string().regex(LIMIT, '"N/day" or "N/hour"')).default({}),
+    steps: z.array(PipelineStepSchema).min(1).max(50).describe("in order"),
+    limits: z
+      .record(z.string().describe("side-effect step type"), z.string().regex(LIMIT, '"N/day" or "N/hour"'))
+      .default({})
+      .describe('{ "email.send": "20/day" }'),
     policy: PipelinePolicySchema.default({ allowedDomains: [], allowedRecipients: [] }),
-    /**
-     * M50: the credentials and settings it needs, by slot ({{cred:github}}, {{setting.repository}}); the user chooses
-     * which fill them. A slot a step uses without one here is added by the compiler, from where it is used.
-     */
-    needs: NeedsSchema.optional(),
+    /** M50: a slot a step uses without one here is added by the compiler, from where it is used. */
+    needs: NeedsSchema.optional().describe("the credentials and settings it needs, by slot ({{cred:github}}, {{setting.repository}}); the user chooses which fill them"),
   })
   .strict();
 export type PipelineDefinition = z.infer<typeof PipelineDefinitionSchema>;

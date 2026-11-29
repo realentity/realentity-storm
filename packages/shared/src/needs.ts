@@ -24,27 +24,35 @@ const Help = z.string().trim().min(1).max(1000);
 export const CredentialNeedSchema = z
   .object({
     kind: z.literal("credential"),
-    /** What kind of credential: a database's connection URL, an API key, a password. Any when left out. */
-    type: z.enum(CREDENTIAL_TYPES).optional(),
-    /** The host it is for (api.github.com): only a credential allowed there fits. */
-    for: z.string().trim().toLowerCase().regex(HOST_PATTERN, "a host, e.g. api.github.com").optional(),
-    label: Label.optional(),
-    help: Help.optional(),
+    type: z.enum(CREDENTIAL_TYPES).optional().describe("database: a connection URL (db.query); any when left out"),
+    for: z
+      .string()
+      .trim()
+      .toLowerCase()
+      .regex(HOST_PATTERN, "a host, e.g. api.github.com")
+      .optional()
+      .describe("the host it is for: only a credential allowed there fits"),
+    label: Label.optional().describe("what it is for: GitHub, to open issues"),
+    help: Help.optional().describe("what it takes: a token's scopes, where to make one"),
   })
-  .strict();
+  .strict()
+  .describe("one of the user's credentials, as {{cred:<slot>}}");
 
 export const TextNeedSchema = z
   .object({
     kind: z.literal("text"),
     label: Label.optional(),
     help: Help.optional(),
-    /** Shown in its input: me/infra. */
-    example: z.string().max(200).optional(),
+    example: z.string().max(200).optional().describe("shown in its input: me/infra"),
   })
-  .strict();
+  .strict()
+  .describe("something the user types (a repository, an account id), as {{setting.<slot>}}");
 
 /** M50-T7: one of the user's email accounts; not filled, the default one. */
-export const EmailNeedSchema = z.object({ kind: z.literal("email"), label: Label.optional(), help: Help.optional() }).strict();
+export const EmailNeedSchema = z
+  .object({ kind: z.literal("email"), label: Label.optional(), help: Help.optional() })
+  .strict()
+  .describe("one of the user's email accounts (work mail), for an email step's account: <slot>; not filled, the default one");
 
 /** What a Google account is used for: its calendar, its Drive (read-only); the user allows each at the sign-in. */
 export const GOOGLE_USES = ["calendar", "drive"] as const;
@@ -58,7 +66,8 @@ export const GoogleNeedSchema = z
     label: Label.optional(),
     help: Help.optional(),
   })
-  .strict();
+  .strict()
+  .describe("one of the user's Google accounts (the family calendar), for a calendar step's account: <slot>; not filled, the default one");
 
 /** The kinds of slot an account fills (not a credential, not text): never empty, the default account until one is chosen. */
 export const ACCOUNT_KINDS = ["email", "google"] as const;
@@ -67,7 +76,7 @@ export const NeedSchema = z.discriminatedUnion("kind", [CredentialNeedSchema, Te
 export type Need = z.infer<typeof NeedSchema>;
 
 export const NeedsSchema = z
-  .record(z.string().regex(SLOT_NAME, "lowercase letters, digits, _ or -, e.g. github"), NeedSchema)
+  .record(z.string().regex(SLOT_NAME, "lowercase letters, digits, _ or -, e.g. github").describe("slot"), NeedSchema)
   .refine((needs) => Object.keys(needs).length <= 20, "at most 20");
 export type Needs = z.infer<typeof NeedsSchema>;
 

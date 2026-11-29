@@ -188,7 +188,7 @@ Each pipeline page has a chat panel bound to that pipeline:
 - "Why did it skip the Acme job?" makes the builder read that run's step outputs and answer from them.
 - Suggestions from the reflection job ("you rejected 8 of 10 agency jobs that passed the filter; tighten it") appear in the same chat as a proposed diff.
 
-**How the builder works** ([apps/api/src/builder](../apps/api/src/builder)): Claude Opus with a cached system prompt: how to work, Storm's rules, the formats, and the step index, one line per step from the catalog (what it is for, its parameters' names, side effects marked). It reads the steps it uses whole with `read_step`. Its tools:
+**How the builder works** ([apps/api/src/builder](../apps/api/src/builder)): Claude Opus with a cached system prompt: how to work and Storm's rules, written; a pipeline's and an App's format (every key, its bounds and default, what it means) generated from their zod schemas, triggers and slots included, so a change of a schema reaches the prompt; and the step index, one line per step from the catalog (what it is for, its parameters' names, side effects marked). It reads the steps it uses whole with `read_step`. Its tools:
 
 | Tool | What it does |
 | --- | --- |

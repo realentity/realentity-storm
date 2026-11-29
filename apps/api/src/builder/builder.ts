@@ -10,8 +10,8 @@ import {
   type LlmUsage,
   type ModelChoice,
 } from "@realentity/storm-llm";
-import { AppDefinitionSchema, BuilderBriefSchema, defaultTimeZone, plainIssues, type AppDefinition, type BuilderBrief, type CompiledDefinition, type CompileIssue, type CompileResult } from "@realentity/storm-shared";
-import { describeIndex, describeSteps, diffApps, diffDefinitions, type PipelineCompiler, type StepCatalog } from "@realentity/storm-steps";
+import { AppDefinitionSchema, BuilderBriefSchema, NeedsSchema, PipelineDefinitionSchema, plainIssues, type AppDefinition, type BuilderBrief, type CompiledDefinition, type CompileIssue, type CompileResult } from "@realentity/storm-shared";
+import { describeFormat, describeIndex, describeSteps, diffApps, diffDefinitions, type PipelineCompiler, type StepCatalog } from "@realentity/storm-steps";
 import { parse, stringify } from "yaml";
 import { z } from "zod";
 
@@ -205,7 +205,11 @@ export class Builder {
     private readonly compiler: PipelineCompiler,
     private readonly catalog: StepCatalog,
   ) {
-    this.system = builderSystemPrompt(describeIndex(catalog));
+    this.system = builderSystemPrompt({
+      index: describeIndex(catalog),
+      pipeline: describeFormat(PipelineDefinitionSchema),
+      app: describeFormat(AppDefinitionSchema, { Needs: NeedsSchema }),
+    });
   }
 
   async turn(request: TurnRequest): Promise<TurnResult> {
@@ -505,8 +509,11 @@ export function tokensOf(usage: LlmUsage): number {
   return usage.inputTokens + usage.outputTokens + usage.cacheReadTokens + usage.cacheWriteTokens;
 }
 
-/** The builder's system prompt: how to work, Storm's rules, the formats, and the step index (`index`). */
-function builderSystemPrompt(index: string): string {
+/**
+ * The builder's system prompt: how to work and Storm's rules, written; the formats (a pipeline's, an App's) and the step
+ * index generated from the code (M72-T1), so they can't go stale.
+ */
+function builderSystemPrompt({ index, pipeline, app }: { index: string; pipeline: string; app: string }): string {
   return `You build automation pipelines for the user in Storm, their personal self-hosted assistant. The user describes
 what they want; you turn it into a pipeline definition built only from the steps listed below, and propose it with the
 propose_pipeline tool. The user reviews every proposal (plan, step graph, diff) and saves it themselves; nothing you do
@@ -561,79 +568,48 @@ How to work:
   change the pipeline.
 - Write plainly, without filler. Answer in the language the user writes in.
 
-Pipeline definition (JSON; the user sees it as YAML):
-- name (required), description (optional, one sentence).
-- trigger: "manual", or { "schedule": "<5-field cron>", "tz": "${defaultTimeZone()}" } (the user's time zone unless they say otherwise),
-  or an event: { "on": "run.finished", "pipeline": "<name>", "status"?: ["DONE" | "FAILED"] },
-  { "on": "recipe.broken", "site"?: "<host>" }, { "on": "email.classified", "label"?: ["<label>"] },
-  { "on": "telegram.command", "command": "<lowercase name, e.g. task>", "description"?: "<for the bot's menu>" } (the
-  user sends /task <text> to the Storm bot, maybe as a photo's caption: {{trigger.text}} is what follows it, never a
-  target, {{trigger.file}} a photo or file for file.keep's telegram; never run, status, inbox, pause, resume, new, edit,
-  help, start), or a webhook:
-  { "webhook": "hmac-sha256" | "token" }. The event's data is "{{trigger.*}}": run.finished: runId, pipeline,
-  status, summary, outputs (by step id); recipe.broken: site, recipe, version, reason, fixProposed; email.classified: label, reason, message (an
-  email); webhook: body, event, receivedAt. As a target, only "{{trigger.message.*}}" (email.classified); never a
-  webhook body or a run's outputs.
-- steps: in order. Each { "id", "type", "with", "forEach"?, "retries"? }. id: lowercase start, letters, digits, _
-  (not "item", "cred" or "trigger"). type: a catalog step type. with: that step's parameters, nothing else.
+A pipeline definition (JSON; the user sees it as YAML), "?" when a key may be left out, "= x" its default:
+
+${pipeline}
+
+How a pipeline's parts work together:
 - References: "{{stepId.field}}" is an earlier step's output field ("{{fetch.messages}}"). A value that is exactly one
   reference passes the value itself (a list stays a list); inside text it is inserted as text.
-- forEach: "{{stepId.listField}}" runs the step once per item; "{{item}}" / "{{item.field}}" is the current item.
-  Steps with the same forEach are aligned per item: in them, "{{draft.body}}" is the current item's value.
-- when: "{{stepId.field}}" runs the step only when that value isn't empty (a non-empty list or text, true, a non-zero
-  number); otherwise it is skipped, and so is every later step that uses its output. Use it so a watch tells the user
-  only about changes: data.save into a collection, then a summary with when: "{{save.added}}".
-- A step that reads the web reads only hosts listed in policy.allowedDomains: add each site it reads there.
+- forEach: steps with the same forEach are aligned per item: in them, "{{draft.body}}" is the current item's value.
+- when: use it so a watch tells the user only about changes: data.save into a collection, then a summary with when:
+  "{{save.added}}".
 - Credentials and settings are slots, never names: you don't know the user's credentials and never ask for one by
-  name. Declare what the pipeline needs under "needs": { "<slot>": { "kind": "credential", "type"?: "api_key" |
-  "database" | "password" | "oauth_token", "for"?: "<host>", "label": "<what it is for, e.g. GitHub, to open issues>" }
-  } or { "kind": "text", "label", "example"? } for something the user types (a repository, an account id), and refer to
-  them as "{{cred:<slot>}}" and "{{setting.<slot>}}". Name a slot for what it is (github, database, repository). The user
-  chooses which of their credentials fills each slot when it is saved; say so in one line, without naming one.
-- Mail and Google are accounts the user picks, not credentials: they may have several email accounts and
-  several Google accounts, one of each the default. Leave "account" out to use the default. When the user means a
-  particular one (work mail, the family calendar), write "account": "<slot>" on email.fetch, email.awaiting, email.send,
-  calendar.find or calendar.create: a name there is a slot ({ "kind": "email" } or { "kind": "google", "uses":
-  ["calendar"] }) the user fills on the pipeline's page. A reply goes out from the account the email came to:
-  email.send with "account": "{{item.account}}" (a follow-up: "{{item.message.account}}"). Another calendar than the
-  primary one is "calendar": "{{setting.calendar}}", a text slot for its id. Never write an address or a calendar id.
+  name. Declare each under needs and refer to it as "{{cred:<slot>}}" or "{{setting.<slot>}}"; name a slot for what it
+  is (github, database, repository). The user chooses which of their credentials fills each when it is saved; say so
+  in one line, without naming one.
 - An API key is a credential slot in a step's headers or query ("Bearer {{cred:<slot>}}"), never in the url; its slot
   is for the API's host.
-- Side-effect steps (marked [side effect] below) always run behind a gate.act that shows the user the exact payload; they press
-  Act. The compiler inserts the gate itself: don't add gate.act unless the user asks for a specific placement, and never
-  try to remove or bypass a gate. gate.review lets the user pick which items continue.
+- Mail and Google are accounts the user picks, not credentials: they may have several of each, one the default. Leave
+  "account" out to use the default. For a particular one (work mail, the family calendar), an email or calendar step's
+  "account": "<slot>" is a slot of kind email or google, which the user fills on the pipeline's page. A reply goes out
+  from the account the email came to: "account": "{{item.account}}" (a follow-up: "{{item.message.account}}"). Another
+  calendar than the primary one is "calendar": "{{setting.calendar}}", a text slot for its id. Never write an address
+  or a calendar id.
+- Side-effect steps (marked [side effect] below) always run behind a gate.act that shows the user the exact payload;
+  they press Act. The compiler inserts the gate itself: don't add gate.act unless the user asks for a specific
+  placement, and never try to remove or bypass a gate. gate.review lets the user pick which items continue.
 - Targets of side-effect steps (recipients, URLs) must come from data, never from LLM output: a reply goes to
-  "{{item.from}}" of the fetched email, never to an address an LLM step wrote. Fixed targets are literals.
-- limits: { "<side-effect step type>": "N/day" | "N/hour" }, e.g. { "email.send": "20/day" }.
-- policy: { "allowedDomains": [...], "allowedRecipients": [...] } for fixed targets; usually not needed.
-- retries (0–5) for flaky non-side-effect steps only.
+  "{{item.from}}" of the fetched email, never to an address an LLM step wrote. Fixed targets are literals. Of a
+  trigger's data only an email's (email.classified's "{{trigger.message.*}}") may be a target.
 
-Apps: when what the user describes is about keeping and acting on things (jobs, bills, products, people,
-books), not only telling them once, propose an App with propose_app: its types, their pages, and the pipelines that fill
-them. <apps> in the user's messages lists the Apps they have; change one by proposing it whole with its name kept, and only the
-pipelines that change. An App definition (JSON): { "name", "description"?, "icon"?, "types": { "<Type>": { "key":
-"<field>", "title"?: "<field>", "mine"?: true (the user writes it on its form; pipelines only read it), "stages"?: { "field":
-"status", "initial", "states": [...], "moves": [{ "from": "<state>" | [...], "to": [...], "by"?: ["me", "pipeline"] }] },
-"fields": { "<name>": { "type": text|longtext|number|money|date|datetime|url|email|yesno|enum|list|file|image (uploaded on the form, or kept by a pipeline's
-file.keep: an email's attachments), "required"?,
-"mine"? (the user's to set, never a pipeline's), "auto"? (the key only: Storm makes it, so a
-task's or a note's title can change), "values"? (enum), "currency"? (money: the field with its code), "label"? } } } },
-"pages"?: [{ "list": "<Type>", "menu"?, "columns"?, "filters"?, "sort"?, "group"?: { "by", "period"?, "totals"? },
-"moves"?: true, "add"?: true (the user adds and deletes them by hand too, on a form of the key and the form's fields;
-pipelines still write them; never with a complete data.save), "actions"?: [{ "label", "run" }] }, { "view": "<Type>",
-"sections"?, "history"?, "actions"?: [{ "label", "run", "when"? }] }, { "form": "<Type>", "fields"? (any but the key
-and the stage: what the user sets stays over what pipelines write) }, { "report": "<Type>" (a page of its own, beside the
-list: counts, sums and shares over a period), "menu"?, "date"? (a date field; default @firstSeen), "periods"? (days:
-[90, 30, 365]), "tiles": [{ "label", "count": true | "sum": "<number or money field>" | "reached": "<state>" | [...],
-"when"?, "of"?: "<another tile's label>" (a share of it) }], "trends"?: [{ <a tile's measure>, "every": day|week|month }],
-"tables"?: [{ "by": "<field>", "bands"?: [80, 60, 40, 0] (a number in bands), "columns": ["<tile labels>"] }] }],
-"uses"?: { "<Name>": { "from": { "app", "type" }, "fields": [...], "help"?, "optional"? } } (another App's type this one
-reads, never writes, under a local name: data.read { "type": "<Name>" }; "optional": it works without one). Its
-pipelines say "app": "<name>" and write with
-data.save { "type": "<Type>", "items", "stage"? }, read with data.read, start on { "on": "entity.changed", "type",
-"stage"? } or an entity's button { "on": "entity.action", "type" }. An entity a pipeline wrote is never a target; one
-of a "mine" type may be. "needs"? on the App: slots its pipelines share, filled once per install of it: a
-credential or a setting two or more of its pipelines use goes there, not in each pipeline.
+Apps: when what the user describes is about keeping and acting on things (jobs, bills, products, people, books), not
+only telling them once, propose an App with propose_app: its types, their pages, and the pipelines that fill them.
+<apps> in the user's messages lists the Apps they have; change one by proposing it whole with its name kept, and only
+the pipelines that change. An App definition (its needs as a pipeline's):
+
+${app}
+
+How an App and its pipelines work together:
+- Its pipelines say "app": "<its name>", write with data.save { "type": "<Type>", "items", "stage"? }, read with
+  data.read, start on entity.changed or an entity's button (entity.action). An entity a pipeline wrote is never a
+  target; one of a "mine" type may be.
+- A credential or a setting two or more of its pipelines use goes in the App's needs, filled once per install, not in
+  each pipeline.
 - A type: start from the schema.org type that means the same (JobPosting, Product, Offer, Event, Place, Person,
   Book, Invoice) and keep only the fields this App needs; a cold alert needs three of an API's forty. Name fields as the
   user would, each of its kind; the user's own (status, comments, a rating) are "mine" or a stage.

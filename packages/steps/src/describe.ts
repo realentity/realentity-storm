@@ -12,7 +12,7 @@ interface Def {
   defaultValue?: unknown;
 }
 
-const defOf = (schema: z.ZodType): Def => (schema as unknown as { def: Def }).def;
+export const defOf = (schema: z.ZodType): Def => (schema as unknown as { def: Def }).def;
 
 /**
  * The step catalog as text for the builder's system prompt (docs/design.md §2.3: the builder can only use these): each
@@ -104,7 +104,7 @@ function fields(object: z.ZodObject, indent: string): string {
 }
 
 /** Strips optional/default/nullable wrappers, noting what they mean for the author. */
-function unwrap(schema: z.ZodType): { type: z.ZodType; optional: boolean; fallback: string } {
+export function unwrap(schema: z.ZodType): { type: z.ZodType; optional: boolean; fallback: string } {
   let type = schema;
   let optional = false;
   let fallback = "";
@@ -145,7 +145,7 @@ function render(schema: z.ZodType, indent: string): string {
 }
 
 /** A primitive with its bounds, from its JSON Schema. */
-function leaf(schema: z.ZodType): string {
+export function leaf(schema: z.ZodType): string {
   let json: Record<string, unknown>;
   try {
     json = z.toJSONSchema(schema, { io: "input", unrepresentable: "any" });
