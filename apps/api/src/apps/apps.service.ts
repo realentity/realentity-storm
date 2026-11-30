@@ -33,7 +33,7 @@ import {
   type EntityListView,
   type EntityQuery,
 } from "@realentity/storm-shared";
-import { diffApps, draftField, draftType, leafValues, PipelineCompiler, type CompileContext } from "@realentity/storm-steps";
+import { appLosses, diffApps, draftField, draftType, leafValues, PipelineCompiler, typesChanged, type CompileContext, type StoredEntity } from "@realentity/storm-steps";
 import { BadRequestException, ConflictException, Injectable, NotFoundException, UnprocessableEntityException } from "@nestjs/common";
 import { parse as parseYaml, parseDocument, stringify } from "yaml";
 import { PrismaService } from "../database/prisma.service";
@@ -452,6 +452,18 @@ export class AppsService {
   }
 
   /**
+   * M72-T6: what a version of this App removes, and what its saved entities lose by it, those no longer in their source
+   * too. Read only.
+   */
+  async lossesOf(appId: string, before: AppDefinition, after: AppDefinition): Promise<string[]> {
+    const stored: Record<string, StoredEntity[]> = {};
+    for (const type of typesChanged(before, after)) {
+      stored[type] = await this.prisma.client.dataEntity.findMany({ where: { appId, type }, select: { value: true, mine: true, stage: true } });
+    }
+    return appLosses(before, after, stored);
+  }
+
+  /**
    * M52: a field that stops being encrypted while entities hold a value for it: refused (why), as only the worker could
    * open them. Clear them on their pages first, or remove the field.
    */
@@ -516,12 +528,13 @@ export class AppsService {
     const app = appId ? await this.prisma.client.app.findFirst({ where: { appId, userId } }) : null;
     if (appId && !app) throw new NotFoundException();
     const { definition, errors } = checkAppSource(source);
-    if (!definition) return { ok: false, errors, pipelines: [], changes: [], usedBy: [] };
+    if (!definition) return { ok: false, errors, pipelines: [], changes: [], usedBy: [], losses: [] };
     const current = app?.currentVersionId
       ? await this.prisma.client.appVersion.findUnique({ where: { appVersionId: app.currentVersionId } })
       : null;
     const pipelines = await this.brokenPipelines(userId, app?.appId ?? null, app?.name ?? definition.name, definition);
-    const changes = current ? diffApps(readAppSource(current.source), definition) : [];
+    const before = current && readAppSource(current.source);
+    const changes = before ? diffApps(before, definition) : [];
     // M39-T5: a rename says what follows it.
     const renamed =
       app && definition.name !== app.name
@@ -529,7 +542,9 @@ export class AppsService {
         : undefined;
     // M66-T4: other Apps' uses it would no longer fit: said, and Save asks first.
     const usedBy = app ? await this.usesBrokenBy(userId, app.appId, definition) : [];
-    return { ok: pipelines.length === 0, errors: [], pipelines, changes, ...(renamed ? { renamed } : {}), usedBy };
+    // M72-T6: what it removes and its data loses: said, and Save asks first.
+    const losses = app && before ? await this.lossesOf(app.appId, before, definition) : [];
+    return { ok: pipelines.length === 0, errors: [], pipelines, changes, ...(renamed ? { renamed } : {}), usedBy, losses };
   }
 
   async entities(userId: string, appId: string, typeName: string, query: EntityQuery): Promise<EntityListView> {

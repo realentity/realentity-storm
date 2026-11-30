@@ -183,6 +183,10 @@ uses:
   await expect(page).toHaveURL(new RegExp(`/apps/${billsId}/edit`));
   await page.getByTestId("save-app").click();
   await page.getByTestId("save-anyway").click();
+  // M72-T6: then, on its own, what it removes; said by the check too.
+  await expect(page.getByTestId("app-losses")).toContainText("Bill.amount removed");
+  await expect(page.getByText("This removes or affects saved data")).toBeVisible();
+  await page.getByTestId("save-anyway").click();
   await expect(page).toHaveURL(new RegExp(`/apps/${billsId}$`));
 
   // The reader shows its use needs attention, and draws it on its map.

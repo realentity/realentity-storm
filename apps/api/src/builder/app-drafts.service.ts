@@ -67,6 +67,8 @@ interface WholeCheck {
   refusal: AppSaveRefusal | null;
   changedSince: string[];
   usedBy: AppUsedByView[];
+  /** M72-T6: what it removes of the saved App, and what its data loses. */
+  losses: string[];
 }
 
 type Db = Prisma.TransactionClient | PrismaService["client"];
@@ -182,13 +184,15 @@ export class AppDraftsService {
    * Saves the draft's latest version: the App (new, or its next version when it changed), then each pipeline (new, or
    * its next version when it changed), all in one transaction: saved whole or, on a refusal or a failure, not at all,
    * the draft still open. Asked first, with what it is about: the saved App or a pipeline changed since the draft began
-   * (`overChanges` saves over that), and other Apps' uses it would no longer fit (`breakUses`, M72-T4).
+   * (`overChanges` saves over that), and other Apps' uses it would no longer fit (`breakUses`, M72-T4); last, what it
+   * removes and what the saved data loses (M72-T6): `losses` is what the user said yes to, line by line, so a removal
+   * or a count they weren't shown is asked about again.
    */
   save(userId: string, draftId: string, request: SaveAppDraftRequest, chatId: string | null): Promise<{ appId: string }> {
     return this.prisma.transaction(() => this.saveWhole(userId, draftId, request, chatId));
   }
 
-  private async saveWhole(userId: string, draftId: string, { overChanges, breakUses }: SaveAppDraftRequest, chatId: string | null): Promise<{ appId: string }> {
+  private async saveWhole(userId: string, draftId: string, { overChanges, breakUses, losses }: SaveAppDraftRequest, chatId: string | null): Promise<{ appId: string }> {
     // Claimed first, only while it is open: a second Save waits here for the first, then finds it saved.
     const claimed = await this.prisma.client.appDraft.updateMany({ where: { appDraftId: draftId, userId, status: "open" }, data: { status: "saved" } });
     const draft = await this.find(userId, draftId);
@@ -204,6 +208,10 @@ export class AppDraftsService {
     if (checked.taken.length > 0) throw new ConflictException(`${checked.taken.join("; ")}. Nothing was saved`);
     if (checked.refusal) throw new ConflictException(checked.refusal);
     if (usedBy.length > 0) throw asks(latest.name, [], usedBy);
+    if (checked.losses.some((line) => !losses.includes(line))) {
+      const message = `Saving "${latest.name}" removes or affects saved data`;
+      throw new ConflictException({ message, changedSince: [], usedBy: [], losses: checked.losses } satisfies AppDraftConflictView);
+    }
 
     const names = latest.pipelines.map((p) => p.definition.name);
     let appId = checked.existing?.appId ?? null;
@@ -236,6 +244,7 @@ export class AppDraftsService {
       ],
       warnings: [
         ...checked.changedSince.map((line) => `Changed since this draft began: ${line}`),
+        ...checked.losses,
         ...checked.usedBy.map((u) => `"${u.app}" reads its ${u.type} (${u.fields.join(", ")}): ${u.problems?.join("; ")}`),
       ],
     };
@@ -292,6 +301,7 @@ export class AppDraftsService {
       refusal: existing && appChanges ? await this.apps.refusalOf(userId, { ...existing, name: existing.definition.name }, app, names) : null,
       changedSince: draft ? await this.changedSince(userId, draft, whole) : [],
       usedBy: existing && appChanges ? await this.apps.usesBrokenBy(userId, existing.appId, app) : [],
+      losses: existing && appChanges ? await this.apps.lossesOf(existing.appId, existing.definition, app) : [],
     };
   }
 
@@ -406,12 +416,12 @@ export class AppDraftsService {
   }
 }
 
-/** What Save asks first, all at once. */
+/** What Save asks first, all at once, but what it removes: that is a question of its own. */
 function asks(name: string, changedSince: string[], usedBy: AppUsedByView[]): ConflictException {
   const replaced = `"${name}" changed since this draft began: saving it replaces those changes`;
   const broken = `Other Apps read what saving "${name}" changes: each of these will need its data chosen again (or its App changed)`;
   const message = [...(changedSince.length > 0 ? [replaced] : []), ...(usedBy.length > 0 ? [broken] : [])].join(". ");
-  return new ConflictException({ message, changedSince, usedBy } satisfies AppDraftConflictView);
+  return new ConflictException({ message, changedSince, usedBy, losses: [] } satisfies AppDraftConflictView);
 }
 
 /** A draft's version with its App, and the App its pipelines name, under this name; as it is when that is its name. */

@@ -38,12 +38,14 @@ export interface AppDraftView extends AppDraftSummaryView {
 
 /**
  * What Save asks first, so the user decides: what changed in the saved App or its pipelines since the draft began (the
- * designer, an import), which the draft would replace; and other Apps' uses it would no longer fit (M72-T4).
+ * designer, an import), which the draft would replace; and other Apps' uses it would no longer fit (M72-T4). Once those
+ * are answered, on its own: what it removes, and what the saved entities lose by it (M72-T6).
  */
 export interface AppDraftConflictView {
   message: string;
   changedSince: string[];
   usedBy: AppUsedByView[];
+  losses: string[];
 }
 
 export const SaveAppDraftSchema = z
@@ -52,6 +54,8 @@ export const SaveAppDraftSchema = z
     overChanges: z.boolean().default(false),
     /** M72-T4: the user saw which other Apps' uses it would no longer fit, and saves it anyway. */
     breakUses: z.boolean().default(false),
+    /** M72-T6: the removals and lost data the user said yes to, each as it was shown: any other is asked about. */
+    losses: z.array(z.string().max(2000)).max(2000).default([]),
   })
   .strict();
 export type SaveAppDraftRequest = z.infer<typeof SaveAppDraftSchema>;
