@@ -335,6 +335,10 @@ export class BuilderService {
       ...(about ? { appPipelines: about.pipelines } : {}),
       // M70-T4, M72-T2: the App draft the chat works on, changed in place by the next proposal.
       draft: draftApp(await this.drafts.ofChat(userId, chat)),
+      // M72-T4: what edit_part changes: the chat's open pipeline proposal, the App as written, the editor's draft.
+      proposed: openPipeline(earlier),
+      ...(about ? { appSource: about.source } : {}),
+      ...(body.editor ? { editor: body.editor.source } : {}),
       // M70-T3: the examples, and the user's Apps whole.
       lookups: {
         examples: () => this.examples.list(),
@@ -576,6 +580,14 @@ function messageView(
     costUsd: usageOf(message)?.costUsd ?? null,
     dateCreated: message.dateCreated.toISOString(),
   };
+}
+
+/** M72-T4: the chat's open pipeline proposal (not saved, not superseded): edit_part changes it. */
+function openPipeline(messages: BuilderMessage[]): CompiledDefinition | null {
+  const stored = messages
+    .map((m) => m.proposal as unknown as (StoredProposal & { kind?: undefined }) | StoredAppProposal | null)
+    .findLast((p): p is StoredProposal & { kind?: undefined } => p !== null && p.kind !== "app");
+  return stored?.status === "open" ? stored.definition : null;
 }
 
 /** M72-T2: a draft as the builder changes it: the App and its pipelines, each whole. */
