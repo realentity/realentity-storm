@@ -264,6 +264,36 @@ describe("App drafts (M72-T2)", () => {
     expect(await drafts()).toEqual([]);
   });
 
+  // M72-T6: the comparison didn't see these: the App's change was skipped, and the draft was saved without it.
+  it("a change of a type's moves alone is saved, and one of its mine alone is checked: refused when a pipeline writes it", async () => {
+    const staged = (moves: object[]) => ({ ...READING, types: { Book: { ...BOOK, stages: { field: "status", initial: "new", states: ["new", "read"], moves } } } });
+    const moves = [{ from: "new", to: ["read"] }];
+    llm.answer(proposeApp(staged(moves), [COLLECT]), say("Here it is."));
+    await saveApp(await send((await briefedChat()).chatId, "Keep my books.")).expect(201);
+    const { appId } = await db.client.app.findFirstOrThrow({ where: { userId, name: "Reading list" } });
+
+    llm.reset();
+    const back = staged([...moves, { from: "read", to: ["new"] }]);
+    llm.answer(proposeApp(back, []), say("It can go back."));
+    const changed = await send((await newChat({ appId })).chatId, "Let me move a book back.");
+    await saveApp(changed).expect(201);
+    const version = await db.client.appVersion.findFirstOrThrow({ where: { appId }, orderBy: { version: "desc" } });
+    expect(version).toMatchObject({ version: 2, changeSummary: "Book moves between stages changed" });
+    expect(changed.messages.at(-1)!.appProposal!.app.changes).toEqual(["Book moves between stages changed"]);
+
+    // Its feed, deleted while the change is made and saved again after, writes what is now mine.
+    llm.reset();
+    const feed = await db.client.pipeline.findFirstOrThrow({ where: { userId, name: "Book feed" } });
+    await agent.delete(`/api/pipelines/${feed.pipelineId}`).expect(204);
+    llm.answer(proposeApp({ ...back, types: { Book: { ...back.types.Book, mine: true } } }, []), say("Only you add books."));
+    const mine = await send((await newChat({ appId })).chatId, "Only I add books.");
+    expect(mine.messages.at(-1)!.appProposal!.app.changes).toEqual(["Book mine: false → true"]);
+    await agent.post("/api/pipelines").send({ source: JSON.stringify(COLLECT) }).expect(201);
+    expect(((await saveApp(mine).expect(409)).body as { message: string }).message).toContain('It would break "Book feed"');
+    expect(await db.client.appVersion.count({ where: { appId } })).toBe(2);
+    expect(await drafts()).toHaveLength(1);
+  });
+
   it("Save pressed twice at once: saved once, the other refused", async () => {
     const appId = await savedApp();
     llm.answer(proposeApp(withField("year"), [{ ...COLLECT, description: "New books" }]), say("Added."));
