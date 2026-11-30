@@ -304,6 +304,72 @@ describe("App drafts (M72-T2)", () => {
     expect(await drafts()).toHaveLength(1);
   });
 
+  describe("an App renamed while its draft is open", () => {
+    const rename = (appId: string, app: object = READING) =>
+      agent.put(`/api/apps/${appId}`).send({ source: JSON.stringify({ ...app, name: "My books" }) }).expect(200);
+    const apps = async () => (await db.client.app.findMany({ where: { userId } })).map((a) => [a.appId, a.name]);
+    const outcome = (response: { status: number; body: unknown }) => ({ status: response.status, message: (response.body as { message?: string }).message });
+
+    it("saved from its chat: the same App under its new name, without asking, its other changes saved", async () => {
+      const appId = await savedApp();
+      llm.answer(proposeApp(withField("year"), [], "The year"), say("Added."));
+      const changed = await send((await newChat({ appId })).chatId, "Add the year.");
+      await rename(appId);
+      const [open] = await drafts();
+      expect(open).toMatchObject({ appId, name: "My books" });
+      expect((await draft(open.draftId)).source).toContain("My books");
+
+      expect(outcome(await saveApp(changed))).toEqual({ status: 201, message: undefined });
+      expect(await apps()).toEqual([[appId, "My books"]]);
+      expect(((await agent.get(`/api/apps/${appId}`).expect(200)).body as { source: string }).source).toContain("year");
+    });
+
+    it("saved from the Apps page with a pipeline changed: still that App's pipeline; one the draft didn't change gets no version", async () => {
+      const appId = await savedApp();
+      const other = { ...COLLECT, name: "Book feed 2" };
+      await agent.post("/api/pipelines").send({ source: JSON.stringify(other) }).expect(201);
+      llm.answer(proposeApp(withField("year"), [{ ...COLLECT, description: "New books" }, other]), say("Added."));
+      await send((await newChat({ appId })).chatId, "Add the year.");
+      await rename(appId);
+      const [open] = await drafts();
+
+      expect(outcome(await agent.post(`/api/app-drafts/${open.draftId}/save`).send({}))).toEqual({ status: 201, message: undefined });
+      expect(await apps()).toEqual([[appId, "My books"]]);
+      const versions = await db.client.pipelineVersion.findMany({ include: { pipeline: true }, orderBy: { version: "asc" } });
+      expect(versions.map((v) => [v.pipeline.name, v.version]).sort()).toEqual([["Book feed 2", 1], ["Book feed", 1], ["Book feed", 2]]);
+      const latest = versions.find((v) => v.pipeline.name === "Book feed" && v.version === 2)!;
+      expect(latest.definition).toMatchObject({ app: "My books", refs: { appId } });
+    });
+
+    it("changed besides its name: Save asks about that only, and saving over it keeps the new name", async () => {
+      const appId = await savedApp();
+      llm.answer(proposeApp(withField("year"), [], "The year"), say("Added."));
+      const changed = await send((await newChat({ appId })).chatId, "Add the year.");
+      await rename(appId, withField("isbn"));
+      const refused = await saveApp(changed).expect(409);
+      expect((refused.body as AppDraftConflictView).changedSince).toEqual([expect.stringMatching(/^the App: .*isbn/)]);
+      await saveApp(changed, { overChanges: true }).expect(201);
+      expect(await apps()).toEqual([[appId, "My books"]]);
+    });
+
+    it("an older proposal, from another chat, is refused and makes no App; the designer keeps the new name", async () => {
+      const appId = await savedApp();
+      llm.answer(proposeApp(withField("year"), [], "The year"), say("Added."));
+      const older = await send((await newChat({ appId })).chatId, "Add the year.");
+      llm.answer(proposeApp(withField("pages", withField("year")), [], "The pages"), say("Added."));
+      await send((await newChat({ appId })).chatId, "Add the pages.");
+      await rename(appId);
+      await saveApp(older).expect(409);
+      expect(await apps()).toEqual([[appId, "My books"]]);
+      expect(await drafts()).toHaveLength(1);
+
+      const [open] = await drafts();
+      const versions = `/api/app-drafts/${open.draftId}/versions`;
+      await agent.post(versions).send({ source: JSON.stringify(withField("isbn")) }).expect(400);
+      await agent.post(versions).send({ source: JSON.stringify({ ...withField("isbn"), name: "My books" }) }).expect(201);
+    });
+  });
+
   it("the migration: each App's latest open proposal is its draft, its pipelines with the versions they change", async () => {
     const appId = await savedApp();
     const feed = await db.client.pipeline.findFirstOrThrow({ where: { userId, name: "Book feed" } });

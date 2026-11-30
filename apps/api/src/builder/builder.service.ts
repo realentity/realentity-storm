@@ -251,7 +251,8 @@ export class BuilderService {
     // The draft this proposal is the latest version of. Never an older proposal over a newer draft.
     let draft = await this.drafts.ofChat(userId, chat);
     if (chat.appDraftId && draft?.draftId !== chat.appDraftId) throw new ConflictException(`The draft of "${stored.appName}" was saved or discarded since`);
-    if (draft && draft.name !== stored.appName) draft = null;
+    // Another App's draft, unless it is this proposal's, its App renamed since.
+    if (draft && draft.name !== stored.appName && !(await this.drafts.madeBy(draft.draftId, messageId))) draft = null;
     if (draft && draft.messageId !== messageId) {
       throw new ConflictException(`The draft of "${stored.appName}" changed since this proposal (in another chat, or in the designer): save it from there`);
     }
