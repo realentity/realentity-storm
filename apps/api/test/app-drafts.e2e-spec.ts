@@ -1,9 +1,11 @@
 import { createPrismaConnection, type PrismaConnection } from "@realentity/storm-db";
 import { type AppDraftConflictView, type AppDraftSummaryView, type AppDraftView, type BuilderChatView } from "@realentity/storm-shared";
 import { TestEnvironment } from "@realentity/storm-testing";
+import { ConflictException } from "@nestjs/common";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import type request from "supertest";
+import { PipelinesService } from "../src/pipelines/pipelines.service";
 import { callTools, say, ScriptedChat, statePlan } from "./support/scripted-chat";
 import { createTestApp, type TestApp } from "./support/test-app";
 
@@ -222,6 +224,84 @@ describe("App drafts (M72-T2)", () => {
     await agent.delete(`/api/apps/${appId}`).expect(204);
     expect(await drafts()).toEqual([]);
     expect(await db.client.appDraft.count({ where: { userId, status: "discarded" } })).toBe(2);
+  });
+
+  it("a field renamed with the pipeline that uses it: saved together, though the saved pipeline alone would break", async () => {
+    const list = { name: "By author", app: "Reading list", steps: [{ id: "books", type: "data.read", with: { type: "Book", sort: "author" } }] };
+    llm.answer(proposeApp(READING, [list]), say("Here it is."));
+    await saveApp(await send((await briefedChat()).chatId, "List my books.")).expect(201);
+    const { appId } = await db.client.app.findFirstOrThrow({ where: { userId, name: "Reading list" } });
+
+    const { author, ...fields } = BOOK.fields;
+    const renamed = { ...READING, types: { Book: { ...BOOK, fields: { ...fields, writer: author } } } };
+    llm.reset();
+    llm.answer(proposeApp(renamed, [{ ...list, steps: [{ ...list.steps[0], with: { type: "Book", sort: "writer" } }] }]), say("Renamed."));
+    const changed = await send((await newChat({ appId })).chatId, "Call the author the writer.");
+    expect(changed.messages.at(-1)!.appProposal).not.toBeNull();
+    const saved = await saveApp(changed);
+    expect({ status: saved.status, message: (saved.body as { message?: string }).message }).toEqual({ status: 201, message: undefined });
+    expect(((await agent.get(`/api/apps/${appId}`).expect(200)).body as { source: string }).source).toContain("writer");
+  });
+
+  it("Save all or nothing: when one of its pipelines can't be saved, neither is the App, and the draft stays open", async () => {
+    const appId = await savedApp();
+    const before = (await db.client.app.findUniqueOrThrow({ where: { appId } })).currentVersionId;
+    llm.answer(proposeApp(withField("year"), [{ ...COLLECT, description: "New books" }]), say("Added."));
+    const changed = await send((await newChat({ appId })).chatId, "Add the year.");
+    const failing = jest.spyOn(api.app.get(PipelinesService), "addVersion").mockRejectedValueOnce(new ConflictException("Taken meanwhile"));
+    try {
+      await saveApp(changed).expect(409);
+    } finally {
+      failing.mockRestore();
+    }
+    expect((await db.client.app.findUniqueOrThrow({ where: { appId } })).currentVersionId).toBe(before);
+    expect(await drafts()).toHaveLength(1);
+    // The proposal is still open too: saved again, both are.
+    const chat = (await agent.get(`/api/builder/chats/${changed.chatId}`).expect(200)).body as BuilderChatView;
+    expect(chat.messages.at(-1)!.appProposal).toMatchObject({ status: "open", savedAppId: null });
+    await saveApp(changed).expect(201);
+    expect((await db.client.app.findUniqueOrThrow({ where: { appId } })).currentVersionId).not.toBe(before);
+    expect(await drafts()).toEqual([]);
+  });
+
+  it("Save pressed twice at once: saved once, the other refused", async () => {
+    const appId = await savedApp();
+    llm.answer(proposeApp(withField("year"), [{ ...COLLECT, description: "New books" }]), say("Added."));
+    const changed = await send((await newChat({ appId })).chatId, "Add the year.");
+    const both = await Promise.all([saveApp(changed), saveApp(changed)]);
+    expect(both.map((r) => r.status).sort()).toEqual([201, 409]);
+    expect(await db.client.appVersion.count({ where: { appId } })).toBe(2);
+    expect(await db.client.pipelineVersion.count()).toBe(2);
+  });
+
+  it("never replaces another App's pipeline of the same name: refused, nothing saved", async () => {
+    await agent.post("/api/apps").send({ source: JSON.stringify({ ...READING, name: "Other list" }) }).expect(201);
+    await agent.post("/api/pipelines").send({ source: JSON.stringify({ ...COLLECT, app: "Other list" }) }).expect(201);
+    llm.answer(proposeApp(READING, [COLLECT]), say("Here it is."));
+    const proposed = await send((await briefedChat()).chatId, "Keep my books.");
+    const refused = await saveApp(proposed);
+    expect({ status: refused.status, message: (refused.body as { message?: string }).message }).toEqual({
+      status: 409,
+      message: expect.stringContaining('"Book feed" is another pipeline, in "Other list"') as unknown,
+    });
+    expect(await db.client.app.count()).toBe(1);
+    expect(await db.client.pipelineVersion.count()).toBe(1);
+    expect(await drafts()).toHaveLength(1);
+  });
+
+  it("a pipeline of the App outside the draft that it would break: refused, nothing saved", async () => {
+    const appId = await savedApp();
+    const { author, ...fields } = BOOK.fields;
+    llm.answer(proposeApp({ ...READING, types: { Book: { ...BOOK, fields: { ...fields, writer: author } } } }, [{ ...COLLECT, description: "New books" }]), say("Renamed."));
+    const changed = await send((await newChat({ appId })).chatId, "Call the author the writer.");
+    // Saved by hand since, and it uses the field.
+    const list = { name: "By author", app: "Reading list", steps: [{ id: "books", type: "data.read", with: { type: "Book", sort: "author" } }] };
+    await agent.post("/api/pipelines").send({ source: JSON.stringify(list) }).expect(201);
+    const refused = await saveApp(changed).expect(409);
+    expect((refused.body as { message: string }).message).toContain('It would break "By author"');
+    expect(await db.client.appVersion.count({ where: { appId } })).toBe(1);
+    expect(await db.client.pipelineVersion.count()).toBe(2);
+    expect(await drafts()).toHaveLength(1);
   });
 
   it("the migration: each App's latest open proposal is its draft, its pipelines with the versions they change", async () => {

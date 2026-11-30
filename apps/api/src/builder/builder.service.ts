@@ -232,9 +232,16 @@ export class BuilderService {
 
   /**
    * M34: an App proposal saved: since M72-T2, its App's draft, which the proposal is the latest version of (a proposal
-   * from before drafts becomes one first). AppDraftsService.save checks it whole and saves it, or refuses.
+   * from before drafts becomes one first). AppDraftsService.save checks it whole and saves it, or refuses. The proposal
+   * is marked saved in the same transaction: a save that fails leaves it open, to save again.
    */
   async saveApp(userId: string, chatId: string, messageId: string, body: SaveAppDraftRequest = { overChanges: false }): Promise<BuilderChatView> {
+    await this.prisma.transaction(() => this.saveAppProposal(userId, chatId, messageId, body));
+    await this.changed(userId, chatId, false);
+    return this.get(userId, chatId);
+  }
+
+  private async saveAppProposal(userId: string, chatId: string, messageId: string, body: SaveAppDraftRequest): Promise<void> {
     const chat = await this.findChat(userId, chatId);
     const message = await this.prisma.client.builderMessage.findFirst({ where: { builderMessageId: messageId, builderChatId: chatId } });
     const stored = message?.proposal as unknown as StoredAppProposal | null | undefined;
@@ -261,8 +268,6 @@ export class BuilderService {
       this.prisma.client.builderMessage.update({ where: { builderMessageId: messageId }, data: { proposal: json({ ...stored, status: "saved", savedAppId: appId }) } }),
       this.prisma.client.builderChat.update({ where: { builderChatId: chatId }, data: { appId } }),
     ]);
-    await this.changed(userId, chatId, false);
-    return this.get(userId, chatId);
   }
 
   /** A dry run of a proposal: it becomes the pipeline's draft (a new pipeline gets one, and the chat with it). */

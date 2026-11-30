@@ -389,9 +389,11 @@ export class AppsService {
 
   /**
    * The next version. Every pipeline of the App (by its old name) is compiled against it first: one that no longer
-   * compiles refuses the save, named with its errors.
+   * compiles refuses the save, named with its errors. `savedWith`: the pipelines the caller saves with it, in one
+   * transaction, whose next versions it compiled against this one: what is saved of them now doesn't count (a field
+   * renamed with the pipeline that uses it, M72-T4).
    */
-  async save(userId: string, appId: string, source: string): Promise<AppDetailView> {
+  async save(userId: string, appId: string, source: string, savedWith: readonly string[] = []): Promise<AppDetailView> {
     const definition = parseApp(source);
     const app = await this.prisma.client.app.findFirst({ where: { appId, userId } });
     const current = app?.currentVersionId
@@ -401,7 +403,7 @@ export class AppsService {
     const changes = diffApps(readAppSource(current.source), definition);
     if (changes.length === 0) throw new UnprocessableEntityException("No changes compared to the current version");
 
-    const broken = await this.brokenPipelines(userId, app.appId, app.name, definition);
+    const broken = (await this.brokenPipelines(userId, app.appId, app.name, definition)).filter((p) => !savedWith.includes(p.name));
     if (broken.length > 0) {
       const refusal: AppSaveRefusal = {
         message: `It would break ${broken.length === 1 ? `"${broken[0].name}"` : `${broken.length} pipelines`}: change ${broken.length === 1 ? "it" : "them"} first, or keep what they use`,
