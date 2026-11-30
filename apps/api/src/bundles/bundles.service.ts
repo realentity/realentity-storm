@@ -62,7 +62,10 @@ export class BundlesService {
           // M40-T2: installed from an example, or a file saying what to set up: kept with it, for its checklist.
           const checklist = example ?? (setup ? { id: fileName(setup.name), needs: setup.needs } : null);
           if (checklist) await this.prisma.client.app.update({ where: { appId: item.id }, data: { example: checklist } });
-        } else if (item.action === "update") await this.apps.save(userId, item.id!, app.source);
+        } else if (item.action === "update") {
+          // Its pipelines in the file were checked against it: their saved versions, replaced next, aren't.
+          await this.apps.save(userId, item.id!, app.source, pipelines.map((p) => p.name));
+        }
       }
       for (const pipeline of pipelines) {
         const item = view.items.find((i) => i.kind === "pipeline" && i.name === pipeline.name)!;

@@ -320,6 +320,14 @@ pipelines:
     expect(unnamed.errors[0]).toMatchObject({ path: "pipelines.prices", message: "a pipeline has a name" });
   });
 
+  it("updates a field renamed with the pipeline that uses it, though the saved pipeline alone would break", async () => {
+    await agent.post("/api/bundles").send({ text: file(APP, READ) }).expect(201);
+    const renamed = file(APP.replace("price: { type: money", "cost: { type: money"), READ.replace("sort: price", "sort: cost"));
+    expect(await check(renamed)).toMatchObject({ ok: true });
+    const saved = await agent.post("/api/bundles").send({ text: renamed, mode: "update" });
+    expect({ status: saved.status, message: (saved.body as { message?: string }).message }).toEqual({ status: 201, message: undefined });
+  });
+
   it("saves nothing when a save fails halfway through the file", async () => {
     // The second pipeline's save fails, after the App and the first are in.
     const failing = jest.spyOn(AppsService.prototype, "bindPipeline").mockResolvedValueOnce().mockRejectedValueOnce(new Error("The disk is full"));
