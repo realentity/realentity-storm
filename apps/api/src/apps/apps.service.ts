@@ -41,10 +41,16 @@ import { PrismaService } from "../database/prisma.service";
 import { BindingsService } from "../bindings/bindings.service";
 import { AppUsesService } from "./app-uses.service";
 import { AppFilesService } from "./app-files.service";
+import { holdItems, savingApp } from "./app-lock";
 import { pipelinesByApp } from "./app-pipelines";
 import { AppImportsService } from "./app-imports.service";
 
 type Item = Record<string, unknown>;
+
+interface SavedApp {
+  savedWith?: readonly string[];
+  losses?: readonly string[];
+}
 
 /**
  * Apps (M30): what belongs together, with its data types. Versioned like pipelines; a save that would break one of
@@ -111,7 +117,11 @@ export class AppsService {
   }
 
   /** M34-T4: one of them added to its type, as the next version (the comments in the YAML kept). */
-  async addField(userId: string, appId: string, { type, field }: AddFieldRequest): Promise<AppDetailView> {
+  addField(userId: string, appId: string, request: AddFieldRequest): Promise<AppDetailView> {
+    return savingApp(this.prisma, userId, appId, () => this.addFieldNow(userId, appId, request));
+  }
+
+  private async addFieldNow(userId: string, appId: string, { type, field }: AddFieldRequest): Promise<AppDetailView> {
     const found = (await this.drift(userId, appId)).find((d) => d.type === type && d.field === field);
     if (!found) throw new NotFoundException(`${type} has no "${field}" to add`);
     const app = await this.prisma.client.app.findFirstOrThrow({ where: { appId, userId } });
@@ -395,14 +405,14 @@ export class AppsService {
    * transaction, whose next versions it compiled against this one: what is saved of them now doesn't count (a field
    * renamed with the pipeline that uses it, M72-T4). Last, what it removes and its data loses is asked about, whoever
    * saves it: `losses` is what the user said yes to, line by line, so a removal or a count they weren't shown is asked
-   * about again (M72-T7).
+   * about again (M72-T7). All of it in one transaction with the App to itself: none of its data changes between what
+   * it asks about and the new version.
    */
-  async save(
-    userId: string,
-    appId: string,
-    source: string,
-    { savedWith = [], losses = [] }: { savedWith?: readonly string[]; losses?: readonly string[] } = {},
-  ): Promise<AppDetailView> {
+  save(userId: string, appId: string, source: string, saved: SavedApp = {}): Promise<AppDetailView> {
+    return savingApp(this.prisma, userId, appId, () => this.saveNow(userId, appId, source, saved));
+  }
+
+  private async saveNow(userId: string, appId: string, source: string, { savedWith = [], losses = [] }: SavedApp): Promise<AppDetailView> {
     const definition = parseApp(source);
     const app = await this.prisma.client.app.findFirst({ where: { appId, userId } });
     const current = app?.currentVersionId
@@ -413,6 +423,9 @@ export class AppsService {
     if (changes.length === 0) throw new UnprocessableEntityException("No changes compared to the current version");
 
     const previous = readAppSource(current.source);
+    // Key rotation takes no lock of the App: the items this reads or seals wait for it, and it for them.
+    const sealing = Object.keys(definition.types).filter((type) => newlyEncrypted(previous, definition, type).length > 0);
+    await holdItems(this.prisma, appId, [...new Set([...typesChanged(previous, definition), ...sealing])]);
     const refusal = await this.refusalOf(userId, { appId, name: app.name, definition: previous }, definition, savedWith);
     if (refusal) throw new ConflictException(refusal);
     const losing = await this.lossesOf(appId, previous, definition);
@@ -501,8 +514,8 @@ export class AppsService {
 
   /** M52: a field that becomes encrypted: the values entities hold for it are sealed with the version that says so. */
   private async encryptionOn(tx: Prisma.TransactionClient, appId: string, before: AppDefinition, after: AppDefinition): Promise<void> {
-    for (const [typeName, type] of Object.entries(after.types)) {
-      const fields = encryptedFields(type).filter((field) => !before.types[typeName]?.fields[field]?.encrypted);
+    for (const typeName of Object.keys(after.types)) {
+      const fields = newlyEncrypted(before, after, typeName);
       if (fields.length === 0) continue;
       const entities = await tx.dataEntity.findMany({
         where: { appId, type: typeName },
@@ -667,6 +680,11 @@ export class AppsService {
       throw error;
     }
   }
+}
+
+/** M52: a type's fields that become encrypted. */
+function newlyEncrypted(before: AppDefinition, after: AppDefinition, type: string): string[] {
+  return encryptedFields(after.types[type]).filter((field) => !before.types[type]?.fields[field]?.encrypted);
 }
 
 function parseApp(source: string): AppDefinition {

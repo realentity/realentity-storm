@@ -567,6 +567,8 @@ Saves items and says what changed since the last save, with `collection` or `typ
 - **With `type`** (a type of the pipeline's App, §2.5): as entities, by the type's key; each field as its kind, your
   (`mine`) fields never written. `fields` and `complete` as with a collection; `key` and `collection` aren't taken.
   `stage` (M33) moves every item to that stage, as the type's moves allow a pipeline (`stage: skipped` for the agencies).
+  All its items or none (M72). It never runs during a save of the App: one waits for the other, and it saves by the
+  App as it is then; after a wait of 70 seconds it fails, with nothing saved. An edit of yours meanwhile isn't lost.
 - In: `items`, `collection`, `key`, `fields`, `complete` [false], `type`, `stage`.
 - Out: `saved`, `created`, `skipped`, `added` (new), `changed` (with `before`/`after`), `removed`, `invalid` (with
   `type`: `key`, `saved`, `problems`). In a dry run nothing is saved: `preview` says so first, and the counts are what
@@ -1467,7 +1469,8 @@ file sent to the Storm bot with a command (`telegram: "{{trigger.file}}"`, M49; 
 pipeline's App, for a type's file or image `field` (M46). Checked by content: an image field takes only PNG,
 JPEG, WebP or GIF; a file field also PDFs, office documents and text. Their references go into that field of
 `data.save`'s items, which attaches them to the entity; kept files no entity takes are removed after a day. Nothing
-leaves Storm. A dry run keeps nothing and says how many it would.
+leaves Storm. A dry run keeps nothing and says how many it would. It fails when the field went, or takes something
+else, while it ran (M72).
 - In: `type`, `field`, `message`, `artifact` or `telegram`, `mailbox` [INBOX], `max` [5].
 - Out: `files` (`{ id, name, mime, size }` each), `first` (or null), `found`, `skipped` (name and why).
 

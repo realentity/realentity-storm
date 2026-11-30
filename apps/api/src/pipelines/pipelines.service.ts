@@ -23,6 +23,7 @@ import {
 import { diffDefinitions } from "@realentity/storm-steps";
 import { BadRequestException, ConflictException, Injectable, NotFoundException, UnprocessableEntityException } from "@nestjs/common";
 import { appOf, pipelinesByApp } from "../apps/app-pipelines";
+import { savingApp } from "../apps/app-lock";
 import { AppsService } from "../apps/apps.service";
 import { ControlsService } from "../controls/controls.service";
 import { PrismaService } from "../database/prisma.service";
@@ -395,8 +396,7 @@ export class PipelinesService {
     const current = await this.currentVersion(userId, pipelineId);
     if (!current) throw new NotFoundException();
     const definition = current.definition as unknown as CompiledDefinition;
-    const own = definition.needs ?? {};
-    if (!Object.hasOwn(own, slot)) throw new NotFoundException(`"${slot}" isn't one of its own slots`);
+    if (!Object.hasOwn(definition.needs ?? {}, slot)) throw new NotFoundException(`"${slot}" isn't one of its own slots`);
     const appId =
       definition.refs?.appId ??
       (definition.app
@@ -404,6 +404,16 @@ export class PipelinesService {
             ?.appId
         : undefined);
     if (!appId) throw new BadRequestException("It isn't in an App");
+    // M72-T7: all of it or none, with the App to itself from before it is read.
+    return savingApp(this.prisma, userId, appId, () => this.moveSlotNow(userId, pipelineId, slot, appId));
+  }
+
+  private async moveSlotNow(userId: string, pipelineId: string, slot: string, appId: string): Promise<PipelineDetailView> {
+    const current = await this.currentVersion(userId, pipelineId);
+    if (!current) throw new NotFoundException();
+    const definition = current.definition as unknown as CompiledDefinition;
+    const own = definition.needs ?? {};
+    if (!Object.hasOwn(own, slot)) throw new NotFoundException(`"${slot}" isn't one of its own slots`);
     const app = await this.prisma.client.app.findFirst({ where: { appId, userId } });
     const appVersion = app?.currentVersionId
       ? await this.prisma.client.appVersion.findUnique({ where: { appVersionId: app.currentVersionId } })

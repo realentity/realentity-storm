@@ -1,4 +1,4 @@
-import { type AppFile, type PrismaClient } from "@realentity/storm-db";
+import { type AppFile, type Prisma } from "@realentity/storm-db";
 import { createHash, randomUUID } from "node:crypto";
 import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { extname, isAbsolute, relative, resolve } from "node:path";
@@ -158,7 +158,13 @@ export function safeName(name: string): string {
   return (base || "file").slice(-120);
 }
 
-/* The database side: an entity's files as rows (AppFile), attached when the entity is saved, removed when it no longer names them. */
+/*
+ * The database side: an entity's files as rows (AppFile), attached when the entity is saved, removed when it no longer
+ * names them. In a transaction the rows go with it and what is on disk after it (M72-T7): rolled back, they are both there.
+ */
+
+type Db = Pick<Prisma.TransactionClient, "appFile">;
+const UUID = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 
 /** A stored file as an entity holds it: never its bytes. Same shape as FileRef in @realentity/storm-shared. */
 export interface EntityFile {
@@ -173,7 +179,7 @@ export function entityFileOf(row: Pick<AppFile, "appFileId" | "filename" | "mime
 }
 
 /** A stored file recorded for an App's type and field, not yet any entity's. */
-export async function recordFile(prisma: PrismaClient, appId: string, type: string, field: string, stored: StoredFile): Promise<EntityFile> {
+export async function recordFile(prisma: Db, appId: string, type: string, field: string, stored: StoredFile): Promise<EntityFile> {
   const row = await prisma.appFile.create({ data: { ...stored, appId, type, field, key: null } });
   return entityFileOf(row);
 }
@@ -184,7 +190,7 @@ export async function recordFile(prisma: PrismaClient, appId: string, type: stri
  * names a file it can't take.
  */
 export async function attachFiles(
-  prisma: PrismaClient,
+  prisma: Db,
   where: { appId: string; type: string; key: string },
   values: Record<string, unknown>,
   fields: readonly string[],
@@ -195,7 +201,8 @@ export async function attachFiles(
     const value = values[field];
     const id = typeof value === "string" ? value : value && typeof value === "object" ? (value as { id?: unknown }).id : undefined;
     if (typeof id !== "string") continue;
-    const row = await prisma.appFile.findFirst({ where: { appFileId: id, appId: where.appId, type: where.type, field } }).catch(() => null);
+    // Asked only for what can be one's id: a query that fails would end the transaction it is in.
+    const row = UUID.test(id) ? await prisma.appFile.findFirst({ where: { appFileId: id, appId: where.appId, type: where.type, field } }) : null;
     if (!row || (row.key !== null && row.key !== where.key)) refuse(field);
     if (row.key === null) await prisma.appFile.update({ where: { appFileId: id }, data: { key: where.key } });
     out[field] = entityFileOf(row);
@@ -203,8 +210,11 @@ export async function attachFiles(
   return out;
 }
 
-/** After a save: the entity's files that none of `held` (what pipelines wrote, what the user set) names any more go. */
-export async function releaseFiles(prisma: PrismaClient, root: string, where: { appId: string; type: string; key: string }, ...held: unknown[]): Promise<void> {
+/**
+ * With a save, its entity locked before it was read: the rows of the entity's files that none of `held` (what pipelines
+ * wrote, what the user set) names any more go. Given back for removeFromDisk, once the save's transaction is done.
+ */
+export async function releaseFiles(prisma: Db, where: { appId: string; type: string; key: string }, ...held: unknown[]): Promise<AppFile[]> {
   const keep = new Set<string>();
   const collect = (value: unknown): void => {
     if (Array.isArray(value)) value.forEach(collect);
@@ -216,17 +226,28 @@ export async function releaseFiles(prisma: PrismaClient, root: string, where: { 
   };
   held.forEach(collect);
   const rows = await prisma.appFile.findMany({ where });
-  await dropFiles(prisma, root, rows.filter((r) => !keep.has(r.appFileId)));
+  const gone = rows.filter((r) => !keep.has(r.appFileId));
+  await dropRows(prisma, gone);
+  return gone;
 }
 
-/** Rows and their files, gone. */
-export async function dropFiles(prisma: PrismaClient, root: string, rows: AppFile[]): Promise<void> {
-  if (rows.length === 0) return;
-  await prisma.appFile.deleteMany({ where: { appFileId: { in: rows.map((r) => r.appFileId) } } });
+/** Rows gone, their files still on disk. */
+export async function dropRows(prisma: Db, rows: AppFile[]): Promise<void> {
+  if (rows.length > 0) await prisma.appFile.deleteMany({ where: { appFileId: { in: rows.map((r) => r.appFileId) } } });
+}
+
+/** The files of rows that are gone for good; one that can't be removed is left. */
+export async function removeFromDisk(root: string, rows: Pick<AppFile, "path" | "thumbPath">[]): Promise<void> {
   for (const row of rows) await removeStored(root, [row.path, row.thumbPath]).catch(() => undefined);
 }
 
+/** Rows and their files, gone: outside a transaction. */
+export async function dropFiles(prisma: Db, root: string, rows: AppFile[]): Promise<void> {
+  await dropRows(prisma, rows);
+  await removeFromDisk(root, rows);
+}
+
 /** Files recorded but never attached, older than `ms` (an upload whose form wasn't saved, a run that didn't save). */
-export async function sweepFiles(prisma: PrismaClient, root: string, appId: string, ms = 24 * 3_600_000): Promise<void> {
+export async function sweepFiles(prisma: Db, root: string, appId: string, ms = 24 * 3_600_000): Promise<void> {
   await dropFiles(prisma, root, await prisma.appFile.findMany({ where: { appId, key: null, dateCreated: { lt: new Date(Date.now() - ms) } } }));
 }

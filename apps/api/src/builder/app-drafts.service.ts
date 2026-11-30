@@ -20,6 +20,7 @@ import {
 import { diffApps, diffDefinitions } from "@realentity/storm-steps";
 import { BadRequestException, ConflictException, Injectable, NotFoundException } from "@nestjs/common";
 import { appOf } from "../apps/app-pipelines";
+import { savingApp } from "../apps/app-lock";
 import { AppsService } from "../apps/apps.service";
 import { PrismaService } from "../database/prisma.service";
 import { PipelinesService } from "../pipelines/pipelines.service";
@@ -190,7 +191,7 @@ export class AppDraftsService {
     return this.prisma.transaction(() => this.saveWhole(userId, draftId, request, chatId));
   }
 
-  private async saveWhole(userId: string, draftId: string, { overChanges, breakUses, losses }: SaveAppDraftRequest, chatId: string | null): Promise<{ appId: string }> {
+  private async saveWhole(userId: string, draftId: string, answers: SaveAppDraftRequest, chatId: string | null): Promise<{ appId: string }> {
     // Claimed first, only while it is open: a second Save waits here for the first, then finds it saved.
     const claimed = await this.prisma.client.appDraft.updateMany({ where: { appDraftId: draftId, userId, status: "open" }, data: { status: "saved" } });
     const draft = await this.find(userId, draftId);
@@ -198,6 +199,19 @@ export class AppDraftsService {
     const latest = await this.latest(this.prisma.client, draft);
     if (!latest) throw new ConflictException("This draft has nothing in it yet");
 
+    // M72-T7: the saved App to itself before it is compared, so nothing is saved over a change not asked about.
+    const saved = await this.apps.byName(userId, latest.name);
+    if (saved) return savingApp(this.prisma, userId, saved.appId, () => this.saveLatest(userId, draft, latest, answers, chatId));
+    return this.saveLatest(userId, draft, latest, answers, chatId);
+  }
+
+  private async saveLatest(
+    userId: string,
+    draft: AppDraft,
+    latest: OpenDraft,
+    { overChanges, breakUses, losses }: SaveAppDraftRequest,
+    chatId: string | null,
+  ): Promise<{ appId: string }> {
     const checked = await this.checkWhole(userId, draft, latest);
     const changedSince = overChanges ? [] : checked.changedSince;
     const usedBy = breakUses ? [] : checked.usedBy;
@@ -217,7 +231,7 @@ export class AppDraftsService {
       if (!pipelineId) await this.pipelines.create(userId, source, chatId ?? undefined);
       else if (changed) await this.pipelines.addVersion(userId, pipelineId, source, chatId ?? undefined);
     }
-    await this.prisma.client.appDraft.update({ where: { appDraftId: draftId }, data: { appId } });
+    await this.prisma.client.appDraft.update({ where: { appDraftId: draft.appDraftId }, data: { appId } });
     return { appId };
   }
 

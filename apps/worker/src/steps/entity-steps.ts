@@ -1,5 +1,5 @@
-import { type Prisma, type PrismaClient } from "@realentity/storm-db";
-import { attachFiles, releaseFiles } from "@realentity/storm-files";
+import { AppBusyError, lockAppShared, lockItems, type AppFile, type Prisma, type PrismaClient } from "@realentity/storm-db";
+import { attachFiles, releaseFiles, removeFromDisk } from "@realentity/storm-files";
 import {
   addedByHand,
   canMove,
@@ -32,10 +32,31 @@ import { type CredentialVault } from "../secrets/credential-vault";
 import { type StepContext, type StepExecutor } from "../runner/step-executor";
 
 type Item = Record<string, unknown>;
+/** The client, or a transaction of it. */
+type Db = Prisma.TransactionClient;
+
+/** How long a change of an App's data waits for a save of the App (at most 60 seconds, in the api). */
+const LOCK_WAIT_MS = 70_000;
+/** How long it may then take: 50,000 items took about a minute. A save of the App waits less, then says to try again. */
+const WORK_MS = 600_000;
+
+/**
+ * M72-T7: a change of an App's data by a pipeline: `work` in one transaction, never during a save of the App. It reads
+ * the App in it, as it is then.
+ */
+export function changingData<T>(prisma: PrismaClient, appId: string, work: (tx: Db) => Promise<T>): Promise<T> {
+  return prisma.$transaction(
+    async (tx) => {
+      await lockAppShared(tx, appId, LOCK_WAIT_MS);
+      return work(tx);
+    },
+    { maxWait: 10_000, timeout: LOCK_WAIT_MS + WORK_MS },
+  );
+}
 
 /** The pipeline's App and one of its types, as its current version says (M30). */
 export async function appType(
-  prisma: PrismaClient,
+  prisma: Db,
   context: StepContext,
   typeName: string,
 ): Promise<{ appId: string; app: AppDefinition; type: DataType }> {
@@ -46,7 +67,7 @@ export async function appType(
 }
 
 /** The pipeline's App as its current version says. */
-async function pipelineApp(prisma: PrismaClient, context: StepContext, typeName: string): Promise<{ appId: string; app: AppDefinition }> {
+async function pipelineApp(prisma: Db, context: StepContext, typeName: string): Promise<{ appId: string; app: AppDefinition }> {
   if (!context.app) throw new Error(`${typeName} is an App's type, and this pipeline has no app:`);
   // M39-T3: by the id its version was saved with, so a renamed App is still found; by name before M39.
   const row = context.appId
@@ -106,16 +127,46 @@ export function stageOf(type: DataType, stage: string | null) {
  * list, removed, as a collection does, and tells pipelines watching the type (entity.changed). The user's
  * (`mine`) fields are never written. With stages (M32), a new entity starts at `initial`, and the stage an item
  * gives is taken only when a move by: [pipeline] allows it (an email re-read never moves it back): otherwise it is
- * said in `invalid`. A dry run saves and tells nothing.
+ * said in `invalid`. A dry run saves and tells nothing. All of it is one transaction that a save of the App waits
+ * for, or that waits for it; the pipelines are told, and the files replaced go from disk, after it (M72-T7).
  */
 export async function saveEntities(
   prisma: PrismaClient,
-  { items, type: typeName, fields, complete, stage: everyStage }: SaveEntitiesInput,
+  input: SaveEntitiesInput,
   context: StepContext,
   filesRoot?: string,
   /** M52: seals encrypted fields; without it, an item giving one isn't saved. */
   vault?: CredentialVault,
 ): Promise<unknown> {
+  if (context.dryRun) return (await writeEntities(prisma, input, context, filesRoot, vault)).result;
+  const { appId } = await pipelineApp(prisma, context, input.type);
+  const { result, app, events, released } = await changingData(prisma, appId, async (tx) => {
+    const written = await writeEntities(tx, input, context, filesRoot, vault);
+    // By name (before M39), the pipeline's App may be another one since: the lock is the first one's.
+    if (written.appId !== appId) throw new AppBusyError();
+    return written;
+  });
+  if (filesRoot) await removeFromDisk(filesRoot, released);
+  for (const event of events) await context.emit?.("entity.changed", { app, appId, type: input.type, ...event, by: "pipeline" });
+  return result;
+}
+
+/** What was saved, what to tell the pipelines, and the files to remove from disk: both once it is saved for good. */
+interface Written {
+  appId: string;
+  app: string;
+  result: unknown;
+  events: Record<string, unknown>[];
+  released: AppFile[];
+}
+
+async function writeEntities(
+  prisma: Db,
+  { items, type: typeName, fields, complete, stage: everyStage }: SaveEntitiesInput,
+  context: StepContext,
+  filesRoot?: string,
+  vault?: CredentialVault,
+): Promise<Written> {
   const { appId, app, type } = await appType(prisma, context, typeName);
   if (type.mine) throw new Error(`${typeName} is a type of mine: pipelines read it, only the user writes it`);
   // M45: the App may have started adding by hand after the pipeline was saved; what I added would be marked removed.
@@ -130,6 +181,8 @@ export async function saveEntities(
     const key = valueAt(item, type.key);
     return typeof key === "string" || typeof key === "number" ? [String(key)] : [];
   });
+  // Before they are read: an edit saved since would be lost here, and a file it added removed as no one's.
+  if (!context.dryRun) await lockItems(prisma, appId, [typeName], complete ? undefined : rawKeys);
   const holding = new Map(
     required.length > 0 && rawKeys.length > 0
       ? (await prisma.dataEntity.findMany({ where: { appId, type: typeName, key: { in: rawKeys } } })).map((e) => [e.key, entityItem(e.value, e.mine)])
@@ -154,6 +207,10 @@ export async function saveEntities(
     keyed.set(checked.key, { value: checked.value, ...(typeof wanted === "string" ? { stage: wanted } : {}) });
   }
 
+  // A key may be read otherwise than it came (a number written as text).
+  const locked = new Set(rawKeys);
+  const others = complete ? [] : [...keyed.keys()].filter((key) => !locked.has(key));
+  if (!context.dryRun) await lockItems(prisma, appId, [typeName], others);
   const saved = await prisma.dataEntity.findMany({
     where: complete ? { appId, type: typeName } : { appId, type: typeName, key: { in: [...keyed.keys()] } },
   });
@@ -225,23 +282,21 @@ export async function saveEntities(
   }
   const gone = complete ? saved.filter((e) => !e.removedAt && !keyed.has(e.key)) : [];
 
+  const released: AppFile[] = [];
   if (!context.dryRun) {
-    await prisma.$transaction([
-      ...writes.map(({ key, value, stage, stageDates }) =>
-        prisma.dataEntity.upsert({
-          where: { appId_type_key: { appId, type: typeName, key } },
-          create: { appId, type: typeName, key, value: value as Prisma.InputJsonValue, stage, stageDates, firstSeenAt: now, lastSeenAt: now },
-          update: { value: value as Prisma.InputJsonValue, stage, stageDates, lastSeenAt: now, removedAt: null },
-        }),
-      ),
-      prisma.dataEntity.updateMany({ where: { dataEntityId: { in: gone.map((e) => e.dataEntityId) } }, data: { removedAt: now } }),
-    ]);
-    if (fileFields.length > 0 && filesRoot) {
-      for (const { key, value } of writes) await releaseFiles(prisma, filesRoot, { appId, type: typeName, key }, value, before.get(key)?.mine);
+    for (const { key, value, stage, stageDates } of writes) {
+      await prisma.dataEntity.upsert({
+        where: { appId_type_key: { appId, type: typeName, key } },
+        create: { appId, type: typeName, key, value: value as Prisma.InputJsonValue, stage, stageDates, firstSeenAt: now, lastSeenAt: now },
+        update: { value: value as Prisma.InputJsonValue, stage, stageDates, lastSeenAt: now, removedAt: null },
+      });
     }
-    for (const event of events) await context.emit?.("entity.changed", { app: app.name, appId, type: typeName, ...event, by: "pipeline" });
+    await prisma.dataEntity.updateMany({ where: { dataEntityId: { in: gone.map((e) => e.dataEntityId) } }, data: { removedAt: now } });
+    if (fileFields.length > 0 && filesRoot) {
+      for (const { key, value } of writes) released.push(...(await releaseFiles(prisma, { appId, type: typeName, key }, value, before.get(key)?.mine)));
+    }
   }
-  return {
+  const result = {
     saved: keyed.size,
     created: added.length,
     skipped: items.length - keyed.size,
@@ -250,6 +305,7 @@ export async function saveEntities(
     removed: gone.map((e) => entityItem(e.value, e.mine, stageOf(type, e.stage))),
     invalid,
   };
+  return { appId, app: app.name, result, events, released };
 }
 
 /** Entities data.read gives at most, before `where` and `limit`. */
@@ -377,7 +433,7 @@ function order(a: unknown, b: unknown, desc: boolean): number {
 }
 
 /** M46: one file field of an item attached: its reference, or null when it isn't one file.keep kept for it. */
-async function attachOne(prisma: PrismaClient, where: { appId: string; type: string; key: string }, value: Item, field: string): Promise<unknown> {
+async function attachOne(prisma: Db, where: { appId: string; type: string; key: string }, value: Item, field: string): Promise<unknown> {
   try {
     const attached = await attachFiles(prisma, where, { [field]: (value[field] as { id?: string })?.id ?? null }, [field], () => {
       throw new Refused();
