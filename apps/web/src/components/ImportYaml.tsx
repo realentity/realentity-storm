@@ -1,10 +1,13 @@
-import { type BundleCheckView, type BundleItemView, type BundleMode } from "@realentity/storm-shared";
+import { type AppDraftConflictView, type BundleCheckView, type BundleItemView, type BundleMode } from "@realentity/storm-shared";
 import { IconDownload, IconFileImport, IconUpload } from "@tabler/icons-react";
 import { useEffect, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { toast } from "react-toastify";
+import { conflictOf } from "../lib/draft-conflict";
 import { api } from "../lib/endpoints";
 import { useAction } from "../lib/use-load";
+import { DraftConflict } from "./DraftConflict";
+import { LossList } from "./LossList";
 import { ErrorAlert, Modal } from "./ui";
 
 const ACTION: Record<BundleItemView["action"], { label: string; badge: string }> = {
@@ -17,7 +20,7 @@ const ACTION: Record<BundleItemView["action"], { label: string; badge: string }>
  * M35-T5: "Import YAML": a file (or pasted text) holding an App and its pipelines, or pipelines alone, checked as a
  * whole first: what each would be (new, its next version with what changes, the same) and every problem with its line.
  * When some of it is here already, the user chooses: update it, or install a copy under free names. Import saves all of
- * it, App first, or nothing.
+ * it, App first, or nothing; an update that removes something, or that the saved data loses by, asks first (M72-T7).
  */
 export function ImportYaml({ onImported }: Readonly<{ onImported?: () => void }>) {
   const [open, setOpen] = useState(false);
@@ -43,6 +46,9 @@ function ImportDialog({ onClose, onImported }: Readonly<{ onClose: () => void; o
   const action = useAction();
   const file = useRef<HTMLInputElement>(null);
   const latest = useRef(0);
+  /** What it asked, about this text and this choice. */
+  const [asked, setAsked] = useState<{ conflict: AppDraftConflictView; text: string; mode?: BundleMode } | null>(null);
+  const conflict = asked?.text === text && asked.mode === mode ? asked.conflict : null;
 
   useEffect(() => {
     if (!text.trim()) {
@@ -73,8 +79,18 @@ function ImportDialog({ onClose, onImported }: Readonly<{ onClose: () => void; o
 
   const todo = check?.items.filter((i) => i.action !== "same") ?? [];
   const asks = mode !== undefined || (check?.items.some((i) => i.id !== null) ?? false);
-  const save = async () => {
-    const saved = await action.run(() => api.bundles.save(text, { mode }));
+  const save = async (losses: string[] = []) => {
+    setAsked(null);
+    const saved = await action.run(
+      () => api.bundles.save(text, { mode, losses }),
+      (error) => {
+        const question = conflictOf(error);
+        if (!question) return;
+        // A question, not an error.
+        action.clearError();
+        setAsked({ conflict: question, text, mode });
+      },
+    );
     if (!saved) return;
     toast.success(
       `Imported: ${saved.items
@@ -169,6 +185,16 @@ function ImportDialog({ onClose, onImported }: Readonly<{ onClose: () => void; o
           </fieldset>
         )}
         {check && <CheckList check={check} />}
+        {conflict && (
+          <DraftConflict
+            conflict={conflict}
+            busy={action.busy}
+            onSave={() => void save(conflict.losses)}
+            onKeep={() => setAsked(null)}
+            testId="import-conflict"
+            saveTestId="import-anyway"
+          />
+        )}
       </div>
     </Modal>
   );
@@ -206,6 +232,12 @@ function CheckList({ check }: Readonly<{ check: BundleCheckView }>) {
           ))}
         </div>
       ))}
+      {check.losses.length > 0 && (
+        <div data-testid="import-losses">
+          <div className="fw-bold mb-1">What updating it removes, and what happens to saved data</div>
+          <LossList losses={check.losses} />
+        </div>
+      )}
       {check.broken.length > 0 && (
         <div className="text-danger small" data-testid="import-broken">
           It would break {check.broken.map((p) => `"${p.name}"`).join(", ")}, which the file leaves out: add{" "}

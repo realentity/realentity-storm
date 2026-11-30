@@ -656,3 +656,45 @@ test("a first App and pipeline say where to start and what each tab holds", asyn
   await expect(page.getByTestId("no-steps")).toContainText("No steps yet");
   await expect(page.getByTestId("tab-intro")).toContainText("same pipeline");
 });
+
+// M72-T7: an update from a file could remove a field with values without a word
+test("an import that removes something of an App asks first, with what happens to its data", async ({ page }) => {
+  const name = unique("Plants");
+  const app = (fields: string) => `name: ${name}
+types:
+  Plant:
+    key: id
+    mine: true
+    fields:
+      id: { type: text, required: true }
+${fields}`;
+  const created = await page.request.post("/api/apps", { data: { source: app("      pot: { type: text }\n") } });
+  expect(created.status(), await created.text()).toBe(201);
+  const { appId } = (await created.json()) as { appId: string };
+  const version = async () => ((await (await page.request.get(`/api/apps/${appId}`)).json()) as { version: number }).version;
+
+  await page.goto("/apps");
+  await page.getByTestId("import-yaml").click();
+  await page.getByTestId("import-text").fill(app(""));
+  await page.getByTestId("import-mode-update").check();
+  await expect(page.getByTestId("import-losses")).toContainText("Plant.pot removed");
+  await page.getByTestId("import-save").click();
+  const conflict = page.getByTestId("import-conflict");
+  await expect(conflict).toContainText(`Saving "${name}" removes or affects saved data`);
+  await expect(conflict.getByTestId("loss-list")).toHaveText("Plant.pot removed");
+  await conflict.getByRole("button", { name: "Don't save" }).click();
+  await expect(conflict).toHaveCount(0);
+  expect(await version()).toBe(1);
+
+  // Asked about this file only: another one starts over.
+  await page.getByTestId("import-save").click();
+  await expect(conflict).toBeVisible();
+  await page.getByTestId("import-text").fill(app("      size: { type: text }\n"));
+  await expect(conflict).toHaveCount(0);
+  await page.getByTestId("import-mode-update").check();
+  await page.getByTestId("import-save").click();
+  await expect(conflict.getByTestId("loss-list")).toHaveText("Plant.pot removed");
+  await conflict.getByTestId("import-anyway").click();
+  await expect(page).toHaveURL(new RegExp(`/apps/${appId}$`));
+  expect(await version()).toBe(2);
+});

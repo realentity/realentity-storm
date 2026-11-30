@@ -4,8 +4,8 @@ import { UsedByList } from "./UsedByList";
 
 /**
  * What a draft's Save asks first (M72-T2, M72-T4): what changed in the saved App since the draft began, and the other
- * Apps' uses it would no longer fit; then, on its own, what it removes and its data loses (M72-T6). Nothing is saved
- * until the user decides.
+ * Apps' uses it would no longer fit; then, on its own, what it removes and its data loses (M72-T6), which is all an
+ * import asks (M72-T7). Nothing is saved until the user decides.
  */
 export function DraftConflict({
   conflict,

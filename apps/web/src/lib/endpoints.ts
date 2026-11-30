@@ -282,7 +282,8 @@ export const api = {
     list: () => request<AppSummaryView[]>("GET", "/apps"),
     get: (appId: string) => request<AppDetailView>("GET", `/apps/${appId}`),
     create: (source: string) => request<AppDetailView>("POST", "/apps", { source }),
-    save: (appId: string, source: string) => request<AppDetailView>("PUT", `/apps/${appId}`, { source }),
+    /** M72-T7: `losses`: what it removes and its data loses, as the user was shown it and said yes. */
+    save: (appId: string, source: string, losses: string[] = []) => request<AppDetailView>("PUT", `/apps/${appId}`, { source, losses }),
     /** M50: the App install's slots, shared by its pipelines. */
     bindings: (appId: string) => request<BindingView[]>("GET", `/apps/${appId}/bindings`),
     setBindings: (appId: string, body: BindingsRequest) => request<BindingView[]>("PUT", `/apps/${appId}/bindings`, body),
@@ -345,7 +346,7 @@ export const api = {
   bundles: {
     check: (text: string, mode?: BundleMode) => request<BundleCheckView>("POST", "/bundles/check", { text, mode }),
     /** M40-T2: from an example: kept with its App, for its checklist. */
-    save: (text: string, options: { mode?: BundleMode; example?: { id: string; needs: ExampleNeed[] } } = {}) =>
+    save: (text: string, options: { mode?: BundleMode; losses?: string[]; example?: { id: string; needs: ExampleNeed[] } } = {}) =>
       request<BundleCheckView>("POST", "/bundles", { text, ...options }),
     exportApp: (appId: string) => request<BundleExportView>("GET", `/bundles/apps/${appId}`),
     exportPipeline: (pipelineId: string) => request<BundleExportView>("GET", `/bundles/pipelines/${pipelineId}`),

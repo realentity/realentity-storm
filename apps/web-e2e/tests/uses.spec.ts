@@ -186,6 +186,14 @@ uses:
   // M72-T6: then, on its own, what it removes; said by the check too.
   await expect(page.getByTestId("app-losses")).toContainText("Bill.amount removed");
   await expect(page.getByText("This removes or affects saved data")).toBeVisible();
+  // A question, not an error: kept editing, nothing is saved or said to have failed (M72-T7).
+  await page.getByRole("button", { name: "Keep editing" }).click();
+  await expect(page.getByText("removes or affects saved data")).toHaveCount(0);
+  await expect(page).toHaveURL(new RegExp(`/apps/${billsId}/edit`));
+  await page.getByTestId("save-app").click();
+  await expect(page.getByText("Other Apps read what this changes")).toBeVisible();
+  await page.getByTestId("save-anyway").click();
+  await expect(page.getByText("This removes or affects saved data")).toBeVisible();
   await page.getByTestId("save-anyway").click();
   await expect(page).toHaveURL(new RegExp(`/apps/${billsId}$`));
 

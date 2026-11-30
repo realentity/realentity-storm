@@ -1,6 +1,6 @@
 import { parse } from "yaml";
 import { z } from "zod";
-import { type AppIssue } from "./app";
+import { AgreedLossesSchema, type AppIssue } from "./app";
 import { ExampleNeedSchema } from "./examples";
 
 /**
@@ -78,6 +78,7 @@ export const BundleRequestSchema = z
     text: z.string().min(1).max(500_000),
     /** Asked for when some of the file is there already; a save without it is then refused. */
     mode: z.enum(BUNDLE_MODES).optional(),
+    losses: AgreedLossesSchema,
     /** M40-T2: installed from an example: kept with its App, for its checklist (M40-T3). */
     example: z.object({ id: z.string().min(1).max(60), needs: z.array(ExampleNeedSchema).max(10) }).strict().optional(),
   })
@@ -102,6 +103,8 @@ export interface BundleCheckView {
   items: BundleItemView[];
   /** Pipelines already there that name the App and aren't in the file, and that it would break. */
   broken: { pipelineId: string; name: string; errors: AppIssue[] }[];
+  /** M72-T7: what its App's next version removes, and what its saved data loses: the import asks first. */
+  losses: string[];
 }
 
 export interface BundleExportView {

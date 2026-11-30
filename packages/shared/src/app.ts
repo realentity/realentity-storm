@@ -1557,7 +1557,13 @@ export interface AppDetailView extends AppSummaryView {
   versions: AppVersionSummaryView[];
 }
 
-export const SaveAppRequestSchema = z.object({ source: z.string().min(1).max(200_000) }).strict();
+/**
+ * M72-T6: the removals and lost data the user said yes to, each line as it was shown: any other is asked about. Asked of
+ * every save of an App there is: the designer's, an import's (M72-T7), Save all's.
+ */
+export const AgreedLossesSchema = z.array(z.string().max(2000)).max(2000).default([]);
+
+export const SaveAppRequestSchema = z.object({ source: z.string().min(1).max(200_000), losses: AgreedLossesSchema }).strict();
 export type SaveAppRequest = z.infer<typeof SaveAppRequestSchema>;
 
 export interface AppIssue {

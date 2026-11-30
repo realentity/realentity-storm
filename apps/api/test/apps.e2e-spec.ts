@@ -3,6 +3,7 @@ import {
   type AppCheckView,
   type AppPreviewView,
   type AppDetailView,
+  type AppDraftConflictView,
   type AppSaveRefusal,
   type AppSummaryView,
   type DraftTypeView,
@@ -124,6 +125,38 @@ describe("apps", () => {
     expect(await save(reordered)).toBe("Job: fields in another order");
     // A comment changes nothing.
     await agent.put(`/api/apps/${app.appId}`).send({ source: `# Jobs\n${reordered}` }).expect(422);
+  });
+
+  // M72-T7: asked by the server, whoever saves it; the designer asked only in the browser.
+  it("a save that removes something is refused until each line is agreed to; one that breaks a pipeline is refused first", async () => {
+    const app = await createApp();
+    const job = (key: string) =>
+      db.client.dataEntity.create({ data: { appId: app.appId, type: "Job", key, value: { url: key, position: "Dev", company: "Acme" } } });
+    await job("https://jobs.example.com/1");
+    const source = APP.replace("      company: { type: text }\n", "");
+    const save = (losses?: string[]) => agent.put(`/api/apps/${app.appId}`).send({ source, ...(losses ? { losses } : {}) });
+    const asked = async (losses?: string[]) => (await save(losses).expect(409)).body as AppDraftConflictView;
+
+    const first = await asked();
+    expect(first).toMatchObject({ message: 'Saving "Job Search" removes or affects saved data', changedSince: [], usedBy: [] });
+    expect(first.losses).toEqual([expect.stringMatching(/^Job\.company removed: 1 item has a value/)]);
+    expect((await asked(["Job.company removed"])).losses).toEqual(first.losses);
+    // One more since the yes: asked again, with the count now.
+    await job("https://jobs.example.com/2");
+    const second = await asked(first.losses);
+    expect(second.losses).toEqual([expect.stringMatching(/^Job\.company removed: 2 items have a value/)]);
+    expect(await db.client.appVersion.count({ where: { appId: app.appId } })).toBe(1);
+
+    // What can't be saved is said, not asked about.
+    await agent.post("/api/pipelines").send({ source: DISCOVERY }).expect(201);
+    const breaking = await agent
+      .put(`/api/apps/${app.appId}`)
+      .send({ source: APP.replaceAll("Job:", "Offer:").replaceAll("type: Job", "type: Offer") })
+      .expect(409);
+    expect((breaking.body as AppSaveRefusal).pipelines?.map((p) => p.name)).toEqual(["Job discovery"]);
+    expect(breaking.body).not.toHaveProperty("losses");
+
+    expect(((await save(second.losses).expect(200)).body as AppDetailView).version).toBe(2);
   });
 
   it("compiles pipelines against their App: an unknown App, type or field is refused", async () => {

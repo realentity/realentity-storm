@@ -106,7 +106,7 @@ export class AppsController {
     @Param("appId", ParseUUIDPipe) appId: string,
     @Body(new ZodBodyPipe(SaveAppRequestSchema)) body: SaveAppRequest,
   ): Promise<AppDetailView> {
-    return this.apps.save(user.userId, appId, body.source);
+    return this.apps.save(user.userId, appId, body.source, { losses: body.losses });
   }
 
   /** M34-T4: fields the entities have that their types don't name. */
