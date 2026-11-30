@@ -124,7 +124,7 @@ function resolve(node: unknown, segment: Segment, where: string): { at: string |
     if (matches.length === 1) return { at: matches[0], node: node[matches[0]] };
     const named = by ? `${by}: ${value}` : value;
     if (matches.length > 1) return `${matches.length} elements of ${here} are ${named}: pick one by its index, e.g. ${here}[${matches[0]}]`;
-    return `no ${named} in ${here} (there are: ${node.map((e, i) => nameOf(e) ?? `[${i}]`).join(", ") || "none"})`;
+    return `no ${named} in ${here} (there are: ${node.map((e, i) => elementName(e) ?? `[${i}]`).join(", ") || "none"})`;
   }
   if (isObject(node)) {
     if ("index" in segment) return `${here} isn't a list: name a key, not [${segment.index}]`;
@@ -143,16 +143,37 @@ function resolve(node: unknown, segment: Segment, where: string): { at: string |
 function picks(element: unknown, by: string | null, value: string): boolean {
   if (by !== null) return isObject(element) && String(element[by]) === value;
   if (typeof element === "string" || typeof element === "number") return String(element) === value;
-  return nameOf(element) === value;
+  return elementName(element) === value;
 }
 
-function nameOf(element: unknown): string | null {
+/** What a list's element is called in a place: a text itself, a step by its id, a page by its kind and type; null: nothing. */
+export function elementName(element: unknown): string | null {
   if (typeof element === "string" || typeof element === "number") return String(element);
   if (!isObject(element)) return null;
   for (const key of ["id", "field", "name", "key"]) if (typeof element[key] === "string") return element[key];
   // A page: by its kind and type (list: Receipt).
   for (const kind of ["list", "view", "form", "report"]) if (typeof element[kind] === "string") return `${kind}: ${element[kind]}`;
   return null;
+}
+
+/** M72-T6: a place's names in a part, a list's element by its own (else its index); null: it isn't there, or is no place. */
+export function placeNames(part: unknown, at: string): string[] | null {
+  let segments: Segment[];
+  try {
+    segments = parsePlace(at);
+  } catch {
+    return null;
+  }
+  if (segments.length === 0) return null;
+  const names: string[] = [];
+  let node = part;
+  for (const segment of segments) {
+    const step = resolve(node, segment, at);
+    if (typeof step === "string") return null;
+    names.push(typeof step.at === "number" ? (elementName(step.node) ?? `[${step.at}]`) : step.at);
+    node = step.node;
+  }
+  return names;
 }
 
 function isObject(value: unknown): value is Record<string, unknown> {

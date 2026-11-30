@@ -15,7 +15,8 @@ function chatApp(name = CHAT_APP): { summary: string; app: string; pipelines: un
  * "also include <place>", it adds the place to the search query of the pipeline it was shown and proposes that;
  * after a tool result it answers in one sentence; "a new idea: …" gets a plan back (M70-T2, M72-T3), and "weekly, not
  * daily" that plan changed; anything else gets a question back. "A new idea to run: …" gets the brief of an App to run, and "Agreed" then that App (M67-T5). An editor's draft (M38-T5) wins
- * over the saved version.
+ * over the saved version. "Also include <place>, as planned" states a plan of that change first, and changes the
+ * description besides, which it doesn't take out when the check says so (M72-T6).
  */
 export const TEST_BUILDER_LLM = {
   send(request: { messages: { role: string; content: { type: string; [key: string]: unknown }[] }[] }) {
@@ -37,7 +38,7 @@ export const TEST_BUILDER_LLM = {
       let text = "The search now includes it.";
       if (failed) text = "That didn't compile.";
       else if (briefed) text = "That's what I'd build: agreed?";
-      else if (replanned) text = "The plan says weekly now.";
+      else if (replanned && last.length === 1) text = "The plan says weekly now.";
       else if (app) text = "Here it is: save it, then try it.";
       return Promise.resolve({
         content: [{ type: "text", text }],
@@ -87,6 +88,9 @@ export const TEST_BUILDER_LLM = {
       };
       return Promise.resolve({ content: [{ type: "tool_use", id: weekly ? "toolu_replan" : "toolu_brief", name: "state_plan", input: brief }], stopReason: "tool_use", usage });
     }
+    if (texts.at(-1)?.startsWith("<check>")) {
+      return Promise.resolve({ content: [{ type: "text", text: "The search now includes it. I described it too." }], stopReason: "end_turn", usage });
+    }
     const place = /also include (\w+)/i.exec(texts.at(-1) ?? "")?.[1];
     if (!shown || !place) {
       return Promise.resolve({ content: [{ type: "text", text: "Which place should I add?" }], stopReason: "end_turn", usage });
@@ -95,6 +99,19 @@ export const TEST_BUILDER_LLM = {
     const pipeline = parse(shown) as { name: string; steps: { id: string; with: Record<string, unknown> }[] };
     const search = pipeline.steps.find((s) => s.id === "search");
     const edits = search ? [{ op: "set", at: "steps.search.with.query", value: `${String(search.with.query)} ${place}` }] : [];
+    if (search && /, as planned$/i.test(texts.at(-1) ?? "")) {
+      const touches = [{ part: pipeline.name, at: ["steps.search.with.query"] }];
+      const plan = { summary: `Searches in ${place} too.`, pipelines: [], changes: [`search in ${place} too`], touches };
+      const all = [...edits, { op: "add", at: "description", value: `Searches in ${place}` }];
+      return Promise.resolve({
+        content: [
+          { type: "tool_use", id: "toolu_plan", name: "state_plan", input: plan },
+          { type: "tool_use", id: "toolu_planned", name: "edit_part", input: { summary: `Also search in ${place}`, part: pipeline.name, edits: all } },
+        ],
+        stopReason: "tool_use",
+        usage,
+      });
+    }
     return Promise.resolve({
       content: [{ type: "tool_use", id: "toolu_e2e", name: "edit_part", input: { summary: `Also search in ${place}`, part: pipeline.name, edits } }],
       stopReason: "tool_use",

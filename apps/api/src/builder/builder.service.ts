@@ -38,7 +38,7 @@ import { PipelinesService } from "../pipelines/pipelines.service";
 import { RunsService } from "../runs/runs.service";
 import { AppDraftsService, type OpenDraft } from "./app-drafts.service";
 import { appLookupText, appsBlock, currentAppBlock, editorDraftBlock } from "./blocks";
-import { Builder, chatLimit, lastPlan, tokensOf, type BuilderRuns, type DraftApp, type TurnBudget } from "./builder";
+import { Builder, chatLimit, lastPlan, sameName, tokensOf, type BuilderRuns, type DraftApp, type TurnBudget } from "./builder";
 import { estimateOf } from "./estimate";
 import { runData, runList } from "./run-data";
 
@@ -661,12 +661,6 @@ function plansOf(messages: BuilderMessage[]): Map<string, StatedPlan> {
     if (plan) plans.set(message.builderMessageId, { version: plans.size + 1, plan });
   }
   return plans;
-}
-
-/** M72-T3: a part of the plan and what was built, by name: the same, or one the other's with its App's ("Papers · Read"). */
-function sameName(planned: string, built: string): boolean {
-  const [a, b] = [planned.trim().toLowerCase(), built.trim().toLowerCase()];
-  return a === b || b.endsWith(` · ${a}`) || a.endsWith(` · ${b}`);
 }
 
 /** An App proposal against the user's Apps and pipelines as they are now: another version may have been saved since. */

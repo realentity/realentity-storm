@@ -2,7 +2,7 @@ import { createPrismaConnection, type PrismaConnection } from "@realentity/storm
 import { type AppDraftView, type BuilderChatView, type PipelineDetailView } from "@realentity/storm-shared";
 import type request from "supertest";
 import { parse } from "yaml";
-import { callTools, say, ScriptedChat, statePlan, toolResults } from "./support/scripted-chat";
+import { callTools, planFor, say, ScriptedChat, statePlan, toolResults } from "./support/scripted-chat";
 import { createTestApp, type TestApp } from "./support/test-app";
 
 // M72-T4: the builder works on parts: create_part writes one whole, edit_part changes one at named places (nothing else
@@ -69,7 +69,7 @@ describe("the builder's part tools", () => {
   /** A new chat whose plan is stated: the next message answers it, and it may build. */
   const plannedChat = async () => {
     const chat = await newChat();
-    llm.first(...statePlan({ summary: "A reading list filled from a feed.", app: { name: "Reading list", types: [{ name: "Book", about: "a book", fields: ["title"] }] }, pipelines: [] }));
+    llm.first(...statePlan(planFor({ name: "Reading list", types: ["Book"] }, "Book feed")));
     await send(chat.chatId, "I have an idea.");
     llm.requests.length = 0;
     return chat;
@@ -86,7 +86,10 @@ describe("the builder's part tools", () => {
     const built = await send(chat.chatId, "Agreed.");
     expect(toolResults(llm.requests[1])[0]).toMatchObject({ content: expect.stringContaining('A new App "Reading list".') as unknown });
     expect(lastAnswer(built).appProposal).toMatchObject({ app: { name: "Reading list", isNew: true }, pipelines: [{ name: "Book feed", isNew: true }] });
-    expect(built.plan?.parts).toEqual([{ kind: "app", name: "Reading list", status: "built" }]);
+    expect(built.plan?.parts).toEqual([
+      { kind: "app", name: "Reading list", status: "built" },
+      { kind: "pipeline", name: "Book feed", status: "built" },
+    ]);
 
     // A field added to the App and the pipeline's url changed: each at its place, the rest (its comment too) kept.
     llm.requests.length = 0;

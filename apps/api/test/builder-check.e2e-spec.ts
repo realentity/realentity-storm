@@ -3,7 +3,7 @@ import { type AppDraftConflictView, type BuilderChatView, type PipelineDetailVie
 import type request from "supertest";
 import { AppDraftsService } from "../src/builder/app-drafts.service";
 import { MAX_CALLS_PER_TURN } from "../src/builder/builder";
-import { callTools, say, ScriptedChat, statePlan, toolResults, userText } from "./support/scripted-chat";
+import { callTools, planFor, say, ScriptedChat, statePlan, toolResults, userText } from "./support/scripted-chat";
 import { createTestApp, type TestApp } from "./support/test-app";
 
 // M72-T4: what the builder changed is checked with what it affects, as Save checks it: when the message ends, and with
@@ -78,7 +78,7 @@ describe("the builder's check", () => {
     (await agent.post(`/api/builder/chats/${chatId}/messages`).send({ text }).expect(200)).body as BuilderChatView;
   const plannedChat = async () => {
     const chat = await newChat();
-    llm.first(...statePlan());
+    llm.first(...statePlan(planFor({ name: "Reading list", types: ["Book"] }, "Book feed", "Reading feed", "By author", "Release feed")));
     await send(chat.chatId, "I have an idea.");
     llm.requests.length = 0;
     return chat;

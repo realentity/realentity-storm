@@ -81,6 +81,26 @@ export const BuilderPlanSchema = z
       .max(20)
       .default([])
       .describe("For a change of what exists: what changes, each in words (add vat, money, to Receipt; Read receipts fills it)."),
+    touches: z
+      .array(
+        z
+          .object({
+            part: z.string().trim().min(1).max(80).describe("The App's name, or a pipeline's."),
+            at: z
+              .array(z.string().trim().min(1).max(200))
+              .min(1)
+              .max(40)
+              .describe("The places in it, as edit_part names them, no wider than the change needs: each covers all that is in it."),
+          })
+          .strict(),
+      )
+      .max(20)
+      .optional()
+      .describe(
+        "With changes, always: every place they add, change or remove in the parts that are there (types.Receipt.fields.vat, " +
+          "pages[list: Receipt].columns, steps.save.with; a new step as steps.<its id>). A new part needs none. Nothing else " +
+          "may change: what you change is compared with these.",
+      ),
     keeps: z.array(z.string().trim().min(1).max(300)).max(20).default([]).describe("For a change: what stays as it is."),
     setup: z.array(z.string().trim().min(1).max(200)).max(10).default([]).describe("What I set up after saving: an account, a credential, a setting."),
     cannot: z.array(z.string().trim().min(1).max(300)).max(10).default([]).describe("What of what I asked Storm can't do, said plainly."),
@@ -119,6 +139,8 @@ export type BuilderProposalStatus = "open" | "saved" | "superseded";
 export interface BuilderCheckView {
   errors: CompileIssue[];
   warnings: string[];
+  /** M72-T6: what the message changed that the plan it was held to doesn't say; left out: nothing, or no plan held it. */
+  beyond?: string[];
 }
 
 /** A definition the builder proposed. It compiled when proposed; saving compiles it again. */

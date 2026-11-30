@@ -100,6 +100,15 @@ export const PLAN = {
   pipelines: [{ name: "Recruiter replies", trigger: "every 15 minutes", does: "reads new email, keeps recruiters', drafts a reply", waitsForMe: "each reply", sends: "the reply, to the sender" }],
 };
 
+/** M72-T6: a plan that names these: what a test builds after it is held to them. */
+export function planFor(app: { name: string; types: string[] } | null, ...pipelines: string[]) {
+  return {
+    summary: "What this test builds.",
+    ...(app ? { app: { name: app.name, types: app.types.map((name) => ({ name, about: "one of them", fields: ["title"] })) } } : {}),
+    pipelines: pipelines.map((name) => ({ name, trigger: "every day", does: "what it is for" })),
+  };
+}
+
 /** The builder states the plan and asks: the turn before a new idea is proposed (M70-T1). */
 export function statePlan(brief: unknown = PLAN): Reply[] {
   return [callTools({ name: "state_plan", input: brief }), say("That's what I'd build: agreed?")];
