@@ -1,12 +1,24 @@
-import type { AppDraftConflictView } from "@realentity/storm-shared";
+import type { AppDraftConflictView, SaveAppDraftRequest } from "@realentity/storm-shared";
 import { ApiError } from "./api";
 
+/** What the user has said yes to in a draft's Save: only what they were shown. */
+export type SaveAnswers = Partial<SaveAppDraftRequest>;
+
+/** M72-T4: their answers, with a yes to what this asks. */
+export function agreedTo(answers: SaveAnswers, conflict: AppDraftConflictView): SaveAnswers {
+  return {
+    ...answers,
+    ...(conflict.changedSince.length > 0 ? { overChanges: true } : {}),
+    ...(conflict.usedBy.length > 0 ? { breakUses: true } : {}),
+  };
+}
+
 /**
- * M72-T2: a draft's Save refused because the saved App changed since the draft began, with what changed there; null:
- * any other error.
+ * What a draft's Save asks first: what changed in the saved App since the draft began (M72-T2), other Apps' uses it
+ * would no longer fit (M72-T4); null: any other error.
  */
 export function conflictOf(error: unknown): AppDraftConflictView | null {
   if (!(error instanceof ApiError) || error.status !== 409) return null;
   const body = error.body as Partial<AppDraftConflictView> | null;
-  return Array.isArray(body?.changedSince) ? { message: error.message, changedSince: body.changedSince } : null;
+  return Array.isArray(body?.changedSince) ? { message: error.message, changedSince: body.changedSince, usedBy: body.usedBy ?? [] } : null;
 }

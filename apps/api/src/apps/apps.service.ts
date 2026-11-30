@@ -25,6 +25,7 @@ import {
   type AppIssue,
   type AppSaveRefusal,
   type AppSummaryView,
+  type AppUsedByView,
   type CompiledDefinition,
   type DataType,
   type DraftTypeRequest,
@@ -403,17 +404,9 @@ export class AppsService {
     const changes = diffApps(readAppSource(current.source), definition);
     if (changes.length === 0) throw new UnprocessableEntityException("No changes compared to the current version");
 
-    const broken = (await this.brokenPipelines(userId, app.appId, app.name, definition)).filter((p) => !savedWith.includes(p.name));
-    if (broken.length > 0) {
-      const refusal: AppSaveRefusal = {
-        message: `It would break ${broken.length === 1 ? `"${broken[0].name}"` : `${broken.length} pipelines`}: change ${broken.length === 1 ? "it" : "them"} first, or keep what they use`,
-        errors: broken.flatMap((p) => p.errors.map((e) => ({ path: `${p.name}: ${e.path || "(pipeline)"}`, message: e.message }))),
-        pipelines: broken,
-      };
-      throw new ConflictException(refusal);
-    }
     const previous = readAppSource(current.source);
-    await this.encryptionOff(appId, previous, definition);
+    const refusal = await this.refusalOf(userId, { appId, name: app.name, definition: previous }, definition, savedWith);
+    if (refusal) throw new ConflictException(refusal);
     const refs = toJson(await this.appRefsOf(userId, definition));
     await this.unique(() =>
       this.prisma.client.$transaction(async (tx) => {
@@ -431,10 +424,38 @@ export class AppsService {
   }
 
   /**
-   * M52: a field that stops being encrypted while entities hold a value for it: refused, as only the worker could open
-   * them. Clear them on their pages first, or remove the field.
+   * M72-T4: why a next version of the App (`saved`, as it is now) is refused, null when it isn't: its pipelines that
+   * would break, but those saved with it; then encrypted values it would leave. Read only: the builder's check asks it
+   * too.
    */
-  private async encryptionOff(appId: string, before: AppDefinition, after: AppDefinition): Promise<void> {
+  async refusalOf(
+    userId: string,
+    saved: { appId: string; name: string; definition: AppDefinition },
+    definition: AppDefinition,
+    savedWith: readonly string[] = [],
+  ): Promise<AppSaveRefusal | null> {
+    const broken = (await this.brokenPipelines(userId, saved.appId, saved.name, definition)).filter((p) => !savedWith.includes(p.name));
+    if (broken.length > 0) {
+      return {
+        message: `It would break ${broken.length === 1 ? `"${broken[0].name}"` : `${broken.length} pipelines`}: change ${broken.length === 1 ? "it" : "them"} first, or keep what they use`,
+        errors: broken.flatMap((p) => p.errors.map((e) => ({ path: `${p.name}: ${e.path || "(pipeline)"}`, message: e.message }))),
+        pipelines: broken,
+      };
+    }
+    const held = await this.encryptionOff(saved.appId, saved.definition, definition);
+    return held ? { message: held, errors: [] } : null;
+  }
+
+  /** M66-T4: other Apps' uses a version of this App would no longer fit: said, and a save asks first. */
+  usesBrokenBy(userId: string, appId: string, definition: AppDefinition): Promise<AppUsedByView[]> {
+    return this.uses.brokenBy(userId, appId, definition);
+  }
+
+  /**
+   * M52: a field that stops being encrypted while entities hold a value for it: refused (why), as only the worker could
+   * open them. Clear them on their pages first, or remove the field.
+   */
+  private async encryptionOff(appId: string, before: AppDefinition, after: AppDefinition): Promise<string | null> {
     for (const [typeName, type] of Object.entries(before.types)) {
       for (const field of encryptedFields(type)) {
         const now = after.types[typeName]?.fields[field];
@@ -446,12 +467,11 @@ export class AppsService {
         const has = (json: Prisma.JsonValue) => ((json ?? {}) as Prisma.JsonObject)[field] != null;
         const held = rows.filter((row) => has(row.value) || has(row.mine)).length;
         if (held > 0) {
-          throw new ConflictException(
-            `${typeName}.${field} holds ${held === 1 ? "an encrypted value" : `${held} encrypted values`}: clear ${held === 1 ? "it" : "them"} first, or remove the field, to keep it unencrypted`,
-          );
+          return `${typeName}.${field} holds ${held === 1 ? "an encrypted value" : `${held} encrypted values`}: clear ${held === 1 ? "it" : "them"} first, or remove the field, to keep it unencrypted`;
         }
       }
     }
+    return null;
   }
 
   /** M52: a field that becomes encrypted: the values entities hold for it are sealed with the version that says so. */
@@ -508,7 +528,7 @@ export class AppsService {
         ? { from: app.name, to: definition.name, followers: (await this.forBuilder(userId, app.appId)).pipelines.map((p) => p.name).sort((a, b) => a.localeCompare(b)) }
         : undefined;
     // M66-T4: other Apps' uses it would no longer fit: said, and Save asks first.
-    const usedBy = app ? await this.uses.brokenBy(userId, app.appId, definition) : [];
+    const usedBy = app ? await this.usesBrokenBy(userId, app.appId, definition) : [];
     return { ok: pipelines.length === 0, errors: [], pipelines, changes, ...(renamed ? { renamed } : {}), usedBy };
   }
 

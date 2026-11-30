@@ -1,4 +1,5 @@
 import { z } from "zod";
+import type { AppUsedByView } from "./app";
 import type { CompiledDefinition } from "./pipeline";
 
 /**
@@ -36,18 +37,21 @@ export interface AppDraftView extends AppDraftSummaryView {
 }
 
 /**
- * Save asked while the saved App or one of its pipelines changed since the draft began (the designer, an import):
- * what changed there, so the user decides whether the draft replaces it.
+ * What Save asks first, so the user decides: what changed in the saved App or its pipelines since the draft began (the
+ * designer, an import), which the draft would replace; and other Apps' uses it would no longer fit (M72-T4).
  */
 export interface AppDraftConflictView {
   message: string;
   changedSince: string[];
+  usedBy: AppUsedByView[];
 }
 
 export const SaveAppDraftSchema = z
   .object({
     /** The user saw what changed since the draft began, and saves it over that. */
     overChanges: z.boolean().default(false),
+    /** M72-T4: the user saw which other Apps' uses it would no longer fit, and saves it anyway. */
+    breakUses: z.boolean().default(false),
   })
   .strict();
 export type SaveAppDraftRequest = z.infer<typeof SaveAppDraftSchema>;

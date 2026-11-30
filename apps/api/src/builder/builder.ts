@@ -10,10 +10,13 @@ import {
   type LlmUsage,
   type ModelChoice,
 } from "@realentity/storm-llm";
-import { AppDefinitionSchema, BuilderPlanSchema, definitionToSource, NeedsSchema, PipelineDefinitionSchema, plainIssues, type AppDefinition, type BuilderPlan, type CompiledDefinition, type CompileIssue, type CompileResult } from "@realentity/storm-shared";
+import { AppDefinitionSchema, BuilderPlanSchema, definitionToSource, NeedsSchema, PipelineDefinitionSchema, plainIssues, type AppDefinition, type BuilderCheckView, type BuilderPlan, type CompiledDefinition, type CompileIssue, type CompileResult } from "@realentity/storm-shared";
 import { applyEdits, describeFormat, describeIndex, describeSteps, diffApps, diffDefinitions, type PipelineCompiler, type StepCatalog } from "@realentity/storm-steps";
+import { Logger } from "@nestjs/common";
 import { parse, stringify } from "yaml";
 import { z } from "zod";
+
+const logger = new Logger("Builder");
 
 type Compiled = Extract<CompileResult, { ok: true }>;
 
@@ -21,6 +24,9 @@ type Compiled = Extract<CompileResult, { ok: true }>;
 export const MAX_CALLS_PER_TURN = 8;
 /** A definition is far smaller; anything bigger is a runaway. */
 const MAX_DEFINITION_CHARS = 100_000;
+
+/** M72-T4: what a check is about: the App's draft (the App and its pipelines), or a pipeline proposed. */
+export type Checkable = { app: DraftApp } | { pipeline: CompiledDefinition };
 
 /** The pipeline's runs, for "why did it skip X?" (docs/design.md §2.5). */
 export interface BuilderRuns {
@@ -60,6 +66,8 @@ export interface TurnRequest {
   appSource?: string;
   /** M72-T4: what the user's editor has open, not saved yet (an App's or a pipeline's YAML): edited before anything else. */
   editor?: string;
+  /** M72-T4: what was changed, checked with what it affects, as Save would (the compiler; nothing is run or written). */
+  check?: (what: Checkable) => Promise<BuilderCheckView>;
   /** M70-T3: what the builder may look up: the examples, the user's Apps whole. */
   lookups?: BuilderLookups;
   /** M34-T3: a type drafted from a run's step (as the Apps page's Try the source does); null when it has none. */
@@ -94,6 +102,8 @@ export interface TurnResult {
   plan: BuilderPlan | null;
   /** The last proposal didn't compile and the builder gave up on it (M7-U1). */
   compileErrors: CompileIssue[] | null;
+  /** M72-T4: what this turn changed, checked when it ended; null: it changed nothing. */
+  check: BuilderCheckView | null;
   error: string | null;
   usage: LlmUsage;
 }
@@ -192,6 +202,15 @@ export class Builder {
       input: RemovePartInput,
     },
     {
+      name: "check",
+      description:
+        "Check what this chat changed and what it affects, as Save would, by the compiler: the draft's parts together, " +
+        "the App's saved pipelines as they are now. You get what Save would refuse, and what it would ask the user " +
+        "about first (other Apps that read this one's types, what was saved since the draft began). Nothing is run: " +
+        "that it fits together doesn't say it works. It also runs by itself when your message ends.",
+      input: z.object({}),
+    },
+    {
       name: "state_plan",
       description:
         "The plan, whole: what you will make (the App and its types: what identifies each, its stages, the fields that " +
@@ -265,7 +284,14 @@ export class Builder {
     const added: ChatMessage[] = [request.user];
     let usage = emptyUsage();
     let plan: BuilderPlan | null = null;
-    const fail = (error: string): TurnResult => ({ transcript: null, text: "", proposal: null, appProposal: null, plan: null, compileErrors: null, error, usage });
+    // M72-T4: its answer before the check's errors went back to it: what the turn ends with when fixing them fails.
+    let answered: TurnResult | null = null;
+    const fail = (error: string): TurnResult =>
+      answered
+        ? { ...answered, usage }
+        : { transcript: null, text: "", proposal: null, appProposal: null, plan: null, compileErrors: null, check: null, error, usage };
+    // The errors the builder has seen, from its own check too: the same ones don't go back to it.
+    let seen = "";
     // M70-T1, M72-T3: a new idea is discussed and said back (its plan) before anything is proposed.
     const planFirst = isNewIdea(request) && !planned(request.history);
     // M70-T4, M72-T4: what the part tools change: the App draft open now (the chat's, then this turn's latest, so a
@@ -300,7 +326,14 @@ export class Builder {
             .join("\n\n")
             .trim();
         const { proposal, appProposal, compileErrors } = workspace;
-        return { transcript, text, proposal, appProposal, plan, compileErrors, error: null, usage };
+        // M72-T4: what it changed is checked in code, whether or not it did. The errors go back to it once, while there
+        // are calls left to fix them and answer; then the user sees them. Warnings are the user's to decide.
+        const check = proposal || appProposal ? await checked(request, workspace) : null;
+        const result: TurnResult = { transcript, text, proposal, appProposal, plan, compileErrors, check, error: null, usage };
+        if (answered || !check?.errors.length || JSON.stringify(check.errors) === seen || call + 2 >= MAX_CALLS_PER_TURN) return result;
+        answered = result;
+        added.push({ role: "user", content: [{ type: "text", text: `<check>\n${checkText({ ...check, warnings: [] })}\n</check>\n${FIX_ONCE}` }] });
+        continue;
       }
 
       const results = [];
@@ -337,6 +370,12 @@ export class Builder {
           results.push(typeof found === "string" ? toolResult(use.id, found, true) : toolResult(use.id, `${found.where}:\n${found.source}`, false));
           continue;
         }
+        if (use.name === "check") {
+          const check = await checked(request, workspace);
+          if (check) seen = JSON.stringify(check.errors);
+          results.push(toolResult(use.id, check ? checkText(check) : "Nothing to check: this chat has no change that isn't saved.", false));
+          continue;
+        }
         if (PROPOSING.has(use.name)) {
           const outcome = this.partTool(use.name, use.input, request, workspace);
           results.push(toolResult(use.id, outcome.message, !outcome.ok));
@@ -347,12 +386,15 @@ export class Builder {
       }
       added.push({ role: "user", content: results });
     }
+    // M72-T4: out of calls while fixing what the check found: what it had answered, with those errors shown.
+    if (answered) return fail("");
     // M70-T4: out of calls after an App's part was proposed: that part is kept, and the rest comes after "go on".
     const { lastProposed, compileErrors } = workspace;
     if (lastProposed) {
       const text = "That's as far as I got in this message. What I proposed so far is kept: say go on, and I'll propose the rest.";
       const transcript = [...added.slice(1), { role: "assistant" as const, content: [{ type: "text" as const, text }] }];
-      return { transcript, text, proposal: null, appProposal: lastProposed, plan, compileErrors, error: null, usage };
+      const check = await checked(request, { ...workspace, proposal: null });
+      return { transcript, text, proposal: null, appProposal: lastProposed, plan, compileErrors, check, error: null, usage };
     }
     // What its last attempt didn't compile with, shown with the error (M67: the eval sees it too).
     return { ...fail(`The builder needed more than ${MAX_CALLS_PER_TURN} steps for this message. Try a smaller request.`), compileErrors };
@@ -661,6 +703,11 @@ How to work:
   which "this" and "here" mean.
 - A change that doesn't compile isn't kept: the part stays as it was (a new one isn't there). Send the whole change
   again, its errors fixed. Keep everything the user didn't ask to change exactly as it is (ids, wording, parameters).
+- What you changed is checked with what it affects when your message ends (check does it earlier, after a change other
+  parts depend on). What it finds wrong comes back to you once, in <check>: fix it in the parts, then answer again,
+  whole, as the user hasn't seen your first answer. What needs the user (a saved part outside this chat), tell them
+  instead. Its warnings are theirs to decide: say them, change nothing for them. It says that the parts fit together,
+  never that they work: for that, suggest a dry run.
 - After a successful change, answer in a few sentences: what it does or what changed, and any assumption the user
   should check. Don't repeat the definition; they see it.
 - Questions about runs ("why did it skip X?") are answered from list_runs and read_run, quoting the step and the
@@ -741,6 +788,32 @@ function asPart<T extends { ok: boolean; message: string; errors?: CompileIssue[
   if (outcome.ok || !outcome.errors || tool === "propose_app" || tool === "propose_pipeline") return outcome;
   const errors = outcome.errors.map((e) => ({ ...e, path: e.path.replace(/^app\./, "").replace(/^pipelines\[\d+\]\./, "") }));
   return { ...outcome, errors, message: `It doesn't hold together:\n${errors.map((e) => `- ${e.path || "(part)"}: ${e.message}`).join("\n")}` };
+}
+
+/** M72-T4: what goes with the check's errors when they go back to the builder. */
+const FIX_ONCE =
+  "This is Storm's check of what you changed, not the user's message. Fix what you can with the part tools, or say what " +
+  "the user has to change, then answer again, whole: the user hasn't seen your answer above. This comes back only once.";
+
+/** M72-T4: a check as the builder reads it. */
+function checkText({ errors, warnings }: BuilderCheckView): string {
+  const lines = errors.length ? ["It doesn't fit together: Save would refuse it.", ...errors.map((e) => `- ${e.path ? `${e.path}: ` : ""}${e.message}`)] : ["It fits together. Nothing was run."];
+  if (warnings.length) lines.push("For the user to decide (say it, change nothing for it):", ...warnings.map((w) => `- ${w}`));
+  return lines.join("\n");
+}
+
+/**
+ * M72-T4: what is changed and not saved, checked: the pipeline proposed in this turn, else the App's draft, else the
+ * pipeline proposed before. Null: nothing is. A check that fails itself never loses the turn: that is said instead.
+ */
+async function checked(request: TurnRequest, workspace: Workspace): Promise<BuilderCheckView | null> {
+  const pipeline = workspace.proposal?.compiled.definition ?? (workspace.open ? null : workspace.pipeline);
+  const what: Checkable | null = pipeline ? { pipeline } : workspace.open ? { app: workspace.open } : null;
+  if (!what || !request.check) return null;
+  return request.check(what).catch((error: unknown) => {
+    logger.error("The check failed", error instanceof Error ? error.stack : String(error));
+    return { errors: [], warnings: ["It couldn't be checked now. Save checks it before it saves anything."] };
+  });
 }
 
 /** M72-T4: what the part tools change in a turn, and what it ends with. */

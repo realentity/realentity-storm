@@ -1,11 +1,13 @@
 import { type AppDraftConflictView, type BuilderChatView, type BuilderMessageView } from "@realentity/storm-shared";
 import { AppChecklist } from "./AppChecklist";
+import { DraftConflict } from "./DraftConflict";
 import { NeedsCard } from "./NeedsCard";
+import { ProposalCheck } from "./ProposalCheck";
 import { IconDeviceFloppy, IconPencil } from "@tabler/icons-react";
 import { useState } from "react";
 import { Link } from "react-router-dom";
 import { toast } from "react-toastify";
-import { conflictOf } from "../lib/draft-conflict";
+import { agreedTo, conflictOf, type SaveAnswers } from "../lib/draft-conflict";
 import { api } from "../lib/endpoints";
 import { useAction } from "../lib/use-load";
 import { ErrorAlert } from "./ui";
@@ -29,13 +31,16 @@ export function AppProposal({
   const proposal = message.appProposal!;
   const action = useAction();
   const open = proposal.status === "open";
-  // M72-T2: the saved App changed since its draft began: what changed there, until the user decides.
-  const [conflict, setConflict] = useState<AppDraftConflictView | null>(null);
-  const save = async (overChanges = false) => {
-    setConflict(null);
+  // M72-T2, M72-T4: what Save asks first, and what the user said yes to so far, until they decide.
+  const [asked, setAsked] = useState<{ conflict: AppDraftConflictView; answers: SaveAnswers } | null>(null);
+  const save = async (answers: SaveAnswers = {}) => {
+    setAsked(null);
     const saved = await action.run(
-      () => api.builder.saveApp(chat.chatId, message.messageId, overChanges),
-      (error) => setConflict(conflictOf(error)),
+      () => api.builder.saveApp(chat.chatId, message.messageId, answers),
+      (error) => {
+        const conflict = conflictOf(error);
+        setAsked(conflict && { conflict, answers });
+      },
     );
     if (!saved) return;
     toast.success(`Saved "${proposal.app.name}" and ${proposal.pipelines.length} pipeline(s)`);
@@ -82,23 +87,16 @@ export function AppProposal({
         </div>
       </div>
       <div className="card-body d-flex flex-column gap-2">
-        {conflict ? (
-          <div className="alert alert-warning mb-0" data-testid="app-proposal-conflict">
-            <div className="fw-bold mb-1">{conflict.message}</div>
-            <ul className="small mb-2 ps-3">
-              {conflict.changedSince.map((c) => (
-                <li key={c}>{c}</li>
-              ))}
-            </ul>
-            <div className="btn-list">
-              <button type="button" className="btn btn-warning" disabled={action.busy} onClick={() => void save(true)} data-testid="save-app-over-changes">
-                Save over them
-              </button>
-              <button type="button" className="btn" onClick={() => setConflict(null)}>
-                Keep them, don't save
-              </button>
-            </div>
-          </div>
+        {open && proposal.check && <ProposalCheck check={proposal.check} />}
+        {asked ? (
+          <DraftConflict
+            conflict={asked.conflict}
+            busy={action.busy}
+            onSave={() => void save(agreedTo(asked.answers, asked.conflict))}
+            onKeep={() => setAsked(null)}
+            testId="app-proposal-conflict"
+            saveTestId="save-app-over-changes"
+          />
         ) : (
           <ErrorAlert error={action.error} />
         )}

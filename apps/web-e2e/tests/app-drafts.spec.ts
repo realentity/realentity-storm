@@ -37,6 +37,8 @@ test("a proposed App is a draft on the Apps page, gone on with in its chat; save
   await page.waitForURL(chatUrl);
   const proposal = page.getByTestId("app-proposal");
   await expect(proposal).toHaveCount(1);
+  // M72-T4: checked when its message ended.
+  await expect(proposal.getByTestId("proposal-check")).toHaveText("Checked when proposed: it fits together. Nothing was run.");
   // M72-T3: beside the chat, the plan's parts are built: they are in the draft.
   const beside = page.getByTestId("plan-beside");
   await expect(beside.getByTestId("plan-progress")).toHaveText("version 1, 2 of 2 built");
@@ -57,6 +59,42 @@ test("a proposed App is a draft on the Apps page, gone on with in its chat; save
   await page.goto("/apps");
   await expect(page.getByTestId("app-draft-card").filter({ hasText: `Draft: ${name}` })).toHaveCount(0);
   await expect(page.getByTestId("app-card").filter({ hasText: name })).toHaveCount(1);
+});
+
+// M72-T4: Save all asks, as the designer does, when another App's use would no longer fit
+test("Save all asks about the other Apps that read what it changes, together with what changed meanwhile", async ({ page }) => {
+  const name = unique("Read releases");
+  await proposed(page, name);
+  const draft = (await (await page.request.get(`/api/app-drafts/${(await draftOf(page, name)).draftId}`)).json()) as AppDraftView;
+  const create = async (source: string) => {
+    const created = await page.request.post("/api/apps", { data: { source } });
+    expect(created.status(), await created.text()).toBe(201);
+  };
+  // Meanwhile: an App of that name, with a field the draft doesn't have, and another App that reads it.
+  await create(draft.source.replace("    fields:\n", "    fields:\n      size: { type: text }\n"));
+  const report = unique("Release report");
+  await create(`name: ${report}
+types:
+  Line:
+    key: id
+    fields: { id: { type: text } }
+uses:
+  Release:
+    from: { app: ${name}, type: Release }
+    fields: [title, size]
+`);
+
+  const proposal = page.getByTestId("app-proposal");
+  await proposal.getByTestId("save-app-proposal").click();
+  const conflict = proposal.getByTestId("app-proposal-conflict");
+  await expect(conflict).toContainText(`an App named "${name}" was saved meanwhile`);
+  await expect(conflict.getByTestId("used-by-list")).toHaveText(`${report} reads its Release (title, size): it has no field "size"`);
+  await conflict.getByRole("button", { name: "Keep them, don't save" }).click();
+  await expect(conflict).toHaveCount(0);
+  await proposal.getByTestId("save-app-proposal").click();
+  await conflict.getByTestId("save-app-over-changes").click();
+  await expect(proposal).toContainText("Saved");
+  await expect(proposal.getByTestId("proposal-check")).toHaveCount(0);
 });
 
 test("a draft opened in the designer: a change made there kept as its version, then saved with its pipelines", async ({ page }) => {

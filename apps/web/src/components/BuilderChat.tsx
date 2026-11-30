@@ -10,6 +10,7 @@ import { api } from "../lib/endpoints";
 import { formatUsd } from "../lib/format";
 import { useAction, useLoad } from "../lib/use-load";
 import { CompileErrors, DiffList, PlanView, StepGraphView } from "./PlanView";
+import { ProposalCheck } from "./ProposalCheck";
 import { ErrorAlert, Loading } from "./ui";
 import { AppProposal } from "./AppProposal";
 import { PlanBeside, PlanCard } from "./PlanCard";
@@ -231,6 +232,7 @@ function Proposal({
             ))}
           </ul>
         )}
+        {open && proposal.check && <ProposalCheck check={proposal.check} />}
         {showPlan && (
           <>
             <StepGraphView definition={proposal.definition} catalog={catalog} />

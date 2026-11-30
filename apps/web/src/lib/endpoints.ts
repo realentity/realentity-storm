@@ -113,6 +113,7 @@ import {
   type UpdateRuleRequest,
 } from "@realentity/storm-shared";
 import { query, request } from "./api";
+import type { SaveAnswers } from "./draft-conflict";
 
 /** Every api route the web app uses, typed with the shared DTOs. */
 export const api = {
@@ -421,15 +422,15 @@ export const api = {
     save: (chatId: string, messageId: string) => request<BuilderChatView>("POST", `/builder/chats/${chatId}/messages/${messageId}/save`),
     dryRun: (chatId: string, messageId: string) =>
       request<BuilderDryRunResponse>("POST", `/builder/chats/${chatId}/messages/${messageId}/dry-run`),
-    /** M72-T2: its App's draft saved; `overChanges`: over what changed in the saved App since the draft began. */
-    saveApp: (chatId: string, messageId: string, overChanges = false) =>
-      request<BuilderChatView>("POST", `/builder/chats/${chatId}/messages/${messageId}/save-app`, { overChanges }),
+    /** M72-T2: its App's draft saved; `answers`: what the user said yes to of what it asked (M72-T4). */
+    saveApp: (chatId: string, messageId: string, answers: SaveAnswers = {}) =>
+      request<BuilderChatView>("POST", `/builder/chats/${chatId}/messages/${messageId}/save-app`, answers),
   },
   /** M72-T2: the App drafts, changed and not saved yet: one per App. */
   appDrafts: {
     list: () => request<AppDraftSummaryView[]>("GET", "/app-drafts"),
     get: (draftId: string) => request<AppDraftView>("GET", `/app-drafts/${draftId}`),
-    save: (draftId: string, overChanges = false) => request<AppDraftView>("POST", `/app-drafts/${draftId}/save`, { overChanges }),
+    save: (draftId: string, answers: SaveAnswers = {}) => request<AppDraftView>("POST", `/app-drafts/${draftId}/save`, answers),
     discard: (draftId: string) => request<void>("POST", `/app-drafts/${draftId}/discard`),
     /** A change made by hand (the designer), as the draft's next version. */
     addVersion: (draftId: string, source: string) => request<AppDraftView>("POST", `/app-drafts/${draftId}/versions`, { source }),
