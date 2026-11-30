@@ -42,7 +42,8 @@ export function ModelServersCard({ onChanged }: { onChanged: () => void }) {
       <div className="card-header">
         <h3 className="card-title">Model servers</h3>
         <div className="card-actions">
-          <button type="button" className="btn btn-sm btn-primary" onClick={() => setEditing("new")} data-testid="model-server-add">
+          {/* Once they are loaded: the form offers what isn't set up yet. */}
+          <button type="button" className="btn btn-sm btn-primary" disabled={!servers.data} onClick={() => setEditing("new")} data-testid="model-server-add">
             <IconPlus size={16} className="me-1" />
             Add
           </button>
