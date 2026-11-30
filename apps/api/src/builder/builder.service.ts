@@ -336,7 +336,7 @@ export class BuilderService {
       // M70-T4, M72-T2: the App draft the chat works on, changed in place by the next proposal.
       draft: draftApp(await this.drafts.ofChat(userId, chat)),
       // M72-T4: what edit_part changes: the chat's open pipeline proposal, the App as written, the editor's draft.
-      proposed: openPipeline(earlier),
+      proposed: openPipeline(earlier, current?.savedAt ?? current?.dateCreated ?? null),
       ...(about ? { appSource: about.source } : {}),
       ...(body.editor ? { editor: body.editor.source } : {}),
       // M70-T3: the examples, and the user's Apps whole.
@@ -582,12 +582,15 @@ function messageView(
   };
 }
 
-/** M72-T4: the chat's open pipeline proposal (not saved, not superseded): edit_part changes it. */
-function openPipeline(messages: BuilderMessage[]): CompiledDefinition | null {
-  const stored = messages
-    .map((m) => m.proposal as unknown as (StoredProposal & { kind?: undefined }) | StoredAppProposal | null)
-    .findLast((p): p is StoredProposal & { kind?: undefined } => p !== null && p.kind !== "app");
-  return stored?.status === "open" ? stored.definition : null;
+/**
+ * M72-T4: the chat's open pipeline proposal (not saved, not superseded): edit_part changes it. Not one from before the
+ * version saved now: changing that would undo what was saved since (by hand, or from another chat).
+ */
+function openPipeline(messages: BuilderMessage[], savedAt: Date | null): CompiledDefinition | null {
+  const message = messages.findLast((m) => m.proposal !== null && (m.proposal as unknown as StoredAppProposal).kind !== "app");
+  const stored = message?.proposal as unknown as StoredProposal | undefined;
+  if (!message || stored?.status !== "open") return null;
+  return savedAt && savedAt > message.dateCreated ? null : stored.definition;
 }
 
 /** M72-T2: a draft as the builder changes it: the App and its pipelines, each whole. */
