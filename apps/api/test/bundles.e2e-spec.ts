@@ -87,6 +87,11 @@ describe("bundles", () => {
     expect(exported.text).toContain("pipelines:\n  cheapestDisks:\n    fullName: Cheapest disks\n");
     expect((await check(exported.text)).items.map((i) => i.action)).toEqual(["same", "same", "same"]);
 
+    // M72-T6: a type's description alone is a change too.
+    const described = await check(file(APP.replace("  Disk:\n", "  Disk:\n    description: A disk on sale\n"), SAVE, READ));
+    expect(described.items.map((i) => i.action)).toEqual(["update", "same", "same"]);
+    expect(described.items[0].changes).toEqual(["Disk description: none → A disk on sale"]);
+
     // A changed file: the App's next version and the one pipeline that changed, with what changes.
     const changed = await check(
       file(

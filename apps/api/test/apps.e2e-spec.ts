@@ -108,6 +108,24 @@ describe("apps", () => {
     expect((invalid.body as AppSaveRefusal).errors).toEqual([{ path: "types.Job.key", message: '"id" is not one of the fields', line: 3 }]);
   });
 
+  // M72-T6: these had no line in the comparison: refused in the designer as no change.
+  it("saves a change of a type's moves, of its mine or of the fields' order alone, and says it", async () => {
+    const withLine = (source: string, line: string) => source.replace("    title: position\n", `    title: position\n    ${line}\n`);
+    const staged = (moves: string) => withLine(APP, `stages: { field: status, initial: new, states: [new, applied], moves: [${moves}] }`);
+    const app = await createApp(staged("{ from: new, to: [applied] }"));
+    const save = async (source: string) =>
+      ((await agent.put(`/api/apps/${app.appId}`).send({ source }).expect(200)).body as AppDetailView).versions[0].changeSummary;
+    const back = staged("{ from: new, to: [applied] }, { from: applied, to: [new] }");
+    expect(await save(back)).toBe("Job moves between stages changed");
+    const mine = withLine(back, "mine: true");
+    expect(await save(mine)).toBe("Job mine: false → true");
+    const company = "      company: { type: text }\n";
+    const reordered = mine.replace(company, "").replace("      favorite:", `${company}      favorite:`);
+    expect(await save(reordered)).toBe("Job: fields in another order");
+    // A comment changes nothing.
+    await agent.put(`/api/apps/${app.appId}`).send({ source: `# Jobs\n${reordered}` }).expect(422);
+  });
+
   it("compiles pipelines against their App: an unknown App, type or field is refused", async () => {
     await agent.post("/api/pipelines").send({ source: DISCOVERY }).expect(400);
     await createApp();
