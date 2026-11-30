@@ -2,6 +2,7 @@ import { createPrismaConnection, type PrismaConnection } from "@realentity/storm
 import { type AppDetailView, type AppDriftView, type BuilderChatView, type ChecklistView, type PipelineDetailView } from "@realentity/storm-shared";
 import { TestEnvironment } from "@realentity/storm-testing";
 import type request from "supertest";
+import { MAX_CALLS_PER_TURN } from "../src/builder/builder";
 import { callTools, say, ScriptedChat, statePlan, toolResults, userText } from "./support/scripted-chat";
 import { createTestApp, type TestApp } from "./support/test-app";
 
@@ -227,9 +228,9 @@ describe("the builder and Apps", () => {
   it("out of calls after a part was proposed: the part is kept, and the next message goes on from it", async () => {
     const chat = await briefedChat();
     const lookup = () => callTools({ name: "list_examples", input: {} });
-    llm.answer(proposeApp(READING, []), lookup(), lookup(), lookup(), lookup(), lookup(), lookup(), lookup());
+    llm.answer(proposeApp(READING, []), ...Array.from({ length: MAX_CALLS_PER_TURN - 1 }, lookup));
     const stopped = (await send(chat.chatId, "Agreed.")).messages.at(-1)!;
-    expect(stopped.text).toContain("say go on");
+    expect(stopped.text).toContain("Say go on");
     expect(stopped.appProposal).toMatchObject({ status: "open", app: { name: "Reading list" }, pipelines: [] });
 
     llm.answer(callTools({ name: "propose_pipeline", input: { summary: "The feed", pipeline: COLLECT } }), say("Now the feed."));

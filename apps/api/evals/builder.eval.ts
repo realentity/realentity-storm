@@ -1,8 +1,8 @@
 import { exampleFiles, exampleYaml } from "@realentity/storm-shared/example-files";
 import { config } from "dotenv";
 import { readAppPackage, readAppSource } from "@realentity/storm-shared";
-import { addUsage, ClaudeChat, emptyUsage, ModelRouter, OpenAiApi, OpenAiChat, type ChatMessage, type LlmUsage } from "@realentity/storm-llm";
-import { defaultTimeZone, definitionToSource, type AppDefinition, type CompiledDefinition } from "@realentity/storm-shared";
+import { addUsage, ClaudeChat, emptyUsage, hasCost, ModelRouter, OpenAiApi, OpenAiChat, type ChatMessage, type LlmUsage } from "@realentity/storm-llm";
+import { BUILDER_CHAT_MAX_TOKENS, BUILDER_CHAT_MAX_USD, BUILDER_MESSAGE_MAX_USD, defaultTimeZone, definitionToSource, type AppDefinition, type CompiledDefinition } from "@realentity/storm-shared";
 import {
   appDifferences,
   capabilities,
@@ -18,7 +18,7 @@ import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { parse as parseYaml } from "yaml";
 import { resolve } from "node:path";
 import { appLookupText, appsBlock, currentAppBlock, editorDraftBlock } from "../src/builder/blocks";
-import { Builder, type DraftApp, type TurnResult } from "../src/builder/builder";
+import { Builder, tokensOf, type DraftApp, type TurnResult } from "../src/builder/builder";
 import { ExampleLookups } from "../src/builder/example-lookups";
 
 /**
@@ -266,7 +266,8 @@ async function runCase(c: Case, builder: Builder, choice: Awaited<ReturnType<Mod
       user,
       current,
       runs: null,
-      tokensLeft: 2_000_000,
+      // As in a chat: a message's and a chat's default limits.
+      budget: hasCost(choice.model) ? { messageUsd: BUILDER_MESSAGE_MAX_USD, chatUsd: BUILDER_CHAT_MAX_USD, chatSpentUsd: usage.costUsd } : { tokensLeft: BUILDER_CHAT_MAX_TOKENS - tokensOf(usage) },
       apps,
       ...(about ? { appPipelines: about.pipelines } : {}),
       lookups,

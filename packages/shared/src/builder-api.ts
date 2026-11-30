@@ -181,10 +181,12 @@ export interface BuilderChatView extends BuilderChatSummaryView {
   pipelineName: string | null;
   /** The pipeline's saved version the proposals are compared with; null: none yet (saving makes v1). */
   currentVersion: number | null;
-  /** Tokens this chat's calls used, against its cap (Settings → AI, else BUILDER_CHAT_MAX_TOKENS). */
+  /** Tokens this chat's calls used, against its limit while `costCapUsd` is null (Settings → AI). */
   tokensUsed: number;
   tokenCap: number;
   costUsd: number;
+  /** M72-T5: what the chat may cost (Settings → AI); null: its model has no price, and tokens are its limit. */
+  costCapUsd: number | null;
   messages: BuilderMessageView[];
   /** M72-T3: the plan as it is now, shown beside the chat; null before one is stated. */
   plan: BuilderPlanView | null;

@@ -20,10 +20,16 @@ const logger = new Logger("Builder");
 
 type Compiled = Extract<CompileResult, { ok: true }>;
 
-/** Model calls in one turn: enough to propose, fix compile errors and read a run or two. */
-export const MAX_CALLS_PER_TURN = 8;
+/** Model calls in one turn: only against a runaway (M72-T5). What a message may cost is what usually stops it. */
+export const MAX_CALLS_PER_TURN = 50;
 /** A definition is far smaller; anything bigger is a runaway. */
 const MAX_DEFINITION_CHARS = 100_000;
+
+/**
+ * M72-T5: what a turn may use, looked at before each call: in USD, what the message may cost and what the chat may,
+ * with what it has cost already; with a model without a price, the tokens the chat may still use.
+ */
+export type TurnBudget = { messageUsd: number; chatUsd: number; chatSpentUsd: number } | { tokensLeft: number };
 
 /** M72-T4: what a check is about: the App's draft (the App and its pipelines), or a pipeline proposed. */
 export type Checkable = { app: DraftApp } | { pipeline: CompiledDefinition };
@@ -52,8 +58,7 @@ export interface TurnRequest {
   runs: BuilderRuns | null;
   /** The chat's own system prompt (the one it started with); default: the current one. */
   system?: string;
-  /** Tokens the chat may still use (the per-chat cap). */
-  tokensLeft: number;
+  budget: TurnBudget;
   /** M34: the user's Apps as they are: a pipeline that names one compiles against it. */
   apps: AppDefinition[];
   /** M34: a chat about an App: its pipelines as they are (by name), checked against a proposed version. */
@@ -286,10 +291,6 @@ export class Builder {
     let plan: BuilderPlan | null = null;
     // M72-T4: its answer before the check's errors went back to it: what the turn ends with when fixing them fails.
     let answered: TurnResult | null = null;
-    const fail = (error: string): TurnResult =>
-      answered
-        ? { ...answered, usage }
-        : { transcript: null, text: "", proposal: null, appProposal: null, plan: null, compileErrors: null, check: null, error, usage };
     // The errors the builder has seen, from its own check too: the same ones don't go back to it.
     let seen = "";
     // M70-T1, M72-T3: a new idea is discussed and said back (its plan) before anything is proposed.
@@ -298,8 +299,30 @@ export class Builder {
     // second change in a turn builds on the first), the pipeline proposed, and what the turn ends with.
     const workspace: Workspace = { open: request.draft ?? null, lastProposed: null, pipeline: request.proposed ?? null, proposal: null, appProposal: null, compileErrors: null, changed: new Set() };
 
+    // M72-T5: it stops before it is done, and says why and what's next. What it built and read is kept (the
+    // conversation ends with what it says here), checked as at the end of any message.
+    const stopped = async (why: string, next: string): Promise<TurnResult> => {
+      if (answered) return { ...answered, usage };
+      const { proposal, compileErrors } = workspace;
+      // M70-T4: an App's part proposed stays, though a whole proposal after it didn't compile.
+      const appProposal = proposal ? null : (workspace.appProposal ?? workspace.lastProposed);
+      const built = proposal !== null || appProposal !== null;
+      const text = `${why} ${built ? "What I've built so far is kept." : "I haven't built anything in this message."} ${next}`;
+      const transcript = [...added.slice(1), { role: "assistant" as const, content: [{ type: "text" as const, text }] }];
+      const check = built ? await checked(request, workspace) : null;
+      return { transcript, text, proposal, appProposal, plan, compileErrors, check, error: null, usage };
+    };
+    // A failure loses nothing that was built before it; with nothing built, the message failed.
+    const fail = async (error: string): Promise<TurnResult> => {
+      if (answered || workspace.proposal || workspace.lastProposed) return stopped(`I had to stop: ${error.replace(/\.$/, "")}.`, GO_ON);
+      const { compileErrors } = workspace;
+      return { transcript: null, text: "", proposal: null, appProposal: null, plan: null, compileErrors, check: null, error, usage };
+    };
+
     for (let call = 0; call < MAX_CALLS_PER_TURN; call++) {
-      if (tokensOf(usage) >= request.tokensLeft) return fail("This chat reached its token limit. Start a new chat to continue.");
+      const limit = limitReached(request.budget, usage);
+      // A new idea's plan waits for its answer, limit or not: "go on" mustn't be taken for one.
+      if (limit) return stopped(limit.text, limit.of === "chat" ? RAISE_LIMIT : planFirst && plan ? ANSWER_PLAN : GO_ON);
       let response;
       try {
         response = await this.llm.send({
@@ -312,10 +335,10 @@ export class Builder {
         return fail(`The builder could not be reached: ${error instanceof Error ? error.message : String(error)}`);
       }
       usage = addUsage(usage, response.usage);
-      added.push({ role: "assistant", content: response.content });
-
+      // Neither is kept in the conversation: what was built before it may be (fail).
       if (response.stopReason === "refusal") return fail("The model declined to answer this.");
       if (response.stopReason === "max_tokens") return fail("The answer was cut off at the output limit.");
+      added.push({ role: "assistant", content: response.content });
       const uses = toolUses(response.content);
       if (response.stopReason !== "tool_use" || uses.length === 0) {
         const transcript = added.slice(1);
@@ -327,7 +350,7 @@ export class Builder {
             .trim();
         const { proposal, appProposal, compileErrors } = workspace;
         // M72-T4: what it changed is checked in code, whether or not it did. The errors go back to it once, while there
-        // are calls left to fix them and answer; then the user sees them. Warnings are the user's to decide.
+        // are calls (and budget) left to fix them and answer; then the user sees them. Warnings are the user's to decide.
         const check = proposal || appProposal ? await checked(request, workspace) : null;
         const result: TurnResult = { transcript, text, proposal, appProposal, plan, compileErrors, check, error: null, usage };
         if (answered || !check?.errors.length || JSON.stringify(check.errors) === seen || call + 2 >= MAX_CALLS_PER_TURN) return result;
@@ -386,18 +409,10 @@ export class Builder {
       }
       added.push({ role: "user", content: results });
     }
-    // M72-T4: out of calls while fixing what the check found: what it had answered, with those errors shown.
-    if (answered) return fail("");
-    // M70-T4: out of calls after an App's part was proposed: that part is kept, and the rest comes after "go on".
-    const { lastProposed, compileErrors } = workspace;
-    if (lastProposed) {
-      const text = "That's as far as I got in this message. What I proposed so far is kept: say go on, and I'll propose the rest.";
-      const transcript = [...added.slice(1), { role: "assistant" as const, content: [{ type: "text" as const, text }] }];
-      const check = await checked(request, { ...workspace, proposal: null });
-      return { transcript, text, proposal: null, appProposal: lastProposed, plan, compileErrors, check, error: null, usage };
-    }
-    // What its last attempt didn't compile with, shown with the error (M67: the eval sees it too).
-    return { ...fail(`The builder needed more than ${MAX_CALLS_PER_TURN} steps for this message. Try a smaller request.`), compileErrors };
+    // The runaway ceiling: what it built is kept; with nothing built, the message failed.
+    const most = `more than ${MAX_CALLS_PER_TURN} steps for this message`;
+    if (answered || workspace.proposal || workspace.lastProposed) return stopped(`I needed ${most}.`, GO_ON);
+    return fail(`The builder needed ${most}. Try a smaller request.`);
   }
 
   /**
@@ -644,7 +659,7 @@ function planned(history: ChatMessage[]): boolean {
   return history.some((m) => m.role === "assistant" && m.content.some((b) => b.type === "tool_use" && PLAN_TOOLS.has(b.name)));
 }
 
-/** Every token of the turn's calls: what the per-chat cap counts (cache reads included, they are tokens too). */
+/** Every token of the turn's calls: what a chat's token limit counts (cache reads included, they are tokens too). */
 export function tokensOf(usage: LlmUsage): number {
   return usage.inputTokens + usage.outputTokens + usage.cacheReadTokens + usage.cacheWriteTokens;
 }
@@ -788,6 +803,26 @@ function asPart<T extends { ok: boolean; message: string; errors?: CompileIssue[
   if (outcome.ok || !outcome.errors || tool === "propose_app" || tool === "propose_pipeline") return outcome;
   const errors = outcome.errors.map((e) => ({ ...e, path: e.path.replace(/^app\./, "").replace(/^pipelines\[\d+\]\./, "") }));
   return { ...outcome, errors, message: `It doesn't hold together:\n${errors.map((e) => `- ${e.path || "(part)"}: ${e.message}`).join("\n")}` };
+}
+
+/** M72-T5: what the user can do when the builder stops before it is done. */
+const GO_ON = "Should I go on? Say go on, and I'll continue from here.";
+const ANSWER_PLAN = "Tell me if you agree with the plan, or what to change.";
+const RAISE_LIMIT = "To go on here, raise its limit in Settings → AI; or start a new chat.";
+
+/** M72-T5: the limit a turn has reached with what it used (the chat's first); null: none. */
+function limitReached(budget: TurnBudget, usage: LlmUsage): { of: "chat" | "message"; text: string } | null {
+  if ("tokensLeft" in budget) return tokensOf(usage) >= budget.tokensLeft ? { of: "chat", text: "This chat has reached its token limit." } : null;
+  const usd = (amount: number) => `$${amount.toFixed(2)}`;
+  if (budget.chatSpentUsd + usage.costUsd >= budget.chatUsd) return { of: "chat", text: `This chat has reached its ${usd(budget.chatUsd)} limit.` };
+  if (usage.costUsd >= budget.messageUsd) return { of: "message", text: `This message has reached its ${usd(budget.messageUsd)} limit.` };
+  return null;
+}
+
+/** M72-T5: why a chat can't take another message, and what to do; null: it can. */
+export function chatLimit(budget: TurnBudget): string | null {
+  const limit = limitReached(budget, emptyUsage());
+  return limit?.of === "chat" ? `${limit.text} ${RAISE_LIMIT}` : null;
 }
 
 /** M72-T4: what goes with the check's errors when they go back to the builder. */

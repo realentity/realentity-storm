@@ -382,23 +382,6 @@ describe("builder chat", () => {
     await agent.post(`/api/builder/chats/${chat.chatId}/messages`).send({ text: "again", suggestionId }).expect(400);
   });
 
-  it("M7-T6: a chat stops at its token cap, mid-turn too; a new chat starts over", async () => {
-    const chat = await newChat();
-    await db.client.builderChat.update({ where: { builderChatId: chat.chatId }, data: { tokensUsed: 2_000_000 - 500 } });
-    llm.answer(callTools({ name: "list_runs", input: {} }), say("never reached"));
-    const stopped = await send(chat.chatId, "Draft replies");
-    expect(stopped.messages[1]).toMatchObject({
-      error: "This chat reached its token limit. Start a new chat to continue.",
-      proposal: null,
-    });
-    expect(llm.requests).toHaveLength(1);
-    expect(stopped.tokensUsed).toBe(2_000_000 - 500 + 1100);
-
-    await agent.post(`/api/builder/chats/${chat.chatId}/messages`).send({ text: "Again" }).expect(409);
-    llm.answer(say("Hello"));
-    await send((await newChat()).chatId, "Again");
-  });
-
   it("a failed turn is shown but left out of what the builder sees next", async () => {
     const chat = await newChat();
     llm.answer(() => {

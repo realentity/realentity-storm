@@ -110,7 +110,10 @@ export function BuilderChat({ chatId, pipelineId, appId, editor, onUse, onCreate
         <div className="d-flex align-items-center gap-2 mt-2">
           {view && (
             <span className="small text-secondary">
-              {view.model} · {formatUsd(view.costUsd)} · {Math.round((view.tokensUsed / view.tokenCap) * 100)}% of this chat's tokens
+              {view.model} ·{" "}
+              {view.costCapUsd === null
+                ? `${Math.round((view.tokensUsed / view.tokenCap) * 100)}% of this chat's tokens`
+                : `${formatUsd(view.costUsd)} of this chat's ${formatUsd(view.costCapUsd)}`}
             </span>
           )}
           <button

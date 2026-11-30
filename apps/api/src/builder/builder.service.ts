@@ -1,7 +1,7 @@
 import { ExampleLookups } from "./example-lookups";
 import { Prisma, type BuilderChat, type BuilderMessage } from "@realentity/storm-db";
 import { Integrations } from "@realentity/storm-db";
-import { ModelRouter, type ChatMessage, type LlmChat, type LlmUsage } from "@realentity/storm-llm";
+import { hasCost, ModelRouter, type ChatMessage, type LlmChat, type LlmUsage } from "@realentity/storm-llm";
 import {
   definitionToSource,
   withCurrentNames,
@@ -26,6 +26,8 @@ import {
   type CompileIssue,
   type EffortName,
   BUILDER_CHAT_MAX_TOKENS,
+  BUILDER_CHAT_MAX_USD,
+  BUILDER_MESSAGE_MAX_USD,
 } from "@realentity/storm-shared";
 import { diffApps, diffDefinitions, RecipeSchema, setupOf } from "@realentity/storm-steps";
 import { readAppSource, type AppProposalView } from "@realentity/storm-shared";
@@ -37,7 +39,7 @@ import { PipelinesService } from "../pipelines/pipelines.service";
 import { RunsService } from "../runs/runs.service";
 import { AppDraftsService, type OpenDraft } from "./app-drafts.service";
 import { appLookupText, appsBlock, currentAppBlock, editorDraftBlock } from "./blocks";
-import { Builder, PLAN_TOOLS, tokensOf, type BuilderRuns, type DraftApp } from "./builder";
+import { Builder, chatLimit, PLAN_TOOLS, tokensOf, type BuilderRuns, type DraftApp, type TurnBudget } from "./builder";
 import { runData, runList } from "./run-data";
 
 /** The builder's LLM: the model servers of Settings → AI, looked up at each call (M62). */
@@ -140,6 +142,7 @@ export class BuilderService {
     const apps = await this.apps.definitions(userId);
     const appPipelines = await this.pipelineDefinitions(userId);
     const plans = plansOf(messages);
+    const limits = await this.limits(userId);
     return {
       ...summary(
         chat,
@@ -148,8 +151,9 @@ export class BuilderService {
       pipelineName: pipeline?.name ?? null,
       currentVersion: version?.version ?? null,
       tokensUsed: chat.tokensUsed,
-      tokenCap: await this.tokenCap(userId),
-      costUsd: round(messages.reduce((sum, m) => sum + (usageOf(m)?.costUsd ?? 0), 0)),
+      tokenCap: limits.chatTokens,
+      costUsd: costOf(messages),
+      costCapUsd: hasCost(chat.model) ? limits.chatUsd : null,
       messages: messages.map((m) => messageView(m, current, apps, appPipelines, plans.get(m.builderMessageId) ?? null)),
       plan: await this.planView(userId, chat, messages, plans),
       suggestions: suggestions.map((s) => ({
@@ -191,19 +195,38 @@ export class BuilderService {
     return { version, plan, parts, dateUpdated: last.dateCreated.toISOString() };
   }
 
-  /** M62: a chat's token limit, from Settings → AI. */
-  async tokenCap(userId: string): Promise<number> {
-    const settings = await this.prisma.client.userSetting.findUnique({ where: { userId }, select: { builderChatMaxTokens: true } });
-    return settings?.builderChatMaxTokens ?? BUILDER_CHAT_MAX_TOKENS;
+  /** The builder's limits, from Settings → AI: in USD (M72-T5), and in tokens for a model without a price (M62). */
+  private async limits(userId: string): Promise<{ messageUsd: number; chatUsd: number; chatTokens: number }> {
+    const settings = await this.prisma.client.userSetting.findUnique({
+      where: { userId },
+      select: { builderMessageMaxUsd: true, builderChatMaxUsd: true, builderChatMaxTokens: true },
+    });
+    return {
+      messageUsd: Number(settings?.builderMessageMaxUsd ?? BUILDER_MESSAGE_MAX_USD),
+      chatUsd: Number(settings?.builderChatMaxUsd ?? BUILDER_CHAT_MAX_USD),
+      chatTokens: settings?.builderChatMaxTokens ?? BUILDER_CHAT_MAX_TOKENS,
+    };
+  }
+
+  /** M72-T5: what the chat's next message may use: failed messages' calls count too. */
+  private async budget(userId: string, chat: BuilderChat): Promise<TurnBudget> {
+    const { messageUsd, chatUsd, chatTokens } = await this.limits(userId);
+    if (!hasCost(chat.model)) return { tokensLeft: chatTokens - chat.tokensUsed };
+    const messages = await this.prisma.client.builderMessage.findMany({ where: { builderChatId: chat.builderChatId }, select: { llmUsage: true } });
+    return { messageUsd, chatUsd, chatSpentUsd: costOf(messages) };
+  }
+
+  /** M72-T5: whether the chat has reached its limit: it takes no more messages. */
+  async atLimit(userId: string, chat: BuilderChat): Promise<boolean> {
+    return chatLimit(await this.budget(userId, chat)) !== null;
   }
 
   /** One builder turn: the user's message, the builder's answer (and proposal, if it made one). */
   async send(userId: string, chatId: string, body: BuilderMessageRequest): Promise<BuilderChatView> {
     if (!(await this.integrations.configured(userId))) throw new ServiceUnavailableException("The builder needs a model: set up Claude or a model server in Settings → AI");
     const chat = await this.findChat(userId, chatId);
-    if (chat.tokensUsed >= (await this.tokenCap(userId))) {
-      throw new ConflictException("This chat reached its token limit. Start a new chat to continue.");
-    }
+    const limit = chatLimit(await this.budget(userId, chat));
+    if (limit) throw new ConflictException(limit);
     if (this.busy.has(chatId)) throw new ConflictException("The builder is still answering the previous message");
     this.busy.add(chatId);
     try {
@@ -341,7 +364,7 @@ export class BuilderService {
       current: currentDefinition,
       runs: chat.pipelineId ? this.runsOf(userId, chat.pipelineId) : null,
       system: chat.system ?? undefined,
-      tokensLeft: (await this.tokenCap(userId)) - chat.tokensUsed,
+      budget: await this.budget(userId, chat),
       apps: appsList,
       ...(about ? { appPipelines: about.pipelines } : {}),
       // M70-T4, M72-T2: the App draft the chat works on, changed in place by the next proposal.
@@ -676,8 +699,13 @@ function appProposalView(stored: StoredAppProposal, apps: AppDefinition[], pipel
   };
 }
 
-function usageOf(message: BuilderMessage): LlmUsage | null {
+function usageOf(message: Pick<BuilderMessage, "llmUsage">): LlmUsage | null {
   return (message.llmUsage as LlmUsage | null) ?? null;
+}
+
+/** What a chat's messages cost, the failed ones too. */
+function costOf(messages: Pick<BuilderMessage, "llmUsage">[]): number {
+  return round(messages.reduce((sum, m) => sum + (usageOf(m)?.costUsd ?? 0), 0));
 }
 
 function json(value: unknown): Prisma.InputJsonValue {
