@@ -15,7 +15,6 @@ import {
   type BuilderMessageRequest,
   type BuilderMessageView,
   type BuilderPlan,
-  BuilderPlanSchema,
   type BuilderPlanPartStatus,
   type BuilderPlanView,
   type BuilderProposalStatus,
@@ -39,7 +38,8 @@ import { PipelinesService } from "../pipelines/pipelines.service";
 import { RunsService } from "../runs/runs.service";
 import { AppDraftsService, type OpenDraft } from "./app-drafts.service";
 import { appLookupText, appsBlock, currentAppBlock, editorDraftBlock } from "./blocks";
-import { Builder, chatLimit, PLAN_TOOLS, tokensOf, type BuilderRuns, type DraftApp, type TurnBudget } from "./builder";
+import { Builder, chatLimit, lastPlan, tokensOf, type BuilderRuns, type DraftApp, type TurnBudget } from "./builder";
+import { estimateOf } from "./estimate";
 import { runData, runList } from "./run-data";
 
 /** The builder's LLM: the model servers of Settings → AI, looked up at each call (M62). */
@@ -192,7 +192,8 @@ export class BuilderService {
       parts.push({ kind: "app", name: plan.app.name, status: built ? (draft.status === "saved" ? "saved" : "built") : "planned" });
     }
     for (const p of plan.pipelines) parts.push({ kind: "pipeline", name: p.name, status: statusOf(p.name) });
-    return { version, plan, parts, dateUpdated: last.dateCreated.toISOString() };
+    const estimate = estimateOf(chat.model, parts.filter((p) => p.status === "planned").length);
+    return { version, plan, parts, estimate, dateUpdated: last.dateCreated.toISOString() };
   }
 
   /** The builder's limits, from Settings → AI: in USD (M72-T5), and in tokens for a model without a price (M62). */
@@ -378,6 +379,8 @@ export class BuilderService {
         "app" in what
           ? this.drafts.check(userId, { appName: what.app.app.name, appSource: what.app.source, pipelines: what.app.pipelines })
           : { errors: await this.pipelines.problems(userId, definitionToSource(what.pipeline), chat.pipelineId ?? undefined), warnings: [] },
+      // M72-T5: what each part's build is shown too, whatever the chat was shown before.
+      context: [appsShown, recipes].join("\n\n"),
       // M70-T3: the examples, and the user's Apps whole.
       lookups: {
         examples: () => this.examples.list(),
@@ -654,19 +657,10 @@ function plansOf(messages: BuilderMessage[]): Map<string, StatedPlan> {
   const plans = new Map<string, StatedPlan>();
   for (const message of messages) {
     if (message.role !== "assistant") continue;
-    const plan = planOf(message.transcript as ChatMessage[] | null);
+    const plan = lastPlan((message.transcript as ChatMessage[] | null) ?? []);
     if (plan) plans.set(message.builderMessageId, { version: plans.size + 1, plan });
   }
   return plans;
-}
-
-function planOf(transcript: ChatMessage[] | null): BuilderPlan | null {
-  const uses = (transcript ?? []).flatMap((m) => (m.role === "assistant" ? m.content : [])).filter((b) => b.type === "tool_use" && PLAN_TOOLS.has(b.name));
-  for (const use of uses.reverse()) {
-    const parsed = BuilderPlanSchema.safeParse((use as { input?: unknown }).input);
-    if (parsed.success) return parsed.data;
-  }
-  return null;
 }
 
 /** M72-T3: a part of the plan and what was built, by name: the same, or one the other's with its App's ("Papers · Read"). */

@@ -1,6 +1,7 @@
 import { emptySlots, type BuilderPlan, type BuilderChatView, type BuilderMessageView, type CompiledDefinition, type ServerEnv, type TelegramMessage, TELEGRAM_MAX_TEXT, type Trigger } from "@realentity/storm-shared";
 import { Inject, Injectable } from "@nestjs/common";
 import { BuilderService } from "../builder/builder.service";
+import { estimateText } from "../builder/estimate";
 import { SERVER_ENV } from "../config/server-env";
 import { PrismaService } from "../database/prisma.service";
 import { BindingsService } from "../bindings/bindings.service";
@@ -126,6 +127,8 @@ export class TelegramBuilder {
     if (message.error) parts.push(`The builder failed: ${message.error}`);
     // M70-T2, M72-T3: the plan, which the Builder page shows as a card, said here in lines before the answer that asks about it.
     if (message.plan) parts.push(planText(message.plan.plan, message.plan.version));
+    // M72-T5: what building what is left of it costs, about.
+    if (message.plan && chat.plan?.estimate) parts.push(estimateText(chat.plan.estimate));
     if (message.text.trim()) parts.push(message.text.trim());
     if (message.compileErrors?.length) {
       parts.push(`Its last attempt didn't compile:\n${message.compileErrors.map((e) => `• ${e.path ? `${e.path}: ` : ""}${e.message}`).join("\n")}`);

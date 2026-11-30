@@ -63,6 +63,12 @@ export function PlanBeside({ plan }: Readonly<{ plan: BuilderPlanView }>) {
             ))}
           </ul>
         )}
+        {plan.estimate && (
+          <div className="small text-secondary mb-2" data-testid="plan-estimate">
+            About ${plan.estimate.lowUsd.toFixed(2)} to ${plan.estimate.highUsd.toFixed(2)} to build{" "}
+            {plan.estimate.parts === 1 ? "the part" : `the ${plan.estimate.parts} parts`} still planned (a rough estimate).
+          </div>
+        )}
         <button type="button" className="btn btn-link px-0" onClick={() => setOpen(!open)} data-testid="plan-toggle">
           {open ? "Less" : "The whole plan"}
         </button>

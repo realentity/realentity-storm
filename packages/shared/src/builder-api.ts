@@ -91,12 +91,21 @@ export type BuilderPlan = z.output<typeof BuilderPlanSchema>;
 /** M72-T3: a part of the plan: planned; built (in the chat's draft or its proposal); saved (that saved). */
 export type BuilderPlanPartStatus = "planned" | "built" | "saved";
 
+/** M72-T5: a rough estimate of what building the plan's parts that aren't built yet costs. */
+export interface BuilderEstimateView {
+  parts: number;
+  lowUsd: number;
+  highUsd: number;
+}
+
 /** M72-T3: the chat's plan as it is now: its latest version, and how far each of its parts is. */
 export interface BuilderPlanView {
   /** 1 for the first plan stated in the chat, one more for each time it was stated again. */
   version: number;
   plan: BuilderPlan;
   parts: { kind: "app" | "pipeline"; name: string; status: BuilderPlanPartStatus }[];
+  /** M72-T5: null: every part is built (or it has none), or the model has no price. */
+  estimate: BuilderEstimateView | null;
   dateUpdated: string;
 }
 

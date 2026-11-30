@@ -11,6 +11,8 @@ async function proposed(page: Page, name: string) {
   await page.getByTestId("builder-input").fill(`A new idea to run as ${name}: keep the new releases of the projects I follow.`);
   await page.getByTestId("builder-send").click();
   await expect(page.getByTestId("builder-answer").last()).toContainText("agreed?");
+  // M72-T5: what building the plan costs, about, before it is agreed.
+  await expect(page.getByTestId("plan-estimate")).toHaveText("About $0.24 to $0.40 to build the 2 parts still planned (a rough estimate).");
   await page.getByTestId("builder-input").fill("Agreed: propose it.");
   await page.getByTestId("builder-send").click();
   await expect(page.getByTestId("app-proposal")).toHaveCount(1);
@@ -44,6 +46,7 @@ test("a proposed App is a draft on the Apps page, gone on with in its chat; save
   // M72-T3: beside the chat, the plan's parts are built: they are in the draft.
   const beside = page.getByTestId("plan-beside");
   await expect(beside.getByTestId("plan-progress")).toHaveText("version 1, 2 of 2 built");
+  await expect(beside.getByTestId("plan-estimate")).toHaveCount(0);
   await expect(beside.getByTestId("plan-part")).toHaveText([new RegExp(`App\\s*${name}\\s*built`), /Pipeline\s*Read feeds\s*built/]);
 
   // Meanwhile an App of that name is saved (as an import would): Save all says so and saves only when told.
