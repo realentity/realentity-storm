@@ -5,6 +5,7 @@ import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom"
 import { toast } from "react-toastify";
 import { parseDocument } from "yaml";
 import { Issues } from "../components/AppIssues";
+import { DraftConflict } from "../components/DraftConflict";
 import { DraftTypeCard } from "../components/DraftTypeCard";
 import { BuilderMarksBanner, EditorChat } from "../components/EditorChat";
 import { PagesDesigner } from "../components/PagesDesigner";
@@ -14,8 +15,9 @@ import { focusOf } from "../lib/focus";
 import { StagesDesigner } from "../components/StagesDesigner";
 import { AppProperties, TypesDesigner, type DesignerEdit } from "../components/TypesDesigner";
 import { ErrorAlert, Loading, Modal, PageHeader } from "../components/ui";
+import { UsedByList } from "../components/UsedByList";
 import { APP_TEMPLATES, EMPTY_APP } from "../lib/apps";
-import { conflictOf } from "../lib/draft-conflict";
+import { agreedTo, conflictOf, type SaveAnswers } from "../lib/draft-conflict";
 import { api } from "../lib/endpoints";
 import { asObject, loose, text } from "../lib/loose-app";
 import { useAction, useLoad } from "../lib/use-load";
@@ -45,7 +47,7 @@ export function AppEditorPage() {
   const draftId = useSearchParams()[0].get("draft");
   const draft = useLoad(() => (draftId ? api.appDrafts.get(draftId) : Promise.resolve(null)), [draftId]);
   const [kept, setKept] = useState<string | null>(null);
-  const [conflict, setConflict] = useState<AppDraftConflictView | null>(null);
+  const [asked, setAsked] = useState<{ conflict: AppDraftConflictView; answers: SaveAnswers } | null>(null);
   const [source, setSource] = useState<string | null>(null);
   const [tab, setTab] = useState<Tab>("types");
   const [line, setLine] = useState<number | null>(null);
@@ -119,18 +121,24 @@ export function AppEditorPage() {
     const next = await action.run(keep);
     if (next) toast.success(`Kept in the draft as version ${next.version}`);
   };
-  /** M72-T2: the draft saved whole (its pipelines too), asking first when the saved App changed since it began. */
-  const saveDraft = async (sure = false, overChanges = false) => {
+  /**
+   * M72-T2: the draft saved whole (its pipelines too). It asks first (M72-T4: the server too, when the check here is
+   * behind) when the saved App changed since it began, or another App's use would no longer fit.
+   */
+  const saveDraft = async (answers: SaveAnswers = {}) => {
     const breaks = check.result?.usedBy ?? [];
-    if (!sure && breaks.length > 0) return setAsking(breaks);
+    if (!answers.breakUses && breaks.length > 0) return setAsking(breaks);
     setAsking(null);
-    setConflict(null);
+    setAsked(null);
     const saved = await action.run(
       async () => {
         await keep();
-        return api.appDrafts.save(draftId!, overChanges);
+        return api.appDrafts.save(draftId!, answers);
       },
-      (error) => setConflict(conflictOf(error)),
+      (error) => {
+        const conflict = conflictOf(error);
+        setAsked(conflict && { conflict, answers });
+      },
     );
     if (!saved?.appId) return;
     toast.success(`Saved "${saved.name}" and ${saved.pipelines.length} pipeline(s)`);
@@ -199,22 +207,16 @@ export function AppEditorPage() {
               it with Keep in the draft, and its chat goes on from there.
             </div>
           )}
-          {conflict ? (
-            <div className="alert alert-warning" data-testid="draft-conflict">
-              <div className="fw-bold mb-1">{conflict.message}</div>
-              <ul className="small mb-2 ps-3">
-                {conflict.changedSince.map((c) => (
-                  <li key={c}>{c}</li>
-                ))}
-              </ul>
-              <div className="btn-list">
-                <button type="button" className="btn btn-warning" disabled={action.busy} onClick={() => void saveDraft(true, true)} data-testid="save-draft-over-changes">
-                  Save over them
-                </button>
-                <button type="button" className="btn" onClick={() => setConflict(null)}>
-                  Keep them, don't save
-                </button>
-              </div>
+          {asked ? (
+            <div className="mb-3">
+              <DraftConflict
+                conflict={asked.conflict}
+                busy={action.busy}
+                onSave={() => void saveDraft(agreedTo(asked.answers, asked.conflict))}
+                onKeep={() => setAsked(null)}
+                testId="draft-conflict"
+                saveTestId="save-draft-over-changes"
+              />
             </div>
           ) : (
             <ErrorAlert error={action.error} />
@@ -299,7 +301,7 @@ export function AppEditorPage() {
                   <button type="button" className="btn" onClick={() => setAsking(null)}>
                     Keep editing
                   </button>
-                  <button type="button" className="btn btn-warning" onClick={() => void (draftId ? saveDraft(true) : save(true))} data-testid="save-anyway">
+                  <button type="button" className="btn btn-warning" onClick={() => void (draftId ? saveDraft({ breakUses: true }) : save(true))} data-testid="save-anyway">
                     Save anyway
                   </button>
                 </>
@@ -419,19 +421,6 @@ function StartFrom({ onStart }: { onStart: (source: string) => void }) {
         ))}
       </div>
     </>
-  );
-}
-
-/** M66-T4: other Apps' uses a draft would no longer fit, and why. */
-function UsedByList({ usedBy }: Readonly<{ usedBy: AppUsedByView[] }>) {
-  return (
-    <ul className="small mb-0 ps-3" data-testid="used-by-list">
-      {usedBy.map((u) => (
-        <li key={`${u.appId}:${u.use}`}>
-          <Link to={`/apps/${u.appId}`}>{u.app}</Link> reads its {u.type} ({u.fields.join(", ")}): {u.problems?.join("; ")}
-        </li>
-      ))}
-    </ul>
   );
 }
 

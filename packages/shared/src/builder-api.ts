@@ -103,6 +103,15 @@ export interface BuilderPlanView {
 /** open: can be saved; saved: became a version; superseded: a later proposal in the chat replaced it. */
 export type BuilderProposalStatus = "open" | "saved" | "superseded";
 
+/**
+ * M72-T4: a proposal checked when its message ended, nothing run: whether its parts and what they affect fit together.
+ * Errors: what Save would refuse. Warnings: what it would ask about first.
+ */
+export interface BuilderCheckView {
+  errors: CompileIssue[];
+  warnings: string[];
+}
+
 /** A definition the builder proposed. It compiled when proposed; saving compiles it again. */
 export interface BuilderProposalView {
   status: BuilderProposalStatus;
@@ -115,6 +124,8 @@ export interface BuilderProposalView {
   warnings: CompileIssue[];
   /** Against the pipeline's current version as it is now; null for a new pipeline. */
   diff: DefinitionDiff | null;
+  /** M72-T4: null for a proposal from before it. */
+  check: BuilderCheckView | null;
   savedVersion: number | null;
 }
 
@@ -131,6 +142,8 @@ export interface AppProposalView {
   changedSince: string[] | null;
   /** M67-T7: what its pipelines need set up before they run (an email account, Telegram, a recipe), as said. */
   setup: string[];
+  /** M72-T4: null for a proposal from before it. */
+  check: BuilderCheckView | null;
   /** Once saved: the App's id. */
   savedAppId: string | null;
 }

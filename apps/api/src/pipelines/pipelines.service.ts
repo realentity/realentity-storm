@@ -77,7 +77,8 @@ export class PipelinesService {
   /** `builderChatId`: the builder chat the source came from (docs/design.md §2.1), kept with the version. */
   async create(userId: string, source: string, builderChatId?: string): Promise<PipelineDetailView> {
     const compiled = await this.compileOrThrow(userId, source);
-    await this.assertNameFree(userId, compiled.definition.name);
+    const taken = await this.nameTaken(userId, compiled.definition.name);
+    if (taken) throw new ConflictException(taken);
     const pipeline = await this.prisma.client.$transaction(async (tx) => {
       const created = await tx.pipeline.create({ data: { userId, name: compiled.definition.name } });
       const version = await tx.pipelineVersion.create({
@@ -98,6 +99,21 @@ export class PipelinesService {
     return this.get(userId, pipeline.pipelineId);
   }
 
+  /** M72-T4: why saving this would be refused (as a pipeline's next version, else as a new one). Read only. */
+  async problems(userId: string, source: string, pipelineId?: string): Promise<CompileIssue[]> {
+    const compiled = await this.apps.compileSource(userId, source);
+    if (!compiled.ok) return compiled.errors;
+    const pipeline = pipelineId ? await this.prisma.client.pipeline.findFirst({ where: { pipelineId, userId } }) : null;
+    const taken = await this.nameTaken(userId, compiled.definition.name, pipelineId);
+    const clash = pipeline && (await this.commandTaken(userId, pipeline, compiled.definition));
+    return [...(taken ? [{ path: "name", message: taken }] : []), ...(clash ? [{ path: "trigger", message: clash }] : [])];
+  }
+
+  /** M49: a pipeline that is on keeps its command only while no other has it: which one does, null when none. */
+  async commandTaken(userId: string, pipeline: { pipelineId: string; enabled: boolean }, definition: CompiledDefinition): Promise<string | null> {
+    return pipeline.enabled ? this.commands.clash(userId, pipeline.pipelineId, definition) : null;
+  }
+
   /**
    * Saves the next version with a change summary (v1 for a pipeline that only had a draft). Refuses a source that
    * changes nothing.
@@ -106,12 +122,12 @@ export class PipelinesService {
     const compiled = await this.compileOrThrow(userId, source);
     const pipeline = await this.prisma.client.pipeline.findFirst({ where: { pipelineId, userId } });
     if (!pipeline) throw new NotFoundException();
-    await this.assertNameFree(userId, compiled.definition.name, pipelineId);
+    const taken = await this.nameTaken(userId, compiled.definition.name, pipelineId);
+    if (taken) throw new ConflictException(taken);
     const current = await this.currentVersion(userId, pipelineId);
     const diff = current ? diffDefinitions(current.definition as unknown as CompiledDefinition, compiled.definition) : null;
     if (diff?.changes.length === 0) throw new UnprocessableEntityException("No changes compared to the current version");
-    // M49: a pipeline that is on keeps its command only while no other has it.
-    const clash = pipeline.enabled ? await this.commands.clash(userId, pipelineId, compiled.definition) : null;
+    const clash = await this.commandTaken(userId, pipeline, compiled.definition);
     if (clash) throw new ConflictException(clash);
 
     await this.guardConcurrentSave(() =>
@@ -455,11 +471,11 @@ export class PipelinesService {
    * M39-T1: a saved pipeline's name is its own (other pipelines, buttons and the builder name it). A draft that was
    * never saved may share one: it gets it only when saved.
    */
-  private async assertNameFree(userId: string, name: string, pipelineId?: string): Promise<void> {
+  private async nameTaken(userId: string, name: string, pipelineId?: string): Promise<string | null> {
     const taken = await this.prisma.client.pipeline.findFirst({
       where: { userId, name, currentVersionId: { not: null }, ...(pipelineId ? { pipelineId: { not: pipelineId } } : {}) },
     });
-    if (taken) throw new ConflictException(`There is already a pipeline named "${name}": give this one another name`);
+    return taken ? `There is already a pipeline named "${name}": give this one another name` : null;
   }
 
   private async guardConcurrentSave<T>(work: () => Promise<T>): Promise<T> {

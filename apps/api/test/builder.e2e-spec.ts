@@ -124,6 +124,7 @@ describe("builder chat", () => {
       "create_part",
       "edit_part",
       "remove_part",
+      "check",
       "state_plan",
       "read_step",
       "draft_type",
@@ -295,7 +296,8 @@ describe("builder chat", () => {
       .post(`/api/builder/chats/${draft.chatId}/messages`)
       .send({ text: "Tidy this", editor: { source: "name: Recruiter replies\nsteps: []\n" } })
       .expect(200);
-    expect(toolResults(llm.requests.at(-1)!)[0]).toMatchObject({ content: expect.stringContaining("Compiled.") as unknown });
+    // The last call is the check's (M72-T4): saved as a new pipeline, its name is taken.
+    expect(toolResults(llm.requests.at(-2)!)[0]).toMatchObject({ content: expect.stringContaining("Compiled.") as unknown });
   });
 
   it("a new proposal supersedes the open one before it", async () => {

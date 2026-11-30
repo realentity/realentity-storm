@@ -71,7 +71,7 @@ export class BuilderController {
     @CurrentUser() user: AuthenticatedUser,
     @Param("chatId", ParseUUIDPipe) chatId: string,
     @Param("messageId", ParseUUIDPipe) messageId: string,
-    @Body(new ZodBodyPipe(SaveAppDraftSchema.default({ overChanges: false }))) body: SaveAppDraftRequest,
+    @Body(new ZodBodyPipe(SaveAppDraftSchema.default({ overChanges: false, breakUses: false }))) body: SaveAppDraftRequest,
   ): Promise<BuilderChatView> {
     return this.builder.saveApp(user.userId, chatId, messageId, body);
   }

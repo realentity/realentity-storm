@@ -7,6 +7,7 @@ import {
   withCurrentNames,
   EFFORTS,
   type BuilderChatFilter,
+  type BuilderCheckView,
   type SaveAppDraftRequest,
   type BuilderChatSummaryView,
   type BuilderChatView,
@@ -57,6 +58,8 @@ interface StoredAppProposal {
   savedAppId: string | null;
   /** M70-T4: what changed since the draft's last version (M72-T2: from any chat about the App); null (or missing, before M70): the first one. */
   changedSince?: string[] | null;
+  /** M72-T4: as it was when proposed; missing before it. */
+  check?: BuilderCheckView | null;
 }
 
 interface StoredProposal {
@@ -65,6 +68,8 @@ interface StoredProposal {
   definition: CompiledDefinition;
   policy: CompiledPolicy;
   warnings: CompileIssue[];
+  /** M72-T4: as it was when proposed; missing before it. */
+  check?: BuilderCheckView | null;
   savedVersion: number | null;
   /** The reflection suggestion it applies: saving it marks the suggestion done. */
   suggestionId: string | null;
@@ -235,7 +240,7 @@ export class BuilderService {
    * from before drafts becomes one first). AppDraftsService.save checks it whole and saves it, or refuses. The proposal
    * is marked saved in the same transaction: a save that fails leaves it open, to save again.
    */
-  async saveApp(userId: string, chatId: string, messageId: string, body: SaveAppDraftRequest = { overChanges: false }): Promise<BuilderChatView> {
+  async saveApp(userId: string, chatId: string, messageId: string, body: SaveAppDraftRequest = { overChanges: false, breakUses: false }): Promise<BuilderChatView> {
     await this.prisma.transaction(() => this.saveAppProposal(userId, chatId, messageId, body));
     await this.changed(userId, chatId, false);
     return this.get(userId, chatId);
@@ -345,6 +350,11 @@ export class BuilderService {
       proposed: openPipeline(earlier, current?.savedAt ?? current?.dateCreated ?? null),
       ...(about ? { appSource: about.source } : {}),
       ...(body.editor ? { editor: body.editor.source } : {}),
+      // M72-T4: an App's draft checked as Save all checks it, a pipeline as its Save does.
+      check: async (what) =>
+        "app" in what
+          ? this.drafts.check(userId, { appName: what.app.app.name, appSource: what.app.source, pipelines: what.app.pipelines })
+          : { errors: await this.pipelines.problems(userId, definitionToSource(what.pipeline), chat.pipelineId ?? undefined), warnings: [] },
       // M70-T3: the examples, and the user's Apps whole.
       lookups: {
         examples: () => this.examples.list(),
@@ -368,6 +378,7 @@ export class BuilderService {
       definition: result.proposal.compiled.definition,
       policy: result.proposal.compiled.policy,
       warnings: result.proposal.compiled.warnings,
+      check: result.check,
       savedVersion: null,
       suggestionId: suggestion?.suggestionId ?? null,
     };
@@ -380,6 +391,7 @@ export class BuilderService {
       pipelines: result.appProposal.pipelines.map((p) => p.definition),
       savedAppId: null,
       changedSince: result.appProposal.changedSince,
+      check: result.check,
     };
     const ok = result.transcript !== null;
     await this.prisma.client.$transaction(async (tx) => {
@@ -570,6 +582,7 @@ function messageView(
     definition: stored.definition,
     policy: stored.policy,
     warnings: stored.warnings,
+    check: stored.check ?? null,
     // Against the current version as it is now: another version may have been saved since.
     diff: stored.status === "open" && current ? diffDefinitions(current, stored.definition) : null,
     savedVersion: stored.savedVersion,
@@ -657,6 +670,7 @@ function appProposalView(stored: StoredAppProposal, apps: AppDefinition[], pipel
       };
     }),
     changedSince: stored.changedSince ?? null,
+    check: stored.check ?? null,
     setup: setupOf(stored.pipelines).map((n) => n.label),
     savedAppId: stored.savedAppId,
   };
