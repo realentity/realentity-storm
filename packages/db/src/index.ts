@@ -1,5 +1,6 @@
 export * from "./generated/prisma/client";
 export * from "./client";
+export * from "./app-lock";
 export * from "./spend";
 export * from "./integrations";
 export * from "./topic-memory";

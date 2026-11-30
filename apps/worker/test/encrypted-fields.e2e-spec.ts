@@ -1,5 +1,5 @@
 import { KeyRing, openField, sealField } from "@realentity/storm-crypto";
-import { createPrismaConnection, type Prisma, type PrismaConnection } from "@realentity/storm-db";
+import { createPrismaConnection, lockItems, type Prisma, type PrismaConnection } from "@realentity/storm-db";
 import { isSealed, sealedAt, type SealedValue } from "@realentity/storm-shared";
 import { defaultCatalog } from "@realentity/storm-steps";
 import { TestEnvironment } from "@realentity/storm-testing";
@@ -10,6 +10,7 @@ import { CredentialVault } from "../src/secrets/credential-vault";
 import { KeyRotation } from "../src/secrets/key-rotation";
 import { SaveStep } from "../src/steps/data-steps";
 import { ReadStep } from "../src/steps/entity-steps";
+import { holding, waiting } from "./support/holding";
 
 jest.setTimeout(60_000);
 
@@ -125,6 +126,46 @@ describe("encrypted fields in pipelines", () => {
     await db.client.dataEntity.create({ data: { appId, type: "Secret", key: "MOVED", value: { name: "MOVED", value: handle as object } } });
     const moved = (await read()).items.find((i) => i.name === "MOVED");
     expect(moved).toEqual({ name: "MOVED" });
+  });
+
+  // M72-T7: rotation takes no lock of the App, only of each item it writes
+  it("key rotation waits for a change of an item and never writes over it; the next one re-wraps it", async () => {
+    await save([{ name: "API_TOKEN", value: "s3cret" }]);
+    const before = await stored("API_TOKEN");
+    const both = ring(2, { 1: v1, 2: randomBytes(32) });
+    const change = await holding(db.client, async (tx) => {
+      await lockItems(tx, appId, ["Secret"], ["API_TOKEN"]);
+      const value = { ...before, note: "changed" } as Prisma.InputJsonObject;
+      await tx.dataEntity.update({ where: { appId_type_key: { appId, type: "Secret", key: "API_TOKEN" } }, data: { value } });
+    });
+    const rotation = new KeyRotation(db.client, both).run();
+    await waiting(db.client);
+    await change.letGo();
+    expect((await rotation).skipped).toBe(1);
+    expect(await stored("API_TOKEN")).toEqual({ ...before, note: "changed" });
+
+    await new KeyRotation(db.client, both).run();
+    const after = await stored("API_TOKEN");
+    expect(after.note).toBe("changed");
+    expect((after.value as SealedValue).$sealed.keyVersion).toBe(2);
+  });
+
+  it("a save of an item key rotation has just re-wrapped keeps it as it is now", async () => {
+    await save([{ name: "API_TOKEN", value: "s3cret" }]);
+    const both = ring(2, { 1: v1, 2: randomBytes(32) });
+    const before = (await stored("API_TOKEN")).value as SealedValue;
+    const rewrapped = sealField(both, before.$sealed.at, "s3cret");
+    const rotation = await holding(db.client, (tx) =>
+      tx.dataEntity.update({
+        where: { appId_type_key: { appId, type: "Secret", key: "API_TOKEN" } },
+        data: { value: { name: "API_TOKEN", value: rewrapped as unknown as Prisma.InputJsonObject } },
+      }),
+    );
+    const saved = save([{ name: "API_TOKEN", note: "re-read" }], both);
+    await waiting(db.client);
+    await rotation.letGo();
+    await saved;
+    expect(await stored("API_TOKEN")).toEqual({ name: "API_TOKEN", value: rewrapped, note: "re-read" });
   });
 
   it("is re-wrapped by key rotation and opened by storm check", async () => {

@@ -3,6 +3,7 @@ import { createPrismaConnection, type PrismaConnection } from "@realentity/storm
 import { type AppDetailView, type BindingView, type CredentialView, type PipelineDetailView } from "@realentity/storm-shared";
 import { readExamples, type ChecklistView } from "@realentity/storm-shared";
 import type request from "supertest";
+import { PipelinesService } from "../src/pipelines/pipelines.service";
 import { createTestApp, type TestApp } from "./support/test-app";
 
 const OPS = (name: string) => `
@@ -116,6 +117,13 @@ describe("bindings", () => {
       owner: "pipeline",
       credential: { name: "status-key" },
     });
+
+    // M72-T7: all of it or none.
+    const failing = jest.spyOn(PipelinesService.prototype, "addVersion").mockRejectedValueOnce(new Error("The disk is full"));
+    await agent.post(`/api/pipelines/${pipeline.pipelineId}/needs/status/app`).expect(500);
+    failing.mockRestore();
+    expect(await db.client.appVersion.count({ where: { appId: app.appId } })).toBe(1);
+    expect(await db.client.binding.findFirstOrThrow({ where: { slot: "status" } })).toMatchObject({ pipelineId: pipeline.pipelineId, appId: null });
 
     const moved = (await agent.post(`/api/pipelines/${pipeline.pipelineId}/needs/status/app`).expect(201)).body as PipelineDetailView;
     expect(moved.current?.version).toBe(2);

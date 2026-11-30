@@ -1,4 +1,4 @@
-import { createPrismaConnection, type PrismaConnection } from "@realentity/storm-db";
+import { createPrismaConnection, lockAppAlone, type PrismaConnection } from "@realentity/storm-db";
 import { type AppCheckView, type AppDraftConflictView, type AppDraftSummaryView, type AppDraftView, type BuilderChatView } from "@realentity/storm-shared";
 import { TestEnvironment } from "@realentity/storm-testing";
 import { ConflictException } from "@nestjs/common";
@@ -6,6 +6,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import type request from "supertest";
 import { PipelinesService } from "../src/pipelines/pipelines.service";
+import { holding, waiting } from "./support/holding";
 import { callTools, planFor, say, ScriptedChat, statePlan } from "./support/scripted-chat";
 import { createTestApp, type TestApp } from "./support/test-app";
 
@@ -377,6 +378,27 @@ describe("App drafts (M72-T2)", () => {
     expect(both.map((r) => r.status).sort()).toEqual([201, 409]);
     expect(await db.client.appVersion.count({ where: { appId } })).toBe(2);
     expect(await db.client.pipelineVersion.count()).toBe(2);
+  });
+
+  // M72-T7
+  it("Save waits for another save of the App, and asks about what it changed", async () => {
+    const appId = await savedApp();
+    llm.answer(proposeApp(withField("year"), []), say("Added."));
+    const changed = await send((await newChat({ appId })).chatId, "Add the year.");
+    const other = await holding(db.client, async (tx) => {
+      await lockAppAlone(tx, appId, 5_000);
+      const source = JSON.stringify(withField("isbn"));
+      const version = await tx.appVersion.create({ data: { appId, version: 2, definition: {}, source } });
+      await tx.app.update({ where: { appId }, data: { currentVersionId: version.appVersionId } });
+    });
+    const saving = saveApp(changed).then((response) => response);
+    await waiting(db.client);
+    await other.letGo();
+    const asked = await saving;
+    expect(asked.status).toBe(409);
+    expect((asked.body as AppDraftConflictView).changedSince).toEqual([expect.stringMatching(/^the App: .*isbn/)]);
+    expect(await db.client.appVersion.count({ where: { appId } })).toBe(2);
+    expect((await drafts()).map((d) => d.status)).toEqual(["open"]);
   });
 
   it("never replaces another App's pipeline of the same name: refused, nothing saved", async () => {

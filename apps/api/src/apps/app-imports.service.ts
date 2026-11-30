@@ -2,6 +2,7 @@ import { type Prisma } from "@realentity/storm-db";
 import { checkEntity, readAppSource, type AppImportRequest, type AppDefinition, type AppImportResult, type AppImportView } from "@realentity/storm-shared";
 import { ConflictException, Injectable, NotFoundException } from "@nestjs/common";
 import { PrismaService } from "../database/prisma.service";
+import { changingData } from "./app-lock";
 
 /**
  * M33-T5: a collection a pipeline's data.save kept (M13) moved into one of an App's types, when a pipeline grows into an
@@ -18,7 +19,11 @@ export class AppImportsService {
     return collections.map((c) => ({ from: "collection", collection: c.collection, label: `the "${c.collection}" collection`, count: c._count._all }));
   }
 
-  async move(userId: string, appId: string, { collection, type }: AppImportRequest): Promise<AppImportResult> {
+  move(userId: string, appId: string, request: AppImportRequest): Promise<AppImportResult> {
+    return changingData(this.prisma, userId, appId, () => this.moveNow(userId, appId, request));
+  }
+
+  private async moveNow(userId: string, appId: string, { collection, type }: AppImportRequest): Promise<AppImportResult> {
     const row = await this.prisma.client.app.findFirst({ where: { appId, userId } });
     const version = row?.currentVersionId
       ? await this.prisma.client.appVersion.findUnique({ where: { appVersionId: row.currentVersionId } })

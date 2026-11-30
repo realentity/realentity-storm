@@ -1,5 +1,5 @@
 import { Integrations } from "@realentity/storm-db";
-import { attachFiles, dropFiles, FileProblem, IMAGE_MIMES, insideRoot, recordFile, releaseFiles, storeFile, sweepFiles } from "@realentity/storm-files";
+import { attachFiles, dropFiles, dropRows, FileProblem, IMAGE_MIMES, insideRoot, recordFile, releaseFiles, removeFromDisk, storeFile, sweepFiles } from "@realentity/storm-files";
 import { FILE_KINDS, readAppSource, type AppDefinition, type FileRef, type ServerEnv } from "@realentity/storm-shared";
 import { BadRequestException, Inject, Injectable, NotFoundException, PayloadTooLargeException } from "@nestjs/common";
 import { createReadStream, type ReadStream } from "node:fs";
@@ -7,6 +7,7 @@ import { stat } from "node:fs/promises";
 import { SERVER_ENV } from "../config/server-env";
 import { PrismaService } from "../database/prisma.service";
 import { type UploadedFile } from "../documents/documents.service";
+import { changingData } from "./app-lock";
 
 /**
  * M46: the files and images of entities' fields. Uploaded on the form first (unsaved: no entity yet), then attached
@@ -23,16 +24,21 @@ export class AppFilesService {
   ) {}
 
   async upload(userId: string, appId: string, typeName: string, fieldName: string, file: UploadedFile | undefined): Promise<FileRef> {
-    const definition = await this.definition(userId, appId);
-    const field = Object.hasOwn(definition.types, typeName) ? definition.types[typeName].fields[fieldName] : undefined;
-    if (!field || !FILE_KINDS.includes(field.type)) throw new BadRequestException(`${typeName}.${fieldName} isn't a file or an image`);
+    const kind = await this.fileKind(userId, appId, typeName, fieldName);
     if (!file || file.size === 0) throw new BadRequestException("No file, or an empty one");
     const { downloadMaxMb } = await this.integrations.runLimits(userId);
     if (file.size > downloadMaxMb * 1_048_576) throw new PayloadTooLargeException(`Larger than ${downloadMaxMb} MB`);
-    const stored = await storeFile(this.env.DOCUMENTS_DIR, file.buffer, file.originalname, field.type as "file" | "image").catch((error: unknown) => {
+    const stored = await storeFile(this.env.DOCUMENTS_DIR, file.buffer, file.originalname, kind).catch((error: unknown) => {
       throw error instanceof FileProblem ? new BadRequestException(error.message) : error;
     });
-    const ref = await recordFile(this.prisma.client, appId, typeName, fieldName, stored);
+    // The App as it is now: saved since the upload began, the field may be gone or take something else (M72-T7).
+    const ref = await changingData(this.prisma, userId, appId, async () => {
+      if ((await this.fileKind(userId, appId, typeName, fieldName)) !== kind) throw new BadRequestException(`${typeName}.${fieldName} has changed: upload it again`);
+      return recordFile(this.prisma.client, appId, typeName, fieldName, stored);
+    }).catch(async (error: unknown) => {
+      await removeFromDisk(this.env.DOCUMENTS_DIR, [stored]);
+      throw error;
+    });
     await sweepFiles(this.prisma.client, this.env.DOCUMENTS_DIR, appId);
     return ref;
   }
@@ -47,14 +53,17 @@ export class AppFilesService {
     });
   }
 
-  /** After a save: the entity's files its values no longer name (replaced or cleared on the form) go. */
-  release(appId: string, typeName: string, key: string, ...held: unknown[]): Promise<void> {
-    return releaseFiles(this.prisma.client, this.env.DOCUMENTS_DIR, { appId, type: typeName, key }, ...held);
+  /** With a save: the entity's files its values no longer name (replaced or cleared on the form) go, from disk after it. */
+  async release(appId: string, typeName: string, key: string, ...held: unknown[]): Promise<void> {
+    const gone = await releaseFiles(this.prisma.client, { appId, type: typeName, key }, ...held);
+    await this.prisma.afterCommit(() => removeFromDisk(this.env.DOCUMENTS_DIR, gone));
   }
 
-  /** Every file of an entity, gone with it. */
+  /** Every file of an entity, gone with it, from disk after it. */
   async removeEntity(appId: string, typeName: string, key: string): Promise<void> {
-    await dropFiles(this.prisma.client, this.env.DOCUMENTS_DIR, await this.prisma.client.appFile.findMany({ where: { appId, type: typeName, key } }));
+    const gone = await this.prisma.client.appFile.findMany({ where: { appId, type: typeName, key } });
+    await dropRows(this.prisma.client, gone);
+    await this.prisma.afterCommit(() => removeFromDisk(this.env.DOCUMENTS_DIR, gone));
   }
 
   /** Every file of an App, before it is deleted (its rows go with it, the files on disk here). */
@@ -71,6 +80,14 @@ export class AppFilesService {
     if (!info?.isFile()) throw new NotFoundException("The file is gone");
     const image = thumb || IMAGE_MIMES.includes(row.mime);
     return { stream: createReadStream(full), mime: thumb ? "image/webp" : row.mime, name: row.filename, size: info.size, image };
+  }
+
+  /** What a file field takes, as the App is now; refused when it isn't one. */
+  private async fileKind(userId: string, appId: string, typeName: string, fieldName: string): Promise<"file" | "image"> {
+    const definition = await this.definition(userId, appId);
+    const field = Object.hasOwn(definition.types, typeName) ? definition.types[typeName].fields[fieldName] : undefined;
+    if (!field || !FILE_KINDS.includes(field.type)) throw new BadRequestException(`${typeName}.${fieldName} isn't a file or an image`);
+    return field.type as "file" | "image";
   }
 
   private async definition(userId: string, appId: string): Promise<AppDefinition> {

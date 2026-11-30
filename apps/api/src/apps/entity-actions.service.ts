@@ -36,6 +36,7 @@ import { BadRequestException, ConflictException, Injectable, NotFoundException }
 import { PrismaService } from "../database/prisma.service";
 import { RunsService } from "../runs/runs.service";
 import { AppFilesService } from "./app-files.service";
+import { changingData, holdItems } from "./app-lock";
 import { AppUsesService } from "./app-uses.service";
 
 type Item = Record<string, unknown>;
@@ -48,7 +49,8 @@ function fileFields(type: DataType): string[] {
 /**
  * What the user does on an App's pages (M32): their fields on an entity's form, its stage moved as its moves allow them,
  * entities of a type of mine added and deleted, and buttons that start pipelines. Each change tells the App's pipelines
- * (entity.changed, by: me); a button's run is an ordinary one: gates, the policy and the kill switch hold.
+ * (entity.changed, by: me) once it is saved; a button's run is an ordinary one: gates, the policy and the kill switch
+ * hold. No change is made during a save of the App, and each is by the App as it is then (M72-T7).
  */
 @Injectable()
 export class EntityActionsService {
@@ -65,9 +67,13 @@ export class EntityActionsService {
    * The fields on the entity's form; null or "" clears one, so a field pipelines write too shows theirs again (M45:
    * Reset).
    */
-  async saveValues(userId: string, appId: string, typeName: string, key: string, values: Item): Promise<void> {
+  saveValues(userId: string, appId: string, typeName: string, key: string, values: Item): Promise<void> {
+    return changingData(this.prisma, userId, appId, () => this.writeValues(userId, appId, typeName, key, values));
+  }
+
+  private async writeValues(userId: string, appId: string, typeName: string, key: string, values: Item): Promise<void> {
     const { app, type } = await this.app(userId, appId, typeName);
-    const entity = await this.entity(appId, typeName, key);
+    const entity = await this.held(appId, typeName, key);
     const allowed = viewPageOf(app, typeName).form.map((f) => f.field);
     const checked = this.sealed(
       appId,
@@ -100,11 +106,15 @@ export class EntityActionsService {
   }
 
   /** Moves its stage, as a move by: [me] allows; the date it first reached a state is kept. */
-  async move(userId: string, appId: string, typeName: string, key: string, to: string): Promise<void> {
+  move(userId: string, appId: string, typeName: string, key: string, to: string): Promise<void> {
+    return changingData(this.prisma, userId, appId, () => this.moveHeld(userId, appId, typeName, key, to));
+  }
+
+  private async moveHeld(userId: string, appId: string, typeName: string, key: string, to: string): Promise<void> {
     const { app, type } = await this.app(userId, appId, typeName);
     const stages = type.stages;
     if (!stages) throw new NotFoundException(`${typeName} has no stages`);
-    const entity = await this.entity(appId, typeName, key);
+    const entity = await this.held(appId, typeName, key);
     const from = entity.stage ?? stages.initial;
     if (from === to) return;
     if (!canMove(stages, from, to, "me")) throw new ConflictException(`${typeName} can't move from ${from} to ${to}`);
@@ -120,7 +130,11 @@ export class EntityActionsService {
    * An entity added by hand, from its list's form (M32: a type of mine, every field; M45: a list with `add`, its key and
    * its form's fields). What I set is kept as mine, over what a pipeline writes later.
    */
-  async create(userId: string, appId: string, typeName: string, values: Item): Promise<string> {
+  create(userId: string, appId: string, typeName: string, values: Item): Promise<string> {
+    return changingData(this.prisma, userId, appId, () => this.add(userId, appId, typeName, values));
+  }
+
+  private async add(userId: string, appId: string, typeName: string, values: Item): Promise<string> {
     const { app, type } = await this.app(userId, appId, typeName);
     if (!addedByHand(app, typeName)) throw new ConflictException(`${typeName} is added by pipelines; its list doesn't add one by hand`);
     const allowed = listPageOf(app, typeName).create!.map((f) => f.field);
@@ -181,10 +195,14 @@ export class EntityActionsService {
   }
 
   /** An entity deleted by hand: of a type of mine, or one added by hand (M45). */
-  async remove(userId: string, appId: string, typeName: string, key: string, force = false): Promise<void> {
+  remove(userId: string, appId: string, typeName: string, key: string, force = false): Promise<void> {
+    return changingData(this.prisma, userId, appId, () => this.removeHeld(userId, appId, typeName, key, force));
+  }
+
+  private async removeHeld(userId: string, appId: string, typeName: string, key: string, force: boolean): Promise<void> {
     const { app } = await this.app(userId, appId, typeName);
     if (!addedByHand(app, typeName)) throw new ConflictException(`${typeName} is kept by pipelines; its list doesn't delete one by hand`);
-    const entity = await this.entity(appId, typeName, key);
+    const entity = await this.held(appId, typeName, key);
     // M55: what points at it keeps its key, now pointing at nothing: said first, deleted only when asked again.
     if (!force) {
       const pointing = await this.pointingAt(appId, app, typeName, key);
@@ -346,7 +364,10 @@ export class EntityActionsService {
     return entityItem(entity.value, entity.mine, type.stages ? { field: type.stages.field, value: entity.stage } : undefined);
   }
 
-  /** entity.changed, by me: the App's pipelines watching the type start (the api queues it for the worker). */
+  /**
+   * entity.changed, by me: the App's pipelines watching the type start (the api queues it for the worker, over its own
+   * connection: once the change is saved, so none starts before it or for one that wasn't).
+   */
   private async tell(
     userId: string,
     appId: string,
@@ -359,21 +380,19 @@ export class EntityActionsService {
     stage: { from: string | null; to: string } | null,
   ): Promise<void> {
     const dataType = app.types[type];
-    await this.queue.enqueueEvent({
-      userId,
-      event: "entity.changed",
-      data: {
-        app: app.name,
-        appId,
-        type,
-        key,
-        item: this.handles(appId, type, key, dataType, item),
-        before: before ? this.handles(appId, type, key, dataType, before) : null,
-        changed,
-        by: "me",
-        stage,
-      },
-      source: { depth: 0 },
+    const data = {
+      app: app.name,
+      appId,
+      type,
+      key,
+      item: this.handles(appId, type, key, dataType, item),
+      before: before ? this.handles(appId, type, key, dataType, before) : null,
+      changed,
+      by: "me",
+      stage,
+    };
+    await this.prisma.afterCommit(async () => {
+      await this.queue.enqueueEvent({ userId, event: "entity.changed", data, source: { depth: 0 } });
     });
   }
 
@@ -387,6 +406,12 @@ export class EntityActionsService {
     const type = Object.hasOwn(app.types, typeName) ? app.types[typeName] : undefined;
     if (!type) throw new NotFoundException(`"${app.name}" has no type "${typeName}"`);
     return { app, type, refs: version.refs as AppRefs | null };
+  }
+
+  /** The entity to change, locked before it is read: what it holds stays so until it is saved (M72-T7). */
+  private async held(appId: string, type: string, key: string): Promise<DataEntity> {
+    await holdItems(this.prisma, appId, [type], [key]);
+    return this.entity(appId, type, key);
   }
 
   private async entity(appId: string, type: string, key: string): Promise<DataEntity> {
