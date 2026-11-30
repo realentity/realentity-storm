@@ -21,6 +21,7 @@ import {
   type AppCheckView,
   type AppDefinition,
   type AppDetailView,
+  type AppDraftConflictView,
   type AppDriftView,
   type AppIssue,
   type AppSaveRefusal,
@@ -392,9 +393,16 @@ export class AppsService {
    * The next version. Every pipeline of the App (by its old name) is compiled against it first: one that no longer
    * compiles refuses the save, named with its errors. `savedWith`: the pipelines the caller saves with it, in one
    * transaction, whose next versions it compiled against this one: what is saved of them now doesn't count (a field
-   * renamed with the pipeline that uses it, M72-T4).
+   * renamed with the pipeline that uses it, M72-T4). Last, what it removes and its data loses is asked about, whoever
+   * saves it: `losses` is what the user said yes to, line by line, so a removal or a count they weren't shown is asked
+   * about again (M72-T7).
    */
-  async save(userId: string, appId: string, source: string, savedWith: readonly string[] = []): Promise<AppDetailView> {
+  async save(
+    userId: string,
+    appId: string,
+    source: string,
+    { savedWith = [], losses = [] }: { savedWith?: readonly string[]; losses?: readonly string[] } = {},
+  ): Promise<AppDetailView> {
     const definition = parseApp(source);
     const app = await this.prisma.client.app.findFirst({ where: { appId, userId } });
     const current = app?.currentVersionId
@@ -407,6 +415,11 @@ export class AppsService {
     const previous = readAppSource(current.source);
     const refusal = await this.refusalOf(userId, { appId, name: app.name, definition: previous }, definition, savedWith);
     if (refusal) throw new ConflictException(refusal);
+    const losing = await this.lossesOf(appId, previous, definition);
+    if (losing.some((line) => !losses.includes(line))) {
+      const message = `Saving "${definition.name}" removes or affects saved data`;
+      throw new ConflictException({ message, changedSince: [], usedBy: [], losses: losing } satisfies AppDraftConflictView);
+    }
     const refs = toJson(await this.appRefsOf(userId, definition));
     await this.unique(() =>
       this.prisma.client.$transaction(async (tx) => {

@@ -1,5 +1,5 @@
 import { createPrismaConnection, type PrismaConnection } from "@realentity/storm-db";
-import { type AppDetailView, type BundleCheckView, type BundleExportView, type PipelineDetailView } from "@realentity/storm-shared";
+import { type AppDetailView, type AppDraftConflictView, type BundleCheckView, type BundleExportView, type PipelineDetailView } from "@realentity/storm-shared";
 import type request from "supertest";
 import { AppsService } from "../src/apps/apps.service";
 import { createTestApp, type TestApp } from "./support/test-app";
@@ -232,6 +232,40 @@ steps:
     expect((await pressFetch(copy.items[0].id!)).pipelineId).toBe(pipelineId);
   });
 
+  // M72-T7
+  it("an update that removes something says so in its check, and saves none of the file until each line is agreed to", async () => {
+    await agent.post("/api/bundles").send({ text: file(APP, SAVE) }).expect(201);
+    const { appId } = await db.client.app.findFirstOrThrow();
+    const disk = (key: string) => db.client.dataEntity.create({ data: { appId, type: "Disk", key, value: { id: key, name: "Red", price: 1, currency: "BGN" } } });
+    await disk("a");
+    // The App without its currency, and its pipeline's next version with it.
+    const text = file(
+      APP.replace("price: { type: money, currency: currency }", "price: { type: money }").replace("      currency: { type: text }\n", ""),
+      SAVE.replace("price: 399", "price: 349"),
+    );
+    const lost = (losses: string[]) => losses.filter((l) => l.startsWith("Disk.currency removed"));
+    const asked = async (losses?: string[]) => (await agent.post("/api/bundles").send({ text, mode: "update", ...(losses ? { losses } : {}) }).expect(409)).body as AppDraftConflictView;
+
+    const preview = await check(text);
+    expect(preview.ok).toBe(true);
+    expect(lost(preview.losses)).toEqual([expect.stringMatching(/removed: 1 item has a value/)]);
+    const first = await asked();
+    expect(first.losses).toEqual(preview.losses);
+    expect(first.message).toBe('Saving "Disks" removes or affects saved data');
+
+    await disk("b");
+    const second = await asked(first.losses);
+    expect(lost(second.losses)).toEqual([expect.stringMatching(/removed: 2 items have a value/)]);
+    expect([await db.client.appVersion.count(), await db.client.pipelineVersion.count()]).toEqual([1, 1]);
+
+    // A copy takes nothing from the App there is.
+    const copy = (await agent.post("/api/bundles/check").send({ text, mode: "copy" }).expect(201)).body as BundleCheckView;
+    expect(copy.losses).toEqual([]);
+
+    await agent.post("/api/bundles").send({ text, mode: "update", losses: second.losses }).expect(201);
+    expect([await db.client.appVersion.count(), await db.client.pipelineVersion.count()]).toEqual([2, 2]);
+  });
+
   it("never replaces another App's pipeline of the same name", async () => {
     await agent.post("/api/bundles").send({ text: file(APP, SAVE) }).expect(201);
     const other = file(APP.replace("name: Disks", "name: Drives"), SAVE.replace("app: Disks", "app: Drives"));
@@ -328,8 +362,8 @@ pipelines:
   it("updates a field renamed with the pipeline that uses it, though the saved pipeline alone would break", async () => {
     await agent.post("/api/bundles").send({ text: file(APP, READ) }).expect(201);
     const renamed = file(APP.replace("price: { type: money", "cost: { type: money"), READ.replace("sort: price", "sort: cost"));
-    expect(await check(renamed)).toMatchObject({ ok: true });
-    const saved = await agent.post("/api/bundles").send({ text: renamed, mode: "update" });
+    expect(await check(renamed)).toMatchObject({ ok: true, losses: ["Disk.price removed"] });
+    const saved = await agent.post("/api/bundles").send({ text: renamed, mode: "update", losses: ["Disk.price removed"] });
     expect({ status: saved.status, message: (saved.body as { message?: string }).message }).toEqual({ status: 201, message: undefined });
   });
 

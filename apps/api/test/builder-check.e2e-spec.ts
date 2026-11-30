@@ -4,6 +4,7 @@ import type request from "supertest";
 import { AppDraftsService } from "../src/builder/app-drafts.service";
 import { MAX_CALLS_PER_TURN } from "../src/builder/builder";
 import { callTools, planFor, say, ScriptedChat, statePlan, toolResults, userText } from "./support/scripted-chat";
+import { saveAgreed } from "./support/save-app";
 import { createTestApp, type TestApp } from "./support/test-app";
 
 // M72-T4: what the builder changed is checked with what it affects, as Save checks it: when the message ends, and with
@@ -254,7 +255,7 @@ describe("the builder's check", () => {
     const appId = await install(READING);
     await install(REPORT);
     await pipeline(COLLECT);
-    await agent.put(`/api/apps/${appId}`).send({ source: WITHOUT_AUTHOR }).expect(200);
+    await saveAgreed(agent, appId, WITHOUT_AUTHOR, ["Book.author removed"]);
     const chat = await newChat({ appId });
     llm.answer(edit("Book feed", [{ op: "add", at: "description", value: "New books" }]), say("Described."));
     const changed = await send(chat.chatId, "Describe the feed.");

@@ -60,7 +60,7 @@ export function AppEditorPage() {
   const [marks, setMarks] = useState<BuilderMarks | null>(null);
   const action = useAction();
   // M66-T4: a save that other Apps' uses would no longer fit asks first; M72-T6: then one that removes something, or
-  // that the saved data loses by.
+  // that the saved data loses by (the server asks that, M72-T7).
   const [asking, setAsking] = useState<{ conflict: AppDraftConflictView; answers: SaveAnswers } | null>(null);
   const ask = (answers: SaveAnswers, { usedBy = [], losses = [] }: Partial<AppDraftConflictView>) =>
     setAsking({ conflict: { message: "", changedSince: [], usedBy, losses }, answers });
@@ -112,9 +112,17 @@ export function AppEditorPage() {
       const now = await action.run(() => api.apps.check(source, appId));
       if (!now) return;
       if (now.ok && !answers.breakUses && now.usedBy.length > 0) return ask(answers, { usedBy: now.usedBy });
-      if (now.ok && now.losses.some((line) => !answers.losses?.includes(line))) return ask(answers, { losses: now.losses });
     }
-    const saved = await action.run(() => (appId ? api.apps.save(appId, source) : api.apps.create(source)));
+    const saved = await action.run(
+      () => (appId ? api.apps.save(appId, source, answers.losses) : api.apps.create(source)),
+      (error) => {
+        const conflict = conflictOf(error);
+        if (!conflict) return;
+        // A question, not an error.
+        action.clearError();
+        ask(answers, conflict);
+      },
+    );
     if (!saved) return;
     toast.success(`Saved as v${saved.version}`);
     void navigate(`/apps/${saved.appId}`);

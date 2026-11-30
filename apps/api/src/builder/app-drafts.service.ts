@@ -67,8 +67,6 @@ interface WholeCheck {
   refusal: AppSaveRefusal | null;
   changedSince: string[];
   usedBy: AppUsedByView[];
-  /** M72-T6: what it removes of the saved App, and what its data loses. */
-  losses: string[];
 }
 
 type Db = Prisma.TransactionClient | PrismaService["client"];
@@ -208,16 +206,13 @@ export class AppDraftsService {
     if (checked.taken.length > 0) throw new ConflictException(`${checked.taken.join("; ")}. Nothing was saved`);
     if (checked.refusal) throw new ConflictException(checked.refusal);
     if (usedBy.length > 0) throw asks(latest.name, [], usedBy);
-    if (checked.losses.some((line) => !losses.includes(line))) {
-      const message = `Saving "${latest.name}" removes or affects saved data`;
-      throw new ConflictException({ message, changedSince: [], usedBy: [], losses: checked.losses } satisfies AppDraftConflictView);
-    }
 
     const names = latest.pipelines.map((p) => p.definition.name);
     let appId = checked.existing?.appId ?? null;
     if (!appId) appId = (await this.apps.create(userId, latest.source)).appId;
-    // Its other pipelines were checked against it, and are again there; the draft's next versions follow.
-    else if (checked.appChanges) await this.apps.save(userId, appId, latest.source, names);
+    // Its other pipelines were checked against it, and are again there, where what it removes is asked about; the
+    // draft's next versions follow.
+    else if (checked.appChanges) await this.apps.save(userId, appId, latest.source, { savedWith: names, losses });
     for (const { source, pipelineId, changed } of checked.writes) {
       if (!pipelineId) await this.pipelines.create(userId, source, chatId ?? undefined);
       else if (changed) await this.pipelines.addVersion(userId, pipelineId, source, chatId ?? undefined);
@@ -235,7 +230,8 @@ export class AppDraftsService {
     const before = draft && (await this.latest(this.prisma.client, draft));
     const pipelines = await this.withBases(this.prisma.client, userId, before, change.pipelines);
     const checked = await this.checkWhole(userId, draft, { name: change.appName, source: change.appSource, pipelines });
-    const { refusal } = checked;
+    const { refusal, existing } = checked;
+    const losses = existing && checked.appChanges ? await this.apps.lossesOf(existing.appId, existing.definition, readAppSource(change.appSource)) : [];
     return {
       errors: [
         ...checked.compile,
@@ -244,7 +240,7 @@ export class AppDraftsService {
       ],
       warnings: [
         ...checked.changedSince.map((line) => `Changed since this draft began: ${line}`),
-        ...checked.losses,
+        ...losses,
         ...checked.usedBy.map((u) => `"${u.app}" reads its ${u.type} (${u.fields.join(", ")}): ${u.problems?.join("; ")}`),
       ],
     };
@@ -301,7 +297,6 @@ export class AppDraftsService {
       refusal: existing && appChanges ? await this.apps.refusalOf(userId, { ...existing, name: existing.definition.name }, app, names) : null,
       changedSince: draft ? await this.changedSince(userId, draft, whole) : [],
       usedBy: existing && appChanges ? await this.apps.usesBrokenBy(userId, existing.appId, app) : [],
-      losses: existing && appChanges ? await this.apps.lossesOf(existing.appId, existing.definition, app) : [],
     };
   }
 
