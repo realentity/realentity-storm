@@ -3,7 +3,7 @@ import { type AppDetailView, type AppDriftView, type BuilderChatView, type Check
 import { TestEnvironment } from "@realentity/storm-testing";
 import type request from "supertest";
 import { MAX_CALLS_PER_TURN } from "../src/builder/builder";
-import { callTools, say, ScriptedChat, statePlan, toolResults, userText } from "./support/scripted-chat";
+import { callTools, planFor, say, ScriptedChat, statePlan, toolResults, userText } from "./support/scripted-chat";
 import { createTestApp, type TestApp } from "./support/test-app";
 
 /** A reading list, as the builder would propose it: the App, and the pipeline that fills it. */
@@ -79,7 +79,7 @@ describe("the builder and Apps", () => {
   /** M70-T1: a new chat whose builder has stated its brief: the next message answers it, and it may propose. */
   const briefedChat = async () => {
     const chat = await newChat();
-    llm.first(...statePlan({ summary: "A reading list filled from a feed.", app: { name: "Reading list", types: [{ name: "Book", about: "a book", fields: ["title"] }] }, pipelines: [] }));
+    llm.first(...statePlan(planFor({ name: "Reading list", types: ["Book"] }, "Book feed", "Second feed")));
     await send(chat.chatId, "I have an idea.");
     llm.requests.length = 0;
     return chat;

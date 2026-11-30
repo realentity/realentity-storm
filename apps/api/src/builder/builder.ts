@@ -12,7 +12,7 @@ import {
   type ModelChoice,
 } from "@realentity/storm-llm";
 import { AppDefinitionSchema, BuilderPlanSchema, definitionToSource, NeedsSchema, PipelineDefinitionSchema, plainIssues, type AppDefinition, type BuilderCheckView, type BuilderPlan, type CompiledDefinition, type CompileIssue, type CompileResult } from "@realentity/storm-shared";
-import { applyEdits, describeFormat, describeIndex, describeSteps, diffApps, diffDefinitions, type PipelineCompiler, type StepCatalog } from "@realentity/storm-steps";
+import { applyEdits, beyondPlaces, describeFormat, describeIndex, describeSteps, diffApps, diffDefinitions, type PipelineCompiler, type StepCatalog } from "@realentity/storm-steps";
 import { Logger } from "@nestjs/common";
 import { parse, stringify } from "yaml";
 import { z } from "zod";
@@ -336,7 +336,10 @@ export class Builder {
     const planFirst = isNewIdea(request) && !planned(request.history);
     // M70-T4, M72-T4: what the part tools change: the App draft open now (the chat's, then this turn's latest, so a
     // second change in a turn builds on the first), the pipeline proposed, and what the turn ends with.
-    const workspace: Workspace = { open: request.draft ?? null, lastProposed: null, pipeline: request.proposed ?? null, proposal: null, appProposal: null, compileErrors: null, changed: new Set() };
+    const workspace = workspaceOf(request);
+    // M72-T6: the plan this turn's changes are held to: as it was before the first of them, so stating it again doesn't
+    // take in what was changed.
+    let held = unbuiltPlan(request.history);
 
     // M72-T5: it stops before it is done, and says why and what's next. What it built and read is kept (the
     // conversation ends with what it says here), checked as at the end of any message.
@@ -349,7 +352,7 @@ export class Builder {
       const rest = left.size > 0 ? [`Not finished: ${quoted(left)}.`] : [];
       const text = [why, built ? "What I've built so far is kept." : "I haven't built anything in this message.", ...rest, next].join(" ");
       const transcript = [...added.slice(1), { role: "assistant" as const, content: [{ type: "text" as const, text }] }];
-      const check = built ? await checked(request, workspace) : null;
+      const check = built ? await checked(request, workspace, held) : null;
       return { transcript, text, proposal, appProposal, plan, compileErrors, check, error: null, usage: spent.usage };
     };
     // A failure loses nothing that was built before it; with nothing built, the message failed.
@@ -382,11 +385,12 @@ export class Builder {
             .join("\n\n")
             .trim();
         const { proposal, appProposal, compileErrors } = workspace;
-        // M72-T4: what it changed is checked in code, whether or not it did. The errors go back to it once, while there
-        // are calls (and budget) left to fix them and answer; then the user sees them. Warnings are the user's to decide.
-        const check = proposal || appProposal ? await checked(request, workspace) : null;
+        // M72-T4: what it changed is checked in code, whether or not it did. The errors, and what it changed beyond its
+        // plan (M72-T6), go back to it once, while there are calls (and budget) left to fix them and answer; then the
+        // user sees them. Warnings are the user's to decide.
+        const check = proposal || appProposal ? await checked(request, workspace, held) : null;
         const result: TurnResult = { transcript, text, proposal, appProposal, plan, compileErrors, check, error: null, usage: spent.usage };
-        if (answered || !check?.errors.length || JSON.stringify(check.errors) === seen || spent.calls + 1 >= MAX_CALLS_PER_TURN) return result;
+        if (answered || !check || !toFix(check) || toFix(check) === seen || spent.calls + 1 >= MAX_CALLS_PER_TURN) return result;
         answered = result;
         added.push({ role: "user", content: [{ type: "text", text: `<check>\n${checkText({ ...check, warnings: [] })}\n</check>\n${FIX_ONCE}` }] });
         continue;
@@ -396,7 +400,13 @@ export class Builder {
       for (const use of uses) {
         if (PLAN_TOOLS.has(use.name)) {
           const parsed = BuilderPlanSchema.safeParse(use.input);
+          // M72-T6: what a change may touch is compared with what it does; a brief from before doesn't say it.
+          if (parsed.success && !planFirst && use.name === "state_plan" && parsed.data.changes.length > 0 && !parsed.data.touches) {
+            results.push(toolResult(use.id, NO_TOUCHES, true));
+            continue;
+          }
           if (parsed.success) plan = parsed.data;
+          if (parsed.success && workspace.changed.size === 0) held = parsed.data;
           const fields = parsed.success ? "" : parsed.error.issues.map((i) => `- ${i.path.join(".")}: ${i.message}`).join("\n");
           const kept = planFirst
             ? "Shown to the user as the plan. Stop here: ask them to agree or change it, and propose in a later turn, after their answer."
@@ -420,8 +430,8 @@ export class Builder {
           continue;
         }
         if (use.name === "check") {
-          const check = await checked(request, workspace);
-          if (check) seen = JSON.stringify(check.errors);
+          const check = await checked(request, workspace, held);
+          if (check) seen = toFix(check);
           results.push(toolResult(use.id, check ? checkText(check) : "Nothing to check: this chat has no change that isn't saved.", false));
           continue;
         }
@@ -854,14 +864,103 @@ function planned(history: ChatMessage[]): boolean {
   return history.some((m) => m.role === "assistant" && m.content.some((b) => b.type === "tool_use" && PLAN_TOOLS.has(b.name)));
 }
 
-/** M72-T3: the plan last stated in these messages, one that holds (M70-T2's briefs too); null: none. */
+/** The tool calls in these messages that were refused, or failed. */
+function failedUses(messages: ChatMessage[]): Set<unknown> {
+  return new Set(messages.flatMap((m) => m.content).flatMap((b) => (b.type === "tool_result" && b.is_error ? [b.tool_use_id] : [])));
+}
+
+/** M72-T3: the plan last stated in these messages, one that holds (M70-T2's briefs too) and wasn't refused; null: none. */
 export function lastPlan(messages: ChatMessage[]): BuilderPlan | null {
-  const uses = messages.flatMap((m) => (m.role === "assistant" ? m.content : [])).filter((b) => b.type === "tool_use" && PLAN_TOOLS.has(b.name));
+  const failed = failedUses(messages);
+  const uses = messages
+    .flatMap((m) => (m.role === "assistant" ? m.content : []))
+    .filter((b) => b.type === "tool_use" && PLAN_TOOLS.has(b.name) && !failed.has(b.id));
   for (const use of uses.reverse()) {
     const parsed = BuilderPlanSchema.safeParse((use as { input?: unknown }).input);
     if (parsed.success) return parsed.data;
   }
   return null;
+}
+
+/**
+ * M72-T6: the plan of an earlier turn that this one builds: the last stated, when nothing was made since. A plan that
+ * was built doesn't hold what the user asks for later.
+ */
+function unbuiltPlan(history: ChatMessage[]): BuilderPlan | null {
+  const failed = failedUses(history);
+  let plan: BuilderPlan | null = null;
+  for (const block of history.flatMap((m) => (m.role === "assistant" ? m.content : []))) {
+    if (block.type !== "tool_use" || failed.has(block.id)) continue;
+    if (PLAN_TOOLS.has(block.name)) plan = BuilderPlanSchema.safeParse(block.input).data ?? plan;
+    else if (block.name === "build" || PROPOSING.has(block.name)) plan = null;
+  }
+  return plan;
+}
+
+/** M72-T3: a part of the plan and what was built, by name: the same, or one the other's with its App's ("Papers · Read"). */
+export function sameName(planned: string, built: string): boolean {
+  const [a, b] = [planned.trim().toLowerCase(), built.trim().toLowerCase()];
+  return a === b || b.endsWith(` · ${a}`) || a.endsWith(` · ${b}`);
+}
+
+/**
+ * M72-T6: what this turn changed that the plan doesn't say, against the parts as they were when it began: a part that
+ * was there, outside the places the plan touches (a plan from before says none, and holds no such part); a new part, or
+ * a new App's type, that it doesn't name. What a new part has in it the plan says in words, for the user to compare.
+ */
+function beyondPlan(plan: BuilderPlan | null, request: TurnRequest, workspace: Workspace): string[] {
+  if (!plan || workspace.changed.size === 0) return [];
+  const began = workspaceOf(request);
+  const touches = plan.touches ?? [];
+  const named = [plan.app?.name, ...plan.pipelines.map((p) => p.name), ...touches.map((t) => t.part)].filter((n) => n !== undefined);
+  // The part as it was, and what it was called: its chat's pipeline under another name is still that one.
+  const before = (kind: "app" | "pipeline", name: string): { name: string; part: unknown } | null => {
+    const found = partOf(name, request, began);
+    if (typeof found !== "string" && found.kind === kind) return { name, part: { source: found.source } };
+    const app = kind === "app" ? request.apps.find((a) => a.name === name) : undefined;
+    if (app) return { name, part: app };
+    const renamed = kind === "pipeline" && workspace.proposal ? (request.proposed ?? request.current) : null;
+    return renamed ? { name: renamed.name, part: { source: definitionToSource(renamed) } } : null;
+  };
+  const beyond = (kind: "app" | "pipeline", name: string, after: unknown): string[] => {
+    const was = before(kind, name);
+    if (!was) {
+      if (!named.some((n) => sameName(n, name))) return [`the new ${kind === "app" ? "App" : "pipeline"} "${name}"`];
+      const planned = plan.app?.types.map((t) => t.name.trim().toLowerCase()) ?? [];
+      const types = kind === "app" && plan.app ? Object.keys((after as AppDefinition).types) : [];
+      return types.filter((type) => !planned.includes(type.toLowerCase())).map((type) => `"${name}": the type ${type}`);
+    }
+    if (!plan.touches) return [];
+    const [from, to] = [asWritten(kind, was.part), asWritten(kind, after)];
+    // What the editor had that doesn't hold can't be compared.
+    if (!from || !to) return [];
+    const allowed = touches.filter((t) => sameName(t.part, name) || sameName(t.part, was.name)).flatMap((t) => t.at);
+    return beyondPlaces(from, to, allowed).map((c) => `"${name}": ${c.at} ${{ add: "added", change: "changed", remove: "removed" }[c.kind]}`);
+  };
+
+  if (workspace.proposal) {
+    const { definition } = workspace.proposal.compiled;
+    return beyond("pipeline", definition.name, { source: definitionToSource(definition) });
+  }
+  const made = workspace.appProposal ?? workspace.lastProposed;
+  if (!made) return [];
+  return [
+    ...beyond("app", made.app.name, made.app),
+    ...made.pipelines.flatMap(({ definition }) => beyond("pipeline", definition.name, { source: definitionToSource(definition) })),
+  ];
+}
+
+/** A part to compare, with its defaults filled in and without what Storm adds (a type's stage as a field); null: it doesn't hold. */
+function asWritten(kind: "app" | "pipeline", part: unknown): unknown {
+  const value = part && typeof part === "object" && "source" in part ? readYamlText(String(part.source)) : part;
+  if (kind === "pipeline") return PipelineDefinitionSchema.safeParse(value).data ?? null;
+  const app = AppDefinitionSchema.safeParse(value).data;
+  if (!app) return null;
+  const types = Object.entries(app.types).map(([name, type]) => [
+    name,
+    { ...type, fields: Object.fromEntries(Object.entries(type.fields).filter(([field]) => field !== type.stages?.field)) },
+  ]);
+  return { ...app, types: Object.fromEntries(types) as unknown };
 }
 
 /** Every token of the turn's calls: what a chat's token limit counts (cache reads included, they are tokens too). */
@@ -909,8 +1008,11 @@ How to work:
   what one of theirs keeps: change it, or read its type from the new App through uses:. list_examples shows the Apps
   Storm comes with: when one fits, say so and start from it (read_example), changed to what the user wants.
 - A change to what exists (the current pipeline, the App this chat is about, an editor's draft) doesn't wait for an
-  answer: when it is more than one small edit, state the plan first (changes: what changes; keeps: what stays as it
-  is), then in the same message make exactly that with edit_part, and say what changed.
+  answer: when it is more than one small edit, state the plan first (changes: what changes; touches: every place it
+  changes in the parts that are there, read first with read_part; keeps: what stays as it is), then in the same
+  message make exactly that with edit_part, and say what changed.
+- What you change is compared with the plan: a place its touches don't cover, a new part or a new App's type it
+  doesn't name is said to the user as not in the plan. Stating the plan again after a change doesn't take that in.
 - The steps below are listed one line each: what each is for and its parameters' names. Before you use a step,
   read it whole with read_step (the ones you need, in one call): its parameters' types and defaults, its output fields
   and how it is meant to be used with others are only there.
@@ -930,7 +1032,8 @@ How to work:
   again, its errors fixed. Keep everything the user didn't ask to change exactly as it is (ids, wording, parameters).
 - What you changed is checked with what it affects when your message ends (check does it earlier, after a change other
   parts depend on). What it finds wrong comes back to you once, in <check>: fix it in the parts, then answer again,
-  whole, as the user hasn't seen your first answer. What needs the user (a saved part outside this chat), tell them
+  whole, as the user hasn't seen your first answer. What it finds beyond the plan, take out; leave only what the plan
+  can't be done without, and say which and why. What needs the user (a saved part outside this chat), tell them
   instead. Its warnings are theirs to decide: say them, change nothing for them. It says that the parts fit together,
   never that they work: for that, suggest a dry run.
 - After a successful change, answer in a few sentences: what it does or what changed, and any assumption the user
@@ -1135,9 +1238,22 @@ const FIX_ONCE =
   "This is Storm's check of what you changed, not the user's message. Fix what you can with the part tools, or say what " +
   "the user has to change, then answer again, whole: the user hasn't seen your answer above. This comes back only once.";
 
+/** M72-T6: a plan of changes that doesn't say where they are. */
+const NO_TOUCHES =
+  "The plan doesn't hold:\n- touches: say every place the changes touch in the parts that are there, by part (read_part " +
+  "shows them); [] when they only add new parts. Then state the plan again, whole.";
+
+/** M72-T4: what of a check goes back to the builder, its errors and (M72-T6) what is beyond the plan; empty: nothing. */
+function toFix({ errors, beyond = [] }: BuilderCheckView): string {
+  return errors.length + beyond.length > 0 ? JSON.stringify([errors, beyond]) : "";
+}
+
 /** M72-T4: a check as the builder reads it. */
-function checkText({ errors, warnings }: BuilderCheckView): string {
+function checkText({ errors, warnings, beyond = [] }: BuilderCheckView): string {
   const lines = errors.length ? ["It doesn't fit together: Save would refuse it.", ...errors.map((e) => `- ${e.path ? `${e.path}: ` : ""}${e.message}`)] : ["It fits together. Nothing was run."];
+  if (beyond.length) {
+    lines.push("Not in the plan. Take it out; leave only what the plan can't be done without, and say which and why:", ...beyond.map((b) => `- ${b}`));
+  }
   if (warnings.length) lines.push("For the user to decide (say it, change nothing for it):", ...warnings.map((w) => `- ${w}`));
   return lines.join("\n");
 }
@@ -1145,15 +1261,18 @@ function checkText({ errors, warnings }: BuilderCheckView): string {
 /**
  * M72-T4: what is changed and not saved, checked: the pipeline proposed in this turn, else the App's draft, else the
  * pipeline proposed before. Null: nothing is. A check that fails itself never loses the turn: that is said instead.
+ * M72-T6: with what this turn changed beyond the plan it is held to.
  */
-async function checked(request: TurnRequest, workspace: Workspace): Promise<BuilderCheckView | null> {
+async function checked(request: TurnRequest, workspace: Workspace, held: BuilderPlan | null): Promise<BuilderCheckView | null> {
   const pipeline = workspace.proposal?.compiled.definition ?? (workspace.open ? null : workspace.pipeline);
   const what: Checkable | null = pipeline ? { pipeline } : workspace.open ? { app: workspace.open } : null;
   if (!what || !request.check) return null;
-  return request.check(what).catch((error: unknown) => {
+  const check = await request.check(what).catch((error: unknown) => {
     logger.error("The check failed", error instanceof Error ? error.stack : String(error));
     return { errors: [], warnings: ["It couldn't be checked now. Save checks it before it saves anything."] };
   });
+  const beyond = beyondPlan(held, request, workspace);
+  return beyond.length > 0 ? { ...check, beyond } : check;
 }
 
 /** M72-T4: what the part tools change in a turn, and what it ends with. */
@@ -1168,6 +1287,12 @@ interface Workspace {
   compileErrors: CompileIssue[] | null;
   /** The parts changed in this turn, by name: from then on as changed, not as the editor had them when it began. */
   changed: Set<string>;
+}
+
+/** The workspace as a turn begins. */
+function workspaceOf(request: TurnRequest): Workspace {
+  const [open, pipeline] = [request.draft ?? null, request.proposed ?? null];
+  return { open, lastProposed: null, pipeline, proposal: null, appProposal: null, compileErrors: null, changed: new Set() };
 }
 
 /**

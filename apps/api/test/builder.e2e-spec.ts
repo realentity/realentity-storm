@@ -284,12 +284,14 @@ describe("builder chat", () => {
     llm.answer(propose(replies(undefined, "Work")), say("It reads Work now."));
     expect(lastProposal(await send(chat.chatId, "Read Work instead.")).proposal).toMatchObject({ status: "open" });
     // Its plan says what changes and what stays, and it is made in the same message.
-    const plan = { summary: "Reads Archive.", pipelines: [], changes: ["read the Archive folder"], keeps: ["the replies, as they are"] };
+    const plan = { summary: "Reads Archive.", pipelines: [], changes: ["read the Archive folder"], touches: [{ part: "Recruiter replies", at: ["steps.fetch.with.mailbox"] }], keeps: ["the replies, as they are"] };
     llm.answer(callTools({ name: "state_plan", input: plan }, { name: "create_part", input: { summary: "Archive", kind: "pipeline", part: replies(undefined, "Archive") } }), say("Archive now."));
     const changed = await send(chat.chatId, "Read Archive, and keep the replies.");
     expect(toolResults(llm.requests.at(-1)!)).toMatchObject([{ content: expect.stringContaining("Kept as the plan") as unknown }, { content: expect.stringContaining("Compiled.") as unknown }]);
-    expect(changed.plan).toMatchObject({ version: 1, plan: { changes: plan.changes, keeps: plan.keeps }, parts: [] });
+    expect(changed.plan).toMatchObject({ version: 1, plan: { changes: plan.changes, touches: plan.touches, keeps: plan.keeps }, parts: [] });
     expect(lastProposal(changed).proposal).toMatchObject({ status: "open" });
+    // M72-T6: only what the plan touches.
+    expect(lastProposal(changed).proposal?.check).toEqual({ errors: [], warnings: [] });
 
     const draft = await newChat();
     llm.answer(propose(replies()), say("Done."));

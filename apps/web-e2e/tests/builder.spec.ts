@@ -22,6 +22,26 @@ test('"Also include Plovdiv" in the pipeline chat → diff shown → confirm →
   await expect(page.getByTestId("versions")).toContainText("query");
 });
 
+// M72-T6
+test("a change beyond the plan is shown as not in it, beside where the plan says it changes; it can still be saved", async ({ page }) => {
+  const pipeline = await createPipeline(page, REPLIES(unique("Held to its plan")));
+  await page.goto(`/pipelines/${pipeline.pipelineId}`);
+  const chat = page.getByTestId("pipeline-chat");
+  await chat.getByTestId("builder-input").fill("Also include Plovdiv, as planned");
+  await chat.getByTestId("builder-send").click();
+
+  // It went back to the builder once: only its second answer is shown.
+  await expect(chat.getByTestId("builder-answer")).toHaveCount(1);
+  await expect(chat.getByTestId("builder-answer")).toContainText("The search now includes it. I described it too.");
+  await expect(chat.getByTestId("plan-touches").first()).toContainText("steps.search.with.query");
+  const proposal = chat.getByTestId("builder-proposal");
+  const beyond = proposal.getByTestId("beyond-plan");
+  await expect(beyond).toContainText("Also changed, not in the plan");
+  await expect(beyond.getByRole("listitem")).toHaveText([/: description added$/]);
+  await proposal.getByTestId("builder-save").click();
+  await expect(proposal).toContainText("saved as v2");
+});
+
 // M38-E3: the builder beside the cards: it sees what is open, its proposal goes onto the cards marked, saved from there
 test("a proposal from the editor's chat goes onto the cards with its changes marked, and is saved from the editor", async ({ page }) => {
   const pipeline = await createPipeline(page, REPLIES(unique("Editor chat")));

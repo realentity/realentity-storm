@@ -115,6 +115,24 @@ function PlanBody({ plan, summary = true }: Readonly<{ plan: BuilderPlan; summar
         </div>
       )}
       <Lines title="What changes" lines={plan.changes} testId="plan-changes" />
+      {/* M72-T6: what it changes is compared with these. */}
+      {plan.touches && plan.touches.length > 0 && (
+        <div data-testid="plan-touches">
+          <div className="fw-bold mb-1">Only here</div>
+          <ul className="small mb-0 ps-3">
+            {plan.touches.map((t) => (
+              <li key={t.part}>
+                {t.part}:{" "}
+                {t.at.map((at) => (
+                  <code key={at} className="me-1 text-break">
+                    {at}
+                  </code>
+                ))}
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
       <Lines title="What stays as it is" lines={plan.keeps} testId="plan-keeps" />
       <Lines title="You set up after saving" lines={plan.setup} testId="plan-setup" />
       {plan.cannot.length > 0 && (

@@ -2,7 +2,7 @@ import { createPrismaConnection, type PrismaConnection } from "@realentity/storm
 import { type BuilderChatView, type SettingsView } from "@realentity/storm-shared";
 import type request from "supertest";
 import { MAX_CALLS_PER_TURN } from "../src/builder/builder";
-import { callTools, PLAN, say, ScriptedChat, statePlan, type Reply } from "./support/scripted-chat";
+import { callTools, PLAN, planFor, say, ScriptedChat, statePlan, type Reply } from "./support/scripted-chat";
 import { createTestApp, type TestApp } from "./support/test-app";
 
 // M72-T5: what a builder message and a chat may cost. At a limit, and when a call fails, the builder stops, keeps what
@@ -75,7 +75,7 @@ describe("the builder's budget", () => {
   const send = async (chatId: string, text: string) => (await post(chatId, text).expect(200)).body as BuilderChatView;
   const plannedChat = async () => {
     const chat = await newChat();
-    llm.first(...statePlan());
+    llm.first(...statePlan(planFor({ name: "Reading list", types: ["Book"] }, "Book feed", "Release feed")));
     await send(chat.chatId, "I have an idea.");
     llm.requests.length = 0;
     return chat;
