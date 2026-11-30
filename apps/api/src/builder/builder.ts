@@ -5,6 +5,7 @@ import {
   toolResult,
   toolUses,
   type ChatMessage,
+  type ChatResponse,
   type ChatTool,
   type LlmChat,
   type LlmUsage,
@@ -22,6 +23,10 @@ type Compiled = Extract<CompileResult, { ok: true }>;
 
 /** Model calls in one turn: only against a runaway (M72-T5). What a message may cost is what usually stops it. */
 export const MAX_CALLS_PER_TURN = 50;
+/** M72-T5: model calls for one part of a build: to read what it needs, make it and fix its errors. */
+export const MAX_CALLS_PER_PART = 8;
+/** What a part's build says of it, in the chat. */
+const MAX_PART_SAID = 600;
 /** A definition is far smaller; anything bigger is a runaway. */
 const MAX_DEFINITION_CHARS = 100_000;
 
@@ -73,6 +78,8 @@ export interface TurnRequest {
   editor?: string;
   /** M72-T4: what was changed, checked with what it affects, as Save would (the compiler; nothing is run or written). */
   check?: (what: Checkable) => Promise<BuilderCheckView>;
+  /** M72-T5: what a part's build is shown besides the part, as the chat's messages show it: the user's Apps, their recipes. */
+  context?: string;
   /** M70-T3: what the builder may look up: the examples, the user's Apps whole. */
   lookups?: BuilderLookups;
   /** M34-T3: a type drafted from a run's step (as the Apps page's Try the source does); null when it has none. */
@@ -153,6 +160,26 @@ const EditPartInput = z.object({
     .min(1)
     .max(30),
 });
+const BuildInput = z.object({
+  summary: z.string().trim().min(1).describe("One line: what is built, or what this changes."),
+  parts: z
+    .array(
+      z.object({
+        kind: z.enum(["app", "pipeline"]),
+        name: z.string().trim().min(1).describe("The part's exact name: the one it has, or will have."),
+        app: z.string().trim().min(1).optional().describe("For a pipeline of an App: the App's name. Left out: it is in no App."),
+        needs: z
+          .string()
+          .trim()
+          .min(1)
+          .max(4000)
+          .describe("What it needs that the plan doesn't say: what the user said about it, addresses, wording, choices made. For a part that is there: what changes and what stays."),
+      }),
+    )
+    .min(1)
+    .max(11),
+});
+type BuildPart = z.output<typeof BuildInput>["parts"][number];
 const RemovePartInput = z.object({ summary: z.string().describe("One line: why it goes."), part: PartName });
 const ReadPartInput = z.object({ part: PartName });
 const ReadStepInput = z.object({
@@ -205,6 +232,16 @@ export class Builder {
       name: "remove_part",
       description: "Take out a pipeline added in this chat's draft (not saved yet). A saved one is deleted on its page.",
       input: RemovePartInput,
+    },
+    {
+      name: "build",
+      description:
+        "Build parts, each in calls of its own that see the plan, the App, that part as it is and what you say it needs, " +
+        "not this conversation: an App first, then its pipelines, one after another without stopping. All the parts are " +
+        "one App's; a pipeline of no App is built alone. Give every part of the plan that is left. For a new App or " +
+        "pipeline, or most of one changed; make a small change yourself with edit_part. You get what was built and what " +
+        "wasn't, with why.",
+      input: BuildInput,
     },
     {
       name: "check",
@@ -287,12 +324,14 @@ export class Builder {
 
   async turn(request: TurnRequest): Promise<TurnResult> {
     const added: ChatMessage[] = [request.user];
-    let usage = emptyUsage();
+    const spent: Spent = { usage: emptyUsage(), calls: 0 };
     let plan: BuilderPlan | null = null;
     // M72-T4: its answer before the check's errors went back to it: what the turn ends with when fixing them fails.
     let answered: TurnResult | null = null;
     // The errors the builder has seen, from its own check too: the same ones don't go back to it.
     let seen = "";
+    // M72-T5: the parts a build was given and hasn't finished, said when the turn stops before it is done.
+    const left = new Set<string>();
     // M70-T1, M72-T3: a new idea is discussed and said back (its plan) before anything is proposed.
     const planFirst = isNewIdea(request) && !planned(request.history);
     // M70-T4, M72-T4: what the part tools change: the App draft open now (the chat's, then this turn's latest, so a
@@ -302,42 +341,36 @@ export class Builder {
     // M72-T5: it stops before it is done, and says why and what's next. What it built and read is kept (the
     // conversation ends with what it says here), checked as at the end of any message.
     const stopped = async (why: string, next: string): Promise<TurnResult> => {
-      if (answered) return { ...answered, usage };
+      if (answered) return { ...answered, usage: spent.usage };
       const { proposal, compileErrors } = workspace;
       // M70-T4: an App's part proposed stays, though a whole proposal after it didn't compile.
       const appProposal = proposal ? null : (workspace.appProposal ?? workspace.lastProposed);
       const built = proposal !== null || appProposal !== null;
-      const text = `${why} ${built ? "What I've built so far is kept." : "I haven't built anything in this message."} ${next}`;
+      const rest = left.size > 0 ? [`Not finished: ${quoted(left)}.`] : [];
+      const text = [why, built ? "What I've built so far is kept." : "I haven't built anything in this message.", ...rest, next].join(" ");
       const transcript = [...added.slice(1), { role: "assistant" as const, content: [{ type: "text" as const, text }] }];
       const check = built ? await checked(request, workspace) : null;
-      return { transcript, text, proposal, appProposal, plan, compileErrors, check, error: null, usage };
+      return { transcript, text, proposal, appProposal, plan, compileErrors, check, error: null, usage: spent.usage };
     };
     // A failure loses nothing that was built before it; with nothing built, the message failed.
+    const keeps = () => answered !== null || workspace.proposal !== null || workspace.lastProposed !== null;
     const fail = async (error: string): Promise<TurnResult> => {
-      if (answered || workspace.proposal || workspace.lastProposed) return stopped(`I had to stop: ${error.replace(/\.$/, "")}.`, GO_ON);
+      if (keeps()) return stopped(`I had to stop: ${error.replace(/\.$/, "")}.`, GO_ON);
       const { compileErrors } = workspace;
-      return { transcript: null, text: "", proposal: null, appProposal: null, plan: null, compileErrors, check: null, error, usage };
+      return { transcript: null, text: "", proposal: null, appProposal: null, plan: null, compileErrors, check: null, error, usage: spent.usage };
     };
 
-    for (let call = 0; call < MAX_CALLS_PER_TURN; call++) {
-      const limit = limitReached(request.budget, usage);
-      // A new idea's plan waits for its answer, limit or not: "go on" mustn't be taken for one.
-      if (limit) return stopped(limit.text, limit.of === "chat" ? RAISE_LIMIT : planFirst && plan ? ANSWER_PLAN : GO_ON);
-      let response;
-      try {
-        response = await this.llm.send({
-          choice: request.choice,
-          system: request.system ?? this.system,
-          tools: this.tools,
-          messages: [...request.history, ...added],
-        });
-      } catch (error) {
-        return fail(`The builder could not be reached: ${error instanceof Error ? error.message : String(error)}`);
+    for (;;) {
+      const sent = await this.call(request, [...request.history, ...added], spent);
+      if (!sent.ok) {
+        // A new idea's plan waits for its answer, limit or not: "go on" mustn't be taken for one.
+        if (sent.why === "chat limit") return stopped(sent.text, RAISE_LIMIT);
+        if (sent.why === "message limit") return stopped(sent.text, planFirst && plan ? ANSWER_PLAN : GO_ON);
+        // The runaway ceiling: what it built is kept; with nothing built, the message failed.
+        if (sent.why === "calls" && keeps()) return stopped(`I needed ${TOO_MANY_CALLS}.`, GO_ON);
+        return fail(sent.text);
       }
-      usage = addUsage(usage, response.usage);
-      // Neither is kept in the conversation: what was built before it may be (fail).
-      if (response.stopReason === "refusal") return fail("The model declined to answer this.");
-      if (response.stopReason === "max_tokens") return fail("The answer was cut off at the output limit.");
+      const { response } = sent;
       added.push({ role: "assistant", content: response.content });
       const uses = toolUses(response.content);
       if (response.stopReason !== "tool_use" || uses.length === 0) {
@@ -352,8 +385,8 @@ export class Builder {
         // M72-T4: what it changed is checked in code, whether or not it did. The errors go back to it once, while there
         // are calls (and budget) left to fix them and answer; then the user sees them. Warnings are the user's to decide.
         const check = proposal || appProposal ? await checked(request, workspace) : null;
-        const result: TurnResult = { transcript, text, proposal, appProposal, plan, compileErrors, check, error: null, usage };
-        if (answered || !check?.errors.length || JSON.stringify(check.errors) === seen || call + 2 >= MAX_CALLS_PER_TURN) return result;
+        const result: TurnResult = { transcript, text, proposal, appProposal, plan, compileErrors, check, error: null, usage: spent.usage };
+        if (answered || !check?.errors.length || JSON.stringify(check.errors) === seen || spent.calls + 1 >= MAX_CALLS_PER_TURN) return result;
         answered = result;
         added.push({ role: "user", content: [{ type: "text", text: `<check>\n${checkText({ ...check, warnings: [] })}\n</check>\n${FIX_ONCE}` }] });
         continue;
@@ -371,7 +404,7 @@ export class Builder {
           results.push(parsed.success ? toolResult(use.id, kept, false) : toolResult(use.id, `The plan doesn't hold:\n${fields}`, true));
           continue;
         }
-        if (planFirst && PROPOSING.has(use.name)) {
+        if (planFirst && (use.name === "build" || PROPOSING.has(use.name))) {
           results.push(
             toolResult(
               use.id,
@@ -381,16 +414,9 @@ export class Builder {
           );
           continue;
         }
-        if (use.name === "draft_type") {
-          const parsed = DraftTypeInput.safeParse(use.input);
-          const draft = parsed.success && request.draftType ? await request.draftType(parsed.data.runId, parsed.data.stepKey).catch(() => null) : null;
-          results.push(toolResult(use.id, draft ?? "No items to draft from in that run's step.", draft === null));
-          continue;
-        }
-        if (use.name === "read_part") {
-          const parsed = ReadPartInput.safeParse(use.input);
-          const found = parsed.success ? partOf(parsed.data.part, request, workspace) : "read_part needs { part }";
-          results.push(typeof found === "string" ? toolResult(use.id, found, true) : toolResult(use.id, `${found.where}:\n${found.source}`, false));
+        if (use.name === "build") {
+          const outcome = await this.build(use.input, request, workspace, plan ?? lastPlan(request.history), spent, left);
+          results.push(toolResult(use.id, outcome.message, !outcome.ok));
           continue;
         }
         if (use.name === "check") {
@@ -401,18 +427,172 @@ export class Builder {
         }
         if (PROPOSING.has(use.name)) {
           const outcome = this.partTool(use.name, use.input, request, workspace);
+          if (outcome.ok) left.delete(partNamed(use.name, use.input)?.name ?? "");
           results.push(toolResult(use.id, outcome.message, !outcome.ok));
           continue;
         }
-        const answer = await this.runTool(use.name, use.input, request.runs, request.lookups);
+        const answer = await this.lookUp(use.name, use.input, request, workspace);
         results.push(toolResult(use.id, answer.content, answer.isError));
       }
       added.push({ role: "user", content: results });
     }
-    // The runaway ceiling: what it built is kept; with nothing built, the message failed.
-    const most = `more than ${MAX_CALLS_PER_TURN} steps for this message`;
-    if (answered || workspace.proposal || workspace.lastProposed) return stopped(`I needed ${most}.`, GO_ON);
-    return fail(`The builder needed ${most}. Try a smaller request.`);
+  }
+
+  /**
+   * M72-T5: every model call of a turn, the chat's and its parts': the limits looked at first, what it used counted.
+   * An answer that was cut off or declined isn't given back, so it never gets into a conversation.
+   */
+  private async call(request: TurnRequest, messages: ChatMessage[], spent: Spent): Promise<Called> {
+    const limit = limitReached(request.budget, spent.usage);
+    if (limit) return { ok: false, why: limit.of === "chat" ? "chat limit" : "message limit", text: limit.text };
+    if (spent.calls >= MAX_CALLS_PER_TURN) return { ok: false, why: "calls", text: `The builder needed ${TOO_MANY_CALLS}. Try a smaller request.` };
+    spent.calls++;
+    let response: ChatResponse;
+    try {
+      // The same prompt and tools in every call, a part's too: they stay cached.
+      response = await this.llm.send({ choice: request.choice, system: request.system ?? this.system, tools: this.tools, messages });
+    } catch (error) {
+      return { ok: false, why: "unreachable", text: `The builder could not be reached: ${error instanceof Error ? error.message : String(error)}` };
+    }
+    spent.usage = addUsage(spent.usage, response.usage);
+    if (response.stopReason === "refusal") return { ok: false, why: "answer", text: "The model declined to answer this." };
+    if (response.stopReason === "max_tokens") return { ok: false, why: "answer", text: "The answer was cut off at the output limit." };
+    return { ok: true, response };
+  }
+
+  /**
+   * M72-T5: the parts given, one after another, the App first; each in calls of its own (buildPart). When the App isn't
+   * built, or no call can be made (a limit, the model can't be reached), the parts after it aren't begun. A part that
+   * fails otherwise doesn't stop the others.
+   */
+  private async build(
+    input: unknown,
+    request: TurnRequest,
+    workspace: Workspace,
+    plan: BuilderPlan | null,
+    spent: Spent,
+    left: Set<string>,
+  ): Promise<{ ok: boolean; message: string }> {
+    const parsed = BuildInput.safeParse(input);
+    if (!parsed.success) {
+      return { ok: false, message: `build doesn't hold:\n${parsed.error.issues.map((i) => `- ${i.path.join(".") || "(build)"}: ${i.message}`).join("\n")}` };
+    }
+    const { summary } = parsed.data;
+    const parts = [...parsed.data.parts.filter((p) => p.kind === "app"), ...parsed.data.parts.filter((p) => p.kind === "pipeline")];
+    const problem = unbuildable(parts, request, workspace);
+    if (problem) return { ok: false, message: `Nothing was built: ${problem}` };
+
+    for (const part of parts) left.add(part.name);
+    const lines: string[] = [];
+    let finished = 0;
+    let changed = false;
+    let halted: string | null = null;
+    for (const part of parts) {
+      if (halted) {
+        lines.push(`- "${part.name}": not begun: ${halted}`);
+        continue;
+      }
+      const outcome = await this.buildPart(part, parts, request, workspace, plan, spent);
+      lines.push(`- "${part.name}": ${outcome.status}. ${outcome.said}`.trim());
+      if (outcome.status !== "not built") changed = true;
+      if (outcome.status === "built") {
+        finished++;
+        left.delete(part.name);
+      } else if (outcome.halted) halted = "no more calls could be made";
+      else if (part.kind === "app") halted = `"${part.name}" comes first`;
+    }
+    // One proposal of them all: what the build is for, not its last part.
+    const line = summary.slice(0, 300);
+    if (changed) {
+      if (workspace.appProposal) workspace.appProposal = workspace.lastProposed = { ...workspace.appProposal, summary: line };
+      if (workspace.proposal) workspace.proposal = { ...workspace.proposal, summary: line };
+    }
+    const rest = finished < parts.length ? ["What isn't built isn't done: say so. Fix it or build it again, only those parts, when you can."] : [];
+    return { ok: finished > 0, message: [`Built ${finished} of ${parts.length}:`, ...lines, ...rest].join("\n") };
+  }
+
+  /**
+   * M72-T5: one part, in a conversation of its own that isn't kept: what it makes is in the workspace, what it says goes
+   * to the chat. It can look things up and change that part only. A change that doesn't compile comes back to it here.
+   */
+  private async buildPart(
+    part: BuildPart,
+    parts: BuildPart[],
+    request: TurnRequest,
+    workspace: Workspace,
+    plan: BuilderPlan | null,
+    spent: Spent,
+  ): Promise<{ status: "built" | "begun, not finished" | "not built"; said: string; halted: boolean }> {
+    const messages: ChatMessage[] = [{ role: "user", content: [{ type: "text", text: await this.partBrief(part, parts, request, workspace, plan) }] }];
+    let changed = false;
+    // Its last change that didn't hold, until one does.
+    let problem = "";
+    const unfinished = (why: string, halted: boolean) => ({
+      status: changed ? ("begun, not finished" as const) : ("not built" as const),
+      said: [why, problem].filter(Boolean).join("\n"),
+      halted,
+    });
+    for (let call = 0; call < MAX_CALLS_PER_PART; call++) {
+      const sent = await this.call(request, messages, spent);
+      if (!sent.ok) return unfinished(sent.text, sent.why !== "answer");
+      messages.push({ role: "assistant", content: sent.response.content });
+      const uses = toolUses(sent.response.content);
+      if (sent.response.stopReason !== "tool_use" || uses.length === 0) {
+        const said = textOf(sent.response.content).slice(0, MAX_PART_SAID);
+        return changed && !problem ? { status: "built", said, halted: false } : unfinished(said, false);
+      }
+      const results = [];
+      for (const use of uses) {
+        const refused = notForPart(part, use);
+        if (refused) {
+          results.push(toolResult(use.id, refused, true));
+        } else if (PROPOSING.has(use.name)) {
+          const outcome = this.partTool(use.name, use.input, request, workspace);
+          if (outcome.ok) changed = true;
+          problem = outcome.ok ? "" : outcome.message;
+          results.push(toolResult(use.id, outcome.message, !outcome.ok));
+        } else {
+          const answer = await this.lookUp(use.name, use.input, request, workspace);
+          results.push(toolResult(use.id, answer.content, answer.isError));
+        }
+      }
+      messages.push({ role: "user", content: results });
+    }
+    return unfinished(`It needed more than ${MAX_CALLS_PER_PART} steps.`, false);
+  }
+
+  /** M72-T5: all a part's build is told: the plan, its App, the part as it is with the steps it uses, what it needs. */
+  private async partBrief(part: BuildPart, parts: BuildPart[], request: TurnRequest, workspace: Workspace, plan: BuilderPlan | null): Promise<string> {
+    const here = (name: string, kind: BuildPart["kind"]) => {
+      const found = partOf(name, request, workspace);
+      return typeof found !== "string" && found.kind === kind ? found : null;
+    };
+    // An App of the user's that this chat isn't about, as read_app gives it.
+    const saved = async (name: string) => (request.apps.some((a) => a.name === name) ? ((await request.lookups?.app(name)) ?? null) : null);
+    const what = part.kind === "app" ? `the App "${part.name}"` : `the pipeline "${part.name}"${part.app ? ` of the App "${part.app}"` : ", of no App"}`;
+    const now = here(part.name, part.kind);
+    const whole = !now && part.kind === "app" ? await saved(part.name) : null;
+    const blocks = [
+      `<build_part>\nBuild one part: ${what}. Only this part: the others are built on their own, before or after it` +
+        `${parts.length > 1 ? ` (${quoted(parts.filter((p) => p !== part).map((p) => p.name))})` : ""}. ` +
+        `Keep its name exactly${part.app ? ` and say "app": "${part.app}"` : ""}. ` +
+        `${now ? "It is there: change it with edit_part, only what is needed; write it whole with create_part when most of it changes." : "Write it whole with create_part."} ` +
+        `Nobody answers questions here: take a sensible default and say it. When it compiles, end with one or two ` +
+        `sentences: what it does or what changed, and what the user should check. They go to the chat.\n</build_part>`,
+      `<needs>\n${part.needs}\n</needs>`,
+      ...(plan ? [`<plan>\n${stringify(plan, { lineWidth: 0 })}</plan>`] : []),
+    ];
+    if (part.app) {
+      const source = here(part.app, "app")?.source ?? (await saved(part.app));
+      if (source) blocks.push(`<part_app name="${part.app}">\n${source}\n</part_app>`);
+    }
+    if (now) blocks.push(`<part>\n${now.source}\n</part>`);
+    if (whole) blocks.push(`<part>\n${whole}\n</part>\nIt is saved, and this chat isn't about it: write the App whole with create_part, everything that stays as it is here (its pipelines aren't part of it).`);
+    const steps = now?.kind === "pipeline" ? stepTypes(now.source) : [];
+    const described = steps.length > 0 ? describeSteps(this.catalog, steps).text : "";
+    if (described) blocks.push(`<steps_used>\n${described}\n</steps_used>`);
+    if (request.context) blocks.push(request.context);
+    return blocks.join("\n\n");
   }
 
   /**
@@ -612,6 +792,21 @@ export class Builder {
     return { content: [text, missing].filter(Boolean).join("\n\n"), isError: text === "" };
   }
 
+  /** The tools that only read: the chat's and a part's. */
+  private async lookUp(name: string, input: unknown, request: TurnRequest, workspace: Workspace): Promise<{ content: string; isError: boolean }> {
+    if (name === "draft_type") {
+      const parsed = DraftTypeInput.safeParse(input);
+      const draft = parsed.success && request.draftType ? await request.draftType(parsed.data.runId, parsed.data.stepKey).catch(() => null) : null;
+      return { content: draft ?? "No items to draft from in that run's step.", isError: draft === null };
+    }
+    if (name === "read_part") {
+      const parsed = ReadPartInput.safeParse(input);
+      const found = parsed.success ? partOf(parsed.data.part, request, workspace) : "read_part needs { part }";
+      return typeof found === "string" ? { content: found, isError: true } : { content: `${found.where}:\n${found.source}`, isError: false };
+    }
+    return this.runTool(name, input, request.runs, request.lookups);
+  }
+
   private async runTool(name: string, input: unknown, runs: BuilderRuns | null, lookups?: BuilderLookups): Promise<{ content: string; isError: boolean }> {
     if (name === "read_step") return this.readStep(input);
     // M70-T3: the examples and the user's Apps.
@@ -659,6 +854,16 @@ function planned(history: ChatMessage[]): boolean {
   return history.some((m) => m.role === "assistant" && m.content.some((b) => b.type === "tool_use" && PLAN_TOOLS.has(b.name)));
 }
 
+/** M72-T3: the plan last stated in these messages, one that holds (M70-T2's briefs too); null: none. */
+export function lastPlan(messages: ChatMessage[]): BuilderPlan | null {
+  const uses = messages.flatMap((m) => (m.role === "assistant" ? m.content : [])).filter((b) => b.type === "tool_use" && PLAN_TOOLS.has(b.name));
+  for (const use of uses.reverse()) {
+    const parsed = BuilderPlanSchema.safeParse((use as { input?: unknown }).input);
+    if (parsed.success) return parsed.data;
+  }
+  return null;
+}
+
 /** Every token of the turn's calls: what a chat's token limit counts (cache reads included, they are tokens too). */
 export function tokensOf(usage: LlmUsage): number {
   return usage.inputTokens + usage.outputTokens + usage.cacheReadTokens + usage.cacheWriteTokens;
@@ -680,17 +885,22 @@ How to work:
   numbered questions at a time, each with your suggestion ("I'd keep the CVs and score them against your roles:
   agreed?"). Where a sensible default exists, use it and say so instead of asking.
 - When you can say what you will make, say it with state_plan, in plain words, and stop: the user agrees or changes
-  it. Only after their answer build it (create_part, edit_part), matching the plan. Never build a new idea before its
+  it. Only after their answer build it (build), matching the plan. Never build a new idea before its
   plan: the tools refuse it. If they ask to skip the discussion, still state the plan; their next
   message is the answer.
 - The plan is kept beside the chat and is what is current, not what was said before it. When the user changes their
   mind ("weekly, not daily"), state the plan again, whole and changed, then build to it.
-- Build in parts, one call each: a new App first with its types and pages (create_part, kind app), then each pipeline
-  (create_part, kind pipeline, with "app": its name), each joining the App's draft. A part that is there (proposed in
-  this chat, saved, or open in the editor) is changed with edit_part: edits at named places, so nothing else in it can
-  change; read_part shows it as it is now. Write a part whole again only when most of it changes. What you leave alone
-  stays as it is, and each result says what changed. At most three parts in one message: then say what is still to
-  come, and the user says go on.
+- Build with build: every part the plan has left, in one call, a new App (its types and pages) and its pipelines,
+  which join its draft. Each part is built on its own, the App first, without this conversation: it sees the plan, its
+  App and what you say it needs, so give each what the plan doesn't say (what the user said of it, addresses, wording,
+  choices made). Don't stop between parts, and don't ask the user to say go on. You get what was built and what wasn't:
+  say both. When you stopped at a limit and the user says go on, build only what is left.
+- A small change you make yourself: a part that is there (proposed in this chat, saved, or open in the editor) is
+  changed with edit_part, edits at named places, so nothing else in it can change; read_part shows it as it is now. A
+  part is written whole again (build, create_part) only when most of it changes. What you leave alone stays as it is,
+  and each result says what changed.
+- A message that starts with <build_part> is one part's build: do what it says. The plan is agreed: don't state it, ask
+  or build anything else.
 - Build what was agreed, all of it and nothing more: every field the user named, on the type they named it for (theirs
   "mine" where they said it is theirs), and no step, source or field they didn't ask for: no forecast read for a
   packing list, no second LLM step where one does what they said. What you think would help besides goes into your
@@ -803,6 +1013,101 @@ function asPart<T extends { ok: boolean; message: string; errors?: CompileIssue[
   if (outcome.ok || !outcome.errors || tool === "propose_app" || tool === "propose_pipeline") return outcome;
   const errors = outcome.errors.map((e) => ({ ...e, path: e.path.replace(/^app\./, "").replace(/^pipelines\[\d+\]\./, "") }));
   return { ...outcome, errors, message: `It doesn't hold together:\n${errors.map((e) => `- ${e.path || "(part)"}: ${e.message}`).join("\n")}` };
+}
+
+/** M72-T5: what a turn has used so far, its parts' calls too. */
+interface Spent {
+  usage: LlmUsage;
+  calls: number;
+}
+
+/** M72-T5: a call's answer, or why there is none. `answer`: there was one, cut off or declined. */
+type Called = { ok: true; response: ChatResponse } | { ok: false; why: "chat limit" | "message limit" | "calls" | "unreachable" | "answer"; text: string };
+
+const TOO_MANY_CALLS = `more than ${MAX_CALLS_PER_TURN} steps for this message`;
+
+/**
+ * M72-T5: why these parts can't be built together, null when they can. A message holds one proposal, an App's draft
+ * (with its pipelines) or one pipeline: parts that would replace each other's, or one made earlier in the message,
+ * aren't begun.
+ */
+function unbuildable(parts: BuildPart[], request: TurnRequest, workspace: Workspace): string | null {
+  const names = parts.map((p) => p.name);
+  if (new Set(names).size < names.length) return "a part is given twice.";
+  if (parts.some((p) => p.kind === "app" && p.app)) return "an App isn't in another App: leave out its \"app\".";
+  const apps = new Set(parts.map((p) => (p.kind === "app" ? p.name : (p.app ?? null))));
+  if (apps.size > 1) return "all the parts must be one App's, and a pipeline of no App is built alone. Build the rest in the next message.";
+  const [app] = [...apps];
+  const made = parts.some((p) => p.kind === "app");
+  if (app !== null && !made && !request.apps.some((a) => a.name === app)) {
+    const found = partOf(app, request, workspace);
+    if (typeof found === "string" || found.kind !== "app") return `there is no App "${app}": give it as a part too, or correct its name.`;
+  }
+  const found = app === null || made ? null : partOf(app, request, workspace);
+  const joins = made || (found !== null && typeof found !== "string" && found.kind === "app");
+  if (!joins && parts.length > 1) {
+    return app === null
+      ? "a pipeline of no App is built alone. Build the rest in the next message."
+      : `this chat isn't about the App "${app}", so its pipelines are proposed one at a time. Build the rest in the next message.`;
+  }
+  const other = joins ? workspace.proposal !== null || (workspace.appProposal !== null && workspace.appProposal.app.name !== app) : workspace.appProposal !== null;
+  const replaced = !joins && workspace.proposal !== null && workspace.proposal.compiled.definition.name !== names[0];
+  return other || replaced ? "this message already has another proposal, which this would replace. Build it in the next message." : null;
+}
+
+/** M72-T5: the part a part tool writes or changes, when its input says. */
+function partNamed(tool: string, input: unknown): { name: string; kind?: BuildPart["kind"]; app?: string } | null {
+  const text = (value: unknown) => (typeof value === "string" ? value.trim() : undefined);
+  if (tool === "edit_part") {
+    const parsed = EditPartInput.safeParse(input);
+    return parsed.success ? { name: parsed.data.part.trim() } : null;
+  }
+  if (tool !== "create_part") return null;
+  const parsed = CreatePartInput.safeParse(input);
+  if (!parsed.success) return null;
+  const definition = typeof parsed.data.part === "string" ? readYamlText(parsed.data.part) : parsed.data.part;
+  if (typeof definition === "string") return null;
+  return { name: text(definition.name) ?? "", kind: parsed.data.kind, app: text(definition.app) };
+}
+
+/** M72-T5: what a part's build may use. */
+const PART_TOOLS: ReadonlySet<string> = new Set([
+  "read_part",
+  "create_part",
+  "edit_part",
+  "read_step",
+  "draft_type",
+  "list_examples",
+  "read_example",
+  "read_app",
+  "list_runs",
+  "read_run",
+]);
+
+/** M72-T5: why a part's build can't use this: it changes that part only, and neither its name nor its App. */
+function notForPart(part: BuildPart, use: { name: string; input: unknown }): string | null {
+  if (!PART_TOOLS.has(use.name)) return `${use.name} isn't for here: build this part (create_part, edit_part), then say in a sentence or two what you made.`;
+  if (!PROPOSING.has(use.name)) return null;
+  const named = partNamed(use.name, use.input);
+  // Its input doesn't hold: the tool says what is wrong with it.
+  if (!named) return null;
+  if (named.name !== part.name || (named.kind && named.kind !== part.kind)) return `Only the ${part.kind} "${part.name}" is built here, under exactly that name.`;
+  if (use.name === "create_part" && part.kind === "pipeline" && named.app !== part.app) {
+    return part.app ? `It is in the App "${part.app}": say "app": "${part.app}".` : `It is in no App: leave out "app".`;
+  }
+  const moved = use.name === "edit_part" && EditPartInput.parse(use.input).edits.some((e) => ["name", "app"].includes(e.at.trim()));
+  return moved ? "Its name and its App stay as they are." : null;
+}
+
+/** The step types a pipeline's source uses. */
+function stepTypes(source: string): string[] {
+  const value = readYamlText(source);
+  const steps: unknown[] = typeof value !== "string" && Array.isArray(value.steps) ? value.steps : [];
+  return steps.map((step) => (step as { type?: unknown } | null)?.type).filter((type): type is string => typeof type === "string");
+}
+
+function quoted(names: Iterable<string>): string {
+  return [...names].map((name) => `"${name}"`).join(", ");
 }
 
 /** M72-T5: what the user can do when the builder stops before it is done. */

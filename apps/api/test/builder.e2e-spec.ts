@@ -124,6 +124,7 @@ describe("builder chat", () => {
       "create_part",
       "edit_part",
       "remove_part",
+      "build",
       "check",
       "state_plan",
       "read_step",

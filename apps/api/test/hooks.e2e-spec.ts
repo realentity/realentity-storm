@@ -545,6 +545,9 @@ describe("M12: the Storm bot and webhooks", () => {
         "What I'll make: Drafts a reply to each recruiter who writes to me, for me to approve.",
         "Pipeline Recruiter replies, every 15 minutes: reads new email, keeps recruiters', drafts a reply (waits for you: each reply; sends: the reply, to the sender)",
         "",
+        // M72-T5: what building it costs, about.
+        "About $0.12 to $0.20 to build its part (a rough estimate).",
+        "",
         "That's what I'd build: agreed?",
         "",
         "(/new starts over)",

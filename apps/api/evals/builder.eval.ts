@@ -270,6 +270,7 @@ async function runCase(c: Case, builder: Builder, choice: Awaited<ReturnType<Mod
       budget: hasCost(choice.model) ? { messageUsd: BUILDER_MESSAGE_MAX_USD, chatUsd: BUILDER_CHAT_MAX_USD, chatSpentUsd: usage.costUsd } : { tokensLeft: BUILDER_CHAT_MAX_TOKENS - tokensOf(usage) },
       apps,
       ...(about ? { appPipelines: about.pipelines } : {}),
+      context: `${appsBlock(apps)}\n\n<saved_recipes>\n${c.recipes ?? "none yet"}\n</saved_recipes>`,
       lookups,
       draft,
     });
