@@ -116,6 +116,17 @@ describe("data.save while its App or its items change", () => {
     expect(told).toEqual([]);
   });
 
+  it("as many as run at once can wait together: the database still answers others, and then all are saved", async () => {
+    const saved = await saving(PAPERS);
+    const steps = ["Two", "Three", "Four"].map((title) => save([{ title }]));
+    await waiting(db.client, steps.length);
+    // Each keeps a connection while it waits: the runner, the heartbeat and the other steps need one too.
+    await Promise.all(Array.from({ length: 4 }, () => db.client.run.count()));
+    await saved.letGo();
+    expect((await Promise.all(steps)).map((s) => s.saved)).toEqual([1, 1, 1]);
+    expect(await db.client.dataEntity.count({ where: { appId } })).toBe(4);
+  });
+
   it("a save of the App waits for it, and reads what it saved", async () => {
     // Held up at an item another change has, so it keeps the App's lock.
     const edit = await holding(db.client, (tx) => lockItems(tx, appId, ["Paper"], ["One"]));

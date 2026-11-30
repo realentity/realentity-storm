@@ -25,6 +25,7 @@ import { parse as parseYaml } from "yaml";
 import { appOf } from "../apps/app-pipelines";
 import { AppsService } from "../apps/apps.service";
 import { PrismaService } from "../database/prisma.service";
+import { SAVE_MS } from "../apps/app-lock";
 import { PipelinesService } from "../pipelines/pipelines.service";
 
 /**
@@ -47,7 +48,7 @@ export class BundlesService {
     return (await this.read(userId, text, mode)).view;
   }
 
-  async save(userId: string, { text, mode, losses, example }: BundleRequest): Promise<BundleCheckView> {
+  async save(userId: string, { text, mode, losses, choices, example }: BundleRequest): Promise<BundleCheckView> {
     const { view, app, pipelines, setup } = await this.read(userId, text, mode);
     if (!view.ok) throw new BadRequestException({ message: "The file has problems: nothing was saved", ...view });
     if (!mode && view.items.some((i) => i.id !== null)) {
@@ -65,7 +66,7 @@ export class BundlesService {
         } else if (item.action === "update") {
           // Its pipelines in the file were checked against it: their saved versions, replaced next, aren't. What it
           // removes is asked about there (M72-T7).
-          await this.apps.save(userId, item.id!, app.source, { savedWith: pipelines.map((p) => p.name), losses });
+          await this.apps.save(userId, item.id!, app.source, { savedWith: pipelines.map((p) => p.name), losses, choices });
         }
       }
       for (const pipeline of pipelines) {
@@ -73,7 +74,7 @@ export class BundlesService {
         if (item.action === "create") item.id = (await this.pipelines.create(userId, pipeline.source)).pipelineId;
         else if (item.action === "update") await this.pipelines.addVersion(userId, item.id!, pipeline.source);
       }
-    });
+    }, SAVE_MS);
     return view;
   }
 

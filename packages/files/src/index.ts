@@ -163,7 +163,7 @@ export function safeName(name: string): string {
  * names them. In a transaction the rows go with it and what is on disk after it (M72-T7): rolled back, they are both there.
  */
 
-type Db = Pick<Prisma.TransactionClient, "appFile">;
+type Db = Pick<Prisma.TransactionClient, "appFile" | "$executeRaw" | "$queryRaw">;
 const UUID = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 
 /** A stored file as an entity holds it: never its bytes. Same shape as FileRef in @realentity/storm-shared. */
@@ -204,7 +204,8 @@ export async function attachFiles(
     // Asked only for what can be one's id: a query that fails would end the transaction it is in.
     const row = UUID.test(id) ? await prisma.appFile.findFirst({ where: { appFileId: id, appId: where.appId, type: where.type, field } }) : null;
     if (!row || (row.key !== null && row.key !== where.key)) refuse(field);
-    if (row.key === null) await prisma.appFile.update({ where: { appFileId: id }, data: { key: where.key } });
+    // Only while it is no one's: swept, or taken by another entity, since it was read, it can't be this one's.
+    if (row.key === null && (await prisma.$executeRaw`UPDATE "AppFiles" SET "key" = ${where.key} WHERE "appFileId" = ${id}::uuid AND "key" IS NULL`) === 0) refuse(field);
     out[field] = entityFileOf(row);
   }
   return out;
@@ -232,8 +233,10 @@ export async function releaseFiles(prisma: Db, where: { appId: string; type: str
 }
 
 /** Rows gone, their files still on disk. */
-export async function dropRows(prisma: Db, rows: AppFile[]): Promise<void> {
-  if (rows.length > 0) await prisma.appFile.deleteMany({ where: { appFileId: { in: rows.map((r) => r.appFileId) } } });
+export async function dropRows(prisma: Db, rows: Pick<AppFile, "appFileId">[]): Promise<void> {
+  for (let i = 0; i < rows.length; i += 1000) {
+    await prisma.appFile.deleteMany({ where: { appFileId: { in: rows.slice(i, i + 1000).map((r) => r.appFileId) } } });
+  }
 }
 
 /** The files of rows that are gone for good; one that can't be removed is left. */
@@ -241,13 +244,16 @@ export async function removeFromDisk(root: string, rows: Pick<AppFile, "path" | 
   for (const row of rows) await removeStored(root, [row.path, row.thumbPath]).catch(() => undefined);
 }
 
-/** Rows and their files, gone: outside a transaction. */
-export async function dropFiles(prisma: Db, root: string, rows: AppFile[]): Promise<void> {
-  await dropRows(prisma, rows);
-  await removeFromDisk(root, rows);
-}
-
-/** Files recorded but never attached, older than `ms` (an upload whose form wasn't saved, a run that didn't save). */
+/**
+ * Files recorded but never attached, older than `ms` (an upload whose form wasn't saved, a run that didn't save). Not in
+ * a transaction. Only those still no one's as they go: one a save is attaching is skipped, and isn't waited for.
+ */
 export async function sweepFiles(prisma: Db, root: string, appId: string, ms = 24 * 3_600_000): Promise<void> {
-  await dropFiles(prisma, root, await prisma.appFile.findMany({ where: { appId, key: null, dateCreated: { lt: new Date(Date.now() - ms) } } }));
+  const old = await prisma.appFile.findMany({ where: { appId, key: null, dateCreated: { lt: new Date(Date.now() - ms) } }, select: { appFileId: true } });
+  if (old.length === 0) return;
+  const gone = await prisma.$queryRaw<{ path: string; thumbPath: string | null }[]>`
+    DELETE FROM "AppFiles" WHERE "appFileId" IN (
+      SELECT "appFileId" FROM "AppFiles" WHERE "appFileId" = ANY(${old.map((f) => f.appFileId)}::uuid[]) AND "key" IS NULL FOR UPDATE SKIP LOCKED
+    ) RETURNING "path", "thumbPath"`;
+  await removeFromDisk(root, gone);
 }

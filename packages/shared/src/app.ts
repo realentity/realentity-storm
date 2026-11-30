@@ -1235,7 +1235,8 @@ export function entityValueAt(value: Record<string, unknown>, path: string): unk
   return current;
 }
 
-function setAt(value: Record<string, unknown>, path: string, next: unknown): void {
+/** Sets a field's value by dotted path, with what holds it. */
+export function setAt(value: Record<string, unknown>, path: string, next: unknown): void {
   const segments = path.split(".");
   let current = value;
   for (const segment of segments.slice(0, -1)) {
@@ -1246,7 +1247,8 @@ function setAt(value: Record<string, unknown>, path: string, next: unknown): voi
   current[segments[segments.length - 1]] = next;
 }
 
-function deleteAt(value: Record<string, unknown>, path: string): void {
+/** Removes a field's value by dotted path. */
+export function deleteAt(value: Record<string, unknown>, path: string): void {
   const segments = path.split(".");
   const parent = entityValueAt(value, segments.slice(0, -1).join("."));
   if (segments.length === 1) delete value[path];
@@ -1563,7 +1565,32 @@ export interface AppDetailView extends AppSummaryView {
  */
 export const AgreedLossesSchema = z.array(z.string().max(2000)).max(2000).default([]);
 
-export const SaveAppRequestSchema = z.object({ source: z.string().min(1).max(200_000), losses: AgreedLossesSchema }).strict();
+/**
+ * M72-T7: what the user chose for what a removed type, field or stage holds, by its question's id: where it moves, or
+ * null to delete it. One that wasn't offered is asked again.
+ */
+export const DataChoicesSchema = z
+  .record(z.string().max(300), z.string().max(300).nullable())
+  .refine((choices) => Object.keys(choices).length <= 2000, "at most 2000 choices")
+  .default({});
+export type DataChoices = z.output<typeof DataChoicesSchema>;
+
+/** M72-T7: a choice a save asks for before it can say what it does. */
+export interface DataChoiceView {
+  id: string;
+  /** "Bill.vat removed: 12 items have a value" */
+  line: string;
+  /** What would move: "the values". */
+  them: string;
+  /** Where it can move; each takes one removed type's or field's only. */
+  to: { value: string; label: string }[];
+  /** A removed stage's items can only be moved. */
+  canDelete: boolean;
+}
+
+export const SaveAppRequestSchema = z
+  .object({ source: z.string().min(1).max(200_000), losses: AgreedLossesSchema, choices: DataChoicesSchema })
+  .strict();
 export type SaveAppRequest = z.infer<typeof SaveAppRequestSchema>;
 
 export interface AppIssue {

@@ -1,6 +1,6 @@
 import { parse } from "yaml";
 import { z } from "zod";
-import { AgreedLossesSchema, type AppIssue } from "./app";
+import { AgreedLossesSchema, DataChoicesSchema, type AppIssue } from "./app";
 import { ExampleNeedSchema } from "./examples";
 
 /**
@@ -79,6 +79,7 @@ export const BundleRequestSchema = z
     /** Asked for when some of the file is there already; a save without it is then refused. */
     mode: z.enum(BUNDLE_MODES).optional(),
     losses: AgreedLossesSchema,
+    choices: DataChoicesSchema,
     /** M40-T2: installed from an example: kept with its App, for its checklist (M40-T3). */
     example: z.object({ id: z.string().min(1).max(60), needs: z.array(ExampleNeedSchema).max(10) }).strict().optional(),
   })

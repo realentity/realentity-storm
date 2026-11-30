@@ -119,7 +119,7 @@ describe("an App saved while its data changes", () => {
     await change.letGo();
     const response = await save;
     expect(response.status).toBe(409);
-    expect((response.body as { losses: string[] }).losses).toEqual([expect.stringMatching(/^Paper\.note removed: 1 item has a value/)]);
+    expect((response.body as { losses: string[] }).losses).toEqual([expect.stringMatching(/^Paper\.note removed: values of 1 item deleted permanently$/)]);
     expect(await db.client.appVersion.count({ where: { appId } })).toBe(1);
   });
 

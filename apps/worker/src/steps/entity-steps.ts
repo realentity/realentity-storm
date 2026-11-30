@@ -35,8 +35,8 @@ type Item = Record<string, unknown>;
 /** The client, or a transaction of it. */
 type Db = Prisma.TransactionClient;
 
-/** How long a change of an App's data waits for a save of the App (at most 60 seconds, in the api). */
-const LOCK_WAIT_MS = 70_000;
+/** How long a change of an App's data waits for a save of the App: longer than one may take (10 minutes, the api's SAVE_MS). */
+const LOCK_WAIT_MS = 660_000;
 /** How long it may then take: 50,000 items took about a minute. A save of the App waits less, then says to try again. */
 const WORK_MS = 600_000;
 

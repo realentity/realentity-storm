@@ -42,6 +42,7 @@ import {
   type AppPreviewView,
   type AppReportView,
   type BundleCheckView,
+  type SaveAppRequest,
   type BundleMode,
   type BundleExportView,
   type DraftTypeRequest,
@@ -114,6 +115,8 @@ import {
 } from "@realentity/storm-shared";
 import { query, request } from "./api";
 import type { SaveAnswers } from "./draft-conflict";
+
+type DataAnswers = Partial<Pick<SaveAppRequest, "losses" | "choices">>;
 
 /** Every api route the web app uses, typed with the shared DTOs. */
 export const api = {
@@ -282,8 +285,9 @@ export const api = {
     list: () => request<AppSummaryView[]>("GET", "/apps"),
     get: (appId: string) => request<AppDetailView>("GET", `/apps/${appId}`),
     create: (source: string) => request<AppDetailView>("POST", "/apps", { source }),
-    /** M72-T7: `losses`: what it removes and its data loses, as the user was shown it and said yes. */
-    save: (appId: string, source: string, losses: string[] = []) => request<AppDetailView>("PUT", `/apps/${appId}`, { source, losses }),
+    /** M72-T7: what the user chose for what it removes, and the lines they said yes to, as they were shown. */
+    save: (appId: string, source: string, { losses = [], choices = {} }: DataAnswers = {}) =>
+      request<AppDetailView>("PUT", `/apps/${appId}`, { source, losses, choices }),
     /** M50: the App install's slots, shared by its pipelines. */
     bindings: (appId: string) => request<BindingView[]>("GET", `/apps/${appId}/bindings`),
     setBindings: (appId: string, body: BindingsRequest) => request<BindingView[]>("PUT", `/apps/${appId}/bindings`, body),
@@ -346,7 +350,7 @@ export const api = {
   bundles: {
     check: (text: string, mode?: BundleMode) => request<BundleCheckView>("POST", "/bundles/check", { text, mode }),
     /** M40-T2: from an example: kept with its App, for its checklist. */
-    save: (text: string, options: { mode?: BundleMode; losses?: string[]; example?: { id: string; needs: ExampleNeed[] } } = {}) =>
+    save: (text: string, options: DataAnswers & { mode?: BundleMode; example?: { id: string; needs: ExampleNeed[] } } = {}) =>
       request<BundleCheckView>("POST", "/bundles", { text, ...options }),
     exportApp: (appId: string) => request<BundleExportView>("GET", `/bundles/apps/${appId}`),
     exportPipeline: (pipelineId: string) => request<BundleExportView>("GET", `/bundles/pipelines/${pipelineId}`),

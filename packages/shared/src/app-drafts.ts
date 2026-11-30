@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { AgreedLossesSchema, type AppUsedByView } from "./app";
+import { AgreedLossesSchema, DataChoicesSchema, type AppUsedByView, type DataChoiceView } from "./app";
 import type { CompiledDefinition } from "./pipeline";
 
 /**
@@ -40,13 +40,18 @@ export interface AppDraftView extends AppDraftSummaryView {
  * What Save asks first, so the user decides: what changed in the saved App or its pipelines since the draft began (the
  * designer, an import), which the draft would replace; and other Apps' uses it would no longer fit (M72-T4). Once those
  * are answered, on its own: what it removes, and what the saved entities lose by it (M72-T6); the designer's Save and
- * an import ask that one too (M72-T7).
+ * an import ask that one too (M72-T7). Before it, what it can't say without the user: whether what is removed holds is
+ * moved or deleted.
  */
 export interface AppDraftConflictView {
   message: string;
   changedSince: string[];
   usedBy: AppUsedByView[];
+  /** M72-T7: to choose first; there are no `losses` then. */
+  choices: DataChoiceView[];
   losses: string[];
+  /** M72-T7: `losses` delete something. */
+  deletes: boolean;
 }
 
 export const SaveAppDraftSchema = z
@@ -56,6 +61,7 @@ export const SaveAppDraftSchema = z
     /** M72-T4: the user saw which other Apps' uses it would no longer fit, and saves it anyway. */
     breakUses: z.boolean().default(false),
     losses: AgreedLossesSchema,
+    choices: DataChoicesSchema,
   })
   .strict();
 export type SaveAppDraftRequest = z.infer<typeof SaveAppDraftSchema>;

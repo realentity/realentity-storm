@@ -193,7 +193,12 @@ types:
   text, `llm.extract`'s `files` shows the model its images and PDFs. Only the pipeline's own App's files.
 - **Writing:** each field is read as its kind (`"4 500"` → 4500, an ISO date and time → its date); a wrong one is
   left out and said in `invalid`; an item without a required field, or without its key, isn't saved. What the type
-  doesn't name is kept with the entity as it came.
+  doesn't name is kept with the entity as it came: also a field you removed, when a pipeline still sends it (an
+  encrypted one's as plain text, so change the pipeline too).
+- **Changing an App with data (M72):** what a save removes is deleted with it, values, items and files, after it says
+  how much and you say yes. A renamed field or type is one removed and one added, so it asks whether what it holds
+  moves or is deleted; a removed stage's items always move, to the stage you choose. Encrypted values can't be
+  moved. Deleted data comes back only from a database backup. No pipeline starts by it.
 - **`mine: true`:** a field you set; no pipeline can write it, and every save keeps it.
 - **`encrypted: true` (M52):** a secret the App keeps, a token or a password to send elsewhere (a repository's GitHub
   secrets). Only on a `text` or `longtext` field that isn't the key, the title or a currency. It is sealed in the
@@ -568,7 +573,8 @@ Saves items and says what changed since the last save, with `collection` or `typ
   (`mine`) fields never written. `fields` and `complete` as with a collection; `key` and `collection` aren't taken.
   `stage` (M33) moves every item to that stage, as the type's moves allow a pipeline (`stage: skipped` for the agencies).
   All its items or none (M72). It never runs during a save of the App: one waits for the other, and it saves by the
-  App as it is then; after a wait of 70 seconds it fails, with nothing saved. An edit of yours meanwhile isn't lost.
+  App as it is then; after a wait of 11 minutes it fails, with nothing saved (a save of an App takes 10 at most).
+  Meanwhile its run is one of the few that run at once, so others may start later. An edit of yours isn't lost.
 - In: `items`, `collection`, `key`, `fields`, `complete` [false], `type`, `stage`.
 - Out: `saved`, `created`, `skipped`, `added` (new), `changed` (with `before`/`after`), `removed`, `invalid` (with
   `type`: `key`, `saved`, `problems`). In a dry run nothing is saved: `preview` says so first, and the counts are what

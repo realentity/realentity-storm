@@ -680,7 +680,7 @@ ${fields}`;
   await expect(page.getByTestId("import-losses")).toContainText("Plant.pot removed");
   await page.getByTestId("import-save").click();
   const conflict = page.getByTestId("import-conflict");
-  await expect(conflict).toContainText(`Saving "${name}" removes or affects saved data`);
+  await expect(conflict).toContainText(`Saving "${name}" changes saved data`);
   await expect(conflict.getByTestId("loss-list")).toHaveText("Plant.pot removed");
   await conflict.getByRole("button", { name: "Don't save" }).click();
   await expect(conflict).toHaveCount(0);
@@ -697,4 +697,98 @@ ${fields}`;
   await conflict.getByTestId("import-anyway").click();
   await expect(page).toHaveURL(new RegExp(`/apps/${appId}$`));
   expect(await version()).toBe(2);
+});
+
+// M72-T7: a renamed field loses nothing unless the user says so
+const SHELF = (name: string, fields: string, states = "[new, read, done]") => `name: ${name}
+types:
+  Book:
+    key: id
+    mine: true
+    stages:
+      field: status
+      initial: new
+      states: ${states}
+      moves:
+        - { from: new, to: [done] }
+    fields:
+      id: { type: text, required: true }
+${fields}`;
+const TEXT = (...names: string[]) => names.map((n) => `      ${n}: { type: text }\n`).join("");
+
+async function shelf(page: Page, name: string) {
+  const created = await page.request.post("/api/apps", { data: { source: SHELF(name, TEXT("author", "place")) } });
+  expect(created.status(), await created.text()).toBe(201);
+  const { appId } = (await created.json()) as { appId: string };
+  const added = await page.request.post(`/api/apps/${appId}/pages/Book`, { data: { values: { id: "Dune", author: "Herbert", place: "Attic" } } });
+  expect(added.status(), await added.text()).toBe(201);
+  const book = async () => ((await (await page.request.get(`/api/apps/${appId}/pages/Book/Dune`)).json()) as { row: { value: Record<string, unknown> } }).row.value;
+  return { appId, book };
+}
+
+test("the designer asks what happens to what a rename and a removed stage hold, then says the result, before it deletes", async ({ page }) => {
+  const name = unique("Shelf");
+  const { appId, book } = await shelf(page, name);
+  await page.goto(`/apps/${appId}/edit`);
+  await page.getByTestId("tab-yaml").click();
+  // Two fields go, one is new; the stage its book is in goes too.
+  await page.getByTestId("app-source").fill(SHELF(name, TEXT("writer"), "[read, done]").replace("initial: new", "initial: read").replace("from: new", "from: read"));
+  await expect(page.getByTestId("app-losses")).toContainText("Save asks whether to move these values to Book.writer, or delete them");
+  await page.getByTestId("save-app").click();
+
+  const dialog = page.getByRole("dialog");
+  await expect(dialog).toContainText("What should happen to this data?");
+  const choice = (text: string) => dialog.getByTestId("data-choice").filter({ hasText: text });
+  // Nothing is chosen for the user, and nothing goes on until all is.
+  await expect(dialog.getByRole("radio", { checked: true })).toHaveCount(0);
+  await expect(dialog.getByTestId("save-anyway")).toHaveText("Continue");
+  await expect(dialog.getByTestId("save-anyway")).toBeDisabled();
+  await choice("Book.author removed").getByLabel("Move the values to Book.writer").check();
+  // One field takes one only.
+  await expect(choice("Book.place removed").getByLabel("Move the values to Book.writer")).toBeDisabled();
+  await choice("Book.place removed").getByLabel("Delete them permanently").check();
+  await expect(dialog.getByTestId("save-anyway")).toBeDisabled();
+  await choice("Book stage new removed").getByRole("combobox").selectOption("read");
+  await dialog.getByTestId("save-anyway").click();
+
+  await expect(dialog).toContainText("changes saved data");
+  await expect(dialog.getByTestId("loss-list").getByRole("listitem")).toHaveText([
+    "Book.author → Book.writer: values of 1 item moved",
+    "Book.place removed: values of 1 item deleted permanently",
+    "Book stage new removed: 1 item moved to read; the date 1 item reached it deleted permanently",
+  ]);
+  await expect(dialog.getByTestId("deletes-note")).toContainText("Deleted data can't be recovered without a database backup.");
+  await dialog.getByRole("button", { name: "Keep editing" }).click();
+  expect(await book()).toMatchObject({ author: "Herbert", place: "Attic" });
+
+  // Asked again from the start.
+  await page.getByTestId("save-app").click();
+  await choice("Book.author removed").getByLabel("Move the values to Book.writer").check();
+  await choice("Book.place removed").getByLabel("Delete them permanently").check();
+  await choice("Book stage new removed").getByRole("combobox").selectOption("read");
+  await dialog.getByTestId("save-anyway").click();
+  await expect(dialog.getByTestId("save-anyway")).toHaveText("Delete permanently and save");
+  await dialog.getByTestId("save-anyway").click();
+  await expect(page).toHaveURL(new RegExp(`/apps/${appId}$`));
+  expect(await book()).toEqual({ id: "Dune", writer: "Herbert", status: "read" });
+});
+
+test("an import asks the same; when nothing is deleted, it doesn't say it is", async ({ page }) => {
+  const name = unique("Shelf");
+  const { appId, book } = await shelf(page, name);
+  await page.goto("/apps");
+  await page.getByTestId("import-yaml").click();
+  await page.getByTestId("import-text").fill(SHELF(name, TEXT("writer", "place")));
+  await page.getByTestId("import-mode-update").check();
+  await page.getByTestId("import-save").click();
+  const conflict = page.getByTestId("import-conflict");
+  await expect(conflict.getByTestId("import-anyway")).toBeDisabled();
+  await conflict.getByLabel("Move the values to Book.writer").check();
+  await conflict.getByTestId("import-anyway").click();
+  await expect(conflict.getByTestId("loss-list")).toHaveText("Book.author → Book.writer: values of 1 item moved");
+  await expect(conflict.getByTestId("deletes-note")).toHaveCount(0);
+  await expect(conflict.getByTestId("import-anyway")).toHaveText("Save anyway");
+  await conflict.getByTestId("import-anyway").click();
+  await expect(page).toHaveURL(new RegExp(`/apps/${appId}$`));
+  expect(await book()).toMatchObject({ writer: "Herbert", place: "Attic" });
 });

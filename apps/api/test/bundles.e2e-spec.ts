@@ -248,14 +248,14 @@ steps:
 
     const preview = await check(text);
     expect(preview.ok).toBe(true);
-    expect(lost(preview.losses)).toEqual([expect.stringMatching(/removed: 1 item has a value/)]);
+    expect(lost(preview.losses)).toEqual([expect.stringMatching(/removed: values of 1 item deleted permanently$/)]);
     const first = await asked();
     expect(first.losses).toEqual(preview.losses);
-    expect(first.message).toBe('Saving "Disks" removes or affects saved data');
+    expect(first.message).toBe('Saving "Disks" changes saved data');
 
     await disk("b");
     const second = await asked(first.losses);
-    expect(lost(second.losses)).toEqual([expect.stringMatching(/removed: 2 items have a value/)]);
+    expect(lost(second.losses)).toEqual([expect.stringMatching(/removed: values of 2 items deleted permanently$/)]);
     expect([await db.client.appVersion.count(), await db.client.pipelineVersion.count()]).toEqual([1, 1]);
 
     // A copy takes nothing from the App there is.
