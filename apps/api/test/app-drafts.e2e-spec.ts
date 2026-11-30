@@ -1,5 +1,5 @@
 import { createPrismaConnection, type PrismaConnection } from "@realentity/storm-db";
-import { type AppDraftConflictView, type AppDraftSummaryView, type AppDraftView, type BuilderChatView } from "@realentity/storm-shared";
+import { type AppCheckView, type AppDraftConflictView, type AppDraftSummaryView, type AppDraftView, type BuilderChatView } from "@realentity/storm-shared";
 import { TestEnvironment } from "@realentity/storm-testing";
 import { ConflictException } from "@nestjs/common";
 import { readFileSync } from "node:fs";
@@ -167,7 +167,9 @@ describe("App drafts (M72-T2)", () => {
     expect(conflict.changedSince).toEqual([expect.stringMatching(/^the App: .*isbn/)]);
     expect(await drafts()).toHaveLength(1);
 
-    await saveApp(proposed, { overChanges: true }).expect(201);
+    // M72-T6: the field added meanwhile goes: a question of its own.
+    expect(((await saveApp(proposed, { overChanges: true }).expect(409)).body as AppDraftConflictView).losses).toEqual(["Book.isbn removed"]);
+    await saveApp(proposed, { overChanges: true, losses: ["Book.isbn removed"] }).expect(201);
     const saved = (await agent.get(`/api/apps/${appId}`).expect(200)).body as { source: string };
     expect(saved.source).toContain("year");
     expect(saved.source).not.toContain("isbn");
@@ -238,7 +240,9 @@ describe("App drafts (M72-T2)", () => {
     llm.answer(proposeApp(renamed, [{ ...list, steps: [{ ...list.steps[0], with: { type: "Book", sort: "writer" } }] }]), say("Renamed."));
     const changed = await send((await newChat({ appId })).chatId, "Call the author the writer.");
     expect(changed.messages.at(-1)!.appProposal).not.toBeNull();
-    const saved = await saveApp(changed);
+    // M72-T6: a rename is a field removed and another added: what it held isn't moved.
+    expect(((await saveApp(changed).expect(409)).body as AppDraftConflictView).losses).toEqual(["Book.author removed"]);
+    const saved = await saveApp(changed, { losses: ["Book.author removed"] });
     expect({ status: saved.status, message: (saved.body as { message?: string }).message }).toEqual({ status: 201, message: undefined });
     expect(((await agent.get(`/api/apps/${appId}`).expect(200)).body as { source: string }).source).toContain("writer");
   });
@@ -292,6 +296,77 @@ describe("App drafts (M72-T2)", () => {
     expect(((await saveApp(mine).expect(409)).body as { message: string }).message).toContain('It would break "Book feed"');
     expect(await db.client.appVersion.count({ where: { appId } })).toBe(2);
     expect(await drafts()).toHaveLength(1);
+  });
+
+  // M72-T6
+  describe("a change that removes something, or that the saved data loses by", () => {
+    const { author: _author, ...fields } = BOOK.fields;
+    const noAuthor = { ...READING, types: { Book: { ...BOOK, fields } } };
+    const book = (appId: string, key: string) =>
+      db.client.dataEntity.create({ data: { appId, type: "Book", key, value: { url: key, title: "T", author: "A" } } });
+    const line = (items: string, written: number) =>
+      `Book.author removed: ${items} a value, no longer shown and not moved to another field; what a pipeline wrote (${written}) is lost when one saves it again`;
+    const asked = async (response: request.Test) => ((await response.expect(409)).body as AppDraftConflictView).losses;
+
+    it("Save says what, with how many items, and saves only with a yes to each line; a yes to the rest isn't one", async () => {
+      const appId = await savedApp();
+      await book(appId, "https://books.example.org/1");
+      llm.answer(proposeApp(noAuthor, []), say("Removed."));
+      const changed = await send((await newChat({ appId })).chatId, "Remove the author.");
+      // Said on its card too, as the check found it.
+      expect(changed.messages.at(-1)!.appProposal!.check).toEqual({ errors: [], warnings: [line("1 item has", 1)] });
+
+      expect(await asked(saveApp(changed))).toEqual([line("1 item has", 1)]);
+      expect(await asked(saveApp(changed, { overChanges: true, breakUses: true }))).toEqual([line("1 item has", 1)]);
+      expect(await db.client.appVersion.count({ where: { appId } })).toBe(1);
+      expect(await drafts()).toHaveLength(1);
+
+      // One more since the yes: asked again, with the count now.
+      await book(appId, "https://books.example.org/2");
+      expect(await asked(saveApp(changed, { losses: [line("1 item has", 1)] }))).toEqual([line("2 items have", 2)]);
+      await saveApp(changed, { losses: [line("2 items have", 2)] }).expect(201);
+      expect(await db.client.appVersion.count({ where: { appId } })).toBe(2);
+      // Saving it changed no item.
+      const kept = await db.client.dataEntity.findMany({ where: { appId } });
+      expect(kept.map((e) => (e.value as { author: string }).author)).toEqual(["A", "A"]);
+    });
+
+    it("a removal added to the draft after the yes is asked about; what only adds is not", async () => {
+      const appId = await savedApp();
+      llm.answer(proposeApp(noAuthor, []), say("Removed."));
+      const chat = await newChat({ appId });
+      const first = await send(chat.chatId, "Remove the author.");
+      expect(await asked(saveApp(first))).toEqual(["Book.author removed"]);
+      llm.answer(proposeApp({ ...noAuthor, types: { Book: { key: "url", fields: { url: BOOK.fields.url, year: { type: "text" } } } } }, []), say("And the title."));
+      const second = await send(chat.chatId, "Remove the title too, and add the year.");
+      expect(await asked(saveApp(second, { losses: ["Book.author removed"] }))).toEqual(["Book.title removed", "Book.author removed"]);
+      await saveApp(second, { losses: ["Book.author removed", "Book.title removed"] }).expect(201);
+    });
+
+    it("asked after what changed meanwhile, on its own; the designer's check says the same", async () => {
+      const appId = await savedApp();
+      await book(appId, "https://books.example.org/1");
+      llm.answer(proposeApp(noAuthor, []), say("Removed."));
+      const changed = await send((await newChat({ appId })).chatId, "Remove the author.");
+      await agent.put(`/api/apps/${appId}`).send({ source: JSON.stringify(withField("isbn")) }).expect(200);
+      const first = (await saveApp(changed).expect(409)).body as AppDraftConflictView;
+      expect([first.changedSince.length, first.losses]).toEqual([1, []]);
+      const then = (await saveApp(changed, { overChanges: true }).expect(409)).body as AppDraftConflictView;
+      expect(then).toMatchObject({ message: 'Saving "Reading list" removes or affects saved data', changedSince: [], usedBy: [] });
+      // The field added meanwhile goes too: nothing has a value for it.
+      expect([...then.losses].sort()).toEqual([line("1 item has", 1), "Book.isbn removed"]);
+      const checked = (await agent.post("/api/apps/check").send({ appId, source: JSON.stringify(noAuthor) }).expect(201)).body as AppCheckView;
+      expect(checked.losses).toEqual(then.losses);
+      await saveApp(changed, { overChanges: true, losses: then.losses }).expect(201);
+    });
+
+    it("another App's items of a type of the same name don't count", async () => {
+      const appId = await savedApp();
+      const other = (await agent.post("/api/apps").send({ source: JSON.stringify({ ...READING, name: "Other list" }) }).expect(201)).body as { appId: string };
+      await book(other.appId, "https://books.example.org/1");
+      const checked = (await agent.post("/api/apps/check").send({ appId, source: JSON.stringify(noAuthor) }).expect(201)).body as AppCheckView;
+      expect(checked.losses).toEqual(["Book.author removed"]);
+    });
   });
 
   it("Save pressed twice at once: saved once, the other refused", async () => {
@@ -378,7 +453,7 @@ describe("App drafts (M72-T2)", () => {
       await rename(appId, withField("isbn"));
       const refused = await saveApp(changed).expect(409);
       expect((refused.body as AppDraftConflictView).changedSince).toEqual([expect.stringMatching(/^the App: .*isbn/)]);
-      await saveApp(changed, { overChanges: true }).expect(201);
+      await saveApp(changed, { overChanges: true, losses: ["Book.isbn removed"] }).expect(201);
       expect(await apps()).toEqual([[appId, "My books"]]);
     });
 

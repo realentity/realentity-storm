@@ -264,7 +264,7 @@ export class BuilderService {
    * from before drafts becomes one first). AppDraftsService.save checks it whole and saves it, or refuses. The proposal
    * is marked saved in the same transaction: a save that fails leaves it open, to save again.
    */
-  async saveApp(userId: string, chatId: string, messageId: string, body: SaveAppDraftRequest = { overChanges: false, breakUses: false }): Promise<BuilderChatView> {
+  async saveApp(userId: string, chatId: string, messageId: string, body: SaveAppDraftRequest = { overChanges: false, breakUses: false, losses: [] }): Promise<BuilderChatView> {
     await this.prisma.transaction(() => this.saveAppProposal(userId, chatId, messageId, body));
     await this.changed(userId, chatId, false);
     return this.get(userId, chatId);

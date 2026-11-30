@@ -211,7 +211,10 @@ describe("the builder's check", () => {
     llm.answer(removeAuthor(), say("No author."));
     const changed = await send(chat.chatId, "Drop the author.");
     expect(llm.requests).toHaveLength(2);
-    expect(answer(changed).appProposal?.check).toEqual({ errors: [], warnings: ['"Report" reads its Book (title, author): it has no field "author"'] });
+    expect(answer(changed).appProposal?.check).toEqual({
+      errors: [],
+      warnings: ["Book.author removed", '"Report" reads its Book (title, author): it has no field "author"'],
+    });
 
     const asked = (await saveApp(changed).expect(409)).body as AppDraftConflictView;
     expect(asked).toMatchObject({ changedSince: [], usedBy: [{ app: "Report", use: "Book", fields: ["title", "author"], problems: ['it has no field "author"'] }] });
@@ -219,7 +222,10 @@ describe("the builder's check", () => {
     expect(await db.client.appVersion.count({ where: { appId } })).toBe(1);
     // A yes to one question isn't a yes to the other.
     await saveApp(changed, { overChanges: true }).expect(409);
-    await saveApp(changed, { breakUses: true }).expect(201);
+    const losses = ["Book.author removed"];
+    expect((await saveApp(changed, { breakUses: true }).expect(409)).body).toMatchObject({ changedSince: [], usedBy: [], losses });
+    expect((await saveApp(changed, { losses }).expect(409)).body).toMatchObject({ usedBy: [{ app: "Report" }], losses: [] });
+    await saveApp(changed, { breakUses: true, losses }).expect(201);
     expect(await db.client.appVersion.count({ where: { appId } })).toBe(2);
   });
 
@@ -232,7 +238,8 @@ describe("the builder's check", () => {
     await agent.put(`/api/apps/${appId}`).send({ source: `${READING}      isbn: { type: text }\n` }).expect(200);
     llm.answer(edit("Reading list", [{ op: "add", at: "types.Book.fields.year", value: { type: "number" } }]), check(), say("The year."));
     const changed = await send(chat.chatId, "Add the year.");
-    const warnings = [expect.stringMatching(/^Changed since this draft began: the App: .*isbn/) as unknown, expect.stringContaining('"Report" reads its Book') as unknown];
+    const losses = ["Book.author removed", "Book.isbn removed"];
+    const warnings = [expect.stringMatching(/^Changed since this draft began: the App: .*isbn/) as unknown, ...losses, expect.stringContaining('"Report" reads its Book') as unknown];
     expect(answer(changed).appProposal?.check).toEqual({ errors: [], warnings });
     expect(toolResults(llm.last)[0].content).toMatch(/^It fits together\. Nothing was run\.\nFor the user to decide \(say it, change nothing for it\):\n- Changed since/);
 
@@ -240,7 +247,7 @@ describe("the builder's check", () => {
     expect([asked.changedSince.length, asked.usedBy.length]).toEqual([1, 1]);
     const still = (await saveApp(changed, { overChanges: true }).expect(409)).body as AppDraftConflictView;
     expect([still.changedSince.length, still.usedBy.length]).toEqual([0, 1]);
-    await saveApp(changed, { overChanges: true, breakUses: true }).expect(201);
+    await saveApp(changed, { overChanges: true, breakUses: true, losses }).expect(201);
   });
 
   it("an App the draft leaves as it is asks nothing about its uses, though one is broken already", async () => {

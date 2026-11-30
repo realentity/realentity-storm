@@ -1,4 +1,4 @@
-import { checkAppSource, tabOf, type AppCheckView, type AppDesignerTab, type AppDraftConflictView, type AppIssue, type AppUsedByView } from "@realentity/storm-shared";
+import { checkAppSource, tabOf, type AppCheckView, type AppDesignerTab, type AppDraftConflictView, type AppIssue } from "@realentity/storm-shared";
 import { IconAlertTriangle, IconArrowBackUp, IconCircleCheck, IconDeviceFloppy, IconFile, IconLoader2 } from "@tabler/icons-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
@@ -15,6 +15,7 @@ import { focusOf } from "../lib/focus";
 import { StagesDesigner } from "../components/StagesDesigner";
 import { AppProperties, TypesDesigner, type DesignerEdit } from "../components/TypesDesigner";
 import { ErrorAlert, Loading, Modal, PageHeader } from "../components/ui";
+import { LossList } from "../components/LossList";
 import { UsedByList } from "../components/UsedByList";
 import { APP_TEMPLATES, EMPTY_APP } from "../lib/apps";
 import { agreedTo, conflictOf, type SaveAnswers } from "../lib/draft-conflict";
@@ -58,8 +59,11 @@ export function AppEditorPage() {
   const [focus, setFocus] = useState<string | undefined>(undefined);
   const [marks, setMarks] = useState<BuilderMarks | null>(null);
   const action = useAction();
-  // M66-T4: a save that other Apps' uses would no longer fit asks first.
-  const [asking, setAsking] = useState<AppUsedByView[] | null>(null);
+  // M66-T4: a save that other Apps' uses would no longer fit asks first; M72-T6: then one that removes something, or
+  // that the saved data loses by.
+  const [asking, setAsking] = useState<{ conflict: AppDraftConflictView; answers: SaveAnswers } | null>(null);
+  const ask = (answers: SaveAnswers, { usedBy = [], losses = [] }: Partial<AppDraftConflictView>) =>
+    setAsking({ conflict: { message: "", changedSince: [], usedBy, losses }, answers });
 
   useEffect(() => {
     if (source !== null) return;
@@ -101,10 +105,15 @@ export function AppEditorPage() {
   };
   const entities = Object.fromEntries((existing.data?.types ?? []).map((t) => [t.name, t.entities]));
 
-  const save = async (sure = false) => {
-    const breaks = check.result?.usedBy ?? [];
-    if (!sure && breaks.length > 0) return setAsking(breaks);
+  const save = async (answers: SaveAnswers = {}) => {
     setAsking(null);
+    if (appId) {
+      // Checked again now: the check here may be behind. What can't be saved is refused below, without asking.
+      const now = await action.run(() => api.apps.check(source, appId));
+      if (!now) return;
+      if (now.ok && !answers.breakUses && now.usedBy.length > 0) return ask(answers, { usedBy: now.usedBy });
+      if (now.ok && now.losses.some((line) => !answers.losses?.includes(line))) return ask(answers, { losses: now.losses });
+    }
     const saved = await action.run(() => (appId ? api.apps.save(appId, source) : api.apps.create(source)));
     if (!saved) return;
     toast.success(`Saved as v${saved.version}`);
@@ -123,11 +132,12 @@ export function AppEditorPage() {
   };
   /**
    * M72-T2: the draft saved whole (its pipelines too). It asks first (M72-T4: the server too, when the check here is
-   * behind) when the saved App changed since it began, or another App's use would no longer fit.
+   * behind) when the saved App changed since it began, another App's use would no longer fit, or it removes something
+   * or its data loses by it (M72-T6).
    */
   const saveDraft = async (answers: SaveAnswers = {}) => {
     const breaks = check.result?.usedBy ?? [];
-    if (!answers.breakUses && breaks.length > 0) return setAsking(breaks);
+    if (!answers.breakUses && breaks.length > 0) return ask(answers, { usedBy: breaks });
     setAsking(null);
     setAsked(null);
     const saved = await action.run(
@@ -294,21 +304,32 @@ export function AppEditorPage() {
           <CheckCard check={check} isNew={!appId} />
           {asking && (
             <Modal
-              title="Other Apps read what this changes"
+              title={asking.conflict.losses.length > 0 ? "This removes or affects saved data" : "Other Apps read what this changes"}
               onClose={() => setAsking(null)}
               footer={
                 <>
                   <button type="button" className="btn" onClick={() => setAsking(null)}>
                     Keep editing
                   </button>
-                  <button type="button" className="btn btn-warning" onClick={() => void (draftId ? saveDraft({ breakUses: true }) : save(true))} data-testid="save-anyway">
+                  <button
+                    type="button"
+                    className="btn btn-warning"
+                    onClick={() => void (draftId ? saveDraft : save)(agreedTo(asking.answers, asking.conflict))}
+                    data-testid="save-anyway"
+                  >
                     Save anyway
                   </button>
                 </>
               }
             >
-              <p>After this save, each of these will need its data chosen again (or its App changed):</p>
-              <UsedByList usedBy={asking} />
+              {asking.conflict.losses.length > 0 ? (
+                <LossList losses={asking.conflict.losses} />
+              ) : (
+                <>
+                  <p>After this save, each of these will need its data chosen again (or its App changed):</p>
+                  <UsedByList usedBy={asking.conflict.usedBy} />
+                </>
+              )}
             </Modal>
           )}
           <EditorChat
@@ -467,6 +488,12 @@ function CheckCard({ check, isNew }: { check: ReturnType<typeof useCheck>; isNew
           <div data-testid="used-by">
             <div className="fw-bold mb-1">Other Apps read it</div>
             <UsedByList usedBy={view.usedBy} />
+          </div>
+        )}
+        {view && view.losses.length > 0 && (
+          <div data-testid="app-losses">
+            <div className="fw-bold mb-1">What it removes, and what happens to saved data</div>
+            <LossList losses={view.losses} />
           </div>
         )}
         {!isNew && view && view.errors.length === 0 && (

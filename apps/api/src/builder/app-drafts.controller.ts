@@ -38,12 +38,12 @@ export class AppDraftsController {
     return this.drafts.get(user.userId, draftId);
   }
 
-  /** Saves its latest version, whole; asks first when the saved App changed since it began, or another App's use would break. */
+  /** Saves its latest version, whole; asks first when the saved App changed since it began, another App's use would break, or it removes something or its data loses by it. */
   @Post(":draftId/save")
   async save(
     @CurrentUser() user: AuthenticatedUser,
     @Param("draftId", ParseUUIDPipe) draftId: string,
-    @Body(new ZodBodyPipe(SaveAppDraftSchema.default({ overChanges: false, breakUses: false }))) body: SaveAppDraftRequest,
+    @Body(new ZodBodyPipe(SaveAppDraftSchema.default({ overChanges: false, breakUses: false, losses: [] }))) body: SaveAppDraftRequest,
   ): Promise<AppDraftView> {
     await this.drafts.save(user.userId, draftId, body, null);
     return this.drafts.get(user.userId, draftId);
