@@ -270,7 +270,7 @@ export class Builder {
     const planFirst = isNewIdea(request) && !planned(request.history);
     // M70-T4, M72-T4: what the part tools change: the App draft open now (the chat's, then this turn's latest, so a
     // second change in a turn builds on the first), the pipeline proposed, and what the turn ends with.
-    const workspace: Workspace = { open: request.draft ?? null, lastProposed: null, pipeline: request.proposed ?? null, proposal: null, appProposal: null, compileErrors: null };
+    const workspace: Workspace = { open: request.draft ?? null, lastProposed: null, pipeline: request.proposed ?? null, proposal: null, appProposal: null, compileErrors: null, changed: new Set() };
 
     for (let call = 0; call < MAX_CALLS_PER_TURN; call++) {
       if (tokensOf(usage) >= request.tokensLeft) return fail("This chat reached its token limit. Start a new chat to continue.");
@@ -363,41 +363,43 @@ export class Builder {
    * (the draft's next version) or a pipeline's, compiled at once, so what the turn ends with is a proposal as before.
    */
   private partTool(name: string, input: unknown, request: TurnRequest, workspace: Workspace): { ok: boolean; message: string } {
+    // A part that doesn't hold leaves the ones changed before it in the turn; a whole proposal (from before) replaces them.
+    const whole = name === "propose_app" || name === "propose_pipeline";
     const app = (given: unknown, base: DraftApp | null = workspace.open) => {
       const outcome = asPart(this.proposeApp(given, request, base), name);
       if (outcome.ok) {
+        workspace.changed.add(outcome.proposal.app.name);
         workspace.appProposal = outcome.proposal;
         workspace.open = { app: outcome.proposal.app, source: outcome.proposal.source, pipelines: outcome.proposal.pipelines.map((p) => p.definition) };
         workspace.lastProposed = outcome.proposal;
         workspace.proposal = null;
         workspace.compileErrors = null;
       } else {
-        workspace.appProposal = null;
+        if (whole) workspace.appProposal = null;
         workspace.compileErrors = outcome.errors;
       }
       return outcome;
     };
-    const pipeline = (given: unknown, join = false) => {
-      // M70-T4: a pipeline of the App proposed (not saved) in this chat joins that proposal, changed in place.
-      if (intoDraft(given, request, workspace.open)) {
+    const pipeline = (given: unknown) => {
+      // M70-T4: a pipeline of the App proposed (not saved) in this chat joins that proposal, changed in place. M72-T4: a
+      // part tool's pipeline of the App this chat is about (saved) joins its draft too, so a turn that changes both keeps
+      // both; on the App as it is now, its unsaved changes in the editor included.
+      const base = whole ? (intoDraft(given, request, workspace.open) ? workspace.open!.source : null) : draftBase(given, request, workspace);
+      if (base !== null) {
         const parsed = ProposeInput.safeParse(given);
-        return app({ summary: parsed.data?.summary ?? "", app: workspace.open!.source, pipelines: [parsed.data!.pipeline] });
-      }
-      // M72-T4: a part tool's pipeline of the App this chat is about (saved) joins the App's draft too, so a turn that
-      // changes both keeps both.
-      const base = join ? draftBase(given, request, workspace) : null;
-      if (base) {
-        const parsed = ProposeInput.safeParse(given);
-        return app({ summary: parsed.data?.summary ?? "", app: base, pipelines: [parsed.data!.pipeline] });
+        const joined = app({ summary: parsed.data?.summary ?? "", app: base, pipelines: [parsed.data!.pipeline] });
+        if (joined.ok) workspace.changed.add(String(parsed.data!.pipeline.name).trim());
+        return joined;
       }
       const outcome = this.propose(given, request.current, request.apps);
       if (outcome.ok) {
         workspace.proposal = { summary: outcome.summary, compiled: outcome.compiled };
         workspace.pipeline = outcome.compiled.definition;
+        workspace.changed.add(outcome.compiled.definition.name);
         workspace.appProposal = null;
         workspace.compileErrors = null;
       } else {
-        workspace.proposal = null;
+        if (whole) workspace.proposal = null;
         workspace.compileErrors = outcome.errors;
       }
       return outcome;
@@ -412,7 +414,7 @@ export class Builder {
       if (kind === "app") return app({ summary, app: part, pipelines: [] });
       const definition = typeof part === "string" ? readYamlText(part) : part;
       if (typeof definition === "string") return { ok: false, message: definition };
-      return pipeline({ summary, pipeline: definition }, true);
+      return pipeline({ summary, pipeline: definition });
     }
     if (name === "edit_part") {
       const parsed = EditPartInput.safeParse(input);
@@ -424,8 +426,8 @@ export class Builder {
       const done = `Applied: ${edited.applied.map((a) => `${a.kind} ${a.at}`).join("; ")}.`;
       const definition = found.kind === "app" ? null : readYamlText(edited.source);
       if (typeof definition === "string") return { ok: false, message: definition };
-      const outcome = found.kind === "app" ? app({ summary: parsed.data.summary, app: edited.source, pipelines: [] }) : pipeline({ summary: parsed.data.summary, pipeline: definition }, true);
-      return { ok: outcome.ok, message: `${outcome.ok ? done : `${done} But then:`}\n${outcome.message}` };
+      const outcome = found.kind === "app" ? app({ summary: parsed.data.summary, app: edited.source, pipelines: [] }) : pipeline({ summary: parsed.data.summary, pipeline: definition });
+      return { ok: outcome.ok, message: `${outcome.ok ? done : "Not changed: with these edits the part doesn't hold. Send them again, fixed (all of them: none was kept)."}\n${outcome.message}` };
     }
     if (name === "remove_part") {
       const parsed = RemovePartInput.safeParse(input);
@@ -657,8 +659,8 @@ How to work:
 - <editor_draft> in the user's messages is what they have open in the editor now, not saved yet: edit_part changes that
   one (not the current version), keeping their unsaved changes in it; <editor_focus> is the part of it they are on,
   which "this" and "here" mean.
-- When a part doesn't compile, fix it with edit_part and the errors' places. Keep everything the user didn't ask to
-  change exactly as it is (ids, wording, parameters).
+- A change that doesn't compile isn't kept: the part stays as it was (a new one isn't there). Send the whole change
+  again, its errors fixed. Keep everything the user didn't ask to change exactly as it is (ids, wording, parameters).
 - After a successful change, answer in a few sentences: what it does or what changed, and any assumption the user
   should check. Don't repeat the definition; they see it.
 - Questions about runs ("why did it skip X?") are answered from list_runs and read_run, quoting the step and the
@@ -751,16 +753,19 @@ interface Workspace {
   proposal: TurnResult["proposal"];
   appProposal: AppProposal | null;
   compileErrors: CompileIssue[] | null;
+  /** The parts changed in this turn, by name: from then on as changed, not as the editor had them when it began. */
+  changed: Set<string>;
 }
 
 /**
- * M72-T4: a part by its name, as it is now: the editor's draft first (the user's unsaved changes), then this chat's App
- * draft, the pipeline proposed in the chat, then as saved. Or which parts there are.
+ * M72-T4: a part by its name, as it is now: the editor's draft first (the user's unsaved changes; once the part is
+ * changed in this turn, that change, made on it), then this chat's App draft, the pipeline proposed in the chat, then as
+ * saved. Or which parts there are.
  */
 function partOf(name: string, request: TurnRequest, workspace: Workspace): { kind: "app" | "pipeline"; source: string; where: string } | string {
   const wanted = name.trim();
   const editor = request.editor ? editorPart(request.editor) : null;
-  if (editor && editor.name === wanted) return { kind: editor.kind, source: request.editor!, where: `"${wanted}" as it is in the editor (not saved)` };
+  if (editor && editor.name === wanted && !workspace.changed.has(wanted)) return { kind: editor.kind, source: request.editor!, where: `"${wanted}" as it is in the editor (not saved)` };
   const open = workspace.open;
   if (open && open.app.name === wanted) return { kind: "app", source: open.source, where: `"${wanted}" as it is in this chat's draft` };
   const drafted = open?.pipelines.find((p) => p.name === wanted);
@@ -783,15 +788,15 @@ function partOf(name: string, request: TurnRequest, workspace: Workspace): { kin
 }
 
 /**
- * M72-T4: the App draft's source a pipeline of the chat's App joins: the draft open now, else the App as saved. Null for
- * a pipeline of no App, or of another one.
+ * M72-T4: the source of the App a pipeline joins, as partOf gives it (the editor's, the draft's, as saved), when the
+ * chat works on that App. Null for a pipeline of no App, or of another one.
  */
 function draftBase(given: unknown, request: TurnRequest, workspace: Workspace): string | null {
   const parsed = ProposeInput.safeParse(given);
   const named = parsed.success ? parsed.data.pipeline.app : undefined;
   if (typeof named !== "string") return null;
-  if (workspace.open?.app.name === named.trim()) return workspace.open.source;
-  return request.appSource && readAppName(request.appSource) === named.trim() ? request.appSource : null;
+  const found = partOf(named, request, workspace);
+  return typeof found !== "string" && found.kind === "app" ? found.source : null;
 }
 
 /** The editor's draft: an App (it has types) or a pipeline, by its name. */

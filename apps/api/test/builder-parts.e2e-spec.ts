@@ -131,7 +131,7 @@ describe("the builder's part tools", () => {
     expect(toolResults(llm.requests[3])[0]).toEqual(
       expect.objectContaining({ is_error: true, content: 'No edit applied:\n- types.Book.fields.isbn: no "isbn" in types.Book.fields (there are: url, title)' }),
     );
-    expect(toolResults(llm.requests[4])[0]).toMatchObject({ is_error: true, content: expect.stringMatching(/^Applied: change types\.Book\.key\. But then:\nIt doesn't hold together:\n- types\.Book\.key: "isbn" is not one of the fields/) as unknown });
+    expect(toolResults(llm.requests[4])[0]).toMatchObject({ is_error: true, content: expect.stringMatching(/^Not changed: with these edits the part doesn't hold\. .*\nIt doesn't hold together:\n- types\.Book\.key: "isbn" is not one of the fields/) as unknown });
     expect(lastAnswer(after)).toMatchObject({ appProposal: null, compileErrors: [{ path: "types.Book.key" }] });
     expect((await draftOf(after)).version).toBe(1);
   });
@@ -189,5 +189,75 @@ describe("the builder's part tools", () => {
     const edited = await send(chat.chatId, "Allow the CDN too.", { source: unsaved });
     expect(toolResults(llm.requests.at(-1)!)[0].content).toMatch(/^Applied: add policy\.allowedDomains\.\nCompiled\./);
     expect(lastAnswer(edited).proposal).toMatchObject({ definition: { description: "Mine, not saved", policy: { allowedDomains: ["releases.example.org", "cdn.example.org"] } } });
+  });
+
+  it("two edits in one message with the editor open: the second builds on the first, the unsaved changes kept", async () => {
+    const pipeline = (await agent.post("/api/pipelines").send({ source: JSON.stringify(FEED) }).expect(201)).body as PipelineDetailView;
+    const chat = await newChat({ pipelineId: pipeline.pipelineId });
+    const unsaved = JSON.stringify({ ...FEED, description: "Mine, not saved" });
+    llm.answer(
+      edit("Release feed", [{ op: "set", at: "steps.feed.with.url", value: "https://releases.example.org/all.atom" }]),
+      edit("Release feed", [{ op: "add", at: "policy.allowedDomains", value: "cdn.example.org" }]),
+      say("Both."),
+    );
+    const edited = await send(chat.chatId, "The whole feed, and allow the CDN.", { source: unsaved });
+    expect(lastAnswer(edited).proposal).toMatchObject({
+      definition: {
+        description: "Mine, not saved",
+        policy: { allowedDomains: ["releases.example.org", "cdn.example.org"] },
+        steps: [{ with: { url: "https://releases.example.org/all.atom" } }],
+      },
+    });
+  });
+
+  it("a pipeline joining its App's draft keeps the App's unsaved changes in the editor", async () => {
+    const app = (await agent.post("/api/apps").send({ source: READING }).expect(201)).body as { appId: string };
+    await agent.post("/api/pipelines").send({ source: JSON.stringify(COLLECT) }).expect(201);
+    const chat = await newChat({ appId: app.appId });
+    const unsaved = `${READING}      isbn: { type: text }\n`;
+    llm.answer(edit("Book feed", [{ op: "set", at: "steps.feed.with.url", value: "https://books.example.org/all.atom" }]), say("The whole feed."));
+    const changed = await send(chat.chatId, "Read the whole feed.", { source: unsaved });
+    const proposal = lastAnswer(changed).appProposal!;
+    expect(parse(proposal.app.source)).toMatchObject({ types: { Book: { fields: { isbn: { type: "text" } } } } });
+    expect(proposal.pipelines[0].source).toContain("https://books.example.org/all.atom");
+  });
+
+  it("a change that doesn't hold isn't kept, and says so: the next edit starts from the part as it was", async () => {
+    const chat = await plannedChat();
+    llm.answer(create("app", READING), say("The App."));
+    await send(chat.chatId, "Agreed.");
+    llm.requests.length = 0;
+    llm.answer(
+      edit("Reading list", [
+        { op: "add", at: "types.Book.fields.author", value: { type: "text" } },
+        { op: "set", at: "types.Book.key", value: "isbn" },
+      ]),
+      edit("Reading list", [{ op: "add", at: "types.Book.fields.year", value: { type: "number" } }]),
+      say("The year."),
+    );
+    const after = await send(chat.chatId, "Add the year.");
+    expect(toolResults(llm.requests[1])[0]).toMatchObject({ is_error: true, content: expect.stringMatching(/^Not changed: with these edits the part doesn't hold\. Send them again, fixed/) as unknown });
+    const { fields } = (parse(lastAnswer(after).appProposal!.app.source) as { types: { Book: { fields: object } } }).types.Book;
+    expect(Object.keys(fields)).toEqual(["url", "title", "year"]);
+  });
+
+  it("a part that fails leaves the ones changed before it in the message", async () => {
+    const chat = await plannedChat();
+    llm.answer(create("app", READING), create("pipeline", { ...COLLECT, steps: [{ id: "x", type: "no.such" }] }), say("The App; the feed doesn't hold yet."));
+    const built = await send(chat.chatId, "Agreed.");
+    expect(lastAnswer(built)).toMatchObject({ appProposal: { app: { name: "Reading list" }, pipelines: [] }, compileErrors: [{ path: expect.stringMatching(/^steps/) as unknown }] });
+    expect((await draftOf(built)).version).toBe(1);
+  });
+
+  it("a version saved since the chat's proposal: the next edit starts from what was saved, not from the older proposal", async () => {
+    const pipeline = (await agent.post("/api/pipelines").send({ source: JSON.stringify(FEED) }).expect(201)).body as PipelineDetailView;
+    const chat = await newChat({ pipelineId: pipeline.pipelineId });
+    llm.answer(edit("Release feed", [{ op: "add", at: "description", value: "From the chat" }]), say("Described."));
+    await send(chat.chatId, "Describe it.");
+    await agent.post(`/api/pipelines/${pipeline.pipelineId}/versions`).send({ source: JSON.stringify({ ...FEED, description: "By hand" }) }).expect(201);
+
+    llm.answer(edit("Release feed", [{ op: "add", at: "policy.allowedDomains", value: "cdn.example.org" }]), say("The CDN too."));
+    const edited = await send(chat.chatId, "Allow the CDN too.");
+    expect(lastAnswer(edited).proposal).toMatchObject({ definition: { description: "By hand", policy: { allowedDomains: ["releases.example.org", "cdn.example.org"] } } });
   });
 });
