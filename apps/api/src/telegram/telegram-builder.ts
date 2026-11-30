@@ -100,12 +100,12 @@ export class TelegramBuilder {
     };
   }
 
-  /** The Telegram chat if the user is still on it (and it has tokens left), else a new one. */
+  /** The Telegram chat if the user is still on it (and it isn't at its limit), else a new one. */
   private async chatFor(userId: string, now: Date): Promise<string> {
     const settings = await this.prisma.client.userSetting.findUnique({ where: { userId }, select: { telegramBuilderChatId: true } });
     const id = settings?.telegramBuilderChatId;
     const chat = id ? await this.prisma.client.builderChat.findFirst({ where: { builderChatId: id, userId } }) : null;
-    if (chat && now.getTime() - chat.dateUpdated.getTime() < TELEGRAM_CHAT_IDLE_MS && chat.tokensUsed < (await this.builder.tokenCap(userId))) {
+    if (chat && now.getTime() - chat.dateUpdated.getTime() < TELEGRAM_CHAT_IDLE_MS && !(await this.builder.atLimit(userId, chat))) {
       return chat.builderChatId;
     }
     const created = await this.builder.create(userId);

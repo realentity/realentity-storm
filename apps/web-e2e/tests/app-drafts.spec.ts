@@ -39,6 +39,8 @@ test("a proposed App is a draft on the Apps page, gone on with in its chat; save
   await expect(proposal).toHaveCount(1);
   // M72-T4: checked when its message ended.
   await expect(proposal.getByTestId("proposal-check")).toHaveText("Checked when proposed: it fits together. Nothing was run.");
+  // M72-T5: what it cost so far, of what the chat may.
+  await expect(page.getByText("of this chat's $5.00")).toBeVisible();
   // M72-T3: beside the chat, the plan's parts are built: they are in the draft.
   const beside = page.getByTestId("plan-beside");
   await expect(beside.getByTestId("plan-progress")).toHaveText("version 1, 2 of 2 built");

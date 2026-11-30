@@ -83,7 +83,7 @@ describe("read_step (M72-T1)", () => {
       user: { role: "user", content: [{ type: "text", text: "Tell me about these steps" }] },
       current: { name: "Mail", trigger: "manual", steps: [], limits: {}, policy: { allowedDomains: [], allowedRecipients: [] } },
       runs: null,
-      tokensLeft: 1_000_000,
+      budget: { tokensLeft: 1_000_000 },
       apps: [],
     });
     expect(result.error).toBeNull();

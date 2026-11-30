@@ -185,8 +185,12 @@ model UserSetting {
   embeddingsIntegrationId String?    @db.Uuid
   embeddingsIntegration Integration? @relation("Embeddings", fields: [embeddingsIntegrationId], references: [integrationId], onDelete: SetNull)
   embeddingsModel       String?
-  /// M62: a builder chat stops once its calls used this many tokens (cache reads included); null: 2,000,000.
+  /// M62: a builder chat stops once its calls used this many tokens (cache reads included); null: 2,000,000. Since
+  /// M72-T5 only for a model without a price.
   builderChatMaxTokens  Int?
+  /// M72-T5: what a builder message and a builder chat may cost; null: $1 and $5.
+  builderMessageMaxUsd  Decimal?  @db.Decimal(10, 2)
+  builderChatMaxUsd     Decimal?  @db.Decimal(10, 2)
   /// M63: the public address of the webhooks, e.g. https://hooks.example.com/hooks; null: only their paths are shown.
   hooksPublicUrl        String?
   /// M63: run files older than this many days are deleted nightly (0 keeps them); null: 90.
@@ -316,7 +320,7 @@ model BuilderChat {
   /// The system prompt the chat started with (catalog included), kept for its lifetime: earlier thinking blocks are
   /// bound to it. Null for chats from before it was kept: they get the current one.
   system        String?
-  /// All tokens of the chat's calls, failed turns included: the per-chat cap (BUILDER_CHAT_MAX_TOKENS).
+  /// All tokens of the chat's calls, failed turns included: its limit, for a model without a price (M72-T5).
   tokensUsed    Int       @default(0)
   dateCreated   DateTime  @default(now())
   dateUpdated   DateTime  @updatedAt

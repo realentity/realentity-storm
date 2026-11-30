@@ -555,33 +555,58 @@ function EmbeddingsCard({ settings, onSaved }: { settings: SettingsView; onSaved
   );
 }
 
-/** M62: how many tokens a builder chat may use before a new one is needed. */
+/** M72-T5: what a builder message and a chat may cost; M62: the tokens, for a model without a price. */
 function BuilderLimit({ settings, onSaved }: { settings: SettingsView; onSaved: () => void }) {
   const action = useSave(onSaved);
-  const [value, setValue] = useState(String(settings.builderChatMaxTokens));
-  useEffect(() => setValue(String(settings.builderChatMaxTokens)), [settings.builderChatMaxTokens]);
-  const tokens = Number(value);
+  const { builderMessageMaxUsd, builderChatMaxUsd, builderChatMaxTokens } = settings;
+  const [message, setMessage] = useState(String(builderMessageMaxUsd));
+  const [chat, setChat] = useState(String(builderChatMaxUsd));
+  const [tokens, setTokens] = useState(String(builderChatMaxTokens));
+  useEffect(() => {
+    setMessage(String(builderMessageMaxUsd));
+    setChat(String(builderChatMaxUsd));
+    setTokens(String(builderChatMaxTokens));
+  }, [builderMessageMaxUsd, builderChatMaxUsd, builderChatMaxTokens]);
+  const valid = Number(message) >= 0.01 && Number(chat) >= 0.01 && Number(tokens) >= 10_000;
   return (
     <form
       className="card"
+      data-testid="builder-limit"
       onSubmit={(e) => {
         e.preventDefault();
-        void action.save({ builderChatMaxTokens: tokens }, `A builder chat stops at ${tokens.toLocaleString()} tokens`);
+        void action.save(
+          { builderMessageMaxUsd: Number(message), builderChatMaxUsd: Number(chat), builderChatMaxTokens: Number(tokens) },
+          "Builder chat limits saved",
+        );
       }}
     >
       <div className="card-header">
-        <h3 className="card-title">Builder chat limit</h3>
+        <h3 className="card-title">Builder chat limits</h3>
       </div>
-      <div className="card-body">
+      <div className="card-body d-flex flex-column gap-2">
         <ErrorAlert error={action.error} />
         <div className="input-group">
-          <input type="number" min="10000" step="10000" className="form-control" value={value} onChange={(e) => setValue(e.target.value)} aria-label="Builder chat tokens" />
+          <span className="input-group-text">A message: $</span>
+          <input type="number" min="0.01" max="1000" step="0.01" className="form-control" value={message} onChange={(e) => setMessage(e.target.value)} aria-label="Builder message limit in USD" />
+        </div>
+        <div className="input-group">
+          <span className="input-group-text">A chat: $</span>
+          <input type="number" min="0.01" max="1000" step="0.01" className="form-control" value={chat} onChange={(e) => setChat(e.target.value)} aria-label="Builder chat limit in USD" />
+        </div>
+        <div className="form-hint">
+          The builder stops when a message or its chat has cost this much, keeps what it built and asks. Its last call can go a little over.
+        </div>
+        <div className="input-group">
+          <span className="input-group-text">A chat:</span>
+          <input type="number" min="10000" max="100000000" step="10000" className="form-control" value={tokens} onChange={(e) => setTokens(e.target.value)} aria-label="Builder chat tokens" />
           <span className="input-group-text">tokens</span>
-          <button type="submit" className="btn btn-primary" disabled={action.busy || !(tokens >= 10_000)}>
+        </div>
+        <div className="form-hint">Only with a model Storm has no price for (one on a model server): its tokens are counted instead, cached ones included.</div>
+        <div>
+          <button type="submit" className="btn btn-primary" disabled={action.busy || !valid}>
             Save
           </button>
         </div>
-        <div className="form-hint">A chat stops answering once its calls used this many tokens (cached ones included); a new chat starts over.</div>
       </div>
     </form>
   );

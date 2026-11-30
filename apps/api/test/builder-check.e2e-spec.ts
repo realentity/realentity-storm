@@ -2,6 +2,7 @@ import { createPrismaConnection, type PrismaConnection } from "@realentity/storm
 import { type AppDraftConflictView, type BuilderChatView, type PipelineDetailView } from "@realentity/storm-shared";
 import type request from "supertest";
 import { AppDraftsService } from "../src/builder/app-drafts.service";
+import { MAX_CALLS_PER_TURN } from "../src/builder/builder";
 import { callTools, say, ScriptedChat, statePlan, toolResults, userText } from "./support/scripted-chat";
 import { createTestApp, type TestApp } from "./support/test-app";
 
@@ -157,9 +158,9 @@ describe("the builder's check", () => {
     expect(await db.client.appDraftVersion.count()).toBe(1);
 
     const other = await plannedChat();
-    llm.answer(create("app", READING), create("pipeline", COLLECT), say("Built."), ...Array.from({ length: 5 }, () => callTools({ name: "read_part", input: { part: "Book feed" } })));
+    llm.answer(create("app", READING), create("pipeline", COLLECT), say("Built."), ...Array.from({ length: MAX_CALLS_PER_TURN - 3 }, () => callTools({ name: "read_part", input: { part: "Book feed" } })));
     expect(answer(await send(other.chatId, "Agreed."))).toMatchObject(kept);
-    expect(llm.requests).toHaveLength(8);
+    expect(llm.requests).toHaveLength(MAX_CALLS_PER_TURN);
   });
 
   it("a check that fails itself loses nothing, and says so without its details", async () => {
@@ -177,19 +178,19 @@ describe("the builder's check", () => {
   it("too few calls left to fix and answer: the errors are only shown", async () => {
     await takeName();
     const chat = await plannedChat();
-    const reads = Array.from({ length: 4 }, () => callTools({ name: "read_part", input: { part: "Reading list" } }));
+    const reads = Array.from({ length: MAX_CALLS_PER_TURN - 4 }, () => callTools({ name: "read_part", input: { part: "Reading list" } }));
     llm.answer(create("app", READING), ...reads, create("pipeline", COLLECT), say("Built."), say("Never asked."));
     const built = await send(chat.chatId, "Agreed.");
-    expect(llm.requests).toHaveLength(7);
+    expect(llm.requests).toHaveLength(MAX_CALLS_PER_TURN - 1);
     expect(answer(built)).toMatchObject({ text: "Built.", appProposal: { check: { errors: [{ message: TAKEN }] } } });
   });
 
   it("out of calls: what it had made is checked too", async () => {
     await takeName();
     const chat = await plannedChat();
-    llm.answer(create("app", READING), create("pipeline", COLLECT), ...Array.from({ length: 6 }, () => callTools({ name: "read_part", input: { part: "Book feed" } })));
+    llm.answer(create("app", READING), create("pipeline", COLLECT), ...Array.from({ length: MAX_CALLS_PER_TURN - 2 }, () => callTools({ name: "read_part", input: { part: "Book feed" } })));
     const built = await send(chat.chatId, "Agreed.");
-    expect(answer(built)).toMatchObject({ text: expect.stringContaining("That's as far as I got") as unknown, appProposal: { check: { errors: [{ message: TAKEN }] } } });
+    expect(answer(built)).toMatchObject({ text: expect.stringContaining("What I've built so far is kept.") as unknown, appProposal: { check: { errors: [{ message: TAKEN }] } } });
   });
 
   it("the App's saved pipelines as they are now, from a chat that isn't about it", async () => {
