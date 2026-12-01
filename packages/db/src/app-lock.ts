@@ -10,10 +10,10 @@ import { type Prisma } from "./generated/prisma/client";
  */
 type Db = Pick<Prisma.TransactionClient, "$executeRaw" | "$queryRaw">;
 
-/** The App is being saved, or its data changed, for longer than this could wait. Nothing was changed. */
+/** The App (or a pipeline) is being saved, or its data changed, for longer than this could wait. Nothing was changed. */
 export class AppBusyError extends Error {
-  constructor() {
-    super("The App is being saved, or its data is being changed. Nothing was saved: try again");
+  constructor(busy = "The App is being saved, or its data is being changed") {
+    super(`${busy}. Nothing was saved: try again`);
   }
 }
 
@@ -47,16 +47,29 @@ export async function lockItems(tx: Db, appId: string, types: readonly string[],
   );
 }
 
+/**
+ * In a transaction, before its versions are read: the user's pipeline, for a save, a new draft or a discarded one.
+ * They replace or delete its draft, which a save may be making its next version. Its App's lock, when it needs that
+ * too, is taken first. What only refers to the pipeline doesn't wait.
+ */
+export async function lockPipeline(tx: Db, userId: string, pipelineId: string, waitMs: number): Promise<void> {
+  await waitAtMost(tx, waitMs);
+  await busyAfter(
+    () => tx.$queryRaw`SELECT 1 AS held FROM "Pipelines" WHERE "pipelineId" = ${pipelineId}::uuid AND "userId" = ${userId}::uuid FOR NO KEY UPDATE`,
+    "The pipeline is being saved",
+  );
+}
+
 async function waitAtMost(tx: Db, waitMs: number): Promise<void> {
   await tx.$executeRaw`SELECT set_config('lock_timeout', ${`${waitMs}ms`}, true)`;
 }
 
 /** PostgreSQL's lock_not_available (55P03) is what lock_timeout gives. */
-async function busyAfter(wait: () => Promise<unknown>): Promise<void> {
+async function busyAfter(wait: () => Promise<unknown>, busy?: string): Promise<void> {
   try {
     await wait();
   } catch (error) {
-    if (error instanceof Error && /55P03|lock timeout/.test(error.message)) throw new AppBusyError();
+    if (error instanceof Error && /55P03|lock timeout/.test(error.message)) throw new AppBusyError(busy);
     throw error;
   }
 }
