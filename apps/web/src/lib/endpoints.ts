@@ -45,7 +45,6 @@ import {
   type AppPreviewView,
   type AppReportView,
   type BundleCheckView,
-  type SaveAppRequest,
   type BundleMode,
   type BundleExportView,
   type DraftTypeRequest,
@@ -118,8 +117,6 @@ import {
 } from "@realentity/storm-shared";
 import { query, request } from "./api";
 import type { SaveAnswers } from "./draft-conflict";
-
-type DataAnswers = Partial<Pick<SaveAppRequest, "losses" | "choices">>;
 
 /** Every api route the web app uses, typed with the shared DTOs. */
 export const api = {
@@ -288,9 +285,7 @@ export const api = {
     list: () => request<AppSummaryView[]>("GET", "/apps"),
     get: (appId: string) => request<AppDetailView>("GET", `/apps/${appId}`),
     create: (source: string) => request<AppDetailView>("POST", "/apps", { source }),
-    /** M72-T7: what the user chose for what it removes, and the lines they said yes to, as they were shown. */
-    save: (appId: string, source: string, { losses = [], choices = {} }: DataAnswers = {}) =>
-      request<AppDetailView>("PUT", `/apps/${appId}`, { source, losses, choices }),
+    save: (appId: string, source: string) => request<AppDetailView>("PUT", `/apps/${appId}`, { source }),
     /** M72-T7: the saves it can be restored to, what one would change, and one opened as its draft. */
     restorePoints: (appId: string, { offset, limit }: { offset: number; limit: number }) =>
       request<RestoreListView>("GET", `/apps/${appId}/restore?offset=${offset}&limit=${limit}`),
@@ -358,7 +353,7 @@ export const api = {
   bundles: {
     check: (text: string, mode?: BundleMode) => request<BundleCheckView>("POST", "/bundles/check", { text, mode }),
     /** M40-T2: from an example: kept with its App, for its checklist. */
-    save: (text: string, options: DataAnswers & { mode?: BundleMode; example?: { id: string; needs: ExampleNeed[] } } = {}) =>
+    save: (text: string, options: { mode?: BundleMode; example?: { id: string; needs: ExampleNeed[] } } = {}) =>
       request<BundleCheckView>("POST", "/bundles", { text, ...options }),
     exportApp: (appId: string) => request<BundleExportView>("GET", `/bundles/apps/${appId}`),
     exportPipeline: (pipelineId: string) => request<BundleExportView>("GET", `/bundles/pipelines/${pipelineId}`),

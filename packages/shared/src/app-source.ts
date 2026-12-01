@@ -204,8 +204,8 @@ export interface AppCheckView {
   renamed?: RenameView;
   /** M66-T4: other Apps' uses of its types the draft would no longer fit (a type or field renamed or removed): Save asks first. */
   usedBy: AppUsedByView[];
-  /** M72-T6: what the draft removes, and what the saved entities lose by it, a line each: Save asks first. */
-  losses: string[];
+  /** M72-T7e: what the saved data doesn't allow: Save refuses it. */
+  data: AppIssue[];
 }
 
 /** A replaced node keeps the comment on its line. */

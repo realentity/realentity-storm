@@ -4,7 +4,6 @@ import type request from "supertest";
 import { AppDraftsService } from "../src/builder/app-drafts.service";
 import { MAX_CALLS_PER_TURN } from "../src/builder/builder";
 import { callTools, planFor, say, ScriptedChat, statePlan, toolResults, userText } from "./support/scripted-chat";
-import { saveAgreed } from "./support/save-app";
 import { createTestApp, type TestApp } from "./support/test-app";
 
 // M72-T4: what the builder changed is checked with what it affects, as Save checks it: when the message ends, and with
@@ -214,7 +213,7 @@ describe("the builder's check", () => {
     expect(llm.requests).toHaveLength(2);
     expect(answer(changed).appProposal?.check).toEqual({
       errors: [],
-      warnings: ["Book.author removed", '"Report" reads its Book (title, author): it has no field "author"'],
+      warnings: ['"Report" reads its Book (title, author): it has no field "author"'],
     });
 
     const asked = (await saveApp(changed).expect(409)).body as AppDraftConflictView;
@@ -223,10 +222,7 @@ describe("the builder's check", () => {
     expect(await db.client.appVersion.count({ where: { appId } })).toBe(1);
     // A yes to one question isn't a yes to the other.
     await saveApp(changed, { overChanges: true }).expect(409);
-    const losses = ["Book.author removed"];
-    expect((await saveApp(changed, { breakUses: true }).expect(409)).body).toMatchObject({ changedSince: [], usedBy: [], losses });
-    expect((await saveApp(changed, { losses }).expect(409)).body).toMatchObject({ usedBy: [{ app: "Report" }], losses: [] });
-    await saveApp(changed, { breakUses: true, losses }).expect(201);
+    await saveApp(changed, { breakUses: true }).expect(201);
     expect(await db.client.appVersion.count({ where: { appId } })).toBe(2);
   });
 
@@ -239,8 +235,7 @@ describe("the builder's check", () => {
     await agent.put(`/api/apps/${appId}`).send({ source: `${READING}      isbn: { type: text }\n` }).expect(200);
     llm.answer(edit("Reading list", [{ op: "add", at: "types.Book.fields.year", value: { type: "number" } }]), check(), say("The year."));
     const changed = await send(chat.chatId, "Add the year.");
-    const losses = ["Book.author removed", "Book.isbn removed"];
-    const warnings = [expect.stringMatching(/^Changed since this draft began: the App: .*isbn/) as unknown, ...losses, expect.stringContaining('"Report" reads its Book') as unknown];
+    const warnings = [expect.stringMatching(/^Changed since this draft began: the App: .*isbn/) as unknown, expect.stringContaining('"Report" reads its Book') as unknown];
     expect(answer(changed).appProposal?.check).toEqual({ errors: [], warnings });
     expect(toolResults(llm.last)[0].content).toMatch(/^It fits together\. Nothing was run\.\nFor the user to decide \(say it, change nothing for it\):\n- Changed since/);
 
@@ -248,14 +243,14 @@ describe("the builder's check", () => {
     expect([asked.changedSince.length, asked.usedBy.length]).toEqual([1, 1]);
     const still = (await saveApp(changed, { overChanges: true }).expect(409)).body as AppDraftConflictView;
     expect([still.changedSince.length, still.usedBy.length]).toEqual([0, 1]);
-    await saveApp(changed, { overChanges: true, breakUses: true, losses }).expect(201);
+    await saveApp(changed, { overChanges: true, breakUses: true }).expect(201);
   });
 
   it("an App the draft leaves as it is asks nothing about its uses, though one is broken already", async () => {
     const appId = await install(READING);
     await install(REPORT);
     await pipeline(COLLECT);
-    await saveAgreed(agent, appId, WITHOUT_AUTHOR, ["Book.author removed"]);
+    await agent.put(`/api/apps/${appId}`).send({ source: WITHOUT_AUTHOR }).expect(200);
     const chat = await newChat({ appId });
     llm.answer(edit("Book feed", [{ op: "add", at: "description", value: "New books" }]), say("Described."));
     const changed = await send(chat.chatId, "Describe the feed.");
@@ -286,7 +281,7 @@ describe("the builder's check", () => {
     expect(await rows()).toEqual(before);
   });
 
-  it("what only a save finds: encrypted values a field would leave, and another pipeline's command", async () => {
+  it("what only a save finds: data that doesn't allow the change, and another pipeline's command", async () => {
     const secret = READING.replace("author: { type: text }", "author: { type: text, encrypted: true }");
     const appId = await install(secret);
     await db.client.dataEntity.create({ data: { appId, type: "Book", key: "a", value: {}, mine: { author: "sealed" } } });
@@ -308,7 +303,7 @@ describe("the builder's check", () => {
     const changed = await send(chat.chatId, "Don't encrypt the author, and call the command titles.");
     expect(answer(changed).appProposal?.check?.errors).toEqual([
       { path: "", message: expect.stringContaining(`/titles is already "Unrelated"'s command`) as unknown },
-      { path: "", message: expect.stringContaining("Book.author holds an encrypted value") as unknown },
+      { path: "Book.author", message: "can't change like this: 1 item has a value. Add a new field instead" },
     ]);
     await saveApp(changed).expect(409);
     expect(await db.client.appVersion.count({ where: { appId } })).toBe(1);

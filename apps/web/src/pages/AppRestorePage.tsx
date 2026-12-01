@@ -2,6 +2,7 @@ import type { RestorePreviewView, RestoreRequest } from "@realentity/storm-share
 import { IconHistory } from "@tabler/icons-react";
 import { useState, type ReactNode } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
+import { DataIssues } from "../components/DataIssues";
 import { Empty, ErrorAlert, Loading, PageHeader } from "../components/ui";
 import { api } from "../lib/endpoints";
 import { formatDateTime } from "../lib/format";
@@ -128,7 +129,7 @@ export function AppRestorePage() {
 }
 
 function Preview({ preview }: Readonly<{ preview: RestorePreviewView }>) {
-  const { savePointId, app, pipelines, deleted, moved, newer, others } = preview;
+  const { savePointId, app, data, pipelines, deleted, moved, newer, others } = preview;
   return (
     <div className="row g-3">
       <div className="col-lg-6">
@@ -151,6 +152,7 @@ function Preview({ preview }: Readonly<{ preview: RestorePreviewView }>) {
             they are.
           </div>
         )}
+        <DataIssues issues={data} testId="restore-data-issues" />
         {others.length > 0 && (
           <div className="alert alert-warning mb-0" data-testid="restore-others">
             <Lines lines={others} none="" />
@@ -179,7 +181,7 @@ function Preview({ preview }: Readonly<{ preview: RestorePreviewView }>) {
               <strong>Deleted data doesn't come back.</strong> Only a database backup can bring it back. Items that are still there keep their values.
             </li>
             <li>It opens as a draft. Nothing is saved until you choose Save all.</li>
-            <li>If it removes something that has data, Save all asks what to do with that data first.</li>
+            <li>If the saved data doesn't allow it, such as when it removes a field that has data now, Save all refuses it and saves nothing.</li>
             <li>If it would break a pipeline that isn't restored, Save all refuses it and saves nothing.</li>
             <li>Current names stay, and pipelines stay on or off.</li>
             <li>What the App and its pipelines need, and links to other Apps, may have to be set up again.</li>

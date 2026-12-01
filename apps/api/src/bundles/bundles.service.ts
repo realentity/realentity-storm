@@ -48,7 +48,7 @@ export class BundlesService {
     return (await this.read(userId, text, mode)).view;
   }
 
-  async save(userId: string, { text, mode, losses, choices, example }: BundleRequest): Promise<BundleCheckView> {
+  async save(userId: string, { text, mode, example }: BundleRequest): Promise<BundleCheckView> {
     const { view, app, pipelines, setup } = await this.read(userId, text, mode);
     if (!view.ok) throw new BadRequestException({ message: "The file has problems: nothing was saved", ...view });
     if (!mode && view.items.some((i) => i.id !== null)) {
@@ -64,9 +64,8 @@ export class BundlesService {
           const checklist = example ?? (setup ? { id: fileName(setup.name), needs: setup.needs } : null);
           if (checklist) await this.prisma.client.app.update({ where: { appId: item.id }, data: { example: checklist } });
         } else if (item.action === "update") {
-          // Its pipelines in the file were checked against it: their saved versions, replaced next, aren't. What it
-          // removes is asked about there (M72-T7).
-          await this.apps.save(userId, item.id!, app.source, { savedWith: pipelines.map((p) => p.name), losses, choices });
+          // Its pipelines in the file were checked against it: their saved versions, replaced next, aren't.
+          await this.apps.save(userId, item.id!, app.source, { savedWith: pipelines.map((p) => p.name) });
         }
       }
       for (const pipeline of pipelines) {
@@ -148,21 +147,21 @@ export class BundlesService {
     // The App: checked as Save would, and what it changes against the one there is by its name.
     const appDocument = appDocuments[0];
     let app: AppDefinition | null = null;
-    let losses: string[] = [];
     if (appDocument) {
       const checked = checkAppSource(appDocument.source);
       app = checked.definition;
       const name = app?.name ?? appDocument.name ?? "App";
       const existing = app ? await this.apps.byName(userId, app.name) : null;
       const changes = existing && app ? diffApps(existing.definition, app) : [];
-      if (existing && app) losses = await this.apps.lossesOf(existing.appId, existing.definition, app);
+      // M72-T7e: what the saved data doesn't allow: a copy of its own, or the App as it is.
+      const data = existing && app ? await this.apps.dataIssuesOf(existing.appId, existing.definition, app) : [];
       items.push({
         kind: "app",
         name,
         id: existing?.appId ?? null,
         action: !existing ? "create" : changes.length > 0 ? "update" : "same",
         changes,
-        errors: checked.errors.map((e) => at(appDocument, e)),
+        errors: [...checked.errors.map((e) => at(appDocument, e)), ...data],
       });
     }
 
@@ -209,7 +208,7 @@ export class BundlesService {
     const broken = app ? await this.apps.brokenBy(userId, app.name, app, [...seen]) : [];
     const ok = errors.length === 0 && items.every((i) => i.errors.length === 0) && broken.length === 0;
     return {
-      view: { ok, errors, items, broken, losses } satisfies BundleCheckView,
+      view: { ok, errors, items, broken } satisfies BundleCheckView,
       setup,
       app: appDocument && app ? { source: appDocument.source } : null,
       pipelines: pipelineDocuments.map((d, i) => ({ source: d.source, name: items.filter((x) => x.kind === "pipeline")[i].name })),

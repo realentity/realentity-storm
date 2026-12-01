@@ -195,10 +195,19 @@ types:
   left out and said in `invalid`; an item without a required field, or without its key, isn't saved. What the type
   doesn't name is kept with the entity as it came: also a field you removed, when a pipeline still sends it (an
   encrypted one's as plain text, so change the pipeline too).
-- **Changing an App with data (M72):** what a save removes is deleted with it, values, items and files, after it says
-  how much and you say yes. A renamed field or type is one removed and one added, so it asks whether what it holds
-  moves or is deleted; a removed stage's items always move, to the stage you choose. Encrypted values can't be
-  moved. Deleted data comes back only from a database backup. No pipeline starts by it.
+- **Changing an App with data (M72):** saving an App never changes its data: not from the designer, an import, the
+  builder or Restore. A change the data doesn't allow is refused, with the reasons, and nothing is saved:
+  - A field with a value in any item can't be removed, and only its `label`, `help`, `required`, `when`, `match`,
+    `unique` and `caseSensitive` can change, or an enum get new values. For anything else, add a new field. For
+    another name on the pages, change its `label`.
+  - A type with items can't be removed or renamed, nor its key or its own `mine` changed.
+  - A stage with items in it can't be removed. The first stage can't change while items have none set (they count
+    as in the first), nor all stages go while any item has a stage or stage dates.
+  - A field or type added under a name that items already have has to fit all of them. Over such values, a field
+    can't be `mine`, encrypted, a file, an image or a credential.
+
+  Items no longer in their source count too. A field or type with data can't be removed for now; an import can
+  still be installed as a copy.
 - **`mine: true`:** a field you set; no pipeline can write it, and every save keeps it.
 - **`encrypted: true` (M52):** a secret the App keeps, a token or a password to send elsewhere (a repository's GitHub
   secrets). Only on a `text` or `longtext` field that isn't the key, the title or a currency. It is sealed in the
@@ -210,18 +219,18 @@ types:
   give it keeps the one there. Only `http.request` sends it, in `headers`, `query` or `body` (§4.2); `{{item.value}}`
   anywhere else is refused when the pipeline is saved, and a whole item reaching another step (an LLM's, a
   notification's) shows `***` there. `{{item.value.hash}}` is a keyed hash of the value, usable anywhere: whether it
-  changed since it was last sent, without opening it. A `where` or `sort` can't name it. A version that makes a field encrypted seals the values it holds; one that stops it is
-  refused while any entity holds a value (clear them, or remove the field). `pnpm keys:rotate` and `storm check` cover
+  changed since it was last sent, without opening it. A `where` or `sort` can't name it. A field with values can't
+  become encrypted, nor stop being it (clear them first, or add a new field). `pnpm keys:rotate` and `storm check` cover
   them.
 - **`auto: true` on the key (M48):** Storm makes the key (12 letters and digits) when an entity is added, on its list
   or by a pipeline's item without one, so what names it (a task's title) can change. Only on a text key.
 - **Versions:** each save of an App is a new version, with what changed. A version that would break one of its
   pipelines (a type, field or name they use gone) is refused, naming each pipeline and why.
 - **Restore:** *Restore* on an App's page lists its earlier saves. Choose one to see what it would change, then open
-  it as a draft: the App, and its pipelines as they were with it. *Save all* saves it, after its usual questions.
-  Names and switches stay as they are, and items change only as it says and you agree to. Deleted data and deleted
-  pipelines don't come back, and a pipeline that has left the App stays where it is. From before Storm recorded
-  which versions belong together, only the App can be restored.
+  it as a draft: the App, and its pipelines as they were with it. *Save all* saves it, after its usual checks. Names
+  and switches stay as they are, and no data changes: if the data doesn't allow it, the preview says so and *Save
+  all* refuses it. Deleted data and deleted pipelines don't come back, and a pipeline that has left the App stays
+  where it is. From before Storm recorded which versions belong together, only the App can be restored.
 - **A type from a source:** on the App's editor, *Try the source* dry-runs a pipeline and drafts a type from a
   step's items: each field's kind from its values, without the LLM. A draft to rename and trim before saving.
 
@@ -601,7 +610,8 @@ Reads entities of a type of the pipeline's App (§2.5) as items, your (`mine`) f
 the App uses (`uses:`, §2.5): from the App you chose for it, only the fields the use names, never a target.
 - In: `type`, `where` (as `data.filter`, on the type's fields), `sort` (`"-salary"`, `"@firstSeen"`), `limit` [100],
   `removed` [false: the removed ones instead], `stageDates` [false: with stages, each item's `@stages`, when it
-  first reached each stage, e.g. `{ applied: "2026-11-02T09:00:00.000Z" }`; sort and filter on it as `@stages.applied`;
+  first reached each stage the type has, e.g. `{ applied: "2026-11-02T09:00:00.000Z" }`; sort and filter on it as
+  `@stages.applied`;
   `data.save` never keeps an `@` name].
 - Out: `items` (typed by the type: `{{item.salary}}` is checked), `count` (matching, before `limit`).
 

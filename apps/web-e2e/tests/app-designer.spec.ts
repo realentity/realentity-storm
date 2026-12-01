@@ -657,49 +657,7 @@ test("a first App and pipeline say where to start and what each tab holds", asyn
   await expect(page.getByTestId("tab-intro")).toContainText("same pipeline");
 });
 
-// M72-T7: an update from a file could remove a field with values without a word
-test("an import that removes something of an App asks first, with what happens to its data", async ({ page }) => {
-  const name = unique("Plants");
-  const app = (fields: string) => `name: ${name}
-types:
-  Plant:
-    key: id
-    mine: true
-    fields:
-      id: { type: text, required: true }
-${fields}`;
-  const created = await page.request.post("/api/apps", { data: { source: app("      pot: { type: text }\n") } });
-  expect(created.status(), await created.text()).toBe(201);
-  const { appId } = (await created.json()) as { appId: string };
-  const version = async () => ((await (await page.request.get(`/api/apps/${appId}`)).json()) as { version: number }).version;
-
-  await page.goto("/apps");
-  await page.getByTestId("import-yaml").click();
-  await page.getByTestId("import-text").fill(app(""));
-  await page.getByTestId("import-mode-update").check();
-  await expect(page.getByTestId("import-losses")).toContainText("Plant.pot removed");
-  await page.getByTestId("import-save").click();
-  const conflict = page.getByTestId("import-conflict");
-  await expect(conflict).toContainText(`Saving "${name}" changes saved data`);
-  await expect(conflict.getByTestId("loss-list")).toHaveText("Plant.pot removed");
-  await conflict.getByRole("button", { name: "Don't save" }).click();
-  await expect(conflict).toHaveCount(0);
-  expect(await version()).toBe(1);
-
-  // Asked about this file only: another one starts over.
-  await page.getByTestId("import-save").click();
-  await expect(conflict).toBeVisible();
-  await page.getByTestId("import-text").fill(app("      size: { type: text }\n"));
-  await expect(conflict).toHaveCount(0);
-  await page.getByTestId("import-mode-update").check();
-  await page.getByTestId("import-save").click();
-  await expect(conflict.getByTestId("loss-list")).toHaveText("Plant.pot removed");
-  await conflict.getByTestId("import-anyway").click();
-  await expect(page).toHaveURL(new RegExp(`/apps/${appId}$`));
-  expect(await version()).toBe(2);
-});
-
-// M72-T7: a renamed field loses nothing unless the user says so
+// M72-T7e: a save never changes data: one that the data doesn't allow says why, and changes nothing
 const SHELF = (name: string, fields: string, states = "[new, read, done]") => `name: ${name}
 types:
   Book:
@@ -726,69 +684,50 @@ async function shelf(page: Page, name: string) {
   return { appId, book };
 }
 
-test("the designer asks what happens to what a rename and a removed stage hold, then says the result, before it deletes", async ({ page }) => {
+test("the designer says what the saved data doesn't allow, before Save and when it refuses; the rest can be saved", async ({ page }) => {
   const name = unique("Shelf");
   const { appId, book } = await shelf(page, name);
+  const before = await book();
+  const version = async () => ((await (await page.request.get(`/api/apps/${appId}`)).json()) as { version: number }).version;
   await page.goto(`/apps/${appId}/edit`);
   await page.getByTestId("tab-yaml").click();
-  // Two fields go, one is new; the stage its book is in goes too.
-  await page.getByTestId("app-source").fill(SHELF(name, TEXT("writer"), "[read, done]").replace("initial: new", "initial: read").replace("from: new", "from: read"));
-  await expect(page.getByTestId("app-losses")).toContainText("Save asks whether to move these values to Book.writer, or delete them");
+  // Renamed, and the stage its book is in gone.
+  await page.getByTestId("app-source").fill(SHELF(name, TEXT("writer", "place"), "[read, done]").replace("initial: new", "initial: read").replace("from: new", "from: read"));
+  const issues = page.getByTestId("app-data-issues").getByRole("listitem");
+  const reasons = ["Book.author can't be removed: 1 item has a value", "Book stage new can't be removed: 1 item is in it"];
+  await expect(issues).toHaveText(reasons);
+  await expect(page.getByTestId("app-check")).toContainText("2 problems");
   await page.getByTestId("save-app").click();
+  const refusal = page.getByRole("alert").filter({ hasText: `The data saved in "${name}" doesn't allow this change` });
+  await expect(refusal.getByRole("listitem")).toHaveText(reasons);
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  expect([await version(), await book()]).toEqual([1, before]);
 
-  const dialog = page.getByRole("dialog");
-  await expect(dialog).toContainText("What should happen to this data?");
-  const choice = (text: string) => dialog.getByTestId("data-choice").filter({ hasText: text });
-  // Nothing is chosen for the user, and nothing goes on until all is.
-  await expect(dialog.getByRole("radio", { checked: true })).toHaveCount(0);
-  await expect(dialog.getByTestId("save-anyway")).toHaveText("Continue");
-  await expect(dialog.getByTestId("save-anyway")).toBeDisabled();
-  await choice("Book.author removed").getByLabel("Move the values to Book.writer").check();
-  // One field takes one only.
-  await expect(choice("Book.place removed").getByLabel("Move the values to Book.writer")).toBeDisabled();
-  await choice("Book.place removed").getByLabel("Delete them permanently").check();
-  await expect(dialog.getByTestId("save-anyway")).toBeDisabled();
-  await choice("Book stage new removed").getByRole("combobox").selectOption("read");
-  await dialog.getByTestId("save-anyway").click();
-
-  await expect(dialog).toContainText("changes saved data");
-  await expect(dialog.getByTestId("loss-list").getByRole("listitem")).toHaveText([
-    "Book.author → Book.writer: values of 1 item moved",
-    "Book.place removed: values of 1 item deleted permanently",
-    "Book stage new removed: 1 item moved to read; the date 1 item reached it deleted permanently",
-  ]);
-  await expect(dialog.getByTestId("deletes-note")).toContainText("Deleted data can't be recovered without a database backup.");
-  await dialog.getByRole("button", { name: "Keep editing" }).click();
-  expect(await book()).toMatchObject({ author: "Herbert", place: "Attic" });
-
-  // Asked again from the start.
+  // A new field beside it, and another name on the page, are allowed.
+  await page.getByTestId("app-source").fill(SHELF(name, `      author: { type: text, label: Written by }\n${TEXT("place", "writer")}`));
+  await expect(page.getByTestId("app-changes")).toContainText("Book.writer added");
+  await expect(page.getByTestId("app-data-issues")).toHaveCount(0);
   await page.getByTestId("save-app").click();
-  await choice("Book.author removed").getByLabel("Move the values to Book.writer").check();
-  await choice("Book.place removed").getByLabel("Delete them permanently").check();
-  await choice("Book stage new removed").getByRole("combobox").selectOption("read");
-  await dialog.getByTestId("save-anyway").click();
-  await expect(dialog.getByTestId("save-anyway")).toHaveText("Delete permanently and save");
-  await dialog.getByTestId("save-anyway").click();
   await expect(page).toHaveURL(new RegExp(`/apps/${appId}$`));
-  expect(await book()).toEqual({ id: "Dune", writer: "Herbert", status: "read" });
+  expect([await version(), await book()]).toEqual([2, before]);
 });
 
-test("an import asks the same; when nothing is deleted, it doesn't say it is", async ({ page }) => {
+test("an import the saved data doesn't allow can't update the App; it can be installed as a copy", async ({ page }) => {
   const name = unique("Shelf");
   const { appId, book } = await shelf(page, name);
+  const before = await book();
   await page.goto("/apps");
   await page.getByTestId("import-yaml").click();
   await page.getByTestId("import-text").fill(SHELF(name, TEXT("writer", "place")));
   await page.getByTestId("import-mode-update").check();
+  const dialog = page.getByRole("dialog");
+  const reason = dialog.getByText("can't be removed: 1 item has a value");
+  await expect(reason).toBeVisible();
+  await expect(page.getByTestId("import-save")).toBeDisabled();
+  await page.getByTestId("import-mode-copy").check();
+  await expect(reason).toHaveCount(0);
   await page.getByTestId("import-save").click();
-  const conflict = page.getByTestId("import-conflict");
-  await expect(conflict.getByTestId("import-anyway")).toBeDisabled();
-  await conflict.getByLabel("Move the values to Book.writer").check();
-  await conflict.getByTestId("import-anyway").click();
-  await expect(conflict.getByTestId("loss-list")).toHaveText("Book.author → Book.writer: values of 1 item moved");
-  await expect(conflict.getByTestId("deletes-note")).toHaveCount(0);
-  await expect(conflict.getByTestId("import-anyway")).toHaveText("Save anyway");
-  await conflict.getByTestId("import-anyway").click();
-  await expect(page).toHaveURL(new RegExp(`/apps/${appId}$`));
-  expect(await book()).toMatchObject({ writer: "Herbert", place: "Attic" });
+  await expect(page).toHaveURL(/\/apps\/[0-9a-f-]{36}$/);
+  expect(page.url()).not.toContain(appId);
+  expect(await book()).toEqual(before);
 });

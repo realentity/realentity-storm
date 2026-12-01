@@ -1,4 +1,3 @@
-import { SealKeys, sealField } from "@realentity/storm-crypto";
 import { Prisma } from "@realentity/storm-db";
 import {
   appMap,
@@ -11,18 +10,13 @@ import {
   type AppMapView,
   checkAppSource,
   definitionToSource,
-  encryptedFields,
   entityValueAt,
-  isSealed,
   readAppSource,
-  sealedAt,
   type AddFieldRequest,
   type AppCheckRequest,
   type AppCheckView,
   type AppDefinition,
   type AppDetailView,
-  type AppDraftConflictView,
-  type DataChoices,
   type AppDriftView,
   type AppIssue,
   type AppSaveRefusal,
@@ -35,15 +29,15 @@ import {
   type EntityListView,
   type EntityQuery,
 } from "@realentity/storm-shared";
-import { diffApps, draftField, draftType, leafValues, PipelineCompiler, planData, typesTouched, type CompileContext, type DataPlan } from "@realentity/storm-steps";
+import { dataIssues, diffApps, draftField, draftType, leafValues, PipelineCompiler, type CompileContext } from "@realentity/storm-steps";
 import { BadRequestException, ConflictException, Injectable, NotFoundException, UnprocessableEntityException } from "@nestjs/common";
 import { parse as parseYaml, parseDocument, stringify } from "yaml";
 import { PrismaService } from "../database/prisma.service";
 import { BindingsService } from "../bindings/bindings.service";
 import { AppUsesService } from "./app-uses.service";
 import { AppFilesService } from "./app-files.service";
-import { changeValues, countHolding, storedData, writePlan } from "./app-data";
-import { holdItems, savingApp } from "./app-lock";
+import { readItems } from "./app-data";
+import { savingApp } from "./app-lock";
 import { pipelinesByApp } from "./app-pipelines";
 import { keepSavePoint } from "./save-points";
 import { AppImportsService } from "./app-imports.service";
@@ -52,8 +46,6 @@ type Item = Record<string, unknown>;
 
 interface SavedApp {
   savedWith?: readonly string[];
-  losses?: readonly string[];
-  choices?: DataChoices;
 }
 
 /**
@@ -69,7 +61,6 @@ export class AppsService {
     private readonly imports: AppImportsService,
     private readonly files: AppFilesService,
     private readonly bindings: BindingsService,
-    private readonly keys: SealKeys,
     private readonly uses: AppUsesService,
   ) {}
 
@@ -418,17 +409,15 @@ export class AppsService {
    * The next version. Every pipeline of the App (by its old name) is compiled against it first: one that no longer
    * compiles refuses the save, named with its errors. `savedWith`: the pipelines the caller saves with it, in one
    * transaction, whose next versions it compiled against this one: what is saved of them now doesn't count (a field
-   * renamed with the pipeline that uses it, M72-T4). Last, what it removes and its data loses is asked about, whoever
-   * saves it: `losses` is what the user said yes to, line by line, so a removal or a count they weren't shown is asked
-   * about again (M72-T7). Before that, whether what is removed holds is moved or deleted, where it can be moved:
-   * `choices`. All of it in one transaction with the App to itself: none of its data changes between what it asks
-   * about, the new version and what that does to the data. No pipeline is told of it, so none starts.
+   * renamed with the pipeline that uses it, M72-T4). It never changes the App's data: one that the data doesn't allow
+   * is refused, whoever saves it (M72-T7e). All of it in one transaction with the App to itself: none of its data
+   * changes between that check and the new version.
    */
   save(userId: string, appId: string, source: string, saved: SavedApp = {}): Promise<AppDetailView> {
     return savingApp(this.prisma, userId, appId, () => this.saveNow(userId, appId, source, saved));
   }
 
-  private async saveNow(userId: string, appId: string, source: string, { savedWith = [], losses = [], choices = {} }: SavedApp): Promise<AppDetailView> {
+  private async saveNow(userId: string, appId: string, source: string, { savedWith = [] }: SavedApp): Promise<AppDetailView> {
     const definition = parseApp(source);
     const app = await this.prisma.client.app.findFirst({ where: { appId, userId } });
     const current = app?.currentVersionId
@@ -439,27 +428,12 @@ export class AppsService {
     if (changes.length === 0) throw new UnprocessableEntityException("No changes compared to the current version");
 
     const previous = readAppSource(current.source);
-    // Key rotation takes no lock of the App: the items this reads or seals wait for it, and it for them.
-    const sealing = Object.keys(definition.types).filter((type) => newlyEncrypted(previous, definition, type).length > 0);
-    await holdItems(this.prisma, appId, [...new Set([...typesTouched(previous, definition), ...sealing])]);
     const refusal = await this.refusalOf(userId, { appId, name: app.name, definition: previous }, definition, savedWith);
     if (refusal) throw new ConflictException(refusal);
-    const plan = await this.planOf(appId, previous, definition, choices);
-    const question = { changedSince: [], usedBy: [], choices: plan.ask, losses: [], deletes: false };
-    if (plan.ask.length > 0) {
-      throw new ConflictException({ ...question, message: "What should happen to this data?" } satisfies AppDraftConflictView);
-    }
-    if (plan.lines.some((line) => !losses.includes(line))) {
-      const message = `Saving "${definition.name}" changes saved data`;
-      throw new ConflictException({ ...question, message, losses: plan.lines, deletes: plan.deletes } satisfies AppDraftConflictView);
-    }
     await keepSavePoint(this.prisma, appId);
     const refs = toJson(await this.appRefsOf(userId, definition));
     await this.unique(() =>
       this.prisma.client.$transaction(async (tx) => {
-        await writePlan(tx, appId, plan, (of) => this.files.remove(appId, of));
-        // As its data is now: a type moved is under its new name, and what moved to an encrypted field isn't sealed yet.
-        await this.encryptionOn(tx, appId, plan.before, definition);
         const version = await tx.appVersion.create({
           data: { appId, version: current.version + 1, definition: toJson(definition), source, changeSummary: changes.join("\n"), refs },
         });
@@ -474,8 +448,8 @@ export class AppsService {
 
   /**
    * M72-T4: why a next version of the App (`saved`, as it is now) is refused, null when it isn't: its pipelines that
-   * would break, but those saved with it; then encrypted values it would leave. Read only: the builder's check asks it
-   * too.
+   * would break, but those saved with it; then its data, when that doesn't allow it (M72-T7e). Read only: the
+   * builder's check asks it too.
    */
   async refusalOf(
     userId: string,
@@ -491,8 +465,8 @@ export class AppsService {
         pipelines: broken,
       };
     }
-    const held = await this.encryptionOff(saved.appId, saved.definition, definition);
-    return held ? { message: held, errors: [] } : null;
+    const errors = await this.dataIssuesOf(saved.appId, saved.definition, definition);
+    return errors.length > 0 ? { message: `The data saved in "${saved.name}" doesn't allow this change`, errors } : null;
   }
 
   /** M66-T4: other Apps' uses a version of this App would no longer fit: said, and a save asks first. */
@@ -500,63 +474,9 @@ export class AppsService {
     return this.uses.brokenBy(userId, appId, definition);
   }
 
-  /**
-   * M72-T6: what a version of this App removes, and what happens to its saved entities, those no longer in their source
-   * too; where the user has to choose, that Save asks. Read only.
-   */
-  async lossesOf(appId: string, before: AppDefinition, after: AppDefinition): Promise<string[]> {
-    return (await this.planOf(appId, before, after, {})).lines;
-  }
-
-  /** M72-T7: what a version of this App does to its data, as chosen. Read only. */
-  private planOf(appId: string, before: AppDefinition, after: AppDefinition, choices: DataChoices): Promise<DataPlan> {
-    return planData(before, after, storedData(this.prisma.client, appId), choices, new Date().toISOString());
-  }
-
-  /**
-   * M52: a field that stops being encrypted while entities hold a value for it: refused (why), as only the worker could
-   * open them. Clear them on their pages first, or remove the field.
-   */
-  private async encryptionOff(appId: string, before: AppDefinition, after: AppDefinition): Promise<string | null> {
-    for (const [typeName, type] of Object.entries(before.types)) {
-      for (const field of encryptedFields(type)) {
-        const now = after.types[typeName]?.fields[field];
-        if (!now || now.encrypted) continue;
-        const held = await countHolding(this.prisma.client, appId, typeName, field);
-        if (held > 0) {
-          return `${typeName}.${field} holds ${held === 1 ? "an encrypted value" : `${held} encrypted values`}: clear ${held === 1 ? "it" : "them"} first, or remove the field, to keep it unencrypted`;
-        }
-      }
-    }
-    return null;
-  }
-
-  /** M52: a field that becomes encrypted: the values entities hold for it are sealed with the version that says so. */
-  private async encryptionOn(tx: Prisma.TransactionClient, appId: string, before: AppDefinition, after: AppDefinition): Promise<void> {
-    for (const typeName of Object.keys(after.types)) {
-      const fields = newlyEncrypted(before, after, typeName);
-      if (fields.length === 0) continue;
-      await changeValues(tx, appId, typeName, (entity) => {
-        let changed = false;
-        const seal = (values: Record<string, unknown>) => {
-          const out = { ...values };
-          for (const field of fields) {
-            const value = out[field];
-            if (value === undefined || value === null || isSealed(value)) continue;
-            // A number or anything else a pipeline wrote under it before: text, as the field is.
-            out[field] = sealField(
-              this.keys,
-              sealedAt(appId, typeName, entity.key, field),
-              typeof value === "string" ? value : JSON.stringify(value),
-            );
-            changed = true;
-          }
-          return out;
-        };
-        const sealed = { value: seal(entity.value), mine: seal(entity.mine) };
-        return changed ? sealed : null;
-      });
-    }
+  /** M72-T7e: why the saved data of this App doesn't allow a version of it, entities no longer in their source too. Read only. */
+  dataIssuesOf(appId: string, before: AppDefinition, after: AppDefinition): Promise<AppIssue[]> {
+    return dataIssues(before, after, readItems(this.prisma.client, appId));
   }
 
   /**
@@ -567,7 +487,7 @@ export class AppsService {
     const app = appId ? await this.prisma.client.app.findFirst({ where: { appId, userId } }) : null;
     if (appId && !app) throw new NotFoundException();
     const { definition, errors } = checkAppSource(source);
-    if (!definition) return { ok: false, errors, pipelines: [], changes: [], usedBy: [], losses: [] };
+    if (!definition) return { ok: false, errors, pipelines: [], changes: [], usedBy: [], data: [] };
     const current = app?.currentVersionId
       ? await this.prisma.client.appVersion.findUnique({ where: { appVersionId: app.currentVersionId } })
       : null;
@@ -581,9 +501,9 @@ export class AppsService {
         : undefined;
     // M66-T4: other Apps' uses it would no longer fit: said, and Save asks first.
     const usedBy = app ? await this.usesBrokenBy(userId, app.appId, definition) : [];
-    // M72-T6: what it removes and its data loses: said, and Save asks first.
-    const losses = app && before ? await this.lossesOf(app.appId, before, definition) : [];
-    return { ok: pipelines.length === 0, errors: [], pipelines, changes, ...(renamed ? { renamed } : {}), usedBy, losses };
+    // M72-T7e: what its data doesn't allow: Save refuses it.
+    const data = app && before ? await this.dataIssuesOf(app.appId, before, definition) : [];
+    return { ok: pipelines.length === 0 && data.length === 0, errors: [], pipelines, changes, ...(renamed ? { renamed } : {}), usedBy, data };
   }
 
   async entities(userId: string, appId: string, typeName: string, query: EntityQuery): Promise<EntityListView> {
@@ -693,11 +613,6 @@ export class AppsService {
       throw error;
     }
   }
-}
-
-/** M52: a type's fields that become encrypted. */
-function newlyEncrypted(before: AppDefinition, after: AppDefinition, type: string): string[] {
-  return encryptedFields(after.types[type]).filter((field) => !before.types[type]?.fields[field]?.encrypted);
 }
 
 function parseApp(source: string): AppDefinition {

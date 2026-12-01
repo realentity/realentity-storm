@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { type AppIssue } from "./app";
 
 /**
  * M72-T7: what an App can be restored to: a save point (the versions of the App and its pipelines that belong
@@ -28,6 +29,8 @@ export interface RestorePreviewView {
   dateCreated: string;
   /** What changes in the App; none: it stays as it is. */
   app: string[];
+  /** M72-T7e: what the saved data doesn't allow of that: Save all would refuse it. */
+  data: AppIssue[];
   /** Its pipelines that differ now, by their names now. */
   pipelines: { name: string; changes: string[] }[];
   /** Its pipelines then that can't be restored, by their last known names. */

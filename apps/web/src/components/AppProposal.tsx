@@ -92,7 +92,7 @@ export function AppProposal({
           <DraftConflict
             conflict={asked.conflict}
             busy={action.busy}
-            onSave={(picked) => void save(agreedTo(asked.answers, asked.conflict, picked))}
+            onSave={() => void save(agreedTo(asked.answers, asked.conflict))}
             onKeep={() => setAsked(null)}
             testId="app-proposal-conflict"
             saveTestId="save-app-over-changes"
