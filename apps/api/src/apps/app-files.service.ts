@@ -72,15 +72,6 @@ export class AppFilesService {
     await this.prisma.afterCommit(() => removeFromDisk(this.env.DOCUMENTS_DIR, gone));
   }
 
-  /** With a save that deletes them: every file of a type, or of one field of it, from disk after it. */
-  async remove(appId: string, { type, field = null }: { type: string; field?: string | null }): Promise<void> {
-    // Only where they are: they may be many.
-    const gone = await this.prisma.client.$queryRaw<{ path: string; thumbPath: string | null }[]>`
-      DELETE FROM "AppFiles" WHERE "appId" = ${appId}::uuid AND "type" = ${type} AND (${field}::text IS NULL OR "field" = ${field}::text)
-      RETURNING "path", "thumbPath"`;
-    if (gone.length > 0) await this.prisma.afterCommit(() => removeFromDisk(this.env.DOCUMENTS_DIR, gone));
-  }
-
   async file(userId: string, appFileId: string, thumb: boolean): Promise<{ stream: ReadStream; mime: string; name: string; size: number; image: boolean }> {
     const row = await this.prisma.client.appFile.findFirst({ where: { appFileId, app: { userId } } });
     const path = thumb ? row?.thumbPath : row?.path;

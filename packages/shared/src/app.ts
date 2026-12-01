@@ -1559,37 +1559,8 @@ export interface AppDetailView extends AppSummaryView {
   versions: AppVersionSummaryView[];
 }
 
-/**
- * M72-T6: the removals and lost data the user said yes to, each line as it was shown: any other is asked about. Asked of
- * every save of an App there is: the designer's, an import's (M72-T7), Save all's.
- */
-export const AgreedLossesSchema = z.array(z.string().max(2000)).max(2000).default([]);
-
-/**
- * M72-T7: what the user chose for what a removed type, field or stage holds, by its question's id: where it moves, or
- * null to delete it. One that wasn't offered is asked again.
- */
-export const DataChoicesSchema = z
-  .record(z.string().max(300), z.string().max(300).nullable())
-  .refine((choices) => Object.keys(choices).length <= 2000, "at most 2000 choices")
-  .default({});
-export type DataChoices = z.output<typeof DataChoicesSchema>;
-
-/** M72-T7: a choice a save asks for before it can say what it does. */
-export interface DataChoiceView {
-  id: string;
-  /** "Bill.vat removed: 12 items have a value" */
-  line: string;
-  /** What would move: "the values". */
-  them: string;
-  /** Where it can move; each takes one removed type's or field's only. */
-  to: { value: string; label: string }[];
-  /** A removed stage's items can only be moved. */
-  canDelete: boolean;
-}
-
 export const SaveAppRequestSchema = z
-  .object({ source: z.string().min(1).max(200_000), losses: AgreedLossesSchema, choices: DataChoicesSchema })
+  .object({ source: z.string().min(1).max(200_000) })
   .strict();
 export type SaveAppRequest = z.infer<typeof SaveAppRequestSchema>;
 
@@ -1600,7 +1571,7 @@ export interface AppIssue {
   line?: number;
 }
 
-/** A save that would break one of its pipelines: refused, naming each one and why. */
+/** A save that would break one of its pipelines, naming each one and why; or that its data doesn't allow (M72-T7e): refused. */
 export interface AppSaveRefusal {
   message: string;
   errors: AppIssue[];

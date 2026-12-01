@@ -98,17 +98,6 @@ uses:
   await expect(conflict).toHaveCount(0);
   await proposal.getByTestId("save-app-proposal").click();
   await conflict.getByTestId("save-app-over-changes").click();
-  // M72-T6: then, on its own, what it removes.
-  await expect(conflict).toContainText(`Saving "${name}" changes saved data`);
-  await expect(conflict.getByTestId("loss-list")).toHaveText("Release.size removed");
-  await expect(conflict.getByTestId("used-by-list")).toHaveCount(0);
-  await conflict.getByRole("button", { name: "Don't save" }).click();
-  await expect(conflict).toHaveCount(0);
-  expect((await draftOf(page, name)).status).toBe("open");
-  await proposal.getByTestId("save-app-proposal").click();
-  await conflict.getByTestId("save-app-over-changes").click();
-  await expect(conflict.getByTestId("loss-list")).toBeVisible();
-  await conflict.getByTestId("save-app-over-changes").click();
   await expect(proposal).toContainText("Saved");
   await expect(proposal.getByTestId("proposal-check")).toHaveCount(0);
 });

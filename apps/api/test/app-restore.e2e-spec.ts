@@ -101,11 +101,7 @@ describe("Restore", () => {
     expect(draft.restored).toBe("Restored from a save with version 1 of the App. Data deleted since doesn't come back.");
     expect([(await pipeline(feed)).currentVersion, await db.client.appVersion.count(), await db.client.appSavePoint.count()]).toEqual([2, 2, before]);
 
-    await saveAll(draft.draftId).then(async (first) => {
-      // What it removes is asked about, as in any save.
-      expect(first.status).toBe(409);
-      await saveAll(draft.draftId, { losses: (first.body as AppDraftConflictView).losses }).expect(201);
-    });
+    await saveAll(draft.draftId).expect(201);
     const app = (await agent.get(`/api/apps/${appId}`).expect(200)).body as AppDetailView;
     expect([app.version, Object.keys(app.definition.types.Book.fields)]).toEqual([3, ["title"]]);
     expect([(await pipeline(feed)).currentVersion, await textOf(feed), (await pipeline(feed)).essential]).toEqual([3, "First", true]);
@@ -115,15 +111,22 @@ describe("Restore", () => {
     expect((await preview(await point(before))).app).toEqual([expect.stringMatching(/^Book\.year added/)]);
   });
 
-  it("a removed field's values are asked about by the server, with their count, and stay deleted when it is restored again", async () => {
+  // M72-T7e
+  it("what the saved data doesn't allow: the preview says it, and Save all refuses it, with no data changed", async () => {
     await saveApp(appSource("Books", YEAR));
-    await db.client.dataEntity.create({ data: { appId, type: "Book", key: "One", value: { title: "One", year: 1999 } } });
-    const draft = await restore(await point(1));
-    const asked = (await saveAll(draft.draftId).expect(409)).body as AppDraftConflictView;
-    expect(asked).toMatchObject({ deletes: true, losses: [expect.stringMatching(/^Book\.year removed: values of 1 item deleted permanently$/)] });
-    await saveAll(draft.draftId, { losses: asked.losses }).expect(201);
-    expect((await db.client.dataEntity.findFirstOrThrow({ where: { appId } })).value).toEqual({ title: "One" });
+    const saved = await db.client.dataEntity.create({ data: { appId, type: "Book", key: "One", value: { title: "One", year: 1999 } } });
+    const issue = { path: "Book.year", message: "can't be removed: 1 item has a value" };
+    expect((await preview(await point(1))).data).toEqual([issue]);
+    expect((await preview(await point(2))).data).toEqual([]);
 
+    const draft = await restore(await point(1));
+    expect((await saveAll(draft.draftId).expect(409)).body).toMatchObject({ errors: [issue] });
+    expect(await db.client.dataEntity.findMany({ where: { appId } })).toEqual([saved]);
+    expect(await db.client.appVersion.count({ where: { appId } })).toBe(2);
+
+    // Deleted since, it isn't in the way; restored again, the field comes back without it.
+    await db.client.dataEntity.update({ where: { dataEntityId: saved.dataEntityId }, data: { value: { title: "One" } } });
+    await saveAll(draft.draftId).expect(201);
     const again = await restore(await point(2));
     expect(again.restored).toContain("Data deleted since doesn't come back.");
     await saveAll(again.draftId).expect(201);
@@ -145,9 +148,7 @@ describe("Restore", () => {
     const draft = await restore(then);
     expect([draft.name, [...draft.pipelines].sort()]).toEqual(["Library", ["Later", "News"]]);
     expect(draft.source).toContain("run: News");
-    const asked = (await saveAll(draft.draftId).expect(409)).body as AppDraftConflictView;
-    expect(asked.changedSince).toEqual([]);
-    await saveAll(draft.draftId, { losses: asked.losses }).expect(201);
+    await saveAll(draft.draftId).expect(201);
     expect([(await pipeline(feed)).name, await textOf(feed)]).toEqual(["News", "First"]);
     expect((await pipeline(after)).current!.definition).toMatchObject({ name: "Later", app: "Library", trigger: { pipeline: "News" }, refs: { pipelines: { News: feed } } });
     expect(await db.client.pipeline.count()).toBe(2);
@@ -187,8 +188,7 @@ describe("Restore", () => {
     const draft = await restore(then);
     expect(draft.pipelines).toEqual([]);
     expect(draft.restored).toContain("Deleted, so not restored: Gone. No longer in this App, so not restored: Moved away, Out.");
-    const asked = (await saveAll(draft.draftId).expect(409)).body as AppDraftConflictView;
-    await saveAll(draft.draftId, { losses: asked.losses }).expect(201);
+    await saveAll(draft.draftId).expect(201);
     expect(await Promise.all([moved, out, newer].map(async (id) => (await pipeline(id)).currentVersion))).toEqual([2, 2, 1]);
     expect(await db.client.pipeline.count({ where: { name: "Gone" } })).toBe(0);
   });

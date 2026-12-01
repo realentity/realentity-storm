@@ -2,7 +2,6 @@ import { createPrismaConnection, type PrismaConnection } from "@realentity/storm
 import { type AppDetailView, type PipelineDetailView } from "@realentity/storm-shared";
 import { TestEnvironment } from "@realentity/storm-testing";
 import type request from "supertest";
-import { saveAgreed } from "./support/save-app";
 import { createTestApp, type TestApp } from "./support/test-app";
 
 const APP = (buttons = false) => `name: Shelf
@@ -72,7 +71,7 @@ describe("deleting Apps and pipelines", () => {
       .expect(200);
     const started = await agent.delete(`/api/pipelines/${pipeline.pipelineId}`).expect(409);
     expect((started.body as { message: string }).message).toBe('a button of "Shelf" starts "Books in": change it first');
-    await saveAgreed(agent, app.appId, APP(), ["list page of Book removed"]);
+    await agent.put(`/api/apps/${app.appId}`).send({ source: APP() }).expect(200);
 
     await agent.delete(`/api/pipelines/${pipeline.pipelineId}`).expect(204);
     expect(await db.client.pipeline.count({ where: { pipelineId: pipeline.pipelineId } })).toBe(0);
@@ -115,7 +114,7 @@ describe("deleting Apps and pipelines", () => {
       .body as AppDetailView;
     const started = await agent.post(`/api/apps/${app.appId}/uninstall`).expect(409);
     expect((started.body as { message: string }).message).toBe('a button of "Library" starts "Books in": change it first');
-    await saveAgreed(agent, other.appId, APP().replace("name: Shelf", "name: Library"), ["list page of Book removed"]);
+    await agent.put(`/api/apps/${other.appId}`).send({ source: APP().replace("name: Shelf", "name: Library") }).expect(200);
 
     await agent.post(`/api/apps/${app.appId}/uninstall`).expect(204);
     expect(await db.client.app.count({ where: { appId: app.appId } })).toBe(0);

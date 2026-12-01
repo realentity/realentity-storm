@@ -359,7 +359,11 @@ export class ReadStep implements StepExecutor {
       ),
     }));
     // M71: when each first reached each stage (an outcome: an interview that ended in a rejection was still one).
-    if (stageDates && type.stages) for (const { row, item } of entities) item["@stages"] = { ...(row.stageDates as Record<string, string>) };
+    // Only of those it has now: a removed stage's dates stay on the entity (M72-T7e).
+    const states = type.stages?.states ?? [];
+    if (stageDates && type.stages) {
+      for (const { row, item } of entities) item["@stages"] = Object.fromEntries(Object.entries(row.stageDates as object).filter(([state]) => states.includes(state)));
+    }
     return narrowed(entities, type, { where, sort, limit });
   }
 

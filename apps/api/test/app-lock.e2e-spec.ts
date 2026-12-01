@@ -1,6 +1,6 @@
 import { AppBusyError, createPrismaConnection, lockAppAlone, lockAppShared, lockItems, type Prisma, type PrismaConnection } from "@realentity/storm-db";
 import { JobQueue } from "@realentity/storm-queue";
-import { type AppDetailView, type FileRef } from "@realentity/storm-shared";
+import { type AppDetailView, type AppSaveRefusal, type FileRef } from "@realentity/storm-shared";
 import { randomUUID } from "node:crypto";
 import { mkdtemp, readdir, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -76,7 +76,7 @@ describe("an App saved while its data changes", () => {
   const sent = (call: request.Test): Promise<request.Response> => call.then((response) => response);
   const setValues = (values: object) => sent(agent.put(`/api/apps/${appId}/pages/Paper/One/values`).send({ values }));
   const upload = () => sent(agent.post(`/api/apps/${appId}/files`).field("type", "Paper").field("field", "receipt").attach("file", PDF, "receipt.pdf"));
-  const saveApp = (source: string, losses: string[] = []) => sent(agent.put(`/api/apps/${appId}`).send({ source, losses }));
+  const saveApp = (source: string) => sent(agent.put(`/api/apps/${appId}`).send({ source }));
   /** In the middle of a save of the App as this. */
   const saving = (source: string) =>
     holding(db.client, async (tx) => {
@@ -109,17 +109,17 @@ describe("an App saved while its data changes", () => {
     expect((await db.client.dataEntity.findMany({ where: { appId } })).map((e) => e.key)).toEqual(["One"]);
   });
 
-  it("a save of the App waits for a change of its data, and asks with the counts after it", async () => {
+  it("a save of the App waits for a change of its data, and is checked with the data after it", async () => {
     const change = await holding(db.client, async (tx) => {
       await shared(tx);
       await tx.dataEntity.update({ where: ONE(), data: { mine: { note: "Mine" } } });
     });
-    const save = saveApp(NO_NOTE, ["Paper.note removed"]);
+    const save = saveApp(NO_NOTE);
     await waiting(db.client);
     await change.letGo();
     const response = await save;
     expect(response.status).toBe(409);
-    expect((response.body as { losses: string[] }).losses).toEqual([expect.stringMatching(/^Paper\.note removed: values of 1 item deleted permanently$/)]);
+    expect((response.body as AppSaveRefusal).errors).toEqual([{ path: "Paper.note", message: "can't be removed: 1 item has a value" }]);
     expect(await db.client.appVersion.count({ where: { appId } })).toBe(1);
   });
 
@@ -165,14 +165,13 @@ describe("an App saved while its data changes", () => {
     expect(order).toEqual(["save", "change"]);
   });
 
-  it("a save of the App waits for what changes an item without the App's lock, as key rotation does", async () => {
-    const rotation = await holding(db.client, (tx) => tx.dataEntity.update({ where: ONE(), data: { mine: { note: "As it is now", other: "kept" } } }));
-    const save = saveApp(PAPERS.replace("note: { type: text, mine: true }", "note: { type: text, mine: true, encrypted: true }"));
-    await waiting(db.client);
+  // M72-T7e: it changes none, and what it looks for is the same before and after.
+  it("a save of the App doesn't wait for what changes an item without the App's lock, as key rotation does, nor undoes it", async () => {
+    const rotation = await holding(db.client, (tx) => tx.dataEntity.update({ where: ONE(), data: { mine: { note: "As it is now" } } }));
+    expect((await saveApp(withIcon(PAPERS))).status).toBe(200);
+    expect((await saveApp(PAPERS.replace("receipt: { type: file }", "receipt: { type: image }").replace("[receipt, note]", "[note, receipt]"))).status).toBe(200);
     await rotation.letGo();
-    expect((await save).status).toBe(200);
-    // Sealed as it is now; what was written with it isn't lost.
-    expect((await one()).mine).toEqual({ note: { $sealed: expect.objectContaining({ at: `${appId}/Paper/One/note` }) as unknown }, other: "kept" });
+    expect((await one()).mine).toEqual({ note: "As it is now" });
   });
 
   it("an edit is made on the one before it, not over it", async () => {

@@ -1,10 +1,11 @@
-import { checkAppSource, tabOf, type AppCheckView, type AppDesignerTab, type AppDraftConflictView, type AppIssue, type DataChoices } from "@realentity/storm-shared";
+import { checkAppSource, tabOf, type AppCheckView, type AppDesignerTab, type AppDraftConflictView, type AppIssue, type AppUsedByView } from "@realentity/storm-shared";
 import { IconAlertTriangle, IconArrowBackUp, IconCircleCheck, IconDeviceFloppy, IconFile, IconLoader2 } from "@tabler/icons-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { toast } from "react-toastify";
 import { parseDocument } from "yaml";
 import { Issues } from "../components/AppIssues";
+import { DataIssues } from "../components/DataIssues";
 import { DraftConflict } from "../components/DraftConflict";
 import { DraftTypeCard } from "../components/DraftTypeCard";
 import { BuilderMarksBanner, EditorChat } from "../components/EditorChat";
@@ -15,8 +16,6 @@ import { focusOf } from "../lib/focus";
 import { StagesDesigner } from "../components/StagesDesigner";
 import { AppProperties, TypesDesigner, type DesignerEdit } from "../components/TypesDesigner";
 import { ErrorAlert, Loading, Modal, PageHeader } from "../components/ui";
-import { LossList } from "../components/LossList";
-import { allChosen, SaveQuestion, yesLabel } from "../components/SaveQuestion";
 import { UsedByList } from "../components/UsedByList";
 import { APP_TEMPLATES, EMPTY_APP } from "../lib/apps";
 import { agreedTo, conflictOf, type SaveAnswers } from "../lib/draft-conflict";
@@ -60,11 +59,8 @@ export function AppEditorPage() {
   const [focus, setFocus] = useState<string | undefined>(undefined);
   const [marks, setMarks] = useState<BuilderMarks | null>(null);
   const action = useAction();
-  // M66-T4: a save that other Apps' uses would no longer fit asks first; M72-T6: then one that removes something, or
-  // that the saved data loses by (the server asks that, M72-T7).
-  const [asking, setAsking] = useState<{ conflict: AppDraftConflictView; answers: SaveAnswers } | null>(null);
-  const ask = (answers: SaveAnswers, conflict: Partial<AppDraftConflictView>) =>
-    setAsking({ conflict: { message: "", changedSince: [], usedBy: [], choices: [], losses: [], deletes: false, ...conflict }, answers });
+  // M66-T4: a save that other Apps' uses would no longer fit asks first.
+  const [asking, setAsking] = useState<{ usedBy: AppUsedByView[]; answers: SaveAnswers } | null>(null);
 
   useEffect(() => {
     if (source !== null) return;
@@ -112,18 +108,9 @@ export function AppEditorPage() {
       // Checked again now: the check here may be behind. What can't be saved is refused below, without asking.
       const now = await action.run(() => api.apps.check(source, appId));
       if (!now) return;
-      if (now.ok && !answers.breakUses && now.usedBy.length > 0) return ask(answers, { usedBy: now.usedBy });
+      if (now.ok && !answers.breakUses && now.usedBy.length > 0) return setAsking({ usedBy: now.usedBy, answers });
     }
-    const saved = await action.run(
-      () => (appId ? api.apps.save(appId, source, answers) : api.apps.create(source)),
-      (error) => {
-        const conflict = conflictOf(error);
-        if (!conflict) return;
-        // A question, not an error.
-        action.clearError();
-        ask(answers, conflict);
-      },
-    );
+    const saved = await action.run(() => (appId ? api.apps.save(appId, source) : api.apps.create(source)));
     if (!saved) return;
     toast.success(`Saved as v${saved.version}`);
     void navigate(`/apps/${saved.appId}`);
@@ -141,12 +128,11 @@ export function AppEditorPage() {
   };
   /**
    * M72-T2: the draft saved whole (its pipelines too). It asks first (M72-T4: the server too, when the check here is
-   * behind) when the saved App changed since it began, another App's use would no longer fit, or it removes something
-   * or its data loses by it (M72-T6).
+   * behind) when the saved App changed since it began, or another App's use would no longer fit.
    */
   const saveDraft = async (answers: SaveAnswers = {}) => {
     const breaks = check.result?.usedBy ?? [];
-    if (!answers.breakUses && breaks.length > 0) return ask(answers, { usedBy: breaks });
+    if (!answers.breakUses && breaks.length > 0) return setAsking({ usedBy: breaks, answers });
     setAsking(null);
     setAsked(null);
     const saved = await action.run(
@@ -236,7 +222,7 @@ export function AppEditorPage() {
               <DraftConflict
                 conflict={asked.conflict}
                 busy={action.busy}
-                onSave={(picked) => void saveDraft(agreedTo(asked.answers, asked.conflict, picked))}
+                onSave={() => void saveDraft(agreedTo(asked.answers, asked.conflict))}
                 onKeep={() => setAsked(null)}
                 testId="draft-conflict"
                 saveTestId="save-draft-over-changes"
@@ -318,9 +304,9 @@ export function AppEditorPage() {
           <CheckCard check={check} isNew={!appId} />
           {asking && (
             <AskModal
-              conflict={asking.conflict}
+              usedBy={asking.usedBy}
               onClose={() => setAsking(null)}
-              onSave={(picked) => void (draftId ? saveDraft : save)(agreedTo(asking.answers, asking.conflict, picked))}
+              onSave={() => void (draftId ? saveDraft : save)({ ...asking.answers, breakUses: true })}
             />
           )}
           <EditorChat
@@ -438,7 +424,7 @@ function StartFrom({ onStart }: { onStart: (source: string) => void }) {
 
 function CheckCard({ check, isNew }: { check: ReturnType<typeof useCheck>; isNew: boolean }) {
   const view = check.result;
-  const problems = (view?.errors.length ?? 0) + (view?.pipelines.length ?? 0);
+  const problems = (view?.errors.length ?? 0) + (view?.pipelines.length ?? 0) + (view?.data.length ?? 0);
   return (
     <div className="card" data-testid="app-check">
       <div className="card-header">
@@ -481,12 +467,7 @@ function CheckCard({ check, isNew }: { check: ReturnType<typeof useCheck>; isNew
             <UsedByList usedBy={view.usedBy} />
           </div>
         )}
-        {view && view.losses.length > 0 && (
-          <div data-testid="app-losses">
-            <div className="fw-bold mb-1">What it removes, and what happens to saved data</div>
-            <LossList losses={view.losses} />
-          </div>
-        )}
+        {view && <DataIssues issues={view.data} testId="app-data-issues" />}
         {!isNew && view && view.errors.length === 0 && (
           <div data-testid="app-changes">
             <div className="fw-bold mb-1">What changes</div>
@@ -561,36 +542,25 @@ function rootOf(source: string): unknown {
   }
 }
 
-/** What the designer's Save asks, one question at a time. */
-function AskModal({
-  conflict,
-  onClose,
-  onSave,
-}: Readonly<{ conflict: AppDraftConflictView; onClose: () => void; onSave: (picked: DataChoices) => void }>) {
-  const [picked, setPicked] = useState<DataChoices>({});
+/** What the designer's Save asks first. */
+function AskModal({ usedBy, onClose, onSave }: Readonly<{ usedBy: AppUsedByView[]; onClose: () => void; onSave: () => void }>) {
   return (
     <Modal
-      title={conflict.message || "Other Apps read what this changes"}
+      title="Other Apps read what this changes"
       onClose={onClose}
       footer={
         <>
           <button type="button" className="btn" onClick={onClose}>
             Keep editing
           </button>
-          <button
-            type="button"
-            className={`btn ${conflict.deletes ? "btn-danger" : "btn-warning"}`}
-            disabled={!allChosen(conflict, picked)}
-            onClick={() => onSave(picked)}
-            data-testid="save-anyway"
-          >
-            {yesLabel(conflict)}
+          <button type="button" className="btn btn-warning" onClick={onSave} data-testid="save-anyway">
+            Save anyway
           </button>
         </>
       }
     >
-      {conflict.usedBy.length > 0 && <p>After this save, each of these will need its data chosen again (or its App changed):</p>}
-      <SaveQuestion conflict={conflict} picked={picked} onPick={setPicked} />
+      <p>After this save, each of these will need its data chosen again (or its App changed):</p>
+      <UsedByList usedBy={usedBy} />
     </Modal>
   );
 }

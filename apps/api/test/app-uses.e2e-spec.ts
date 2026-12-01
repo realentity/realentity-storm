@@ -1,7 +1,6 @@
 import { createPrismaConnection, type PrismaConnection } from "@realentity/storm-db";
 import { type AppCheckView, type AppDetailView, type AppMapView, type AppUseView, type ChecklistView } from "@realentity/storm-shared";
 import type request from "supertest";
-import { saveAgreed } from "./support/save-app";
 import { createTestApp, type TestApp } from "./support/test-app";
 
 /** An App that keeps bills; `extra`: more of its Bill's fields. */
@@ -123,7 +122,7 @@ describe("an App's uses of other Apps' types (M66)", () => {
     await agent.put(`/api/apps/${household}`).send({ source: both }).expect(200);
     expect((await uses(report))[0].fits.map((f) => `${f.app} › ${f.type}`)).toEqual(["Bills › Bill", "Household › Invoice", "Household › Payment"]);
 
-    await saveAgreed(agent, household, BILLS("Household").replace("  Bill:", "  Invoice:"), ["type Payment removed"]);
+    await agent.put(`/api/apps/${household}`).send({ source: BILLS("Household").replace("  Bill:", "  Invoice:") }).expect(200);
     expect(await uses(report)).toEqual([expect.objectContaining({ source: expect.objectContaining({ type: "Payment" }) as unknown, problems: ["Household has no type Payment any more"] })]);
     const refused = (await agent.put(`/api/apps/${report}/uses`).send({ Bill: { appId: household, type: "Payment" } }).expect(400)).body as { errors: unknown[] };
     expect(refused.errors).toEqual([{ path: "Bill", message: "Household has no type Payment" }]);
@@ -163,10 +162,10 @@ describe("an App's uses of other Apps' types (M66)", () => {
     const report = await install(REPORT());
     expect(await filled(report)).toEqual({ Bill: "Bills › Bill" });
 
-    await saveAgreed(agent, bills, BILLS("Bills").replace("      dueDate: { type: date }\n", ""), ["Bill.dueDate removed"]);
+    await agent.put(`/api/apps/${bills}`).send({ source: BILLS("Bills").replace("      dueDate: { type: date }\n", "") }).expect(200);
     expect(await uses(report)).toEqual([expect.objectContaining({ source: expect.objectContaining({ app: "Bills" }) as unknown, problems: ['it has no field "dueDate"'] })]);
 
-    await saveAgreed(agent, report, REPORT().replace(/uses:[\s\S]*$/, ""), ["use Bill removed"]);
+    await agent.put(`/api/apps/${report}`).send({ source: REPORT().replace(/uses:[\s\S]*$/, "") }).expect(200);
     expect(await db.client.appUse.count({ where: { appId: report } })).toBe(0);
 
     const again = await install(REPORT("Again"));
@@ -231,7 +230,7 @@ describe("an App's uses of other Apps' types (M66)", () => {
     expect(((await agent.post("/api/apps/check").send({ source: BILLS("Other bills") }).expect(201)).body as AppCheckView).usedBy).toEqual([]);
 
     // Saved anyway: the App that reads it shows the use needs attention.
-    await saveAgreed(agent, bills, BILLS("Bills").replace("  Bill:", "  Invoice:"), ["type Bill removed"]);
+    await agent.put(`/api/apps/${bills}`).send({ source: BILLS("Bills").replace("  Bill:", "  Invoice:") }).expect(200);
     expect((await uses(report))[0].problems).toEqual(["Bills has no type Bill any more"]);
 
     const map = (await agent.get(`/api/apps/${report}/map`).expect(200)).body as AppMapView;
@@ -246,7 +245,7 @@ describe("an App's uses of other Apps' types (M66)", () => {
     expect(await item()).toEqual({ label: 'Choose where "Bill" comes from: Your bills, for the monthly expense report', done: false, link: `/apps/${report}#uses` });
     const bills = await install(BILLS("Bills"));
     expect(await item()).toMatchObject({ done: true });
-    await saveAgreed(agent, bills, BILLS("Bills").replace("      amount: { type: money }\n", ""), ["Bill.amount removed"]);
+    await agent.put(`/api/apps/${bills}`).send({ source: BILLS("Bills").replace("      amount: { type: money }\n", "") }).expect(200);
     expect(await item()).toMatchObject({ done: false, note: 'Bills › Bill no longer fits: it has no field "amount"' });
   });
 
@@ -258,7 +257,7 @@ describe("an App's uses of other Apps' types (M66)", () => {
     expect(await item()).toEqual({ label: 'Choose where "Bill" comes from: Your bills, for the monthly expense report (optional)', done: true, link: `/apps/${report}#uses` });
     const bills = await install(BILLS("Bills"));
     expect(await item()).toMatchObject({ done: true });
-    await saveAgreed(agent, bills, BILLS("Bills").replace("      amount: { type: money }\n", ""), ["Bill.amount removed"]);
+    await agent.put(`/api/apps/${bills}`).send({ source: BILLS("Bills").replace("      amount: { type: money }\n", "") }).expect(200);
     expect(await item()).toMatchObject({ done: false });
 
     // Without help: just where it comes from.

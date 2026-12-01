@@ -3,7 +3,7 @@ import type { AppDetailView, PipelineDetailView } from "@realentity/storm-shared
 import { createPipeline, unique } from "./support";
 
 // M72-T7: an App and its pipeline restored to an earlier save: what it would change is shown first, then it is a draft,
-// saved with Save all and its questions.
+// saved with Save all.
 test("an earlier save of an App is looked at, opened as a draft and saved with its pipeline", async ({ page }) => {
   const name = unique("Restored books");
   const feed = `${name} · Feed`;
@@ -70,8 +70,6 @@ ${fields}`;
   await expect(restored).toContainText("Data deleted since doesn't come back.");
 
   await page.getByTestId("save-draft").click();
-  await expect(page.getByTestId("draft-conflict").getByTestId("loss-list")).toHaveText("Book.year removed");
-  await page.getByTestId("save-draft-over-changes").click();
   await page.waitForURL(new RegExp(`/apps/${appId}$`));
   const app = (await (await page.request.get(`/api/apps/${appId}`)).json()) as AppDetailView;
   expect(Object.keys(app.definition.types.Book.fields)).toEqual(["title", "isbn"]);
@@ -92,7 +90,7 @@ test("a version from before saves were recorded together: what is said when only
   await page.route(`**/api/apps/${appId}/restore/preview`, (route) => {
     expect(route.request().postDataJSON()).toEqual({ version: 1 });
     return route.fulfill({
-      json: { savePointId: null, version: 1, dateCreated, app: ["Book.year removed"], pipelines: [], deleted: [], moved: [], newer: [], others: [], openDraftId: null },
+      json: { savePointId: null, version: 1, dateCreated, app: ["Book.year removed"], data: [{ path: "Book.year", message: "can't be removed: 1 item has a value" }], pipelines: [], deleted: [], moved: [], newer: [], others: [], openDraftId: null },
     });
   });
   await page.goto(`/apps/${appId}/restore`);
@@ -100,5 +98,7 @@ test("a version from before saves were recorded together: what is said when only
   await page.getByTestId("restore-point").click();
   await expect(page).toHaveURL(/\/restore\/v1$/);
   await expect(page.getByTestId("restore-app-only")).toContainText("Only the App can be restored.");
+  // M72-T7e
+  await expect(page.getByTestId("restore-data-issues").getByRole("listitem")).toHaveText("Book.year can't be removed: 1 item has a value");
   await expect(page.getByTestId("restore-open")).toBeEnabled();
 });
