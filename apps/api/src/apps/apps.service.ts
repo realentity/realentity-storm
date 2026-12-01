@@ -45,6 +45,7 @@ import { AppFilesService } from "./app-files.service";
 import { changeValues, countHolding, storedData, writePlan } from "./app-data";
 import { holdItems, savingApp } from "./app-lock";
 import { pipelinesByApp } from "./app-pipelines";
+import { keepSavePoint } from "./save-points";
 import { AppImportsService } from "./app-imports.service";
 
 type Item = Record<string, unknown>;
@@ -390,6 +391,11 @@ export class AppsService {
   }
 
   async create(userId: string, source: string): Promise<AppDetailView> {
+    const appId = await this.prisma.transaction(() => this.createNow(userId, source));
+    return this.get(userId, appId);
+  }
+
+  private async createNow(userId: string, source: string): Promise<string> {
     const definition = parseApp(source);
     const refs = toJson(await this.appRefsOf(userId, definition));
     const appId = await this.unique(() =>
@@ -400,11 +406,12 @@ export class AppsService {
         return app.appId;
       }),
     );
+    await keepSavePoint(this.prisma, appId, true);
     // M50: a slot one of the user's credentials alone fits is filled; the others wait for the user.
     await this.bindings.fillWhereOneFits(userId, { appId }, definition.needs ?? {});
     // M66: its uses filled by the App and type they name, and other Apps' uses by this one.
     await this.uses.fillWhereNamed(userId, appId, null);
-    return this.get(userId, appId);
+    return appId;
   }
 
   /**
@@ -446,6 +453,7 @@ export class AppsService {
       const message = `Saving "${definition.name}" changes saved data`;
       throw new ConflictException({ ...question, message, losses: plan.lines, deletes: plan.deletes } satisfies AppDraftConflictView);
     }
+    await keepSavePoint(this.prisma, appId);
     const refs = toJson(await this.appRefsOf(userId, definition));
     await this.unique(() =>
       this.prisma.client.$transaction(async (tx) => {

@@ -1,4 +1,4 @@
-import { AppBusyError, lockAppAlone, lockAppShared, lockItems } from "@realentity/storm-db";
+import { AppBusyError, lockAppAlone, lockAppShared, lockItems, lockPipeline } from "@realentity/storm-db";
 import { ConflictException, NotFoundException } from "@nestjs/common";
 import { type PrismaService } from "../database/prisma.service";
 
@@ -14,12 +14,20 @@ export const SAVE_MS = 600_000;
 
 /** M72-T7: a save of the App, or its deletion: `work` in one transaction, with the App to itself. It reads the App again in it. */
 export function savingApp<T>(prisma: PrismaService, userId: string, appId: string, work: () => Promise<T>): Promise<T> {
-  return locked(prisma, userId, appId, () => lockAppAlone(prisma.client, appId, WAIT_MS), work, SAVE_MS);
+  return savingApps(prisma, userId, [appId], work);
+}
+
+/**
+ * The same for what saves in several Apps (a pipeline that moves from one to another), or in none. Always in one
+ * order, so two of them never each have the App the other waits for.
+ */
+export function savingApps<T>(prisma: PrismaService, userId: string, appIds: readonly string[], work: () => Promise<T>): Promise<T> {
+  return locked(prisma, userId, [...new Set(appIds)].sort(), (appId) => lockAppAlone(prisma.client, appId, WAIT_MS), work, SAVE_MS);
 }
 
 /** M72-T7: a change of the App's data: `work` in one transaction, never during a save of the App. It reads the App in it. */
 export function changingData<T>(prisma: PrismaService, userId: string, appId: string, work: () => Promise<T>): Promise<T> {
-  return locked(prisma, userId, appId, () => lockAppShared(prisma.client, appId, WAIT_MS), work);
+  return locked(prisma, userId, [appId], () => lockAppShared(prisma.client, appId, WAIT_MS), work);
 }
 
 /** In either, before they are read: the items of these types (only these keys, when given). */
@@ -27,11 +35,25 @@ export function holdItems(prisma: PrismaService, appId: string, types: readonly 
   return refusingBusy(() => lockItems(prisma.client, appId, types, keys));
 }
 
-function locked<T>(prisma: PrismaService, userId: string, appId: string, lock: () => Promise<void>, work: () => Promise<T>, limitMs?: number): Promise<T> {
+/** In a transaction, before its versions are read: the pipeline, for a save, a new draft or a discarded one. */
+export function holdPipeline(prisma: PrismaService, userId: string, pipelineId: string): Promise<void> {
+  return refusingBusy(() => lockPipeline(prisma.client, userId, pipelineId, WAIT_MS));
+}
+
+function locked<T>(
+  prisma: PrismaService,
+  userId: string,
+  appIds: readonly string[],
+  lock: (appId: string) => Promise<void>,
+  work: () => Promise<T>,
+  limitMs?: number,
+): Promise<T> {
   return prisma.transaction(async () => {
-    // Only the user's own App is ever locked.
-    if (!(await prisma.client.app.findFirst({ where: { appId, userId }, select: { appId: true } }))) throw new NotFoundException();
-    await refusingBusy(lock);
+    for (const appId of appIds) {
+      // Only the user's own App is ever locked.
+      if (!(await prisma.client.app.findFirst({ where: { appId, userId }, select: { appId: true } }))) throw new NotFoundException();
+      await refusingBusy(() => lock(appId));
+    }
     return work();
   }, limitMs);
 }

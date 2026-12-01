@@ -806,6 +806,7 @@ model App {
   builderChats BuilderChat[]
   files        AppFile[]
   drafts       AppDraft[]
+  savePoints   AppSavePoint[]
   bindings     Binding[]
   /// M66: the other Apps' types it uses, and which App fills each.
   uses         AppUse[] @relation("AppUses")
@@ -919,8 +920,29 @@ model AppVersion {
   refs          Json?
   dateCreated   DateTime @default(now())
 
+  savePoints AppSavePoint[]
+
   @@unique([appId, version])
   @@map("AppVersions")
+}
+
+/// M72-T7: the versions of an App and its pipelines that belong together, after a save of any of them: what Restore
+/// goes back to. Never changed; there is none for what was saved before this table.
+model AppSavePoint {
+  appSavePointId String     @id @default(uuid()) @db.Uuid
+  appId          String     @db.Uuid
+  app            App        @relation(fields: [appId], references: [appId], onDelete: Cascade)
+  /// 1, 2, …: the order they were saved in.
+  number         Int
+  appVersionId   String     @db.Uuid
+  appVersion     AppVersion @relation(fields: [appVersionId], references: [appVersionId], onDelete: Cascade)
+  /// { pipelineId, pipelineVersionId, name }[]: by id, not by a relation, as one deleted since is still named.
+  pipelines      Json
+  dateCreated    DateTime   @default(now())
+
+  @@unique([appId, number])
+  @@index([appVersionId])
+  @@map("AppSavePoints")
 }
 
 /// An entity of an App's type (M30): what pipelines write with data.save { type }, by the type's key.
