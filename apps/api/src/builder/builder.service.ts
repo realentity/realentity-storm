@@ -86,7 +86,10 @@ interface StoredProposal {
 @Injectable()
 export class BuilderService {
   /** Chats with a turn in progress: one at a time per chat. */
-  private readonly busy = new Set<string>();
+  /** The chats being answered, each with its user. */
+  private readonly busy = new Map<string, string>();
+  /** M72-T7: the users whose chats wait for something (whileIdle). */
+  private readonly held = new Set<string>();
   /** M70-T3: the example Apps the builder may look up. */
   private readonly examples = new ExampleLookups();
 
@@ -230,11 +233,27 @@ export class BuilderService {
     const limit = chatLimit(await this.budget(userId, chat));
     if (limit) throw new ConflictException(limit);
     if (this.busy.has(chatId)) throw new ConflictException("The builder is still answering the previous message");
-    this.busy.add(chatId);
+    if (this.held.has(userId)) throw new ConflictException("A draft is being restored: send the message again in a moment");
+    this.busy.set(chatId, userId);
     try {
       return await this.turn(userId, chat, body);
     } finally {
       this.busy.delete(chatId);
+    }
+  }
+
+  /**
+   * M72-T7: `work` while none of the user's chats is being answered, and none begins: an answer changes the draft as it
+   * was when it began, whatever is in it by then.
+   */
+  async whileIdle<T>(userId: string, work: () => Promise<T>): Promise<T> {
+    if ([...this.busy.values()].includes(userId)) throw new ConflictException("The builder is answering in a chat: wait until it is done, or it could replace what is restored");
+    if (this.held.has(userId)) throw new ConflictException("Another draft is being restored: try again in a moment");
+    this.held.add(userId);
+    try {
+      return await work();
+    } finally {
+      this.held.delete(userId);
     }
   }
 
