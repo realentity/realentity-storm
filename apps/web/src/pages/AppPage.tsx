@@ -1,7 +1,7 @@
 import { entityValueAt, type AppPipelineView, type DataType, type EntityView } from "@realentity/storm-shared";
 import { NeedsCard } from "../components/NeedsCard";
 import { UsesCard } from "../components/UsesCard";
-import { IconAlertTriangle, IconMessage, IconPencil } from "@tabler/icons-react";
+import { IconAlertTriangle, IconHistory, IconMessage, IconPencil } from "@tabler/icons-react";
 import { useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { AppMap } from "../components/AppMap";
@@ -266,6 +266,12 @@ export function AppPage() {
           <div className="card">
             <div className="card-header">
               <h3 className="card-title">Versions</h3>
+              <div className="card-actions">
+                <Link to={`/apps/${appId}/restore`} className="btn btn-sm" data-testid="restore-app">
+                  <IconHistory size={16} className="me-1" />
+                  Restore
+                </Link>
+              </div>
             </div>
             <div className="list-group list-group-flush">
               {data.versions.map((v) => (

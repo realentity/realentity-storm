@@ -217,6 +217,11 @@ types:
   or by a pipeline's item without one, so what names it (a task's title) can change. Only on a text key.
 - **Versions:** each save of an App is a new version, with what changed. A version that would break one of its
   pipelines (a type, field or name they use gone) is refused, naming each pipeline and why.
+- **Restore:** *Restore* on an App's page lists its earlier saves. Choose one to see what it would change, then open
+  it as a draft: the App, and its pipelines as they were with it. *Save all* saves it, after its usual questions.
+  Names and switches stay as they are, and items change only as it says and you agree to. Deleted data and deleted
+  pipelines don't come back, and a pipeline that has left the App stays where it is. From before Storm recorded
+  which versions belong together, only the App can be restored.
 - **A type from a source:** on the App's editor, *Try the source* dry-runs a pipeline and drafts a type from a
   step's items: each field's kind from its values, without the LLM. A draft to rename and trim before saving.
 

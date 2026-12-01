@@ -1,6 +1,9 @@
 import {
   type AppDraftSummaryView,
   type AppDraftView,
+  type RestoreListView,
+  type RestorePreviewView,
+  type RestoreRequest,
   type IntegrationCreate,
   type IntegrationTestView,
   type IntegrationUpdate,
@@ -288,6 +291,11 @@ export const api = {
     /** M72-T7: what the user chose for what it removes, and the lines they said yes to, as they were shown. */
     save: (appId: string, source: string, { losses = [], choices = {} }: DataAnswers = {}) =>
       request<AppDetailView>("PUT", `/apps/${appId}`, { source, losses, choices }),
+    /** M72-T7: the saves it can be restored to, what one would change, and one opened as its draft. */
+    restorePoints: (appId: string, { offset, limit }: { offset: number; limit: number }) =>
+      request<RestoreListView>("GET", `/apps/${appId}/restore?offset=${offset}&limit=${limit}`),
+    restorePreview: (appId: string, point: RestoreRequest) => request<RestorePreviewView>("POST", `/apps/${appId}/restore/preview`, point),
+    restore: (appId: string, point: RestoreRequest) => request<{ draftId: string }>("POST", `/apps/${appId}/restore`, point),
     /** M50: the App install's slots, shared by its pipelines. */
     bindings: (appId: string) => request<BindingView[]>("GET", `/apps/${appId}/bindings`),
     setBindings: (appId: string, body: BindingsRequest) => request<BindingView[]>("PUT", `/apps/${appId}/bindings`, body),

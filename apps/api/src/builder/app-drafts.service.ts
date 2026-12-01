@@ -138,10 +138,13 @@ export class AppDraftsService {
     const draft = await this.find(userId, draftId);
     const latest = await this.latest(this.prisma.client, draft);
     const row = await this.prisma.client.appDraftVersion.findFirst({ where: { appDraftId: draftId }, orderBy: { version: "desc" } });
+    // Only Restore begins a draft without a chat: what it left out is said until the draft is saved, whatever changed since.
+    const first = await this.prisma.client.appDraftVersion.findFirst({ where: { appDraftId: draftId, version: 1, builderChatId: null } });
     return {
       ...(await this.summary(draft, latest)),
       source: latest?.source ?? "",
       summary: row?.summary ?? null,
+      restored: first?.summary ?? null,
       pipelineSources: (latest?.pipelines ?? []).map((p) => ({ name: p.definition.name, source: definitionToSource(p.definition), isNew: p.baseVersionId === null })),
     };
   }

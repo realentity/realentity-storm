@@ -33,6 +33,8 @@ export interface AppDraftView extends AppDraftSummaryView {
   /** The App as written in its latest version. */
   source: string;
   summary: string | null;
+  /** M72-T7: what it was restored from and what that leaves out; null: it wasn't. */
+  restored: string | null;
   pipelineSources: { name: string; source: string; isNew: boolean }[];
 }
 

@@ -224,6 +224,11 @@ export function AppEditorPage() {
               Not saved yet: the draft of {draft.data.appId ? `"${draft.data.name}"` : `the new App "${draft.data.name}"`}, version {draft.data.version}.
               {draft.data.pipelines.length > 0 && ` Save all saves its pipelines too: ${draft.data.pipelines.join(", ")}.`} A change here is kept in
               it with Keep in the draft, and its chat goes on from there.
+              {draft.data.restored && (
+                <div className="mt-2" data-testid="draft-restored">
+                  {draft.data.restored}
+                </div>
+              )}
             </div>
           )}
           {asked ? (
