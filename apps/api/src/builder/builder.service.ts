@@ -33,6 +33,7 @@ import { readAppSource, type AppProposalView } from "@realentity/storm-shared";
 import { AppsService } from "../apps/apps.service";
 import { BadRequestException, ConflictException, Inject, Injectable, NotFoundException, ServiceUnavailableException } from "@nestjs/common";
 import { PrismaService } from "../database/prisma.service";
+import { SAVE_MS } from "../apps/app-lock";
 import { EventsService } from "../events/events.service";
 import { PipelinesService } from "../pipelines/pipelines.service";
 import { RunsService } from "../runs/runs.service";
@@ -264,8 +265,8 @@ export class BuilderService {
    * from before drafts becomes one first). AppDraftsService.save checks it whole and saves it, or refuses. The proposal
    * is marked saved in the same transaction: a save that fails leaves it open, to save again.
    */
-  async saveApp(userId: string, chatId: string, messageId: string, body: SaveAppDraftRequest = { overChanges: false, breakUses: false, losses: [] }): Promise<BuilderChatView> {
-    await this.prisma.transaction(() => this.saveAppProposal(userId, chatId, messageId, body));
+  async saveApp(userId: string, chatId: string, messageId: string, body: SaveAppDraftRequest = { overChanges: false, breakUses: false, losses: [], choices: {} }): Promise<BuilderChatView> {
+    await this.prisma.transaction(() => this.saveAppProposal(userId, chatId, messageId, body), SAVE_MS);
     await this.changed(userId, chatId, false);
     return this.get(userId, chatId);
   }

@@ -1,5 +1,5 @@
 export * from "./app-diff";
-export * from "./app-losses";
+export * from "./app-data";
 export * from "./changed-places";
 export * from "./catalog";
 export * from "./compiler";

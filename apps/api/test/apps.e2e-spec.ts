@@ -138,13 +138,13 @@ describe("apps", () => {
     const asked = async (losses?: string[]) => (await save(losses).expect(409)).body as AppDraftConflictView;
 
     const first = await asked();
-    expect(first).toMatchObject({ message: 'Saving "Job Search" removes or affects saved data', changedSince: [], usedBy: [] });
-    expect(first.losses).toEqual([expect.stringMatching(/^Job\.company removed: 1 item has a value/)]);
+    expect(first).toMatchObject({ message: 'Saving "Job Search" changes saved data', changedSince: [], usedBy: [] });
+    expect(first.losses).toEqual([expect.stringMatching(/^Job\.company removed: values of 1 item deleted permanently$/)]);
     expect((await asked(["Job.company removed"])).losses).toEqual(first.losses);
     // One more since the yes: asked again, with the count now.
     await job("https://jobs.example.com/2");
     const second = await asked(first.losses);
-    expect(second.losses).toEqual([expect.stringMatching(/^Job\.company removed: 2 items have a value/)]);
+    expect(second.losses).toEqual([expect.stringMatching(/^Job\.company removed: values of 2 items deleted permanently$/)]);
     expect(await db.client.appVersion.count({ where: { appId: app.appId } })).toBe(1);
 
     // What can't be saved is said, not asked about.

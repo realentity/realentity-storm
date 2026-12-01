@@ -20,7 +20,7 @@ import {
 import { diffApps, diffDefinitions } from "@realentity/storm-steps";
 import { BadRequestException, ConflictException, Injectable, NotFoundException } from "@nestjs/common";
 import { appOf } from "../apps/app-pipelines";
-import { savingApp } from "../apps/app-lock";
+import { SAVE_MS, savingApp } from "../apps/app-lock";
 import { AppsService } from "../apps/apps.service";
 import { PrismaService } from "../database/prisma.service";
 import { PipelinesService } from "../pipelines/pipelines.service";
@@ -188,7 +188,7 @@ export class AppDraftsService {
    * or a count they weren't shown is asked about again.
    */
   save(userId: string, draftId: string, request: SaveAppDraftRequest, chatId: string | null): Promise<{ appId: string }> {
-    return this.prisma.transaction(() => this.saveWhole(userId, draftId, request, chatId));
+    return this.prisma.transaction(() => this.saveWhole(userId, draftId, request, chatId), SAVE_MS);
   }
 
   private async saveWhole(userId: string, draftId: string, answers: SaveAppDraftRequest, chatId: string | null): Promise<{ appId: string }> {
@@ -209,7 +209,7 @@ export class AppDraftsService {
     userId: string,
     draft: AppDraft,
     latest: OpenDraft,
-    { overChanges, breakUses, losses }: SaveAppDraftRequest,
+    { overChanges, breakUses, losses, choices }: SaveAppDraftRequest,
     chatId: string | null,
   ): Promise<{ appId: string }> {
     const checked = await this.checkWhole(userId, draft, latest);
@@ -226,7 +226,7 @@ export class AppDraftsService {
     if (!appId) appId = (await this.apps.create(userId, latest.source)).appId;
     // Its other pipelines were checked against it, and are again there, where what it removes is asked about; the
     // draft's next versions follow.
-    else if (checked.appChanges) await this.apps.save(userId, appId, latest.source, { savedWith: names, losses });
+    else if (checked.appChanges) await this.apps.save(userId, appId, latest.source, { savedWith: names, losses, choices });
     for (const { source, pipelineId, changed } of checked.writes) {
       if (!pipelineId) await this.pipelines.create(userId, source, chatId ?? undefined);
       else if (changed) await this.pipelines.addVersion(userId, pipelineId, source, chatId ?? undefined);
@@ -430,7 +430,7 @@ function asks(name: string, changedSince: string[], usedBy: AppUsedByView[]): Co
   const replaced = `"${name}" changed since this draft began: saving it replaces those changes`;
   const broken = `Other Apps read what saving "${name}" changes: each of these will need its data chosen again (or its App changed)`;
   const message = [...(changedSince.length > 0 ? [replaced] : []), ...(usedBy.length > 0 ? [broken] : [])].join(". ");
-  return new ConflictException({ message, changedSince, usedBy, losses: [] } satisfies AppDraftConflictView);
+  return new ConflictException({ message, changedSince, usedBy, choices: [], losses: [], deletes: false } satisfies AppDraftConflictView);
 }
 
 /** A draft's version with its App, and the App its pipelines name, under this name; as it is when that is its name. */

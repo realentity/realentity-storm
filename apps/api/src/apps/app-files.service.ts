@@ -1,5 +1,5 @@
 import { Integrations } from "@realentity/storm-db";
-import { attachFiles, dropFiles, dropRows, FileProblem, IMAGE_MIMES, insideRoot, recordFile, releaseFiles, removeFromDisk, storeFile, sweepFiles } from "@realentity/storm-files";
+import { attachFiles, dropRows, FileProblem, IMAGE_MIMES, insideRoot, recordFile, releaseFiles, removeFromDisk, storeFile, sweepFiles } from "@realentity/storm-files";
 import { FILE_KINDS, readAppSource, type AppDefinition, type FileRef, type ServerEnv } from "@realentity/storm-shared";
 import { BadRequestException, Inject, Injectable, NotFoundException, PayloadTooLargeException } from "@nestjs/common";
 import { createReadStream, type ReadStream } from "node:fs";
@@ -66,9 +66,19 @@ export class AppFilesService {
     await this.prisma.afterCommit(() => removeFromDisk(this.env.DOCUMENTS_DIR, gone));
   }
 
-  /** Every file of an App, before it is deleted (its rows go with it, the files on disk here). */
+  /** With an App's deletion (its rows go with it): every file of it, from disk after it. */
   async removeApp(appId: string): Promise<void> {
-    await dropFiles(this.prisma.client, this.env.DOCUMENTS_DIR, await this.prisma.client.appFile.findMany({ where: { appId } }));
+    const gone = await this.prisma.client.appFile.findMany({ where: { appId }, select: { path: true, thumbPath: true } });
+    await this.prisma.afterCommit(() => removeFromDisk(this.env.DOCUMENTS_DIR, gone));
+  }
+
+  /** With a save that deletes them: every file of a type, or of one field of it, from disk after it. */
+  async remove(appId: string, { type, field = null }: { type: string; field?: string | null }): Promise<void> {
+    // Only where they are: they may be many.
+    const gone = await this.prisma.client.$queryRaw<{ path: string; thumbPath: string | null }[]>`
+      DELETE FROM "AppFiles" WHERE "appId" = ${appId}::uuid AND "type" = ${type} AND (${field}::text IS NULL OR "field" = ${field}::text)
+      RETURNING "path", "thumbPath"`;
+    if (gone.length > 0) await this.prisma.afterCommit(() => removeFromDisk(this.env.DOCUMENTS_DIR, gone));
   }
 
   async file(userId: string, appFileId: string, thumb: boolean): Promise<{ stream: ReadStream; mime: string; name: string; size: number; image: boolean }> {

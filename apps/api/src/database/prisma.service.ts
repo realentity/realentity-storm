@@ -34,13 +34,16 @@ export class PrismaService implements OnModuleDestroy {
     return this.scope.getStore()?.client ?? this.connection.client;
   }
 
-  /** Several services' saves as one: everything `work` does through `client` is kept, or none of it. */
-  async transaction<T>(work: () => Promise<T>): Promise<T> {
+  /**
+   * Several services' saves as one: everything `work` does through `client` is kept, or none of it; none after
+   * `limitMs`. One inside another joins it: the outer one's limit counts.
+   */
+  async transaction<T>(work: () => Promise<T>, limitMs = 60_000): Promise<T> {
     if (this.scope.getStore()) return work();
     const afterCommit: Scope["afterCommit"] = [];
     const result = await this.connection.client.$transaction((tx) => this.scope.run({ client: joined(tx), afterCommit }, work), {
       maxWait: 10_000,
-      timeout: 60_000,
+      timeout: limitMs,
     });
     for (const task of afterCommit) await task();
     return result;

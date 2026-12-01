@@ -252,9 +252,13 @@ export class PipelinesService {
   /**
    * Uninstalls an App: its pipelines go (as `remove` takes each), then the App with its versions, entities and files.
    * Its own buttons and its pipelines starting each other don't hold it back; a run of one still going, or something
-   * outside the App starting one (another App's button, another pipeline), does.
+   * outside the App starting one (another App's button, another pipeline), does. All of it or none (M72-T7).
    */
-  async uninstallApp(userId: string, appId: string): Promise<void> {
+  uninstallApp(userId: string, appId: string): Promise<void> {
+    return savingApp(this.prisma, userId, appId, () => this.uninstallNow(userId, appId));
+  }
+
+  private async uninstallNow(userId: string, appId: string): Promise<void> {
     const app = await this.prisma.client.app.findFirst({ where: { appId, userId } });
     if (!app) throw new NotFoundException();
     const pipelines = (await pipelinesByApp(this.prisma.client, userId)).get(app.name) ?? [];
@@ -284,8 +288,8 @@ export class PipelinesService {
       this.prisma.client.example.deleteMany({ where: { userId, pipelineId } }),
       this.prisma.client.pipeline.deleteMany({ where: { userId, pipelineId } }),
     ]);
-    if (wereOn) await this.queue.requestScheduleSync();
-    if (wereOn) await this.commands.sync(userId);
+    if (wereOn) await this.prisma.afterCommit(() => this.queue.requestScheduleSync());
+    if (wereOn) await this.prisma.afterCommit(() => this.commands.sync(userId));
   }
 
   /** Enabling puts the pipeline on its schedule (the worker syncs pg-boss schedules); disabling takes it off. */

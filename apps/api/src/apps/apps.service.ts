@@ -22,6 +22,7 @@ import {
   type AppDefinition,
   type AppDetailView,
   type AppDraftConflictView,
+  type DataChoices,
   type AppDriftView,
   type AppIssue,
   type AppSaveRefusal,
@@ -34,13 +35,14 @@ import {
   type EntityListView,
   type EntityQuery,
 } from "@realentity/storm-shared";
-import { appLosses, diffApps, draftField, draftType, leafValues, PipelineCompiler, typesChanged, type CompileContext, type StoredEntity } from "@realentity/storm-steps";
+import { diffApps, draftField, draftType, leafValues, PipelineCompiler, planData, typesTouched, type CompileContext, type DataPlan } from "@realentity/storm-steps";
 import { BadRequestException, ConflictException, Injectable, NotFoundException, UnprocessableEntityException } from "@nestjs/common";
 import { parse as parseYaml, parseDocument, stringify } from "yaml";
 import { PrismaService } from "../database/prisma.service";
 import { BindingsService } from "../bindings/bindings.service";
 import { AppUsesService } from "./app-uses.service";
 import { AppFilesService } from "./app-files.service";
+import { changeValues, countHolding, storedData, writePlan } from "./app-data";
 import { holdItems, savingApp } from "./app-lock";
 import { pipelinesByApp } from "./app-pipelines";
 import { AppImportsService } from "./app-imports.service";
@@ -50,6 +52,7 @@ type Item = Record<string, unknown>;
 interface SavedApp {
   savedWith?: readonly string[];
   losses?: readonly string[];
+  choices?: DataChoices;
 }
 
 /**
@@ -162,9 +165,14 @@ export class AppsService {
 
   /**
    * Deletes an App: its versions and the entities it keeps. Refused while pipelines belong to it (they would compile
-   * against nothing): delete them, or move them to another App, first.
+   * against nothing): delete them, or move them to another App, first. With the App to itself: nothing is saved into
+   * it meanwhile, and its files leave the disk only once it is deleted (M72-T7).
    */
-  async remove(userId: string, appId: string): Promise<void> {
+  remove(userId: string, appId: string): Promise<void> {
+    return savingApp(this.prisma, userId, appId, () => this.removeNow(userId, appId));
+  }
+
+  private async removeNow(userId: string, appId: string): Promise<void> {
     const app = await this.prisma.client.app.findFirst({ where: { appId, userId } });
     if (!app) throw new NotFoundException();
     const pipelines = (await this.list(userId)).find((a) => a.appId === appId)?.pipelines ?? [];
@@ -405,14 +413,15 @@ export class AppsService {
    * transaction, whose next versions it compiled against this one: what is saved of them now doesn't count (a field
    * renamed with the pipeline that uses it, M72-T4). Last, what it removes and its data loses is asked about, whoever
    * saves it: `losses` is what the user said yes to, line by line, so a removal or a count they weren't shown is asked
-   * about again (M72-T7). All of it in one transaction with the App to itself: none of its data changes between what
-   * it asks about and the new version.
+   * about again (M72-T7). Before that, whether what is removed holds is moved or deleted, where it can be moved:
+   * `choices`. All of it in one transaction with the App to itself: none of its data changes between what it asks
+   * about, the new version and what that does to the data. No pipeline is told of it, so none starts.
    */
   save(userId: string, appId: string, source: string, saved: SavedApp = {}): Promise<AppDetailView> {
     return savingApp(this.prisma, userId, appId, () => this.saveNow(userId, appId, source, saved));
   }
 
-  private async saveNow(userId: string, appId: string, source: string, { savedWith = [], losses = [] }: SavedApp): Promise<AppDetailView> {
+  private async saveNow(userId: string, appId: string, source: string, { savedWith = [], losses = [], choices = {} }: SavedApp): Promise<AppDetailView> {
     const definition = parseApp(source);
     const app = await this.prisma.client.app.findFirst({ where: { appId, userId } });
     const current = app?.currentVersionId
@@ -425,18 +434,24 @@ export class AppsService {
     const previous = readAppSource(current.source);
     // Key rotation takes no lock of the App: the items this reads or seals wait for it, and it for them.
     const sealing = Object.keys(definition.types).filter((type) => newlyEncrypted(previous, definition, type).length > 0);
-    await holdItems(this.prisma, appId, [...new Set([...typesChanged(previous, definition), ...sealing])]);
+    await holdItems(this.prisma, appId, [...new Set([...typesTouched(previous, definition), ...sealing])]);
     const refusal = await this.refusalOf(userId, { appId, name: app.name, definition: previous }, definition, savedWith);
     if (refusal) throw new ConflictException(refusal);
-    const losing = await this.lossesOf(appId, previous, definition);
-    if (losing.some((line) => !losses.includes(line))) {
-      const message = `Saving "${definition.name}" removes or affects saved data`;
-      throw new ConflictException({ message, changedSince: [], usedBy: [], losses: losing } satisfies AppDraftConflictView);
+    const plan = await this.planOf(appId, previous, definition, choices);
+    const question = { changedSince: [], usedBy: [], choices: plan.ask, losses: [], deletes: false };
+    if (plan.ask.length > 0) {
+      throw new ConflictException({ ...question, message: "What should happen to this data?" } satisfies AppDraftConflictView);
+    }
+    if (plan.lines.some((line) => !losses.includes(line))) {
+      const message = `Saving "${definition.name}" changes saved data`;
+      throw new ConflictException({ ...question, message, losses: plan.lines, deletes: plan.deletes } satisfies AppDraftConflictView);
     }
     const refs = toJson(await this.appRefsOf(userId, definition));
     await this.unique(() =>
       this.prisma.client.$transaction(async (tx) => {
-        await this.encryptionOn(tx, appId, previous, definition);
+        await writePlan(tx, appId, plan, (of) => this.files.remove(appId, of));
+        // As its data is now: a type moved is under its new name, and what moved to an encrypted field isn't sealed yet.
+        await this.encryptionOn(tx, appId, plan.before, definition);
         const version = await tx.appVersion.create({
           data: { appId, version: current.version + 1, definition: toJson(definition), source, changeSummary: changes.join("\n"), refs },
         });
@@ -478,15 +493,16 @@ export class AppsService {
   }
 
   /**
-   * M72-T6: what a version of this App removes, and what its saved entities lose by it, those no longer in their source
-   * too. Read only.
+   * M72-T6: what a version of this App removes, and what happens to its saved entities, those no longer in their source
+   * too; where the user has to choose, that Save asks. Read only.
    */
   async lossesOf(appId: string, before: AppDefinition, after: AppDefinition): Promise<string[]> {
-    const stored: Record<string, StoredEntity[]> = {};
-    for (const type of typesChanged(before, after)) {
-      stored[type] = await this.prisma.client.dataEntity.findMany({ where: { appId, type }, select: { value: true, mine: true, stage: true } });
-    }
-    return appLosses(before, after, stored);
+    return (await this.planOf(appId, before, after, {})).lines;
+  }
+
+  /** M72-T7: what a version of this App does to its data, as chosen. Read only. */
+  private planOf(appId: string, before: AppDefinition, after: AppDefinition, choices: DataChoices): Promise<DataPlan> {
+    return planData(before, after, storedData(this.prisma.client, appId), choices, new Date().toISOString());
   }
 
   /**
@@ -498,12 +514,7 @@ export class AppsService {
       for (const field of encryptedFields(type)) {
         const now = after.types[typeName]?.fields[field];
         if (!now || now.encrypted) continue;
-        const rows = await this.prisma.client.dataEntity.findMany({
-          where: { appId, type: typeName },
-          select: { value: true, mine: true },
-        });
-        const has = (json: Prisma.JsonValue) => ((json ?? {}) as Prisma.JsonObject)[field] != null;
-        const held = rows.filter((row) => has(row.value) || has(row.mine)).length;
+        const held = await countHolding(this.prisma.client, appId, typeName, field);
         if (held > 0) {
           return `${typeName}.${field} holds ${held === 1 ? "an encrypted value" : `${held} encrypted values`}: clear ${held === 1 ? "it" : "them"} first, or remove the field, to keep it unencrypted`;
         }
@@ -517,14 +528,10 @@ export class AppsService {
     for (const typeName of Object.keys(after.types)) {
       const fields = newlyEncrypted(before, after, typeName);
       if (fields.length === 0) continue;
-      const entities = await tx.dataEntity.findMany({
-        where: { appId, type: typeName },
-        select: { dataEntityId: true, key: true, value: true, mine: true },
-      });
-      for (const entity of entities) {
-        const seal = (json: Prisma.JsonValue): { json: Prisma.JsonObject; changed: boolean } => {
-          const out = { ...((json ?? {}) as Prisma.JsonObject) };
-          let changed = false;
+      await changeValues(tx, appId, typeName, (entity) => {
+        let changed = false;
+        const seal = (values: Record<string, unknown>) => {
+          const out = { ...values };
           for (const field of fields) {
             const value = out[field];
             if (value === undefined || value === null || isSealed(value)) continue;
@@ -533,16 +540,14 @@ export class AppsService {
               this.keys,
               sealedAt(appId, typeName, entity.key, field),
               typeof value === "string" ? value : JSON.stringify(value),
-            ) as unknown as Prisma.JsonObject;
+            );
             changed = true;
           }
-          return { json: out, changed };
+          return out;
         };
-        const [value, mine] = [seal(entity.value), seal(entity.mine)];
-        if (value.changed || mine.changed) {
-          await tx.dataEntity.update({ where: { dataEntityId: entity.dataEntityId }, data: { value: value.json, mine: mine.json } });
-        }
-      }
+        const sealed = { value: seal(entity.value), mine: seal(entity.mine) };
+        return changed ? sealed : null;
+      });
     }
   }
 

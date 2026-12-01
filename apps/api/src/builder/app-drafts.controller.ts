@@ -43,7 +43,7 @@ export class AppDraftsController {
   async save(
     @CurrentUser() user: AuthenticatedUser,
     @Param("draftId", ParseUUIDPipe) draftId: string,
-    @Body(new ZodBodyPipe(SaveAppDraftSchema.default({ overChanges: false, breakUses: false, losses: [] }))) body: SaveAppDraftRequest,
+    @Body(new ZodBodyPipe(SaveAppDraftSchema.default({ overChanges: false, breakUses: false, losses: [], choices: {} }))) body: SaveAppDraftRequest,
   ): Promise<AppDraftView> {
     await this.drafts.save(user.userId, draftId, body, null);
     return this.drafts.get(user.userId, draftId);

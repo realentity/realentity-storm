@@ -3,7 +3,7 @@ import { IconDownload, IconFileImport, IconUpload } from "@tabler/icons-react";
 import { useEffect, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { toast } from "react-toastify";
-import { conflictOf } from "../lib/draft-conflict";
+import { agreedTo, conflictOf, type SaveAnswers } from "../lib/draft-conflict";
 import { api } from "../lib/endpoints";
 import { useAction } from "../lib/use-load";
 import { DraftConflict } from "./DraftConflict";
@@ -47,8 +47,8 @@ function ImportDialog({ onClose, onImported }: Readonly<{ onClose: () => void; o
   const file = useRef<HTMLInputElement>(null);
   const latest = useRef(0);
   /** What it asked, about this text and this choice. */
-  const [asked, setAsked] = useState<{ conflict: AppDraftConflictView; text: string; mode?: BundleMode } | null>(null);
-  const conflict = asked?.text === text && asked.mode === mode ? asked.conflict : null;
+  const [asked, setAsked] = useState<{ conflict: AppDraftConflictView; answers: SaveAnswers; text: string; mode?: BundleMode } | null>(null);
+  const question = asked?.text === text && asked.mode === mode ? asked : null;
 
   useEffect(() => {
     if (!text.trim()) {
@@ -79,16 +79,16 @@ function ImportDialog({ onClose, onImported }: Readonly<{ onClose: () => void; o
 
   const todo = check?.items.filter((i) => i.action !== "same") ?? [];
   const asks = mode !== undefined || (check?.items.some((i) => i.id !== null) ?? false);
-  const save = async (losses: string[] = []) => {
+  const save = async (answers: SaveAnswers = {}) => {
     setAsked(null);
     const saved = await action.run(
-      () => api.bundles.save(text, { mode, losses }),
+      () => api.bundles.save(text, { mode, losses: answers.losses, choices: answers.choices }),
       (error) => {
-        const question = conflictOf(error);
-        if (!question) return;
+        const conflict = conflictOf(error);
+        if (!conflict) return;
         // A question, not an error.
         action.clearError();
-        setAsked({ conflict: question, text, mode });
+        setAsked({ conflict, answers, text, mode });
       },
     );
     if (!saved) return;
@@ -185,11 +185,11 @@ function ImportDialog({ onClose, onImported }: Readonly<{ onClose: () => void; o
           </fieldset>
         )}
         {check && <CheckList check={check} />}
-        {conflict && (
+        {question && (
           <DraftConflict
-            conflict={conflict}
+            conflict={question.conflict}
             busy={action.busy}
-            onSave={() => void save(conflict.losses)}
+            onSave={(picked) => void save(agreedTo(question.answers, question.conflict, picked))}
             onKeep={() => setAsked(null)}
             testId="import-conflict"
             saveTestId="import-anyway"
