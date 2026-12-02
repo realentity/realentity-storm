@@ -1608,9 +1608,54 @@ export interface AppPausedView {
 export const PauseAppRequestSchema = z.object({ paused: z.boolean() }).strict();
 export type PauseAppRequest = z.infer<typeof PauseAppRequestSchema>;
 
+/**
+ * M72-T7e: what the user does to a paused App's data, never to the App: a field's values deleted (both what pipelines
+ * wrote and what the user set), a type's items deleted, its stage data deleted, or its items in one stage (or none of
+ * their own: null) moved to another.
+ */
+export const DataActionSchema = z.discriminatedUnion("kind", [
+  z.object({ kind: z.literal("deleteField"), type: z.string().min(1).max(100), field: z.string().min(1).max(200) }).strict(),
+  z.object({ kind: z.literal("deleteItems"), type: z.string().min(1).max(100) }).strict(),
+  z.object({ kind: z.literal("deleteStages"), type: z.string().min(1).max(100) }).strict(),
+  z.object({ kind: z.literal("moveStage"), type: z.string().min(1).max(100), from: z.string().min(1).max(100).nullable(), to: z.string().min(1).max(100) }).strict(),
+]);
+export type DataAction = z.infer<typeof DataActionSchema>;
+
+const DataActionCountsSchema = z.object({ items: z.number().int().min(0), values: z.number().int().min(0), files: z.number().int().min(0) }).strict();
+/** How many items it changes (or deletes), values it deletes, and files that go with them. */
+export type DataActionCounts = z.infer<typeof DataActionCountsSchema>;
+
+export const PreviewDataActionSchema = z.object({ action: DataActionSchema }).strict();
+export type PreviewDataActionRequest = z.infer<typeof PreviewDataActionSchema>;
+
+/** A data action as the user said yes to it: done only if what it would do is still that. */
+export const RunDataActionSchema = z.object({ action: DataActionSchema, expect: DataActionCountsSchema }).strict();
+export type RunDataActionRequest = z.infer<typeof RunDataActionSchema>;
+
+/** What a data action would do, nothing changed: refused while `refusals` has any. */
+export interface DataActionPreview {
+  /** What it is about: "Bill.period", "Bill", "Bill stages", "Job: new → applied". */
+  target: string;
+  counts: DataActionCounts;
+  /** Why it can't be done now: not paused, runs not over, a use of what it deletes. */
+  refusals: AppIssue[];
+  /** The App's pipelines whose text names the field: a use the check can't follow (data.map, an LLM's fields). */
+  mentions: string[];
+}
+
+/** One line of the App's history of data actions: never a value. */
+export interface AppDataActionView {
+  kind: DataAction["kind"];
+  target: string;
+  counts: DataActionCounts;
+  dateCreated: string;
+}
+
 export interface AppDetailView extends AppSummaryView {
   /** M72-T7e: null while it runs. */
   paused: AppPausedView | null;
+  /** M72-T7e: its data actions, newest first. */
+  dataActions: AppDataActionView[];
   definition: AppDefinition;
   /** M66-T4: the other Apps that read its types (`uses:`, this App chosen for them). */
   usedBy: AppUsedByView[];

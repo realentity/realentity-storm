@@ -30,6 +30,9 @@ import {
   type TopicUpdateRequest,
   type TopicView,
   type AppDetailView,
+  type DataAction,
+  type DataActionCounts,
+  type DataActionPreview,
   type AppDriftView,
   type AppImportResult,
   type AppEntityView,
@@ -323,6 +326,9 @@ export const api = {
     pin: (appId: string, pinned: boolean) => request<void>("PUT", `/apps/${appId}/pinned`, { pinned }),
     /** M72-T7e: paused, or resumed. */
     pause: (appId: string, paused: boolean) => request<AppDetailView>("PUT", `/apps/${appId}/paused`, { paused }),
+    /** M72-T7e: what a data action would change, nothing changed; then done, after a yes to that. */
+    previewData: (appId: string, action: DataAction) => request<DataActionPreview>("POST", `/apps/${appId}/data/preview`, { action }),
+    runData: (appId: string, action: DataAction, expect: DataActionCounts) => request<DataActionPreview>("POST", `/apps/${appId}/data`, { action, expect }),
     page: (appId: string, type: string, q: Partial<AppListQuery> = {}) =>
       request<AppListView>("GET", `/apps/${appId}/pages/${encodeURIComponent(type)}${query(q)}`),
     /** `days` left out: the page's first period; null: all time. */

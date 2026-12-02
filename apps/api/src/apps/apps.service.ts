@@ -8,6 +8,7 @@ import {
   type AppRefs,
   type DefinitionRefs,
   type AppMapView,
+  type AppDataActionView,
   type AppPausedView,
   checkAppSource,
   definitionToSource,
@@ -352,6 +353,12 @@ export class AppsService {
     return {
       ...summary,
       paused: app.pausedAt ? await this.pausedView(userId, { appId, name: app.name }, app.pausedAt) : null,
+      dataActions: (await this.prisma.client.appDataAction.findMany({ where: { appId }, orderBy: { dateCreated: "desc" }, take: 50 })).map((a) => ({
+        kind: a.kind as AppDataActionView["kind"],
+        target: a.target,
+        counts: a.counts as unknown as AppDataActionView["counts"],
+        dateCreated: a.dateCreated.toISOString(),
+      })),
       definition,
       usedBy: await this.uses.usedBy(userId, appId),
       imports: await this.imports.available(userId, definition),
@@ -607,21 +614,49 @@ export class AppsService {
    * it; under its new name when it is renamed, as the pipelines will then show it (M39-T4).
    */
   private async brokenPipelines(userId: string, appId: string | null, name: string, definition: AppDefinition) {
+    const broken: { pipelineId: string; name: string; errors: AppIssue[] }[] = [];
+    for (const pipeline of await this.ownPipelines(userId, appId, name)) {
+      const result = this.compiler.compileText(definitionToSource({ ...pipeline.compiled, app: definition.name }), { app: definition });
+      if (!result.ok) broken.push({ pipelineId: pipeline.pipelineId, name: pipeline.name, errors: result.errors });
+    }
+    return broken;
+  }
+
+  /** The saved pipelines of an App, as their current versions name it. */
+  private async ownPipelines(userId: string, appId: string | null, name: string) {
     const pipelines = await this.prisma.client.pipeline.findMany({ where: { userId, currentVersionId: { not: null } } });
     const versions = await this.prisma.client.pipelineVersion.findMany({
       where: { pipelineVersionId: { in: pipelines.map((p) => p.currentVersionId!) } },
     });
-    const broken: { pipelineId: string; name: string; errors: AppIssue[] }[] = [];
-    for (const version of versions) {
+    return versions.flatMap((version) => {
       const compiled = version.definition as unknown as CompiledDefinition;
-      if (!belongsTo(compiled, appId, name)) continue;
-      const result = this.compiler.compileText(definitionToSource({ ...compiled, app: definition.name }), { app: definition });
-      if (!result.ok) {
-        const pipeline = pipelines.find((p) => p.pipelineId === version.pipelineId)!;
-        broken.push({ pipelineId: pipeline.pipelineId, name: pipeline.name, errors: result.errors });
-      }
-    }
-    return broken;
+      if (!belongsTo(compiled, appId, name)) return [];
+      const pipeline = pipelines.find((p) => p.pipelineId === version.pipelineId)!;
+      return [{ pipelineId: pipeline.pipelineId, name: pipeline.name, compiled }];
+    });
+  }
+
+  /**
+   * M72-T7e: what would no longer work without part of the App (`without`: as the save that removes it leaves the App):
+   * its pipelines that wouldn't compile, and other Apps' uses that wouldn't fit. `mentions`: its other pipelines whose
+   * text names `named`, a use the compiler doesn't follow (a data.map expression, an LLM's fields).
+   */
+  async usesOf(userId: string, app: { appId: string; name: string }, without: AppDefinition, named?: string): Promise<{ issues: AppIssue[]; mentions: string[] }> {
+    const broken = await this.brokenPipelines(userId, app.appId, app.name, without);
+    const usedBy = await this.usesBrokenBy(userId, app.appId, without);
+    const word = named ? new RegExp(`(^|[^A-Za-z0-9_$])${named.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}($|[^A-Za-z0-9_])`) : null;
+    const mentions = word
+      ? (await this.ownPipelines(userId, app.appId, app.name))
+          .filter((p) => !broken.some((b) => b.pipelineId === p.pipelineId) && word.test(definitionToSource(p.compiled)))
+          .map((p) => p.name)
+      : [];
+    return {
+      issues: [
+        ...broken.flatMap((p) => p.errors.map((e) => ({ path: `${p.name}: ${e.path || "(pipeline)"}`, message: e.message }))),
+        ...usedBy.map((u) => ({ path: u.app, message: `reads its ${u.type} (${u.fields.join(", ")})${u.problems?.length ? `: ${u.problems.join("; ")}` : ""}` })),
+      ],
+      mentions: mentions.sort((a, b) => a.localeCompare(b)),
+    };
   }
 
   /** Saved pipelines by the App they name. */
