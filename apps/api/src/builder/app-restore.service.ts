@@ -18,7 +18,7 @@ import {
 } from "@realentity/storm-shared";
 import { diffApps, diffDefinitions } from "@realentity/storm-steps";
 import { ConflictException, Injectable, NotFoundException, UnprocessableEntityException } from "@nestjs/common";
-import { changingData } from "../apps/app-lock";
+import { holdingApp } from "../apps/app-lock";
 import { appOf } from "../apps/app-pipelines";
 import { AppsService } from "../apps/apps.service";
 import { type SavePointPipeline } from "../apps/save-points";
@@ -119,7 +119,7 @@ export class AppRestoreService {
   async restore(userId: string, appId: string, request: RestoreRequest): Promise<{ draftId: string }> {
     try {
       return await this.builder.whileIdle(userId, () =>
-        changingData(this.prisma, userId, appId, async () => {
+        holdingApp(this.prisma, userId, appId, async () => {
           const { view, app, source, pipelines } = await this.plan(userId, appId, request);
           if (view.openDraftId) throw new ConflictException(openDraft(app.name));
           if (view.app.length === 0 && pipelines.length === 0) {

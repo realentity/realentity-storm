@@ -34,6 +34,7 @@ export function AppReportPage() {
       <AppHeader
         appId={appId}
         appName={data.app}
+        paused={data.paused}
         current={{ kind: "report", type }}
         trail={[{ label: data.page.label }]}
         actions={

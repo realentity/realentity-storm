@@ -72,6 +72,7 @@ export function AppEntityPage() {
       <AppHeader
         appId={appId}
         appName={data.app}
+        paused={data.paused}
         current={{ kind: "list", type }}
         trail={[{ label: list.label, to: listUrl }, { label: shownTitle }]}
       />

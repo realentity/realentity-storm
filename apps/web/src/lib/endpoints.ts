@@ -321,6 +321,8 @@ export const api = {
       request<AppImportResult>("POST", `/apps/${appId}/import`, { from: "collection", ...into }),
     menu: () => request<AppMenuItem[]>("GET", "/apps/menu"),
     pin: (appId: string, pinned: boolean) => request<void>("PUT", `/apps/${appId}/pinned`, { pinned }),
+    /** M72-T7e: paused, or resumed. */
+    pause: (appId: string, paused: boolean) => request<AppDetailView>("PUT", `/apps/${appId}/paused`, { paused }),
     page: (appId: string, type: string, q: Partial<AppListQuery> = {}) =>
       request<AppListView>("GET", `/apps/${appId}/pages/${encodeURIComponent(type)}${query(q)}`),
     /** `days` left out: the page's first period; null: all time. */

@@ -1,4 +1,4 @@
-import { Prisma } from "@realentity/storm-db";
+import { Prisma, unfinishedRuns } from "@realentity/storm-db";
 import {
   appMap,
   withCurrentNames,
@@ -8,6 +8,7 @@ import {
   type AppRefs,
   type DefinitionRefs,
   type AppMapView,
+  type AppPausedView,
   checkAppSource,
   definitionToSource,
   entityValueAt,
@@ -350,11 +351,40 @@ export class AppsService {
     const summary = (await this.list(userId)).find((a) => a.appId === appId)!;
     return {
       ...summary,
+      paused: app.pausedAt ? await this.pausedView(userId, { appId, name: app.name }, app.pausedAt) : null,
       definition,
       usedBy: await this.uses.usedBy(userId, appId),
       imports: await this.imports.available(userId, definition),
       source,
       versions: app.versions.map((v) => ({ version: v.version, changeSummary: v.changeSummary, dateCreated: v.dateCreated.toISOString() })),
+    };
+  }
+
+  /**
+   * M72-T7e: pauses the App, or resumes it. Paused, no new run of its pipelines starts and its data changes only by the
+   * runs that had started; the App and its pipelines can still be saved. With the App to itself, so a change of its data
+   * under way ends first. Resuming turns no pipeline on: each stays as it was.
+   */
+  async pause(userId: string, appId: string, paused: boolean): Promise<AppDetailView> {
+    await savingApp(this.prisma, userId, appId, async () => {
+      const app = await this.prisma.client.app.findFirstOrThrow({ where: { appId, userId } });
+      if (paused !== (app.pausedAt !== null)) await this.prisma.client.app.update({ where: { appId }, data: { pausedAt: paused ? new Date() : null } });
+    });
+    return this.get(userId, appId);
+  }
+
+  private async pausedView(userId: string, app: { appId: string; name: string }, since: Date): Promise<AppPausedView> {
+    const runs = await unfinishedRuns(this.prisma.client, userId, app);
+    return {
+      since: since.toISOString(),
+      runs: runs.map((r) => ({
+        runId: r.runId,
+        pipelineId: r.pipelineVersion.pipeline.pipelineId,
+        pipeline: r.pipelineVersion.pipeline.name,
+        status: r.status,
+        dryRun: r.dryRun,
+        startedAt: r.startedAt.toISOString(),
+      })),
     };
   }
 

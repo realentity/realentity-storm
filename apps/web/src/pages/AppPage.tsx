@@ -5,6 +5,7 @@ import { IconAlertTriangle, IconHistory, IconMessage, IconPencil } from "@tabler
 import { useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { AppMap } from "../components/AppMap";
+import { PausedNotice, PauseButton } from "../components/AppPause";
 import { DeleteButton } from "../components/DeleteButton";
 import { AppChecklist } from "../components/AppChecklist";
 import { ExportYaml } from "../components/ImportYaml";
@@ -66,6 +67,7 @@ export function AppPage() {
               <IconMessage size={18} className="me-1" />
               Describe a change
             </button>
+            <PauseButton app={data} onChange={app.reload} />
             <ExportYaml what="app" id={appId} />
             <Link to={`/apps/${appId}/edit`} className="btn" data-testid="edit-app">
               <IconPencil size={18} className="me-1" />
@@ -101,6 +103,7 @@ export function AppPage() {
         }
       />
       {data.definition.description && <p className="text-secondary">{data.definition.description}</p>}
+      {data.paused && <PausedNotice paused={data.paused} />}
       <PipelinesOff pipelines={data.pipelines} />
       <AppChecklist appId={appId} />
       <div className="mb-3">
