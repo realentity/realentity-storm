@@ -117,24 +117,23 @@ export type Copied = { next: ActedItem; copies: Placed[] } | { skip: string } | 
 
 /**
  * M72-T7e: one entity with a field copied to another (copyProblem first). What pipelines wrote and what the user set
- * go each to the same place; when only the user sets the target, the value shown (the user's over the pipelines') is
- * theirs there. Each is read as data.save and the forms read it, and only if read back it is the source's value: a copy
- * never keeps only part of a value. Skipped when the target has a value in either place, or something is in the way of
- * it.
+ * go each to the same place, as they are: a value the user emptied stays emptied there, over the pipelines' copy. When
+ * only the user sets the target, the value shown (the user's over the pipelines') is theirs there. Each is read as
+ * data.save and the forms read it, and only if read back it is the source's value: a copy never keeps only part of a
+ * value. Skipped when the target has a value in either place, or something is in the way of it.
  */
 export function copyOn(type: DataType, from: string, to: string, item: ActedItem): Copied {
-  const shown = shownAt(item, from);
-  if (empty(shown)) return null;
-  if (!empty(item.mine[to]) || !empty(entityValueAt(item.value, to))) return { skip: `${to} has a value already` };
   const onlyMine = isMineField(type, to);
-  const inTheWay = onlyMine ? null : inTheWayOf(item.value, to);
-  if (inTheWay) return { skip: `${inTheWay} has a value where ${to} goes` };
   const sources: [Place, unknown][] = onlyMine
-    ? [["mine", shown]]
+    ? [["mine", shownAt(item, from)]]
     : [
         ["value", entityValueAt(item.value, from)],
         ["mine", item.mine[from]],
       ];
+  if (sources.every(([, value]) => empty(value))) return null;
+  if (!empty(item.mine[to]) || !empty(entityValueAt(item.value, to))) return { skip: `${to} has a value already` };
+  const inTheWay = onlyMine ? null : inTheWayOf(item.value, to);
+  if (inTheWay) return { skip: `${inTheWay} has a value where ${to} goes` };
   const next = { ...item, value: structuredClone(item.value), mine: { ...item.mine } };
   const copies: Placed[] = [];
   for (const [place, value] of sources) {
@@ -146,11 +145,13 @@ export function copyOn(type: DataType, from: string, to: string, item: ActedItem
     else setAt(next.value, to, copy.value);
     copies.push({ place, ...copy });
   }
+  if (!onlyMine && Object.hasOwn(item.mine, from) && empty(item.mine[from])) next.mine[to] = item.mine[from];
   return { next, copies };
 }
 
+/** No value: nothing, "" or an empty list, as a save's check of the data has it. */
 function empty(value: unknown): boolean {
-  return value === undefined || value === null || value === "";
+  return value === undefined || value === null || value === "" || (Array.isArray(value) && value.length === 0);
 }
 
 /** What holds a value where a nested field would go (`address` as text, for `address.city`); null when nothing. */

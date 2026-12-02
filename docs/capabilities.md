@@ -226,15 +226,17 @@ types:
   - **Look first:** it says how many items, values and files it changes, and nothing changes. Then your yes does
     exactly that: with the App to itself, it looks again and does nothing if that changed. All of it in one
     transaction, in batches. Deleted data comes back only from a database backup.
-  - **Refused** while the App runs, while a run of it isn't over (dry runs too), and while something uses what it
-    deletes, as a save that removes it would be refused: a pipeline that wouldn't compile, another App that reads it,
-    a page that a save wouldn't change by itself (one showing a type's stage). A field's place on its type's pages
-    isn't a use: the save that removes it takes it off them. The key can't be deleted, only its type's items.
+  - **Refused** while the App runs, while a run of it isn't over (dry runs too), and while something reads what it
+    deletes: a pipeline that wouldn't compile without it, another App that reads it, a page that a save wouldn't change
+    by itself (one showing a type's stage). A field's place on its type's pages isn't a use: the save that removes it
+    takes it off them. The App's own rules don't count, as it doesn't change: a type's title, a sum's currency, a ref
+    from another of its types, its only type. The key can't be deleted, only its type's items.
   - **What Storm can't check:** a pipeline that names the field where the compiler doesn't follow it (a `data.map`
     expression, `llm.extract`'s fields) is named in the preview; it may still read or write it.
   - **Copying a field:** to rename `city` to `town`, add `town` and save, copy `city` to `town`, switch the pages and
     pipelines to `town`, then delete `city`'s values and remove it. The source never changes. What pipelines wrote and
-    what you set go each to the same place, and to a field only you set, the value shown (yours over the pipelines').
+    what you set go each to the same place, as they are (a value you emptied stays emptied, over the pipelines'), and
+    to a field only you set, the value shown (yours over the pipelines'). An empty list is no value, as nothing is.
     Each value is read as `data.save` and the forms read it, and only if read back it is the same: a copy never keeps
     part of a value (`012` to a number, a date-time to a date, a long text to a shorter one), so the item is skipped.
     So is one whose target has a value already, so it can be run again, and one with something in the way of a nested

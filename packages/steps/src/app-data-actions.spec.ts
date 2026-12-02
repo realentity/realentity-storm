@@ -178,18 +178,29 @@ describe("copyOn", () => {
       copies: [{ place: "mine", value: "Varna", file: null }],
     });
     expect(copy("city", "tip", { value: { id: "a", city: "Sofia" } })).toMatchObject({ next: { mine: { tip: "Sofia" } } });
+    // Shown empty: nothing to copy there.
+    expect(copy("city", "tip", { value: { id: "a", city: "Sofia" }, mine: { city: null } })).toBeNull();
+  });
+
+  it("copies a value the user emptied as it is, so the target shows what the source does, with the pipelines' under it", () => {
+    expect(copy("city", "town", { value: { id: "a", city: "Sofia" }, mine: { city: null } })).toEqual({
+      next: item({ value: { id: "a", city: "Sofia", town: "Sofia" }, mine: { city: null, town: null } }),
+      copies: [{ place: "value", value: "Sofia", file: null }],
+    });
   });
 
   it("leaves an item with nothing to copy as it is", () => {
     expect(copy("city", "town", {})).toBeNull();
     expect(copy("city", "town", { value: { id: "a", city: "" } })).toBeNull();
-    expect(copy("city", "town", { value: { id: "a", city: "Sofia" }, mine: { city: null } })).toBeNull();
+    expect(copy("city", "town", { value: { id: "a", city: [] }, mine: { city: null } })).toBeNull();
   });
 
   it("skips an item whose target has a value in either place, so it can be run again", () => {
     expect(copy("city", "town", { value: { id: "a", city: "Sofia", town: "Varna" } })).toEqual({ skip: "town has a value already" });
     expect(copy("city", "town", { value: { id: "a", city: "Sofia", town: "Varna" }, mine: { town: null } })).toEqual({ skip: "town has a value already" });
     expect(copy("city", "town", { value: { id: "a", city: "Sofia" }, mine: { town: "Ruse" } })).toEqual({ skip: "town has a value already" });
+    // An empty list is no value.
+    expect(copy("city", "town", { value: { id: "a", city: "Sofia", town: [] } })).toMatchObject({ next: { value: { town: "Sofia" } } });
     expect(copy("city", "tip", { value: { id: "a", city: "Sofia", tip: "left" } })).toEqual({ skip: "tip has a value already" });
   });
 
