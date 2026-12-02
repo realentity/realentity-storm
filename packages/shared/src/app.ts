@@ -1375,39 +1375,79 @@ export interface CheckedEntity {
   rejected: boolean;
 }
 
-/** An item a pipeline wrote, checked against its type. Fields of mine are never taken from it. */
+/** An item a pipeline wrote, checked against its type, as a new entity: nothing saved to keep (`nextValue`). */
 export function checkEntity(type: DataType, item: Record<string, unknown>): CheckedEntity {
+  const { value, key, problems, rejected } = nextValue(type, item, null);
+  return { value, key, problems, rejected };
+}
+
+/** Kinds whose values are text: "" is one of them, and clears the field. For any other kind it isn't one. */
+function holdsText(field: EntityField): boolean {
+  return field.type === "text" || field.type === "longtext" || isTextList(field);
+}
+
+/**
+ * M72-T7e: what pipelines wrote to an entity, as an item a pipeline writes makes it, the same for every kind of value:
+ * each field the type defines is the item's value when it gives one the field takes; `null` clears it, and so does
+ * `""` for text; otherwise (not given, `""` for another kind, a value of another kind) it stays as it was (`stored`;
+ * null for a new entity). A required field is never cleared: an entity without it isn't saved, nor one without its
+ * key. What the type doesn't define is the item's, as it came. The fields of mine are never taken from it. `sent`:
+ * the fields whose value is the item's, for the caller to attach a file or seal; a kept one already is.
+ */
+export function nextValue(
+  type: DataType,
+  item: Record<string, unknown>,
+  stored: Record<string, unknown> | null,
+  /** The user's values: a required field they set needn't be written by pipelines too (M48). */
+  mine: Record<string, unknown> = {},
+): CheckedEntity & { sent: string[] } {
   const value = structuredClone(item);
   const problems: string[] = [];
-  let rejected = false;
+  const said = new Set<string>();
+  const sent: string[] = [];
   for (const [name, field] of Object.entries(type.fields)) {
+    const raw = entityValueAt(value, name);
     if (field.mine) {
-      if (entityValueAt(value, name) !== undefined) problems.push(`${name} is mine: a pipeline can't set it`);
+      if (raw !== undefined) problems.push(`${name} is mine: a pipeline can't set it`);
       deleteAt(value, name);
       continue;
     }
-    const raw = entityValueAt(value, name);
     if ((raw === undefined || raw === null || raw === "") && name === type.key && field.auto) {
       // M48: a new entity's key, made here (a task from a message).
       setAt(value, name, newKey());
+      sent.push(name);
       continue;
     }
-    if (raw === undefined || raw === null || raw === "") {
-      deleteAt(value, name);
-      // M56: a field the entity's other fields leave out (when) isn't required then.
-      if ((field.required && fieldApplies(field, item)) || name === type.key) {
-        problems.push(`${name} is missing`);
-        rejected = true;
-      }
+    const kept = stored ? entityValueAt(stored, name) : undefined;
+    const keep = () => (kept === undefined ? deleteAt(value, name) : setAt(value, name, structuredClone(kept)));
+    if (raw === null || (raw === "" && holdsText(field))) {
+      if (field.required || name === type.key) keep();
+      else deleteAt(value, name);
+      continue;
+    }
+    if (raw === undefined || raw === "") {
+      keep();
       continue;
     }
     const checked = fieldValue(field, raw);
     if (checked.ok) {
       setAt(value, name, checked.value);
+      sent.push(name);
     } else {
-      deleteAt(value, name);
       problems.push(`${name} ${checked.problem}`);
-      if (field.required || name === type.key) rejected = true;
+      said.add(name);
+      keep();
+    }
+  }
+  // Required as the entity will be: a field its other fields leave out (when, M56) isn't required then.
+  const whole = entityItem(value, mine);
+  let rejected = false;
+  for (const [name, field] of Object.entries(type.fields)) {
+    if (field.mine || !((field.required && fieldApplies(field, whole)) || name === type.key)) continue;
+    const now = entityValueAt(whole, name);
+    if (now === undefined || now === null || now === "") {
+      if (!said.has(name)) problems.push(`${name} is missing`);
+      rejected = true;
     }
   }
   // M52: a sealed value under a field the type doesn't name isn't kept.
@@ -1424,7 +1464,17 @@ export function checkEntity(type: DataType, item: Record<string, unknown>): Chec
   }
   const keyValue = entityValueAt(value, type.key);
   const key = typeof keyValue === "string" ? keyValue : typeof keyValue === "number" ? String(keyValue) : null;
-  return { value, key: rejected ? null : key, problems, rejected: rejected || key === null };
+  return { value, key: rejected ? null : key, problems, rejected: rejected || key === null, sent };
+}
+
+/** The key an item a pipeline writes gives, as its type reads it; null without one (or one Storm makes, M48). */
+export function keyOf(type: DataType, item: Record<string, unknown>): string | null {
+  const field = type.fields[type.key];
+  const raw = entityValueAt(item, type.key);
+  if (!field || raw === undefined || raw === null || raw === "") return null;
+  const checked = fieldValue(field, raw);
+  if (!checked.ok) return null;
+  return typeof checked.value === "string" ? checked.value : typeof checked.value === "number" ? String(checked.value) : null;
 }
 
 /** An entity as pipelines and pages see it: what pipelines wrote, with the fields of mine over it. */

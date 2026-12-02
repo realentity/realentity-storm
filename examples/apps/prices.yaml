@@ -114,10 +114,10 @@ pipelines:
                   "currency": $currency,
                   "inStock": $priced ? $r.inStock : $last.inStock,
                   "title": $priced ? $r.title : $last.title,
-                  "problem": $priced ? undefined : ($r.problem ? $r.problem : "no price"),
+                  "problem": $priced ? null : ($r.problem ? $r.problem : "no price"),
                   "checkedAt": $now(),
                   "priced": $priced,
-                  "vsTarget": $priced and $type($p.targetPrice) = "number" and $comparable ? $price - $p.targetPrice : undefined
+                  "vsTarget": $priced and $type($p.targetPrice) = "number" and $comparable ? $price - $p.targetPrice : null
                 }
               )})
             )

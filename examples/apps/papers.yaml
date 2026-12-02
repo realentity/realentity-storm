@@ -106,21 +106,17 @@ pipelines:
             warrantyUntil: when its warranty ends; a period (2 years) counted from its date
             endsOn: a contract's end date, or the date it renews if it renews by itself
             noticeDays: a contract's notice to cancel it, in days (a month is 30)
+      - id: paper
+        type: data.map
+        with:
+          from: { id: "{{trigger.item.id}}", values: "{{read.values}}" }
+          # What it can't read comes as "": sent as null, which clears what the document before gave (a field
+          # data.save isn't sent, or is sent "" for a date or a number, keeps its value).
+          expression: |-
+            [$merge([$each(values, function($v, $k) { { $k: $v = "" ? null : $v } }), { "id": id }])]
       - id: save
         type: data.save
-        with:
-          type: Paper
-          items:
-            - id: "{{trigger.item.id}}"
-              kind: "{{read.values.kind}}"
-              merchant: "{{read.values.merchant}}"
-              amount: "{{read.values.amount}}"
-              currency: "{{read.values.currency}}"
-              date: "{{read.values.date}}"
-              category: "{{read.values.category}}"
-              warrantyUntil: "{{read.values.warrantyUntil}}"
-              endsOn: "{{read.values.endsOn}}"
-              noticeDays: "{{read.values.noticeDays}}"
+        with: { items: "{{paper.items}}", type: Paper }
 
   warranty-in-calendar:
     # When a paper of the Papers App gets a warranty end (typed, or read by read-paper): that day in your calendar,

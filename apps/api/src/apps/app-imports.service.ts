@@ -1,5 +1,16 @@
+import { SealKeys, sealField } from "@realentity/storm-crypto";
 import { type Prisma } from "@realentity/storm-db";
-import { checkEntity, readAppSource, type AppImportRequest, type AppDefinition, type AppImportResult, type AppImportView } from "@realentity/storm-shared";
+import {
+  checkEntity,
+  encryptedFields,
+  FILE_KINDS,
+  readAppSource,
+  sealedAt,
+  type AppImportRequest,
+  type AppDefinition,
+  type AppImportResult,
+  type AppImportView,
+} from "@realentity/storm-shared";
 import { ConflictException, Injectable, NotFoundException } from "@nestjs/common";
 import { PrismaService } from "../database/prisma.service";
 import { changingData } from "./app-lock";
@@ -10,7 +21,10 @@ import { changingData } from "./app-lock";
  */
 @Injectable()
 export class AppImportsService {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly keys: SealKeys,
+  ) {}
 
   /** The collections this App can take: any, into a type pipelines write. */
   async available(userId: string, app: AppDefinition): Promise<AppImportView[]> {
@@ -51,6 +65,14 @@ export class AppImportsService {
       const checked = checkEntity(type, record.value as Record<string, unknown>);
       if (checked.rejected || !checked.key || here.has(checked.key)) continue;
       here.add(checked.key);
+      // M72-T7e: as data.save writes it: an encrypted field's text sealed for its entity, one sealed elsewhere left out
+      // (the api never opens one); a file a row names isn't one of this App's, which only an entity of it has.
+      for (const name of encryptedFields(type)) {
+        const text = checked.value[name];
+        if (typeof text === "string") checked.value[name] = sealField(this.keys, sealedAt(appId, typeName, checked.key, name), text);
+        else delete checked.value[name];
+      }
+      for (const [name, field] of Object.entries(type.fields)) if (FILE_KINDS.includes(field.type)) delete checked.value[name];
       const marks = Object.keys((record.marks ?? {}) as Record<string, string>);
       const mine = Object.fromEntries(marks.filter((m) => type.fields[m]?.mine && type.fields[m]?.type === "yesno").map((m) => [m, true]));
       data.push({
