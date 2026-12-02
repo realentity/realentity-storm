@@ -50,6 +50,11 @@ const RECENT_CHATS = 20;
 const TITLE_CHARS = 80;
 /** M72-T8: the last exchanges (a message of the user's, its answer and its tool calls) a turn is sent again. */
 export const EXCHANGES_SENT = 3;
+/** M72-T9: what a chat started as a question about runs is told it is. */
+const QUESTION =
+  "<question_about_runs>This chat is a question about this pipeline's runs: it only reads. Answer from the runs " +
+  "(list_runs, read_run) and the pipeline; don't plan or change anything: a change is made in a chat started for " +
+  "it.</question_about_runs>";
 
 /** What a proposal message stores (BuilderMessage.proposal). */
 /** M34: what an App proposal stores (BuilderMessage.proposal, kind app). */
@@ -120,13 +125,13 @@ export class BuilderService {
   }
 
   /** The model is chosen now (Settings, task "builder") and kept for the chat's lifetime. */
-  async create(userId: string, pipelineId?: string, appId?: string): Promise<BuilderChatView> {
+  async create(userId: string, pipelineId?: string, appId?: string, readOnly = false): Promise<BuilderChatView> {
     if (pipelineId) await this.findPipeline(userId, pipelineId);
     if (appId) await this.apps.forBuilder(userId, appId);
     const choice = await this.router.choose(userId, "builder");
     const chat = await this.prisma.client.builderChat.create({
       // The system prompt is kept with the chat: a later catalog change must not rewrite what earlier turns saw.
-      data: { userId, pipelineId: pipelineId ?? null, appId: appId ?? null, model: choice.model, effort: choice.effort, system: this.builder.system },
+      data: { userId, pipelineId: pipelineId ?? null, appId: appId ?? null, readOnly, model: choice.model, effort: choice.effort, system: this.builder.system },
     });
     return this.get(userId, chat.builderChatId);
   }
@@ -395,6 +400,8 @@ export class BuilderService {
       if (draft !== lastShown(history, "editor_draft")) parts.push(draft);
       if (body.editor.focus) parts.push(`<editor_focus>${body.editor.focus}</editor_focus>`);
     }
+    // M72-T9: a question about runs is said to be one, as what it may do.
+    if (chat.readOnly && QUESTION !== lastShown(history, "question_about_runs")) parts.push(QUESTION);
     const where = await this.chatStateBlock(userId, chat, earlier);
     if (where && where !== lastShown(history, "chat_state")) parts.push(where);
     if (suggestion) {
@@ -410,6 +417,7 @@ export class BuilderService {
       history,
       state,
       user,
+      readOnly: chat.readOnly,
       current: currentDefinition,
       runs: chat.pipelineId ? this.runsOf(userId, chat.pipelineId) : null,
       system: chat.system ?? undefined,
@@ -632,6 +640,7 @@ function summary(chat: BuilderChat, first: BuilderMessage | undefined): BuilderC
     chatId: chat.builderChatId,
     pipelineId: chat.pipelineId,
     appId: chat.appId,
+    readOnly: chat.readOnly,
     title: title.length > TITLE_CHARS ? `${title.slice(0, TITLE_CHARS - 1)}…` : title || "New chat",
     model: chat.model,
     dateCreated: chat.dateCreated.toISOString(),

@@ -11,7 +11,8 @@ import { useLoad } from "../lib/use-load";
 
 /**
  * A new pipeline from a description (docs/design.md §2.1): the builder asks what it needs and proposes a definition; saving
- * it creates the pipeline, whose page then holds the chat.
+ * it creates the pipeline, whose page then holds the chat. M72-T9: a new App too (started from the Apps page), and a
+ * change of an App (from its page).
  */
 export function BuilderPage() {
   const { chatId } = useParams();
@@ -23,8 +24,8 @@ export function BuilderPage() {
   return (
     <>
       <PageHeader
-        pretitle={<Link to="/pipelines">Pipelines</Link>}
-        title="Describe a new pipeline"
+        pretitle={<Link to="/apps">Apps</Link>}
+        title="Describe what to build"
         actions={
           chatId && (
             <Link to="/builder" className="btn">
@@ -40,7 +41,7 @@ export function BuilderPage() {
             <div className="card-body">
               <BuilderChat
                 chatId={chatId ?? null}
-                placeholder='e.g. "Every weekday at 8, summarize new emails from my bank and send them to me on Telegram"'
+                placeholder='An App or a pipeline, e.g. "Keep my receipts and tell me what I spend each month", or "Every weekday at 8, summarize new emails from my bank and send them to me on Telegram"'
                 onCreated={(id) => void navigate(`/builder/${id}`, { replace: true })}
                 onSaved={(chat) => chat.pipelineId && void navigate(`/pipelines/${chat.pipelineId}`)}
                 onPlan={setPlan}

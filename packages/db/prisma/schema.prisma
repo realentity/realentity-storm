@@ -322,6 +322,8 @@ model BuilderChat {
   system        String?
   /// All tokens of the chat's calls, failed turns included: its limit, for a model without a price (M72-T5).
   tokensUsed    Int       @default(0)
+  /// M72-T9: started as a question about runs: it only reads; what would change something is refused.
+  readOnly      Boolean   @default(false)
   dateCreated   DateTime  @default(now())
   dateUpdated   DateTime  @updatedAt
 

@@ -1,7 +1,7 @@
 import { type BuilderChatView, type BuilderMessageView, type BuilderPlanView, type PipelineSuggestionView } from "@realentity/storm-shared";
 import { NeedsCard } from "./NeedsCard";
 import { IconBulb, IconDeviceFloppy, IconEye, IconPencil, IconSend } from "@tabler/icons-react";
-import { useEffect, useState, type KeyboardEvent } from "react";
+import { useEffect, useRef, useState, type KeyboardEvent } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { toast } from "react-toastify";
 import { errorMessage } from "../lib/api";
@@ -32,19 +32,41 @@ interface BuilderChatProps {
   placeholder?: string;
   /** M72-T3: the page shows the chat's plan beside it; without this, the chat shows it above its messages. */
   onPlan?: (plan: BuilderPlanView | null) => void;
+  /** M72-T9: a new chat is a question about the pipeline's runs: it only reads. */
+  readOnly?: boolean;
+  /** M72-T9: what the message box starts with (a question about one run), focused. */
+  initialText?: string;
 }
 
 /**
  * The builder chat: the user describes or asks; the builder answers, asks back, or proposes a definition that
  * compiled. A proposal is saved (next version), dry-run or opened in the editor only when the user presses its button.
  */
-export function BuilderChat({ chatId, pipelineId, appId, editor, onUse, onCreated, onSaved, placeholder, onPlan }: BuilderChatProps) {
+export function BuilderChat({
+  chatId,
+  pipelineId,
+  appId,
+  editor,
+  onUse,
+  onCreated,
+  onSaved,
+  placeholder,
+  onPlan,
+  readOnly,
+  initialText,
+}: BuilderChatProps) {
   const chat = useLoad(
     () => (chatId ? api.builder.get(chatId) : Promise.resolve(null)),
     [chatId],
     (signal) => signal.type === "builder" && signal.chatId === chatId,
   );
-  const [text, setText] = useState("");
+  const [text, setText] = useState(initialText ?? "");
+  const input = useRef<HTMLTextAreaElement>(null);
+  useEffect(() => {
+    if (!initialText || !input.current) return;
+    input.current.focus();
+    input.current.setSelectionRange(initialText.length, initialText.length);
+  }, [initialText]);
   const [sending, setSending] = useState<string | null>(null);
   const action = useAction();
 
@@ -52,7 +74,7 @@ export function BuilderChat({ chatId, pipelineId, appId, editor, onUse, onCreate
     if (!message.trim()) return;
     setSending(message);
     const answered = await action.run(async () => {
-      const id = chatId ?? (await api.builder.create(pipelineId, appId)).chatId;
+      const id = chatId ?? (await api.builder.create(pipelineId, appId, readOnly)).chatId;
       if (!chatId) onCreated(id);
       return api.builder.send(id, message.trim(), suggestionId, editor?.());
     });
@@ -84,6 +106,11 @@ export function BuilderChat({ chatId, pipelineId, appId, editor, onUse, onCreate
           onApply={(s) => void send("Apply this suggestion from the reflection.", s.suggestionId)}
         />
       )}
+      {(view?.readOnly ?? readOnly) && (
+        <div className="alert alert-info mb-0" data-testid="builder-read-only">
+          A question about its runs: this chat only reads, it changes nothing. To change the pipeline, start a new chat.
+        </div>
+      )}
       {plan && !onPlan && <PlanBeside plan={plan} />}
       {view?.messages.map((message) => (
         <Message key={message.messageId} chat={view} message={message} onSaved={onSaved} onChanged={chat.reload} onUse={onUse} />
@@ -97,6 +124,7 @@ export function BuilderChat({ chatId, pipelineId, appId, editor, onUse, onCreate
       <ErrorAlert error={action.error} />
       <div>
         <textarea
+          ref={input}
           className="form-control"
           rows={3}
           value={text}

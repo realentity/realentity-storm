@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { createPipeline, REPLIES, unique } from "./support";
+import { createPipeline, REPLIES, startRun, unique } from "./support";
 
 // M7-E1 (the builder's model is a stand-in, src/test-builder.ts)
 test('"Also include Plovdiv" in the pipeline chat → diff shown → confirm → the next version is saved', async ({ page }) => {
@@ -116,4 +116,41 @@ test("a new idea in the chat: the builder says back what it will make, as its pl
   await expect(beside.getByTestId("plan-pipelines")).toContainText("Watch (every Monday at 8:00)");
   // M72-T8: what was decided, kept with the plan, as later messages are sent only the last ones.
   await expect(beside.getByTestId("plan-decisions")).toContainText("weekly, not daily: one message a week is enough");
+});
+
+// M72-T9: where a chat starts: a new App from the Apps page; a question about a run from its page, in a chat that only
+// reads, beside the pipeline's other chats.
+test("a new App is described from the Apps page; a question about a run is asked from its page and changes nothing", async ({ page }) => {
+  await page.goto("/apps");
+  await page.getByTestId("describe-app").click();
+  await expect(page).toHaveURL(/\/builder$/);
+  await expect(page.getByRole("heading", { name: "Describe what to build" })).toBeVisible();
+
+  const pipeline = await createPipeline(page, REPLIES(unique("Asked about")));
+  const run = await startRun(page, pipeline.pipelineId);
+  await page.goto(`/runs/${run.runId}`);
+  await page.getByTestId("ask-about-run").click();
+  await expect(page).toHaveURL(new RegExp(`/pipelines/${pipeline.pipelineId}$`));
+  const chat = page.getByTestId("pipeline-chat");
+  await expect(chat.getByRole("heading", { name: "A question about its runs" })).toBeVisible();
+  await expect(chat.getByTestId("builder-read-only")).toBeVisible();
+  const input = chat.getByTestId("builder-input");
+  await expect(input).toHaveValue(`About the run ${run.runId}: `);
+  await expect(input).toBeFocused();
+
+  // Asked to change something, it can't: nothing is proposed.
+  await input.pressSequentially("also include Plovdiv");
+  await chat.getByTestId("builder-send").click();
+  await expect(chat.getByTestId("builder-answer")).toHaveCount(1);
+  await expect(chat.getByTestId("builder-proposal")).toHaveCount(0);
+  await expect(chat.getByTestId("builder-read-only")).toBeVisible();
+
+  // A new chat changes it.
+  await chat.getByTestId("chat-new").click();
+  await expect(chat.getByRole("heading", { name: "Change it in chat" })).toBeVisible();
+  await expect(chat.getByTestId("builder-read-only")).toHaveCount(0);
+  await chat.getByTestId("builder-input").fill("Also include Plovdiv");
+  await chat.getByTestId("builder-send").click();
+  await expect(chat.getByTestId("builder-proposal")).toContainText("Also search in Plovdiv");
+  await expect(chat.getByRole("combobox", { name: "Chat" }).getByRole("option")).toContainText([/^Also include Plovdiv/, /^Question: About the run/]);
 });

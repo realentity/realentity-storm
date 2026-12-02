@@ -72,6 +72,8 @@ export interface TurnRequest {
   state?: ChatState;
   /** This turn's message from the user. */
   user: ChatMessage;
+  /** M72-T9: a question about runs: what would change something (a plan, a build, a part) is refused. */
+  readOnly?: boolean;
   /** The current version (null: a new pipeline): proposals are compared with it. */
   current: CompiledDefinition | null;
   runs: BuilderRuns | null;
@@ -413,6 +415,11 @@ export class Builder {
 
       const results = [];
       for (const use of uses) {
+        // M72-T9: a question only reads, whatever it is asked to do.
+        if (request.readOnly && (PLAN_TOOLS.has(use.name) || use.name === "build" || PROPOSING.has(use.name))) {
+          results.push(toolResult(use.id, READ_ONLY, true));
+          continue;
+        }
         if (PLAN_TOOLS.has(use.name)) {
           const parsed = BuilderPlanSchema.safeParse(use.input);
           // M72-T6: what a change may touch is compared with what it does; a brief from before doesn't say it.
@@ -1263,6 +1270,11 @@ export function chatLimit(budget: TurnBudget): string | null {
 const FIX_ONCE =
   "This is Storm's check of what you changed, not the user's message. Fix what you can with the part tools, or say what " +
   "the user has to change, then answer again, whole: the user hasn't seen your answer above. This comes back only once.";
+
+/** M72-T9: what a question about runs is told when it would change something. */
+const READ_ONLY =
+  "Not in this chat: it is a question about runs, so it only reads. Answer from the runs; to change something, the user " +
+  "starts a chat to change it from the pipeline's page.";
 
 /** M72-T6: a plan of changes that doesn't say where they are. */
 const NO_TOUCHES =
