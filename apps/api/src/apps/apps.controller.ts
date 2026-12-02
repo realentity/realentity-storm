@@ -6,6 +6,7 @@ import {
   DraftTypeRequestSchema,
   DraftTypeSampleRequestSchema,
   EntityQuerySchema,
+  PauseAppRequestSchema,
   SaveAppRequestSchema,
   type AddFieldRequest,
   type AppCheckRequest,
@@ -20,6 +21,7 @@ import {
   type DraftTypeView,
   type EntityListView,
   type EntityQuery,
+  type PauseAppRequest,
   type SaveAppRequest,
 } from "@realentity/storm-shared";
 import { Body, Controller, Delete, Get, HttpCode, Param, ParseUUIDPipe, Post, Put, Query } from "@nestjs/common";
@@ -98,6 +100,16 @@ export class AppsController {
   @Get(":appId")
   get(@CurrentUser() user: AuthenticatedUser, @Param("appId", ParseUUIDPipe) appId: string): Promise<AppDetailView> {
     return this.apps.get(user.userId, appId);
+  }
+
+  /** M72-T7e: paused, or resumed. */
+  @Put(":appId/paused")
+  pause(
+    @CurrentUser() user: AuthenticatedUser,
+    @Param("appId", ParseUUIDPipe) appId: string,
+    @Body(new ZodBodyPipe(PauseAppRequestSchema)) body: PauseAppRequest,
+  ): Promise<AppDetailView> {
+    return this.apps.pause(user.userId, appId, body.paused);
   }
 
   @Put(":appId")

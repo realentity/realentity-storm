@@ -1,4 +1,4 @@
-import { AppBusyError, lockAppAlone, lockAppShared, lockItems, lockPipeline } from "@realentity/storm-db";
+import { AppBusyError, AppPausedError, lockAppAlone, lockAppShared, lockItems, lockPipeline } from "@realentity/storm-db";
 import { ConflictException, NotFoundException } from "@nestjs/common";
 import { type PrismaService } from "../database/prisma.service";
 
@@ -25,8 +25,20 @@ export function savingApps<T>(prisma: PrismaService, userId: string, appIds: rea
   return locked(prisma, userId, [...new Set(appIds)].sort(), (appId) => lockAppAlone(prisma.client, appId, WAIT_MS), work, SAVE_MS);
 }
 
-/** M72-T7: a change of the App's data: `work` in one transaction, never during a save of the App. It reads the App in it. */
+/**
+ * M72-T7: a change of the App's data: `work` in one transaction, never during a save of the App. It reads the App in it.
+ * Not while it is paused (M72-T7e): a change of yours waits until it is resumed.
+ */
 export function changingData<T>(prisma: PrismaService, userId: string, appId: string, work: () => Promise<T>): Promise<T> {
+  return holdingApp(prisma, userId, appId, async () => {
+    const app = await prisma.client.app.findUniqueOrThrow({ where: { appId }, select: { name: true, pausedAt: true } });
+    if (app.pausedAt) throw new ConflictException(new AppPausedError(app.name, "its data can't be changed").message);
+    return work();
+  });
+}
+
+/** What only has to wait for a save of the App (a draft opened from an earlier save): as changingData, paused or not. */
+export function holdingApp<T>(prisma: PrismaService, userId: string, appId: string, work: () => Promise<T>): Promise<T> {
   return locked(prisma, userId, [appId], () => lockAppShared(prisma.client, appId, WAIT_MS), work);
 }
 

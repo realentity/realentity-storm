@@ -143,7 +143,7 @@ export class FileKeepStep implements StepExecutor {
       try {
         const stored = await storeFile(this.files.root, candidate.content, name, kind);
         // The App as it is now: saved since this began, the field may be gone or take something else (M72-T7).
-        const recorded = changingData(this.prisma, appId, async (tx) => {
+        const recorded = changingData(this.prisma, appId, context, async (tx) => {
           const now = await fileField(tx, context, typeName, fieldName);
           if (now.appId !== appId || now.kind !== kind) throw new Error(`${typeName}.${fieldName} changed while its files were kept: run it again`);
           return recordFile(tx, appId, typeName, fieldName, stored);

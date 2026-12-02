@@ -92,6 +92,7 @@ export function AppListPage() {
       <AppHeader
         appId={appId}
         appName={list.data.app}
+        paused={list.data.paused}
         current={{ kind: "list", type }}
         trail={[{ label: page.label }]}
         actions={

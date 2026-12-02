@@ -1,6 +1,6 @@
 import { payloadHash } from "@realentity/storm-crypto";
 import { addUsage, type LlmUsage } from "@realentity/storm-llm";
-import { type Prisma, type PrismaClient, type Proposal, type RunStatus, type Step } from "@realentity/storm-db";
+import { assertRuns, type Prisma, type PrismaClient, type Proposal, type RunStatus, type Step } from "@realentity/storm-db";
 import {
   AUTO_APPROVED,
   canonicalJson,
@@ -156,6 +156,8 @@ export class PipelineRunner {
   async start(pipelineVersionId: string, options: StartOptions): Promise<string> {
     const version = await this.prisma.pipelineVersion.findUniqueOrThrow({ where: { pipelineVersionId }, include: { pipeline: true } });
     const definition = version.definition as unknown as CompiledDefinition;
+    // M72-T7e: however it would start; a dry run does (it changes no data).
+    if (!options.dryRun) await assertRuns(this.prisma, version.pipeline.userId, definition);
     const run = await this.prisma.run.create({
       data: {
         userId: version.pipeline.userId,

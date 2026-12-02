@@ -1599,7 +1599,18 @@ export interface AppUsedByView {
   problems?: string[];
 }
 
+/** M72-T7e: a paused App: since when, and its runs that aren't over (queued, running, waiting for you; dry runs too). */
+export interface AppPausedView {
+  since: string;
+  runs: { runId: string; pipelineId: string; pipeline: string; status: string; dryRun: boolean; startedAt: string }[];
+}
+
+export const PauseAppRequestSchema = z.object({ paused: z.boolean() }).strict();
+export type PauseAppRequest = z.infer<typeof PauseAppRequestSchema>;
+
 export interface AppDetailView extends AppSummaryView {
+  /** M72-T7e: null while it runs. */
+  paused: AppPausedView | null;
   definition: AppDefinition;
   /** M66-T4: the other Apps that read its types (`uses:`, this App chosen for them). */
   usedBy: AppUsedByView[];

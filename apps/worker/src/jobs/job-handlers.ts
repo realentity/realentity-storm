@@ -1,4 +1,4 @@
-import { type PrismaClient, type RunStatus } from "@realentity/storm-db";
+import { AppPausedError, type PrismaClient, type RunStatus } from "@realentity/storm-db";
 import { type CompiledDefinition } from "@realentity/storm-shared";
 import {
   isScheduled,
@@ -134,7 +134,10 @@ export class JobHandlers {
     return status;
   }
 
-  /** A schedule fired: a run on the pipeline's current version, unless it was disabled or the kill switch is on. */
+  /**
+   * A schedule fired: a run on the pipeline's current version, unless it was disabled, the kill switch is on or its App
+   * is paused (M72-T7e).
+   */
   async trigger(pipelineId: string): Promise<string | null> {
     const pipeline = await this.prisma.pipeline.findUnique({ where: { pipelineId }, include: { user: { include: { settings: true } } } });
     if (!pipeline?.enabled || !pipeline.currentVersionId) return null;
@@ -142,7 +145,14 @@ export class JobHandlers {
       this.logger.log(`Kill switch is on: scheduled run of "${pipeline.name}" skipped`);
       return null;
     }
-    const runId = await this.runner.start(pipeline.currentVersionId, { trigger: "schedule" });
+    let runId: string;
+    try {
+      runId = await this.runner.start(pipeline.currentVersionId, { trigger: "schedule" });
+    } catch (error) {
+      if (!(error instanceof AppPausedError)) throw error;
+      this.logger.log(`${error.message}: scheduled run of "${pipeline.name}" skipped`);
+      return null;
+    }
     await this.queue.enqueueRun(await this.prisma.run.findUniqueOrThrow({ where: { runId } }));
     return runId;
   }

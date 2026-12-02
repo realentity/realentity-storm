@@ -1,5 +1,5 @@
 import { open, type KeyRing } from "@realentity/storm-crypto";
-import { type PrismaClient } from "@realentity/storm-db";
+import { AppPausedError, type PrismaClient } from "@realentity/storm-db";
 import { type EventJob, type JobQueue, type LaterJob, type WebhookJob } from "@realentity/storm-queue";
 import { isEventTrigger, isWebhookTrigger, type CompiledDefinition, type DefinitionRefs, type EventTrigger } from "@realentity/storm-shared";
 import { Logger } from "@nestjs/common";
@@ -12,8 +12,8 @@ export const MAX_CHAIN_DEPTH = 3;
 
 /**
  * Starts the pipelines triggered by what happens (M12-T1), by webhook calls (M12-T2) and by flow.later (M14-T3).
- * Only enabled pipelines, never with the kill switch on, never a pipeline on its own event, and chains stop at
- * MAX_CHAIN_DEPTH. An event first cancels the flow.later starts it was to cancel.
+ * Only enabled pipelines, never with the kill switch on nor of a paused App (M72-T7e), never a pipeline on its own
+ * event, and chains stop at MAX_CHAIN_DEPTH. An event first cancels the flow.later starts it was to cancel.
  */
 export class Triggers {
   private readonly logger = new Logger(Triggers.name);
@@ -43,14 +43,13 @@ export class Triggers {
         this.logger.warn(`"${name}" is triggered by its own ${job.event}: not started`);
         continue;
       }
-      started.push(
-        await this.start(versionId, {
-          trigger: "event",
-          triggerData: job.data,
-          chainDepth: depth,
-          ...(job.source.runId ? { triggeredByRunId: job.source.runId } : {}),
-        }),
-      );
+      const runId = await this.start(versionId, {
+        trigger: "event",
+        triggerData: job.data,
+        chainDepth: depth,
+        ...(job.source.runId ? { triggeredByRunId: job.source.runId } : {}),
+      });
+      if (runId) started.push(runId);
     }
     return started;
   }
@@ -107,14 +106,22 @@ export class Triggers {
       chainDepth: depth,
       ...(row.scheduledByRunId ? { triggeredByRunId: row.scheduledByRunId } : {}),
     });
+    if (!runId) return skip(`"${pipeline.name}"'s App was paused`);
     await this.later.finish(row.scheduledStartId, { runId });
     return runId;
   }
 
-  private async start(versionId: string, options: Parameters<PipelineRunner["start"]>[1]): Promise<string> {
-    const runId = await this.runner.start(versionId, options);
-    await this.queue.enqueueRun(await this.prisma.run.findUniqueOrThrow({ where: { runId } }));
-    return runId;
+  /** Null when its App is paused (M72-T7e): skipped, not kept, as with the kill switch. */
+  private async start(versionId: string, options: Parameters<PipelineRunner["start"]>[1]): Promise<string | null> {
+    try {
+      const runId = await this.runner.start(versionId, options);
+      await this.queue.enqueueRun(await this.prisma.run.findUniqueOrThrow({ where: { runId } }));
+      return runId;
+    } catch (error) {
+      if (!(error instanceof AppPausedError)) throw error;
+      this.logger.log(`${error.message}: a triggered run skipped`);
+      return null;
+    }
   }
 
   private async paused(userId: string): Promise<boolean> {

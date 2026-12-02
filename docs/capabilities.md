@@ -218,6 +218,17 @@ types:
 
   Items no longer in their source count too. A field or type with data can't be removed for now; an import can
   still be installed as a copy.
+- **Pausing an App (M72):** **Pause** on the App's page, after it says what that does; **Resume** undoes it.
+  - No new run of its pipelines starts, however it would: a button, Run, a schedule, an event, a webhook, Telegram, a
+    recipe or `flow.later`. What would have started one is skipped, not kept, as with the kill switch: a webhook's
+    sender is still told it was accepted, and a `flow.later` start that falls due is lost. A failed run isn't
+    retried. Dry runs still work.
+  - Runs already going may finish, also after you approve them. The App's page lists the ones that aren't over, to
+    finish or cancel.
+  - Its data can't be changed by you (an edit, an addition, a deletion, an upload, a stage moved, a list moved into a
+    type), nor by a run that started after it was paused. Each of its pages says it is paused. The App and its
+    pipelines can still be edited and saved.
+  - A run is of the App its own version names. Resuming turns on no pipeline: each stays on or off as it was.
 - **`mine: true`:** a field you set; no pipeline can write it, and every save keeps it.
 - **`encrypted: true` (M52):** a secret the App keeps, a token or a password to send elsewhere (a repository's GitHub
   secrets). Only on a `text` or `longtext` field that isn't the key, the title or a currency. It is sealed in the

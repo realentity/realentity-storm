@@ -798,6 +798,9 @@ model App {
   example          Json?
   /// Pinned to the sidebar, a square among the Apps there (and first in the Start menu).
   pinned           Boolean  @default(false)
+  /// M72-T7e: paused by the user, since then: no new run of its pipelines starts, and its data changes only by runs
+  /// that started before it. Null: it runs.
+  pausedAt         DateTime?
   dateCreated      DateTime @default(now())
   dateUpdated      DateTime @updatedAt
 

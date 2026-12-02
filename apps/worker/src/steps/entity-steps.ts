@@ -1,4 +1,4 @@
-import { AppBusyError, lockAppShared, lockItems, type AppFile, type Prisma, type PrismaClient } from "@realentity/storm-db";
+import { AppBusyError, AppPausedError, lockAppShared, lockItems, type AppFile, type Prisma, type PrismaClient } from "@realentity/storm-db";
 import { attachFiles, releaseFiles, removeFromDisk } from "@realentity/storm-files";
 import {
   addedByHand,
@@ -43,12 +43,17 @@ const WORK_MS = 600_000;
 
 /**
  * M72-T7: a change of an App's data by a pipeline: `work` in one transaction, never during a save of the App. It reads
- * the App in it, as it is then.
+ * the App in it, as it is then. Of a paused App, only a run that started before the pause changes it (M72-T7e).
  */
-export function changingData<T>(prisma: PrismaClient, appId: string, work: (tx: Db) => Promise<T>): Promise<T> {
+export function changingData<T>(prisma: PrismaClient, appId: string, context: Pick<StepContext, "runId">, work: (tx: Db) => Promise<T>): Promise<T> {
   return prisma.$transaction(
     async (tx) => {
       await lockAppShared(tx, appId, LOCK_WAIT_MS);
+      const app = await tx.app.findUnique({ where: { appId }, select: { name: true, pausedAt: true } });
+      if (app?.pausedAt) {
+        const run = await tx.run.findUnique({ where: { runId: context.runId }, select: { startedAt: true } });
+        if (!run || run.startedAt >= app.pausedAt) throw new AppPausedError(app.name, "its data changes only by the runs that started before");
+      }
       return work(tx);
     },
     { maxWait: 10_000, timeout: LOCK_WAIT_MS + WORK_MS },
@@ -141,7 +146,7 @@ export async function saveEntities(
 ): Promise<unknown> {
   if (context.dryRun) return (await writeEntities(prisma, input, context, filesRoot, vault)).result;
   const { appId } = await pipelineApp(prisma, context, input.type);
-  const { result, app, events, released } = await changingData(prisma, appId, async (tx) => {
+  const { result, app, events, released } = await changingData(prisma, appId, context, async (tx) => {
     const written = await writeEntities(tx, input, context, filesRoot, vault);
     // By name (before M39), the pipeline's App may be another one since: the lock is the first one's.
     if (written.appId !== appId) throw new AppBusyError();
