@@ -42,3 +42,43 @@ pages:
   const note = (await (await page.request.get(`/api/apps/${appId}/pages/Note/Shopping`)).json()) as AppEntityView;
   expect(note.row.value).toEqual({ title: "Shopping" });
 });
+
+// M72-T7e: a field copied to another on a paused App's page, after a look at what it copies and skips
+test("a paused App's field is copied to another from its page, skipping an item whose target has a value", async ({ page }) => {
+  const name = unique("Places");
+  const created = await page.request.post("/api/apps", {
+    data: {
+      source: `name: ${name}
+types:
+  Place:
+    mine: true
+    key: title
+    fields:
+      title: { type: text, required: true }
+      city: { type: text }
+      town: { type: text }
+pages:
+  - list: Place
+`,
+    },
+  });
+  expect(created.status(), await created.text()).toBe(201);
+  const { appId } = (await created.json()) as AppDetailView;
+  for (const [title, town] of [["Home", null], ["Office", "Lom"]]) {
+    expect((await page.request.post(`/api/apps/${appId}/pages/Place`, { data: { values: { title, city: "Sofia", town } } })).status()).toBe(201);
+  }
+  expect((await page.request.put(`/api/apps/${appId}/paused`, { data: { paused: true } })).status()).toBe(200);
+
+  await page.goto(`/apps/${appId}`);
+  await page.getByTestId("data-kind").selectOption("copyField");
+  await page.getByTestId("data-field").selectOption("city");
+  await page.getByTestId("data-copy-to").selectOption("town");
+  await page.getByTestId("data-look").click();
+  await expect(page.getByTestId("data-preview")).toContainText("Place.city → town: 1 value in 1 item, and 0 files, are copied; 1 skipped");
+  await expect(page.getByTestId("data-skipped")).toContainText("Office: town has a value already");
+  await page.getByTestId("data-confirm").click();
+  await expect(page.getByTestId("data-history")).toContainText("Copy a field to another: Place.city → town");
+
+  const home = (await (await page.request.get(`/api/apps/${appId}/pages/Place/Home`)).json()) as AppEntityView;
+  expect(home.row.value).toMatchObject({ city: "Sofia", town: "Sofia" });
+});

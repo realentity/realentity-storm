@@ -1618,11 +1618,14 @@ export const DataActionSchema = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("deleteItems"), type: z.string().min(1).max(100) }).strict(),
   z.object({ kind: z.literal("deleteStages"), type: z.string().min(1).max(100) }).strict(),
   z.object({ kind: z.literal("moveStage"), type: z.string().min(1).max(100), from: z.string().min(1).max(100).nullable(), to: z.string().min(1).max(100) }).strict(),
+  z.object({ kind: z.literal("copyField"), type: z.string().min(1).max(100), from: z.string().min(1).max(200), to: z.string().min(1).max(200) }).strict(),
 ]);
 export type DataAction = z.infer<typeof DataActionSchema>;
 
-const DataActionCountsSchema = z.object({ items: z.number().int().min(0), values: z.number().int().min(0), files: z.number().int().min(0) }).strict();
-/** How many items it changes (or deletes), values it deletes, and files that go with them. */
+const DataActionCountsSchema = z
+  .object({ items: z.number().int().min(0), values: z.number().int().min(0), files: z.number().int().min(0), skipped: z.number().int().min(0) })
+  .strict();
+/** How many items it changes (or deletes), values it deletes (or copies), files that go with them (or are copied), items a copy skips. */
 export type DataActionCounts = z.infer<typeof DataActionCountsSchema>;
 
 export const PreviewDataActionSchema = z.object({ action: DataActionSchema }).strict();
@@ -1641,6 +1644,10 @@ export interface DataActionPreview {
   refusals: AppIssue[];
   /** The App's pipelines whose text names the field: a use the check can't follow (data.map, an LLM's fields). */
   mentions: string[];
+  /** A copy: the items it skips, and why (the first 100 by key; `counts.skipped` has them all). */
+  skipped: { key: string; reason: string }[];
+  /** A copy: the space its copies of files take, in bytes. */
+  bytes: number;
 }
 
 /** One line of the App's history of data actions: never a value. */

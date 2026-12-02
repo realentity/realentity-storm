@@ -1,5 +1,20 @@
-import { Integrations } from "@realentity/storm-db";
-import { attachFiles, dropRows, FileProblem, IMAGE_MIMES, insideRoot, recordFile, releaseFiles, removeFromDisk, storeFile, sweepFiles } from "@realentity/storm-files";
+import { Integrations, type AppFile } from "@realentity/storm-db";
+import {
+  attachFiles,
+  dropRows,
+  entityFileOf,
+  FileProblem,
+  IMAGE_MIMES,
+  insideRoot,
+  readStored,
+  recordFile,
+  releaseFiles,
+  removeFromDisk,
+  storeFile,
+  sweepFiles,
+  type FileKind,
+  type StoredFile,
+} from "@realentity/storm-files";
 import { FILE_KINDS, readAppSource, type AppDefinition, type FileRef, type ServerEnv } from "@realentity/storm-shared";
 import { BadRequestException, Inject, Injectable, NotFoundException, PayloadTooLargeException } from "@nestjs/common";
 import { createReadStream, type ReadStream } from "node:fs";
@@ -71,6 +86,27 @@ export class AppFilesService {
     const gone = await this.prisma.client.appFile.findMany({ where: { appId, type: typeName, key: { not: null } } });
     await dropRows(this.prisma.client, gone);
     await this.prisma.afterCommit(() => removeFromDisk(this.env.DOCUMENTS_DIR, gone));
+  }
+
+  /** M72-T7e: whether a file row's file is on disk. */
+  async onDisk(row: Pick<AppFile, "path">): Promise<boolean> {
+    const info = await stat(insideRoot(this.env.DOCUMENTS_DIR, row.path)).catch(() => null);
+    return !!info?.isFile();
+  }
+
+  /**
+   * M72-T7e: a copy of an entity's file for another of its fields: its own file on disk (checked again as the field
+   * takes it) and its own row, the entity's. `made` gets the copy, for removeMade if what copies it fails.
+   */
+  async copy(appId: string, typeName: string, key: string, row: AppFile, field: string, kind: FileKind, made: StoredFile[]): Promise<FileRef> {
+    const stored = await storeFile(this.env.DOCUMENTS_DIR, await readStored(this.env.DOCUMENTS_DIR, row.path), row.filename, kind);
+    made.push(stored);
+    return entityFileOf(await this.prisma.client.appFile.create({ data: { ...stored, appId, type: typeName, field, key } }));
+  }
+
+  /** The copies of files made by what failed, gone from disk (their rows went with its transaction). */
+  async removeMade(made: StoredFile[]): Promise<void> {
+    await removeFromDisk(this.env.DOCUMENTS_DIR, made);
   }
 
   /** With an App's deletion (its rows go with it): every file of it, from disk after it. */
