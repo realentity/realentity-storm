@@ -301,6 +301,14 @@ describe("builder chat", () => {
       .expect(200);
     // The last call is the check's (M72-T4): saved as a new pipeline, its name is taken.
     expect(toolResults(llm.requests.at(-2)!)[0]).toMatchObject({ content: expect.stringContaining("Compiled.") as unknown });
+    // M72-T8: the draft unchanged, it isn't shown again: that it was is known from the chat's earlier messages.
+    llm.answer(propose(replies(undefined, "Work")), say("Done again."));
+    await agent
+      .post(`/api/builder/chats/${draft.chatId}/messages`)
+      .send({ text: "And read Work", editor: { source: "name: Recruiter replies\nsteps: []\n" } })
+      .expect(200);
+    expect(JSON.stringify(llm.requests.at(-3)!.messages.at(-1))).not.toContain("<editor_draft>");
+    expect(toolResults(llm.requests.at(-2)!)[0]).toMatchObject({ content: expect.stringContaining("Compiled.") as unknown });
   });
 
   it("a new proposal supersedes the open one before it", async () => {
