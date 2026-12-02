@@ -1,5 +1,5 @@
 import { SealKeys, sealField } from "@realentity/storm-crypto";
-import { unfinishedRuns, type AppFile, type DataEntity, type Prisma } from "@realentity/storm-db";
+import { unfinishedRuns, type AppFile, type Prisma } from "@realentity/storm-db";
 import { type FileKind, type StoredFile } from "@realentity/storm-files";
 import {
   canonicalJson,
@@ -10,6 +10,7 @@ import {
   removeType,
   sealedAt,
   setAt,
+  type AppDefinition,
   type AppIssue,
   type DataAction,
   type DataActionPreview,
@@ -19,12 +20,10 @@ import {
 import { actionTarget, actOn, copyOn, copyProblem, type ActedItem } from "@realentity/storm-steps";
 import { ConflictException, Injectable, NotFoundException } from "@nestjs/common";
 import { PrismaService } from "../database/prisma.service";
+import { entityBatches } from "./app-data";
 import { AppFilesService } from "./app-files.service";
 import { savingApp } from "./app-lock";
 import { AppsService } from "./apps.service";
-
-/** Entities read and written at a time. */
-const BATCH = 500;
 
 /** The skipped items a preview lists by key; its count has them all. */
 const LISTED = 100;
@@ -96,7 +95,7 @@ export class AppDataActionsService {
     const runs = await unfinishedRuns(this.prisma.client, userId, app);
     if (runs.length > 0) refuse(`${runs.length === 1 ? "1 run" : `${runs.length} runs`} of it ${runs.length === 1 ? "isn't" : "aren't"} over: let ${runs.length === 1 ? "it" : "them"} finish, or cancel ${runs.length === 1 ? "it" : "them"}`);
 
-    // What a save removing it would leave of the App, to check its uses as that save would.
+    // What a save removing it would leave of the App: a page that would still show it reads it too.
     let without: string | null = null;
     let named: string | undefined;
     // A copy between fields it can't copy between looks at no item.
@@ -130,15 +129,15 @@ export class AppDataActionsService {
         break;
       }
     }
+    // Refused for what reads what it deletes: its pipelines, other Apps, and its pages. Not for the App's own rules (its
+    // title, a currency, a ref between its types, one type at least): the App doesn't change.
     let mentions: string[] = [];
     if (without !== null || named) {
-      const left = without === null ? definition : checkAppSource(without).definition;
-      if (!left) refuse(`Without it, "${row.name}" would have problems: ${checkAppSource(without!).errors.map((e) => `${e.path} ${e.message}`).join("; ")}`);
-      else {
-        const uses = await this.apps.usesOf(userId, app, left, named);
-        refusals.push(...uses.issues);
-        mentions = uses.mentions;
-      }
+      const pages = without === null ? [] : checkAppSource(without).errors.filter((e) => e.path === "pages" || e.path.startsWith("pages."));
+      if (pages.length > 0) refuse(`Without it, "${row.name}" would have problems: ${pages.map((e) => `${e.path} ${e.message}`).join("; ")}`);
+      const uses = await this.apps.usesOf(userId, app, withoutPart(definition, action), named);
+      refusals.push(...uses.issues);
+      mentions = uses.mentions;
     }
     const walked = walks ? await this.walk(appId, action, type, null) : { counts: { items: 0, values: 0, files: 0, skipped: 0 }, skipped: [], bytes: 0 };
     if (refusals.length === 0 && walked.counts.items === 0) refuse("There is nothing to change");
@@ -162,7 +161,7 @@ export class AppDataActionsService {
     }
     const walked: Walked = { counts: { items: 0, values: 0, files: 0, skipped: 0 }, skipped: [], bytes: 0 };
     const now = new Date();
-    for await (const batch of this.batches(appId, action.type)) {
+    for await (const batch of entityBatches(this.prisma.client, appId, action.type)) {
       const held = await this.prisma.client.appFile.findMany({ where: { ...where, key: { in: batch.map((e) => e.key) } } });
       for (const entity of batch) {
         const item: ActedItem = {
@@ -237,20 +236,16 @@ export class AppDataActionsService {
     }
     return copied.next;
   }
+}
 
-  /** A type's entities, those no longer in their source too, by key, a batch at a time. */
-  private async *batches(appId: string, type: string): AsyncIterable<DataEntity[]> {
-    for (let after: string | undefined; ; ) {
-      const batch = await this.prisma.client.dataEntity.findMany({
-        where: { appId, type, ...(after === undefined ? {} : { key: { gt: after } }) },
-        orderBy: { key: "asc" },
-        take: BATCH,
-      });
-      if (batch.length > 0) yield batch;
-      if (batch.length < BATCH) return;
-      after = batch[batch.length - 1].key;
-    }
-  }
+/** The App as it would be without what an action deletes, to check what reads it; whether the App could be so isn't asked. */
+function withoutPart(definition: AppDefinition, action: DataAction): AppDefinition {
+  const types = { ...definition.types };
+  const type = types[action.type];
+  if (action.kind === "deleteItems") delete types[action.type];
+  else if (action.kind === "deleteField") types[action.type] = { ...type, fields: Object.fromEntries(Object.entries(type.fields).filter(([name]) => name !== action.field)) };
+  else if (action.kind === "deleteStages") types[action.type] = { ...type, stages: undefined };
+  return { ...definition, types };
 }
 
 /** The ids of the files an entity's values name, wherever they are in them. */

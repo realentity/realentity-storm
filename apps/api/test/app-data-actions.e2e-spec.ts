@@ -18,7 +18,7 @@ types:
       states: [new, sent, paid]
       moves:
         - { from: new, to: [sent] }
-        - { from: sent, to: [paid] }
+        - { from: sent, to: [paid], by: [me, pipeline] }
     fields:
       id: { type: text, required: true }
       vat: { type: text }
@@ -52,6 +52,17 @@ steps:
     type: notify.telegram
     forEach: "{{read.items}}"
     with: { text: "{{item.vat}}" }
+`;
+
+const MARK_PAID = `name: Mark paid
+app: Bills
+steps:
+  - id: read
+    type: data.read
+    with: { type: Bill }
+  - id: saved
+    type: data.save
+    with: { items: "{{read.items}}", type: Bill, stage: paid }
 `;
 
 const NOTES = `name: Notes
@@ -217,6 +228,9 @@ describe("an App's data actions", () => {
     expect(messages(await preview({ kind: "deleteField", type: "Bill", field: "status" }))).toEqual(["status is Bill's stage: delete its stage data instead"]);
     expect(messages(await preview({ kind: "deleteField", type: "Bill", field: "missing" }))).toEqual(["There is nothing to change"]);
     await agent.post(`/api/apps/${appId}/data/preview`).send({ action: { kind: "deleteItems", type: "Nope" } }).expect(404);
+    // Its stages, by a pipeline that saves to one.
+    await agent.post("/api/pipelines").send({ source: MARK_PAID }).expect(201);
+    expect(messages(await preview({ kind: "deleteStages", type: "Bill" }))).toEqual(expect.arrayContaining([expect.stringMatching(/^Mark paid: /) as string]));
   });
 
   it("a type's items go, with their files; its stage data goes; items move to another stage, a date only where there is none", async () => {
@@ -258,6 +272,69 @@ describe("an App's data actions", () => {
       { stage: null, stageDates: {} },
       { stage: null, stageDates: {} },
     ]);
+  });
+
+  it("is refused for what reads what it deletes, not for the App's own rules: a title, a currency, a ref, its only type", async () => {
+    const shop = `name: Shop
+types:
+  Product:
+    key: id
+    title: name
+    fields:
+      id: { type: text, required: true }
+      name: { type: text }
+      price: { type: money, currency: currency }
+      currency: { type: text }
+  Order:
+    key: id
+    fields:
+      id: { type: text, required: true }
+      product: { type: ref, to: Product }
+`;
+    appId = ((await agent.post("/api/apps").send({ source: shop }).expect(201)).body as AppDetailView).appId;
+    await item("p1", { name: "Pen", price: 2, currency: "EUR" }, {}, "Product");
+    await item("o1", { product: "p1" }, {}, "Order");
+    await pause();
+    for (const action of [
+      { kind: "deleteField", type: "Product", field: "name" },
+      { kind: "deleteField", type: "Product", field: "currency" },
+      { kind: "deleteItems", type: "Product" },
+      { kind: "deleteItems", type: "Order" },
+    ] as DataAction[]) {
+      const seen = await preview(action);
+      expect([action, seen.refusals]).toEqual([action, []]);
+      await run(action, seen.counts).expect(200);
+    }
+    expect(await db.client.dataEntity.count({ where: { appId } })).toBe(0);
+
+    const lone = `name: Lone
+types:
+  Note:
+    key: id
+    fields:
+      id: { type: text, required: true }
+`;
+    appId = ((await agent.post("/api/apps").send({ source: lone }).expect(201)).body as AppDetailView).appId;
+    await item("n1", {}, {}, "Note");
+    await pause();
+    const notes: DataAction = { kind: "deleteItems", type: "Note" };
+    await run(notes, (await preview(notes)).counts).expect(200);
+    expect(await db.client.dataEntity.count({ where: { appId } })).toBe(0);
+  });
+
+  it("every item is reached, however many or large: in whole batches, and one larger than a batch by itself", async () => {
+    const key = (i: number) => `k${String(i).padStart(4, "0")}`;
+    await db.client.dataEntity.createMany({ data: Array.from({ length: 1000 }, (_, i) => ({ appId, type: "Bill", key: key(i), value: { id: key(i), note: "n" } })) });
+    for (const [i, mb] of [1, 5, 2, 3].entries()) {
+      const at = key(996 + i);
+      await db.client.dataEntity.update({ where: { appId_type_key: { appId, type: "Bill", key: at } }, data: { value: { id: at, note: "n", raw: "x".repeat(mb * 1_000_000) } } });
+    }
+    await pause();
+    const copy: DataAction = { kind: "copyField", type: "Bill", from: "note", to: "vat" };
+    const counts = { items: 1000, values: 1000, files: 0, skipped: 0 };
+    expect((await preview(copy)).counts).toEqual(counts);
+    await run(copy, counts).expect(200);
+    expect(await db.client.dataEntity.count({ where: { appId, type: "Bill", value: { path: ["vat"], equals: "n" } } })).toBe(1000);
   });
 
   it("a field is copied to another, each value to its place, skipping what it can't copy whole; the source stays", async () => {
