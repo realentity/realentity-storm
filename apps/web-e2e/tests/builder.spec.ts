@@ -114,4 +114,6 @@ test("a new idea in the chat: the builder says back what it will make, as its pl
   await expect(beside.getByTestId("plan-progress")).toHaveText("version 2, 0 of 2 built");
   await beside.getByTestId("plan-toggle").click();
   await expect(beside.getByTestId("plan-pipelines")).toContainText("Watch (every Monday at 8:00)");
+  // M72-T8: what was decided, kept with the plan, as later messages are sent only the last ones.
+  await expect(beside.getByTestId("plan-decisions")).toContainText("weekly, not daily: one message a week is enough");
 });

@@ -85,6 +85,7 @@ export const TEST_BUILDER_LLM = {
         pipelines: [{ name: "Watch", trigger: weekly ? "every Monday at 8:00" : "every day at 8:00", does: "reads each product's price", sends: "a Telegram message to you" }],
         setup: ["Telegram"],
         cannot: ["buying for you"],
+        ...(weekly ? { decisions: ["weekly, not daily: one message a week is enough"] } : {}),
       };
       return Promise.resolve({ content: [{ type: "tool_use", id: weekly ? "toolu_replan" : "toolu_brief", name: "state_plan", input: brief }], stopReason: "tool_use", usage });
     }

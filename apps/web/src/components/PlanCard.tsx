@@ -135,6 +135,8 @@ function PlanBody({ plan, summary = true }: Readonly<{ plan: BuilderPlan; summar
       )}
       <Lines title="What stays as it is" lines={plan.keeps} testId="plan-keeps" />
       <Lines title="You set up after saving" lines={plan.setup} testId="plan-setup" />
+      {/* M72-T8: what carries over of the chat's earlier messages. */}
+      <Lines title="Decided" lines={plan.decisions ?? []} testId="plan-decisions" />
       {plan.cannot.length > 0 && (
         <div className="alert alert-warning mb-0" data-testid="plan-cannot">
           <Lines title="What Storm can't do of this" lines={plan.cannot} />

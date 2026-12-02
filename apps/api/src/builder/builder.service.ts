@@ -39,7 +39,7 @@ import { PipelinesService } from "../pipelines/pipelines.service";
 import { RunsService } from "../runs/runs.service";
 import { AppDraftsService, type OpenDraft } from "./app-drafts.service";
 import { appLookupText, appsBlock, currentAppBlock, editorDraftBlock } from "./blocks";
-import { Builder, chatLimit, lastPlan, sameName, tokensOf, type BuilderRuns, type DraftApp, type TurnBudget } from "./builder";
+import { Builder, chatLimit, chatState, lastPlan, sameName, tokensOf, type BuilderRuns, type DraftApp, type TurnBudget } from "./builder";
 import { estimateOf } from "./estimate";
 import { runData, runList } from "./run-data";
 
@@ -48,6 +48,8 @@ export const BUILDER_LLM = Symbol("BUILDER_LLM");
 
 const RECENT_CHATS = 20;
 const TITLE_CHARS = 80;
+/** M72-T8: the last exchanges (a message of the user's, its answer and its tool calls) a turn is sent again. */
+export const EXCHANGES_SENT = 3;
 
 /** What a proposal message stores (BuilderMessage.proposal). */
 /** M34: what an App proposal stores (BuilderMessage.proposal, kind app). */
@@ -200,6 +202,24 @@ export class BuilderService {
     return { version, plan, parts, estimate, dateUpdated: last.dateCreated.toISOString() };
   }
 
+  /**
+   * M72-T8: where the chat stands, for a turn that is sent only its last exchanges: its plan as it is now, with the
+   * decisions made in it, and how far each part is. Null: it has no plan yet.
+   */
+  private async chatStateBlock(userId: string, chat: BuilderChat, messages: BuilderMessage[]): Promise<string | null> {
+    const view = await this.planView(userId, chat, messages, plansOf(messages));
+    if (!view) return null;
+    const parts = view.parts.map((p) => `- ${p.kind === "app" ? "The App" : "Pipeline"} ${p.name}: ${p.status}`);
+    return [
+      "<chat_state>",
+      `Where this chat stands. Only its last ${EXCHANGES_SENT} exchanges are shown again: what was decided before them is in the plan.`,
+      `The plan (version ${view.version}), as you stated it last:`,
+      JSON.stringify(view.plan),
+      ...(parts.length > 0 ? ["Its parts (read_part shows one as it is):", ...parts] : []),
+      "</chat_state>",
+    ].join("\n");
+  }
+
   /** The builder's limits, from Settings → AI: in USD (M72-T5), and in tokens for a model without a price (M62). */
   private async limits(userId: string): Promise<{ messageUsd: number; chatUsd: number; chatTokens: number }> {
     const settings = await this.prisma.client.userSetting.findUnique({
@@ -338,7 +358,12 @@ export class BuilderService {
       where: { builderChatId: chat.builderChatId },
       orderBy: { dateCreated: "asc" },
     });
-    const history = earlier.flatMap((m) => (m.transcript as ChatMessage[] | null) ?? []);
+    // M72-T8: the chat's last exchanges are sent, not all of it; where it stands is worked out from all of it.
+    const answered = earlier.filter((m) => m.transcript !== null);
+    const firstKept = answered.filter((m) => m.role === "user").at(-EXCHANGES_SENT);
+    const transcripts = (messages: BuilderMessage[]) => messages.flatMap((m) => (m.transcript as ChatMessage[] | null) ?? []);
+    const history = transcripts(firstKept ? answered.slice(answered.indexOf(firstKept)) : answered);
+    const state = chatState(transcripts(answered));
     const current = await this.currentVersion(chat.pipelineId);
     // M39-T4: the builder sees, and its proposals are compared with, the names things have now.
     const pipelineRow = chat.pipelineId ? await this.prisma.client.pipeline.findUnique({ where: { pipelineId: chat.pipelineId } }) : null;
@@ -370,6 +395,8 @@ export class BuilderService {
       if (draft !== lastShown(history, "editor_draft")) parts.push(draft);
       if (body.editor.focus) parts.push(`<editor_focus>${body.editor.focus}</editor_focus>`);
     }
+    const where = await this.chatStateBlock(userId, chat, earlier);
+    if (where && where !== lastShown(history, "chat_state")) parts.push(where);
     if (suggestion) {
       parts.push(
         `<reflection_suggestion>\n${suggestion.text}${suggestion.rationale ? `\nWhy: ${suggestion.rationale}` : ""}\n</reflection_suggestion>`,
@@ -381,6 +408,7 @@ export class BuilderService {
     const result = await this.builder.turn({
       choice: { model: chat.model, effort: (EFFORTS as readonly string[]).includes(chat.effort) ? (chat.effort as EffortName) : "high", owner: userId },
       history,
+      state,
       user,
       current: currentDefinition,
       runs: chat.pipelineId ? this.runsOf(userId, chat.pipelineId) : null,

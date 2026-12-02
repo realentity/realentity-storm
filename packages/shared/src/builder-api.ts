@@ -104,6 +104,15 @@ export const BuilderPlanSchema = z
     keeps: z.array(z.string().trim().min(1).max(300)).max(20).default([]).describe("For a change: what stays as it is."),
     setup: z.array(z.string().trim().min(1).max(200)).max(10).default([]).describe("What I set up after saving: an account, a credential, a setting."),
     cannot: z.array(z.string().trim().min(1).max(300)).max(10).default([]).describe("What of what I asked Storm can't do, said plainly."),
+    // M72-T8: a chat's earlier messages aren't sent again; these are what carries over of them.
+    decisions: z
+      .array(z.string().trim().min(1).max(200))
+      .max(20)
+      .default([])
+      .describe(
+        "What was decided in this chat that the rest doesn't say, each with why when there is one (weekly, not daily: one " +
+          "email a week is enough; no Telegram). Keep the earlier ones that still hold: older messages aren't shown again.",
+      ),
   })
   .strict();
 export type BuilderPlan = z.output<typeof BuilderPlanSchema>;

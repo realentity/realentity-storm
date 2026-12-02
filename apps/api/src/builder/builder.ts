@@ -52,10 +52,24 @@ export interface BuilderLookups {
   app(name: string): Promise<string | null>;
 }
 
+/**
+ * M72-T8: where a chat stands, from all of it, though a turn is sent only its last exchanges: its plan as it is (the
+ * last stated), the plan its changes are held to (stated since anything was last built), whether a plan was stated
+ * before, and whether an editor's draft was shown.
+ */
+export interface ChatState {
+  plan: BuilderPlan | null;
+  unbuilt: BuilderPlan | null;
+  planned: boolean;
+  editorShown: boolean;
+}
+
 export interface TurnRequest {
   choice: ModelChoice;
-  /** The conversation so far, as the API saw it. */
+  /** The conversation so far, as the API saw it: M72-T8, its last exchanges. */
   history: ChatMessage[];
+  /** M72-T8: where the chat stands, from all of it; without it, from `history`. */
+  state?: ChatState;
   /** This turn's message from the user. */
   user: ChatMessage;
   /** The current version (null: a new pipeline): proposals are compared with it. */
@@ -258,7 +272,7 @@ export class Builder {
         "The plan, whole: what you will make (the App and its types: what identifies each, its stages, the fields that " +
         "matter and which the user types; its pages; each pipeline: what starts it, what it does, what waits for the " +
         "user, what it sends and to whom), for a change of what exists what changes and what stays as it is, what the " +
-        "user sets up after, and what Storm can't do of what they asked. It is kept beside the chat as what is current: " +
+        "user sets up after, what Storm can't do of what they asked, and what was decided in the chat. It is kept beside the chat as what is current: " +
         "state it again, whole and changed, when the user changes their mind. A new idea's first plan waits for their " +
         "answer: propose only after it.",
       input: BuilderPlanSchema,
@@ -333,13 +347,14 @@ export class Builder {
     // M72-T5: the parts a build was given and hasn't finished, said when the turn stops before it is done.
     const left = new Set<string>();
     // M70-T1, M72-T3: a new idea is discussed and said back (its plan) before anything is proposed.
-    const planFirst = isNewIdea(request) && !planned(request.history);
+    const state = request.state ?? chatState(request.history);
+    const planFirst = isNewIdea(request, state) && !state.planned;
     // M70-T4, M72-T4: what the part tools change: the App draft open now (the chat's, then this turn's latest, so a
     // second change in a turn builds on the first), the pipeline proposed, and what the turn ends with.
     const workspace = workspaceOf(request);
     // M72-T6: the plan this turn's changes are held to: as it was before the first of them, so stating it again doesn't
     // take in what was changed.
-    let held = unbuiltPlan(request.history);
+    let held = state.unbuilt;
 
     // M72-T5: it stops before it is done, and says why and what's next. What it built and read is kept (the
     // conversation ends with what it says here), checked as at the end of any message.
@@ -425,7 +440,7 @@ export class Builder {
           continue;
         }
         if (use.name === "build") {
-          const outcome = await this.build(use.input, request, workspace, plan ?? lastPlan(request.history), spent, left);
+          const outcome = await this.build(use.input, request, workspace, plan ?? state.plan, spent, left);
           results.push(toolResult(use.id, outcome.message, !outcome.ok));
           continue;
         }
@@ -850,10 +865,18 @@ export class Builder {
  * M70-T1: a new idea: a chat about no pipeline and no App, and no draft open in an editor. A change to something that
  * is there ("every 30 minutes instead") is made as asked, without waiting for an answer to its plan.
  */
-function isNewIdea(request: TurnRequest): boolean {
+function isNewIdea(request: TurnRequest, state: ChatState): boolean {
   if (request.current || request.appPipelines) return false;
-  const shown = [...request.history, request.user].some((m) => m.role === "user" && JSON.stringify(m.content).includes("<editor_draft>"));
-  return !shown;
+  return !state.editorShown && !editorShown([request.user]);
+}
+
+/** M72-T8: where a chat stands, from these messages (all of it). */
+export function chatState(messages: ChatMessage[]): ChatState {
+  return { plan: lastPlan(messages), unbuilt: unbuiltPlan(messages), planned: planned(messages), editorShown: editorShown(messages) };
+}
+
+function editorShown(messages: ChatMessage[]): boolean {
+  return messages.some((m) => m.role === "user" && JSON.stringify(m.content).includes("<editor_draft>"));
 }
 
 /** M72-T3: the plan's tool, and M70-T2's brief, as chats and recordings from before it call it. */
@@ -989,6 +1012,9 @@ How to work:
   message is the answer.
 - The plan is kept beside the chat and is what is current, not what was said before it. When the user changes their
   mind ("weekly, not daily"), state the plan again, whole and changed, then build to it.
+- Only the chat's last three exchanges are shown to you again; <chat_state> says where it stands. So what is decided
+  goes into the plan's decisions, with why, and stays there while it holds: when something is decided that the rest of
+  the plan doesn't say, state the plan again with it.
 - Build with build: every part the plan has left, in one call, a new App (its types and pages) and its pipelines,
   which join its draft. Each part is built on its own, the App first, without this conversation: it sees the plan, its
   App and what you say it needs, so give each what the plan doesn't say (what the user said of it, addresses, wording,
