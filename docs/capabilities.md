@@ -220,8 +220,9 @@ types:
 - **Changing an App's data (M72):** on a paused App's page (below), **Change its data**: a field's values deleted
   (what pipelines wrote and what you set; a field defined inside it stays, and data the App doesn't define goes by its
   name too), a type's items deleted, a type's stage data deleted (the stage and every date), or the items in one
-  stage, or with none of their own, moved to another (dated there if they weren't; `moves` doesn't limit you). The App
-  itself doesn't change: a field emptied so is then removed by an ordinary save.
+  stage, or with none of their own, moved to another (dated there if they weren't; `moves` doesn't limit you), or a
+  field copied to another of its type. The App itself doesn't change: a field emptied so is then removed by an ordinary
+  save, and a copy goes to a field the App has already.
   - **Look first:** it says how many items, values and files it changes, and nothing changes. Then your yes does
     exactly that: with the App to itself, it looks again and does nothing if that changed. All of it in one
     transaction, in batches. Deleted data comes back only from a database backup.
@@ -231,6 +232,17 @@ types:
     isn't a use: the save that removes it takes it off them. The key can't be deleted, only its type's items.
   - **What Storm can't check:** a pipeline that names the field where the compiler doesn't follow it (a `data.map`
     expression, `llm.extract`'s fields) is named in the preview; it may still read or write it.
+  - **Copying a field:** to rename `city` to `town`, add `town` and save, copy `city` to `town`, switch the pages and
+    pipelines to `town`, then delete `city`'s values and remove it. The source never changes. What pipelines wrote and
+    what you set go each to the same place, and to a field only you set, the value shown (yours over the pipelines').
+    Each value is read as `data.save` and the forms read it, and only if read back it is the same: a copy never keeps
+    part of a value (`012` to a number, a date-time to a date, a long text to a shorter one), so the item is skipped.
+    So is one whose target has a value already, so it can be run again, and one with something in the way of a nested
+    target. The preview lists what it skips, and why. Neither field is the key or the stage. An encrypted field can't
+    be copied (Storm doesn't open it); plain text copied to one is sealed there. A ref goes only to one pointing at the
+    same type, a credential only to one for the same host, a file to a file field, an image to either: each way round.
+    An item's own file gets a copy of its own, on disk and as the item's; the preview says the space it takes, and a
+    copy that fails leaves no file behind.
   - A file goes once nothing in its item names it. No pipeline is told. The App's page lists what was done: when, what
     and how many, never a value.
 - **Pausing an App (M72):** **Pause** on the App's page, after it says what that does; **Resume** undoes it.

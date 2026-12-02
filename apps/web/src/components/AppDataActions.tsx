@@ -1,6 +1,7 @@
 import { type AppDetailView, type DataAction, type DataActionPreview } from "@realentity/storm-shared";
 import { useState } from "react";
 import { toast } from "react-toastify";
+import { fileSize } from "../lib/email-payload";
 import { api } from "../lib/endpoints";
 import { formatDateTime } from "../lib/format";
 import { useAction } from "../lib/use-load";
@@ -11,13 +12,14 @@ const KINDS: { kind: DataAction["kind"]; label: string }[] = [
   { kind: "deleteItems", label: "Delete a type's items" },
   { kind: "deleteStages", label: "Delete a type's stage data" },
   { kind: "moveStage", label: "Move items to another stage" },
+  { kind: "copyField", label: "Copy a field to another" },
 ];
 
 const NONE = "";
 
 /**
  * M72-T7e: the user's actions on a paused App's data, never on the App: looked at first, nothing changed, then done
- * after a yes to exactly that. Its history below, which never says a value.
+ * after a yes to exactly that. Its history below, which never says a value. A copy goes to a field the App has already.
  */
 export function AppDataActions({ app, onDone }: Readonly<{ app: AppDetailView; onDone: () => void }>) {
   const types = Object.keys(app.definition.types);
@@ -26,6 +28,7 @@ export function AppDataActions({ app, onDone }: Readonly<{ app: AppDetailView; o
   const [field, setField] = useState("");
   const [from, setFrom] = useState(NONE);
   const [to, setTo] = useState("");
+  const [copyTo, setCopyTo] = useState("");
   const [preview, setPreview] = useState<{ action: DataAction; seen: DataActionPreview }>();
   const looker = useAction();
   const doer = useAction();
@@ -37,6 +40,7 @@ export function AppDataActions({ app, onDone }: Readonly<{ app: AppDetailView; o
     if (!type) return null;
     if (kind === "deleteField") return field ? { kind, type, field } : null;
     if (kind === "moveStage") return to ? { kind, type, from: from === NONE ? null : from, to } : null;
+    if (kind === "copyField") return field && copyTo ? { kind, type, from: field, to: copyTo } : null;
     return { kind, type };
   };
   const reset = () => (setPreview(undefined), looker.clearError(), doer.clearError());
@@ -87,7 +91,7 @@ export function AppDataActions({ app, onDone }: Readonly<{ app: AppDetailView; o
                 <label className="form-label" htmlFor="data-type">
                   Type
                 </label>
-                <select id="data-type" className="form-select" value={type} onChange={(e) => (setType(e.target.value), setField(""), setTo(""), setFrom(NONE), reset())} data-testid="data-type">
+                <select id="data-type" className="form-select" value={type} onChange={(e) => (setType(e.target.value), setField(""), setTo(""), setCopyTo(""), setFrom(NONE), reset())} data-testid="data-type">
                   {types.map((t) => (
                     <option key={t} value={t}>
                       {t}
@@ -95,10 +99,10 @@ export function AppDataActions({ app, onDone }: Readonly<{ app: AppDetailView; o
                   ))}
                 </select>
               </div>
-              {kind === "deleteField" && (
+              {(kind === "deleteField" || kind === "copyField") && (
                 <div className="col-md-3">
                   <label className="form-label" htmlFor="data-field">
-                    Field
+                    {kind === "copyField" ? "From" : "Field"}
                   </label>
                   <select id="data-field" className="form-select" value={field} onChange={(e) => (setField(e.target.value), reset())} data-testid="data-field">
                     <option value="">Choose…</option>
@@ -107,6 +111,23 @@ export function AppDataActions({ app, onDone }: Readonly<{ app: AppDetailView; o
                         {f}
                       </option>
                     ))}
+                  </select>
+                </div>
+              )}
+              {kind === "copyField" && (
+                <div className="col-md-3">
+                  <label className="form-label" htmlFor="data-copy-to">
+                    To
+                  </label>
+                  <select id="data-copy-to" className="form-select" value={copyTo} onChange={(e) => (setCopyTo(e.target.value), reset())} data-testid="data-copy-to">
+                    <option value="">Choose…</option>
+                    {fields
+                      .filter((f) => f !== field)
+                      .map((f) => (
+                        <option key={f} value={f}>
+                          {f}
+                        </option>
+                      ))}
                   </select>
                 </div>
               )}
@@ -160,6 +181,7 @@ export function AppDataActions({ app, onDone }: Readonly<{ app: AppDetailView; o
                 <th>Items</th>
                 <th>Values</th>
                 <th>Files</th>
+                <th>Skipped</th>
               </tr>
             </thead>
             <tbody>
@@ -172,6 +194,7 @@ export function AppDataActions({ app, onDone }: Readonly<{ app: AppDetailView; o
                   <td>{a.counts.items}</td>
                   <td>{a.counts.values}</td>
                   <td>{a.counts.files}</td>
+                  <td>{a.counts.skipped ?? 0}</td>
                 </tr>
               ))}
             </tbody>
@@ -183,19 +206,39 @@ export function AppDataActions({ app, onDone }: Readonly<{ app: AppDetailView; o
 }
 
 function Preview({ action, seen, busy, onRun }: Readonly<{ action: DataAction; seen: DataActionPreview; busy: boolean; onRun: () => void }>) {
-  const { items, values, files } = seen.counts;
+  const { items, values, files, skipped } = seen.counts;
   const moving = action.kind === "moveStage";
-  const said = moving
-    ? `${items} item${items === 1 ? "" : "s"} move to ${action.to}`
-    : action.kind === "deleteItems"
-      ? `${items} item${items === 1 ? "" : "s"} and ${files} file${files === 1 ? "" : "s"} are deleted`
-      : `${values} value${values === 1 ? "" : "s"} in ${items} item${items === 1 ? "" : "s"}, and ${files} file${files === 1 ? "" : "s"}, are deleted`;
+  const copying = action.kind === "copyField";
+  const said = (() => {
+    if (moving) return `${count(items, "item")} move to ${action.to}`;
+    if (copying) return `${count(values, "value")} in ${count(items, "item")}, and ${count(files, "file")}, are copied; ${skipped} skipped`;
+    if (action.kind === "deleteItems") return `${count(items, "item")} and ${count(files, "file")} are deleted`;
+    return `${count(values, "value")} in ${count(items, "item")}, and ${count(files, "file")}, are deleted`;
+  })();
   return (
     <div className="mt-3" data-testid="data-preview">
       <div className="fw-bold">
         {seen.target}: {said}
       </div>
-      {!moving && <div className="text-secondary">Only a database backup brings them back. No pipeline is told.</div>}
+      {!moving && !copying && <div className="text-secondary">Only a database backup brings them back. No pipeline is told.</div>}
+      {copying && (
+        <div className="text-secondary">
+          The source stays as it is. An item whose target has a value already is skipped, so it can be run again. No pipeline is told.
+          {seen.bytes > 0 && ` The copies of files take ${fileSize(seen.bytes)}.`}
+        </div>
+      )}
+      {seen.skipped.length > 0 && (
+        <div className="mt-2" data-testid="data-skipped">
+          Skipped{skipped > seen.skipped.length ? ` (the first ${seen.skipped.length} of ${skipped})` : ""}:
+          <ul className="mb-0">
+            {seen.skipped.map((s) => (
+              <li key={s.key}>
+                {s.key}: {s.reason}
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
       {seen.refusals.length > 0 && (
         <div className="alert alert-danger mt-2 mb-0" data-testid="data-refusals">
           It can&apos;t be done now:
@@ -213,10 +256,14 @@ function Preview({ action, seen, busy, onRun }: Readonly<{ action: DataAction; s
         </div>
       )}
       {seen.refusals.length === 0 && (
-        <button type="button" className={`btn mt-2 ${moving ? "btn-primary" : "btn-danger"}`} disabled={busy} onClick={onRun} data-testid="data-confirm">
-          {moving ? "Move them" : "Delete them"}
+        <button type="button" className={`btn mt-2 ${moving || copying ? "btn-primary" : "btn-danger"}`} disabled={busy} onClick={onRun} data-testid="data-confirm">
+          {moving ? "Move them" : copying ? "Copy them" : "Delete them"}
         </button>
       )}
     </div>
   );
+}
+
+function count(n: number, what: string): string {
+  return `${n} ${what}${n === 1 ? "" : "s"}`;
 }
