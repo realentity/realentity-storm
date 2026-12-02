@@ -5,6 +5,7 @@ import { IconAlertTriangle, IconHistory, IconMessage, IconPencil } from "@tabler
 import { useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { AppMap } from "../components/AppMap";
+import { AppDataActions } from "../components/AppDataActions";
 import { PausedNotice, PauseButton } from "../components/AppPause";
 import { DeleteButton } from "../components/DeleteButton";
 import { AppChecklist } from "../components/AppChecklist";
@@ -104,6 +105,7 @@ export function AppPage() {
       />
       {data.definition.description && <p className="text-secondary">{data.definition.description}</p>}
       {data.paused && <PausedNotice paused={data.paused} />}
+      <AppDataActions app={data} onDone={app.reload} />
       <PipelinesOff pipelines={data.pipelines} />
       <AppChecklist appId={appId} />
       <div className="mb-3">

@@ -66,6 +66,13 @@ export class AppFilesService {
     await this.prisma.afterCommit(() => removeFromDisk(this.env.DOCUMENTS_DIR, gone));
   }
 
+  /** M72-T7e: every file of a type's entities, gone with them, from disk after it; one not attached yet is swept later. */
+  async removeType(appId: string, typeName: string): Promise<void> {
+    const gone = await this.prisma.client.appFile.findMany({ where: { appId, type: typeName, key: { not: null } } });
+    await dropRows(this.prisma.client, gone);
+    await this.prisma.afterCommit(() => removeFromDisk(this.env.DOCUMENTS_DIR, gone));
+  }
+
   /** With an App's deletion (its rows go with it): every file of it, from disk after it. */
   async removeApp(appId: string): Promise<void> {
     const gone = await this.prisma.client.appFile.findMany({ where: { appId }, select: { path: true, thumbPath: true } });

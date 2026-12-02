@@ -216,8 +216,23 @@ types:
   - A field or type added under a name that items already have has to fit all of them. Over such values, a field
     can't be `mine`, encrypted, a file, an image or a credential.
 
-  Items no longer in their source count too. A field or type with data can't be removed for now; an import can
-  still be installed as a copy.
+  Items no longer in their source count too. An import that the data doesn't allow can still be installed as a copy.
+- **Changing an App's data (M72):** on a paused App's page (below), **Change its data**: a field's values deleted
+  (what pipelines wrote and what you set; a field defined inside it stays, and data the App doesn't define goes by its
+  name too), a type's items deleted, a type's stage data deleted (the stage and every date), or the items in one
+  stage, or with none of their own, moved to another (dated there if they weren't; `moves` doesn't limit you). The App
+  itself doesn't change: a field emptied so is then removed by an ordinary save.
+  - **Look first:** it says how many items, values and files it changes, and nothing changes. Then your yes does
+    exactly that: with the App to itself, it looks again and does nothing if that changed. All of it in one
+    transaction, in batches. Deleted data comes back only from a database backup.
+  - **Refused** while the App runs, while a run of it isn't over (dry runs too), and while something uses what it
+    deletes, as a save that removes it would be refused: a pipeline that wouldn't compile, another App that reads it,
+    a page that a save wouldn't change by itself (one showing a type's stage). A field's place on its type's pages
+    isn't a use: the save that removes it takes it off them. The key can't be deleted, only its type's items.
+  - **What Storm can't check:** a pipeline that names the field where the compiler doesn't follow it (a `data.map`
+    expression, `llm.extract`'s fields) is named in the preview; it may still read or write it.
+  - A file goes once nothing in its item names it. No pipeline is told. The App's page lists what was done: when, what
+    and how many, never a value.
 - **Pausing an App (M72):** **Pause** on the App's page, after it says what that does; **Resume** undoes it.
   - No new run of its pipelines starts, however it would: a button, Run, a schedule, an event, a webhook, Telegram, a
     recipe or `flow.later`. What would have started one is skipped, not kept, as with the kill switch: a webhook's
