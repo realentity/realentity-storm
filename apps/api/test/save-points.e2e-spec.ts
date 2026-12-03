@@ -62,7 +62,9 @@ describe("save points", () => {
   const newApp = async (name: string) => ((await agent.post("/api/apps").send({ source: appSource(name) }).expect(201)).body as AppDetailView).appId;
   const newPipeline = async (name: string, app: string | null) =>
     ((await agent.post("/api/pipelines").send({ source: pipelineSource(name, app) }).expect(201)).body as PipelineDetailView).pipelineId;
-  const addVersion = (pipelineId: string, source: string) => agent.post(`/api/pipelines/${pipelineId}/versions`).send({ source });
+  /** `app`: its App as chosen, by id (M72-T10: moved only when the user says so). */
+  const addVersion = (pipelineId: string, source: string, app?: string | null) =>
+    agent.post(`/api/pipelines/${pipelineId}/versions`).send({ source, ...(app !== undefined ? { bindings: { app } } : {}) });
   const saveApp = (source: string) => agent.put(`/api/apps/${appId}`).send({ source });
   const dryRun = (source: string, pipelineId?: string) => agent.post("/api/pipelines/dry-run").send({ source, ...(pipelineId ? { pipelineId } : {}) });
   const definitionOf = async (source: string) => {
@@ -177,17 +179,17 @@ describe("save points", () => {
   it("a pipeline that moves to another App, or out of any, adds one to each App", async () => {
     const films = await newApp("Films");
     const feed = await newPipeline("Feed", "Books");
-    await addVersion(feed, pipelineSource("Feed", "Films")).expect(201);
+    await addVersion(feed, pipelineSource("Feed", "Films"), films).expect(201);
     expect(await points()).toEqual(["1", "1, Feed 1", "1"]);
     expect(await points(films)).toEqual(["1", "1, Feed 2"]);
-    await addVersion(feed, pipelineSource("Feed", null)).expect(201);
+    await addVersion(feed, pipelineSource("Feed", null), null).expect(201);
     expect(await points()).toHaveLength(3);
     expect(await points(films)).toEqual(["1", "1, Feed 2", "1"]);
 
     // Both as they were before the move, for Apps saved before there were any.
-    await addVersion(feed, pipelineSource("Feed", "Books")).expect(201);
+    await addVersion(feed, pipelineSource("Feed", "Books"), appId).expect(201);
     await asBefore();
-    await addVersion(feed, pipelineSource("Feed", "Films")).expect(201);
+    await addVersion(feed, pipelineSource("Feed", "Films"), films).expect(201);
     expect(await points()).toEqual(["1, Feed 4", "1"]);
     expect(await points(films)).toEqual(["1", "1, Feed 5"]);
   });

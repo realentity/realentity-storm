@@ -68,7 +68,9 @@ describe("Restore", () => {
   const newApp = async (source: string) => ((await agent.post("/api/apps").send({ source }).expect(201)).body as AppDetailView).appId;
   const saveApp = (source: string, body: object = {}) => agent.put(`/api/apps/${appId}`).send({ source, ...body }).expect(200);
   const newPipeline = async (source: string) => ((await agent.post("/api/pipelines").send({ source }).expect(201)).body as PipelineDetailView).pipelineId;
-  const addVersion = (pipelineId: string, source: string) => agent.post(`/api/pipelines/${pipelineId}/versions`).send({ source }).expect(201);
+  /** `app`: its App as chosen, by id (M72-T10: moved only when the user says so). */
+  const addVersion = (pipelineId: string, source: string, app?: string | null) =>
+    agent.post(`/api/pipelines/${pipelineId}/versions`).send({ source, ...(app !== undefined ? { bindings: { app } } : {}) }).expect(201);
   const pipeline = async (pipelineId: string) => (await agent.get(`/api/pipelines/${pipelineId}`).expect(200)).body as PipelineDetailView;
   const textOf = async (pipelineId: string) => (await pipeline(pipelineId)).current!.definition.steps[0].with.text;
   const list = async (query = "") => (await agent.get(`/api/apps/${appId}/restore${query}`).expect(200)).body as RestoreListView;
@@ -167,14 +169,14 @@ describe("Restore", () => {
   });
 
   it("says which pipelines it can't restore, deleted or moved since, and leaves those and the newer ones as they are", async () => {
-    await newApp(appSource("Films"));
+    const films = await newApp(appSource("Films"));
     const gone = await newPipeline(pipelineSource("Gone", "Books"));
     const moved = await newPipeline(pipelineSource("Moved", "Books"));
     const out = await newPipeline(pipelineSource("Out", "Books"));
     const then = await point(4);
     await agent.delete(`/api/pipelines/${gone}`).expect(204);
-    await addVersion(moved, pipelineSource("Moved away", "Films", "Second"));
-    await addVersion(out, pipelineSource("Out", null, "Second"));
+    await addVersion(moved, pipelineSource("Moved away", "Films", "Second"), films);
+    await addVersion(out, pipelineSource("Out", null, "Second"), null);
     const newer = await newPipeline(pipelineSource("Newer", "Books"));
     await saveApp(appSource("Books", YEAR));
 
@@ -250,7 +252,7 @@ describe("Restore", () => {
     await saveApp(appSource("Books", YEAR + AUTHOR));
     await asBefore();
     await addVersion(feed, pipelineSource("Feed", "Books", "Second"));
-    await addVersion(feed, pipelineSource("Feed", null, "Second"));
+    await addVersion(feed, pipelineSource("Feed", null, "Second"), null);
     const all = (await list()).points;
     expect(all.map((p) => p.changes[0])).toEqual(["Feed no longer in it", "Feed v2", "App v3", "App v2", "App v1"]);
     for (const limit of [1, 2, 3]) {

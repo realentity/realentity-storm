@@ -68,10 +68,13 @@ export class BundlesService {
           await this.apps.save(userId, item.id!, app.source, { savedWith: pipelines.map((p) => p.name) });
         }
       }
+      // M72-T10: those of the file's App go to it by its id.
+      const appId = view.items.find((i) => i.kind === "app")?.id;
       for (const pipeline of pipelines) {
         const item = view.items.find((i) => i.kind === "pipeline" && i.name === pipeline.name)!;
-        if (item.action === "create") item.id = (await this.pipelines.create(userId, pipeline.source)).pipelineId;
-        else if (item.action === "update") await this.pipelines.addVersion(userId, item.id!, pipeline.source);
+        const options = pipeline.inApp && appId ? { app: appId } : {};
+        if (item.action === "create") item.id = (await this.pipelines.create(userId, pipeline.source, options)).pipelineId;
+        else if (item.action === "update") await this.pipelines.addVersion(userId, item.id!, pipeline.source, options);
       }
     }, SAVE_MS);
     return view;
@@ -211,7 +214,11 @@ export class BundlesService {
       view: { ok, errors, items, broken } satisfies BundleCheckView,
       setup,
       app: appDocument && app ? { source: appDocument.source } : null,
-      pipelines: pipelineDocuments.map((d, i) => ({ source: d.source, name: items.filter((x) => x.kind === "pipeline")[i].name })),
+      pipelines: pipelineDocuments.map((d, i) => ({
+        source: d.source,
+        name: items.filter((x) => x.kind === "pipeline")[i].name,
+        inApp: app !== null && (parseYaml(d.source) as { app?: unknown }).app === app.name,
+      })),
     };
   }
 }
