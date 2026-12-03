@@ -59,7 +59,7 @@ interface WholeCheck {
   /** Whether Save makes a version of the App. */
   appChanges: boolean;
   /** Its pipelines as Save writes them: a new one (no id), the next version of one, or nothing (not changed). */
-  writes: { source: string; pipelineId: string | null; changed: boolean }[];
+  writes: { name: string; source: string; pipelineId: string | null; changed: boolean }[];
   /** Its pipelines that don't compile against its App. */
   compile: CompileIssue[];
   /** Names that are another App's pipeline, and commands another pipeline has. */
@@ -228,12 +228,17 @@ export class AppDraftsService {
     if (!appId) appId = (await this.apps.create(userId, latest.source)).appId;
     // Its other pipelines and its data were checked against it, and are again there; the draft's next versions follow.
     else if (checked.appChanges) await this.apps.save(userId, appId, latest.source, { savedWith: names });
-    for (const { source, pipelineId, changed } of checked.writes) {
-      // M72-T10: in this App, by its id.
+    // M72-T10: in this App, by its id; what they name of each other bound among themselves once all are saved.
+    const saved: Record<string, string> = {};
+    for (const { name, source, pipelineId, changed } of checked.writes) {
       const options = { builderChatId: chatId ?? undefined, app: appId };
-      if (!pipelineId) await this.pipelines.create(userId, source, options);
-      else if (changed) await this.pipelines.addVersion(userId, pipelineId, source, options);
+      if (!pipelineId) saved[name] = (await this.pipelines.create(userId, source, options)).pipelineId;
+      else {
+        if (changed) await this.pipelines.addVersion(userId, pipelineId, source, options);
+        saved[name] = pipelineId;
+      }
     }
+    await this.apps.bindWithin(appId, saved);
     await this.prisma.client.appDraft.update({ where: { appDraftId: draft.appDraftId }, data: { appId } });
     return { appId };
   }
@@ -282,7 +287,7 @@ export class AppDraftsService {
       const pipeline = pipelines.find((p) => p.name === definition.name);
       const version = pipeline && versions.find((v) => v.pipelineVersionId === pipeline.currentVersionId);
       if (!pipeline || !version) {
-        writes.push({ source, pipelineId: null, changed: true });
+        writes.push({ name: definition.name, source, pipelineId: null, changed: true });
         continue;
       }
       const now = version.definition as unknown as CompiledDefinition;
@@ -298,7 +303,7 @@ export class AppDraftsService {
       // As saved now, the draft's own too: each is saved in turn, so one can't take another's command in the same save.
       const clash = changed ? await this.pipelines.commandTaken(userId, pipeline, definition) : null;
       if (clash) taken.push(clash);
-      writes.push({ source, pipelineId: pipeline.pipelineId, changed });
+      writes.push({ name: definition.name, source, pipelineId: pipeline.pipelineId, changed });
     }
 
     // Only what Save changes: an App it leaves as it is breaks nothing.

@@ -222,8 +222,10 @@ export class EntityActionsService {
     const { app, type, refs } = await this.app(userId, appId, typeName);
     const action = key === undefined ? listPageOf(app, typeName).actions[index] : viewPageOf(app, typeName).actions[index];
     if (!action) throw new NotFoundException();
-    // M39-T3: the pipeline the App's version was saved with, by id (renamed since, it is still the one); else by name.
+    // M39-T3: the pipeline the App's version was saved with, by id (renamed since, it is still the one). M72-T10: one
+    // bound to none starts none, until it is chosen; by its name only in a version from before M39, which held names.
     const id = refs?.pipelines[action.run];
+    if (refs && !id) throw new NotFoundException(`No pipeline is chosen for "${action.run}": choose it in the App`);
     const target = await this.prisma.client.pipeline.findFirst({
       where: id ? { userId, pipelineId: id, currentVersionId: { not: null } } : { userId, name: action.run, currentVersionId: { not: null } },
     });

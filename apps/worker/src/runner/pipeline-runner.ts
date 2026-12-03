@@ -767,7 +767,8 @@ export class PipelineRunner {
       dryRun: state.dryRun,
       ...(state.definition.app ? { app: state.definition.app } : {}),
       ...(state.definition.refs?.appId ? { appId: state.definition.refs.appId } : {}),
-      pipelineIds: state.definition.refs?.pipelines ?? {},
+      // M72-T10: undefined for a version from before M39, which held names.
+      ...(state.definition.refs ? { pipelineIds: state.definition.refs.pipelines } : {}),
       recordUsage,
       budgetStops: () => this.controls.budgetStops(state.controlled),
       allowedDomains: [...state.policy.allowedDomains, ...approvedDomains],

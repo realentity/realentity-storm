@@ -71,12 +71,17 @@ describe("a paused App in the worker", () => {
     await db.close();
   });
 
-  /** Saved and on; the App by its id as the api saves it (M39), or only by its name, as before. */
+  /** The pipeline the run.finished triggers follow, by id. */
+  const searchId = randomUUID();
+  /**
+   * Saved and on; the App and the pipeline it follows by id as the api saves them (M39; M72-T10: one bound to none
+   * follows none), or only by their names, as before.
+   */
   async function enabled(source: string, byId = true): Promise<{ versionId: string; pipelineId: string }> {
     const versionId = await createVersion(db.client, userId, source, undefined, source.includes("app: Shelf") ? { app: shelf } : {});
     if (byId && source.includes("app: Shelf")) {
       await db.client
-        .$executeRaw`UPDATE "PipelineVersions" SET definition = definition || ${JSON.stringify({ refs: { appId, pipelines: {} } })}::jsonb WHERE "pipelineVersionId" = ${versionId}::uuid`;
+        .$executeRaw`UPDATE "PipelineVersions" SET definition = definition || ${JSON.stringify({ refs: { appId, pipelines: { Search: searchId } } })}::jsonb WHERE "pipelineVersionId" = ${versionId}::uuid`;
     }
     const { pipelineId } = await db.client.pipelineVersion.findUniqueOrThrow({ where: { pipelineVersionId: versionId } });
     await db.client.pipeline.update({ where: { pipelineId }, data: { enabled: true } });
@@ -87,7 +92,7 @@ describe("a paused App in the worker", () => {
     userId,
     event: "run.finished",
     data: { pipeline: "Search", status: "DONE", outputs: {} },
-    source: { runId: randomUUID(), pipelineId: randomUUID(), depth: 0 },
+    source: { runId: randomUUID(), pipelineId: searchId, depth: 0 },
   });
 
   it("none of its pipelines starts by an event, a webhook, a schedule or flow.later, by id or by name; others do", async () => {

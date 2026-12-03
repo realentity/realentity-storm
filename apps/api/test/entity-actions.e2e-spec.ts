@@ -158,7 +158,10 @@ describe("entity actions", () => {
 
   it("an entity's button starts its pipeline with the entity, only while `when` holds; a list's starts a manual run", async () => {
     const submit = (await agent.post("/api/pipelines").send({ source: SUBMIT }).expect(201)).body as PipelineDetailView;
-    await agent.post("/api/pipelines").send({ source: PLAIN }).expect(201);
+    const plain = (await agent.post("/api/pipelines").send({ source: PLAIN }).expect(201)).body as PipelineDetailView;
+    // M72-T10: saved after the App, they are chosen for its buttons.
+    const pipelines = { "Job submit": submit.pipelineId, Plain: plain.pipelineId };
+    await agent.put(`/api/apps/${appId}`).send({ source: APP, bindings: { pipelines } }).expect(200);
     await agent.post(`/api/apps/${appId}/actions/Job/0`).send({ key: url }).expect(409);
     await agent.put(`${page()}/stage`).send({ to: "favorite" }).expect(200);
     await agent

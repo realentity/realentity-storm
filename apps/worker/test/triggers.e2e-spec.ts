@@ -160,6 +160,29 @@ describe("M12: event and webhook triggers", () => {
     expect(note.calls).toEqual([{ text: `Search DONE: ${JSON.stringify(JOBS)}` }]);
   });
 
+  // M72-T10 (references by id): nothing binds itself later
+  it("follows the pipeline it holds by id, whatever finishes under its name; one it holds none for follows none", async () => {
+    const searchId = randomUUID();
+    const holds = async (source: string, pipelines: Record<string, string>) => {
+      const versionId = await enabled(source);
+      await db.client
+        .$executeRaw`UPDATE "PipelineVersions" SET definition = definition || ${JSON.stringify({ refs: { pipelines } })}::jsonb WHERE "pipelineVersionId" = ${versionId}::uuid`;
+      return versionId;
+    };
+    const bound = await holds(AFTER_SEARCH, { Search: searchId });
+    await holds(AFTER_SEARCH.replace("name: After search", "name: After search too"), {});
+    const event = (pipelineId: string): EventJob => ({
+      userId,
+      event: "run.finished",
+      data: { pipeline: "Search", status: "DONE", outputs: {} },
+      source: { runId: randomUUID(), pipelineId, depth: 0 },
+    });
+
+    expect(await triggers.fire(event(randomUUID()))).toEqual([]);
+    const started = await triggers.fire(event(searchId));
+    expect(await db.client.run.findMany({ where: { runId: { in: started } }, select: { pipelineVersionId: true } })).toEqual([{ pipelineVersionId: bound }]);
+  });
+
   it("starts only enabled pipelines whose filter matches, and nothing with the kill switch on", async () => {
     const versionId = await createVersion(db.client, userId, AFTER_SEARCH);
     const source = { runId: "00000000-0000-4000-8000-000000000001", pipelineId: "00000000-0000-4000-8000-000000000002", depth: 0 };

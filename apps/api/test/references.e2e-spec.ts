@@ -150,7 +150,7 @@ steps:
       pipelines: { "Books in": saver.pipelineId, Later: later.pipelineId },
     });
 
-    // A pipeline it names that isn't saved yet: a warning, not a refusal.
+    // A pipeline it names that isn't saved yet: a warning, not a refusal (M72-T10: it starts none until one is chosen).
     const compiled = (
       await agent
         .post("/api/pipelines/compile")
@@ -161,7 +161,7 @@ steps:
     ).body as { result: { ok: boolean; warnings: { message: string }[] } };
     expect(compiled.result.ok).toBe(true);
     expect(compiled.result.warnings.map((w) => w.message)).toContain(
-      'There is no pipeline named "Not yet" yet: it is looked up by name when this runs',
+      'There is no pipeline "Not yet" chosen: it starts none until one is',
     );
 
     // An App's buttons: the pipelines they run, by id, with its version.

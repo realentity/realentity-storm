@@ -87,7 +87,7 @@ export class AppsController {
     @CurrentUser() user: AuthenticatedUser,
     @Body(new ZodBodyPipe(SaveAppRequestSchema)) body: SaveAppRequest,
   ): Promise<AppDetailView> {
-    return this.apps.create(user.userId, body.source);
+    return this.apps.create(user.userId, body.source, body.bindings?.pipelines);
   }
 
   /** M35-T1: a draft App checked while it is edited; nothing is saved. */
@@ -147,7 +147,7 @@ export class AppsController {
     @Param("appId", ParseUUIDPipe) appId: string,
     @Body(new ZodBodyPipe(SaveAppRequestSchema)) body: SaveAppRequest,
   ): Promise<AppDetailView> {
-    return this.apps.save(user.userId, appId, body.source);
+    return this.apps.save(user.userId, appId, body.source, { pipelines: body.bindings?.pipelines });
   }
 
   /** M34-T4: fields the entities have that their types don't name. */

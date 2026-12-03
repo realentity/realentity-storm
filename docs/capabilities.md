@@ -463,7 +463,8 @@ pipelines:
 A pipeline's key is the file's own: a button's `run:`, a `run.finished` trigger's `pipeline` and a `flow.later` step's
 `pipeline` may use it, and the import puts the pipeline there by id. `app:` also takes the App's `needs` (its slots, §2.6).
 `fullName` instead of `name` saves a pipeline under exactly that name. A name that isn't a key of the file is looked up as
-a pipeline you have. An App without `setup` (one made in the chat or by hand) still gets a checklist, from what its
+a pipeline you have. Once saved, each is held by its id (M72-T10): renamed, it is still the one; a name that was no pipeline when it was
+saved starts none until you choose one, and a save whose text names another than the one held asks you which, first. An App without `setup` (one made in the chat or by hand) still gets a checklist, from what its
 pipelines' steps need: an email account, Google Calendar, Telegram, the LLM, each recipe they read. The chat's proposal
 says it before the App is saved. Files with an App and its pipelines as documents with `---` between them still import.
 
@@ -575,7 +576,7 @@ steps:
 | --- | --- | --- |
 | `manual` (default) | You press Run, or send `/run <name>` on Telegram | — |
 | `{ schedule: "0 8 * * 1-5", tz: Europe/Sofia }` | A five-field cron time, in `tz` (default: the server's time zone) | — |
-| `{ on: run.finished, pipeline: Bills, status: [FAILED] }` | Another pipeline's run ends (default: only `DONE`) | `runId`, `pipeline`, `status`, `summary` (for a failed run, the step and its error), `outputs` |
+| `{ on: run.finished, pipeline: Bills, status: [FAILED] }` | The pipeline it names (held by id once saved: §2) ends a run (default: only `DONE`) | `runId`, `pipeline`, `status`, `summary` (for a failed run, the step and its error), `outputs` |
 | `{ on: recipe.broken, site: jobs.example.com }` | A browser recipe stops matching its site | `site`, `recipe`, `version`, `reason`, `fixProposed` |
 | `{ on: email.classified, label: [interview] }` | An `email.classify` step labels an email | `label`, `reason`, `message` (the email) |
 | `{ on: flow.later }` | Another pipeline's `flow.later` fires | `data`, `key`, `scheduledAt`, `scheduledByRunId` |
@@ -1620,7 +1621,8 @@ steps:
 #### `flow.later`
 Starts another pipeline (whose trigger is `{ on: flow.later }`) `after` a while (`30m`, `36h`, `7d`) or `at` a time,
 with `data` as its `{{trigger.data}}`. It fires once, unless cancelled first by `flow.cancel` with its `key`, or by an
-event matching `cancelOn`. Another `flow.later` with the same key replaces it.
+event matching `cancelOn`. Another `flow.later` with the same key replaces it. The pipeline is the one its version holds by id (§2);
+one not chosen fails the step, starting none.
 - In: `pipeline`, `after` or `at`, `timeZone`, `data`, `key`, `cancelOn` (`{ event, match }`; `event`: run.finished,
   recipe.broken, email.classified or entity.changed).
 - Out: `scheduledStartId`, `fireAt`, `replaced`.

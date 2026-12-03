@@ -92,6 +92,8 @@ describe("pausing an App", () => {
   it("starts no new run of its pipelines, however asked, but a dry run; lists its runs not over; resuming turns nothing on", async () => {
     const submit = (await agent.post("/api/pipelines").send({ source: SUBMIT }).expect(201)).body as PipelineDetailView;
     const plain = (await agent.post("/api/pipelines").send({ source: PLAIN }).expect(201)).body as PipelineDetailView;
+    // M72-T10: saved after the App, it is chosen for its button.
+    await agent.put(`/api/apps/${appId}`).send({ source: APP, bindings: { pipelines: { "Job submit": submit.pipelineId } } }).expect(200);
     const before = (await agent.post(`/api/pipelines/${submit.pipelineId}/runs`).send({}).expect(202)).body as RunDetailView;
     expect((await agent.get(`/api/apps/${appId}`).expect(200)).body).toMatchObject({ paused: null });
 

@@ -76,6 +76,10 @@ export class BundlesService {
         if (item.action === "create") item.id = (await this.pipelines.create(userId, pipeline.source, options)).pipelineId;
         else if (item.action === "update") await this.pipelines.addVersion(userId, item.id!, pipeline.source, options);
       }
+      // What the file's App and pipelines name of each other, bound among themselves (M72-T10): the App is saved ahead of
+      // its pipelines, and a trigger may name one further down.
+      const saved = Object.fromEntries(view.items.flatMap((i) => (i.kind === "pipeline" && i.id ? [[i.name, i.id]] : [])));
+      await this.apps.bindWithin(appId ?? null, saved);
     }, SAVE_MS);
     return view;
   }

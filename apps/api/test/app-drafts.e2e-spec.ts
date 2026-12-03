@@ -88,6 +88,21 @@ describe("App drafts (M72-T2)", () => {
     return (await db.client.app.findFirstOrThrow({ where: { userId, name: "Reading list" } })).appId;
   };
 
+  // M72-T10 (references by id): the App is saved ahead of its pipelines; what they name of each other is bound among them
+  it("Save all binds the App's buttons and its pipelines' triggers to the pipelines it saves, by id", async () => {
+    const withButton = { ...READING, pages: [{ list: "Book", actions: [{ label: "Fetch", run: "Book feed" }] }] };
+    const after = { name: "After the feed", app: "Reading list", trigger: { on: "run.finished", pipeline: "Book feed" }, steps: [{ id: "read", type: "data.read", with: { type: "Book" } }] };
+    llm.answer(proposeApp(withButton, [after, COLLECT]), say("Here it is."));
+    const chat = await send((await briefedChat()).chatId, "Keep my books.");
+    await saveApp(chat).expect(201);
+    const app = await db.client.app.findFirstOrThrow({ where: { userId, name: "Reading list" } });
+    const feed = await db.client.pipeline.findFirstOrThrow({ where: { name: "Book feed" } });
+    expect((await db.client.appVersion.findUniqueOrThrow({ where: { appVersionId: app.currentVersionId! } })).refs).toEqual({ pipelines: { "Book feed": feed.pipelineId } });
+    const follower = await db.client.pipeline.findFirstOrThrow({ where: { name: "After the feed" } });
+    const version = await db.client.pipelineVersion.findUniqueOrThrow({ where: { pipelineVersionId: follower.currentVersionId! } });
+    expect((version.definition as { refs?: { pipelines: Record<string, string> } }).refs?.pipelines).toEqual({ "Book feed": feed.pipelineId });
+  });
+
   it("saved from the chat or the Apps page, it has a save's 10 minutes: the first transaction's limit counts (M72-T7)", async () => {
     const appId = await savedApp();
     const begun = jest.spyOn(api.app.get(PrismaService), "transaction");

@@ -1,7 +1,7 @@
 import { createPrismaConnection, type PrismaConnection } from "@realentity/storm-db";
-import { type AppDetailView, type BundleCheckView, type BundleExportView, type PipelineDetailView } from "@realentity/storm-shared";
+import { type AppDetailView, type BundleCheckView, type BundleExportView, type PipelineDetailView, type ReferenceConflictView } from "@realentity/storm-shared";
 import type request from "supertest";
-import { AppsService } from "../src/apps/apps.service";
+import { PipelinesService } from "../src/pipelines/pipelines.service";
 import { createTestApp, type TestApp } from "./support/test-app";
 
 const APP = `# my disks, from shops
@@ -186,11 +186,21 @@ describe("bundles", () => {
     expect((await pressFetch(saved.items[0].id!)).pipelineId).toBe(pipelineId);
   });
 
-  it("a button installed before this was bound follows the first rename too", async () => {
+  // M72-T10 (references by id): nothing binds itself later
+  it("a button bound to none stays so, whatever is saved with its name, until the user chooses it", async () => {
     const saved = (await agent.post("/api/bundles").send({ text: file(WITH_BUTTON, SAVE) }).expect(201)).body as BundleCheckView;
+    const appId = saved.items[0].id!;
     await db.client.appVersion.updateMany({ data: { refs: { pipelines: {} } } });
     const pipelineId = await rename("Disk prices", "Disk prices daily");
-    expect((await pressFetch(saved.items[0].id!)).pipelineId).toBe(pipelineId);
+    await rename("Disk prices daily", "Disk prices");
+    const pressed = await agent.post(`/api/apps/${appId}/actions/Disk/0`).send({}).expect(404);
+    expect((pressed.body as { message: string }).message).toBe('No pipeline is chosen for "Disk prices": choose it in the App');
+
+    // Saved again, the App asks; chosen, the button starts it.
+    const asked = (await agent.put(`/api/apps/${appId}`).send({ source: WITH_BUTTON }).expect(409)).body as ReferenceConflictView;
+    expect(asked.questions).toEqual([{ reference: "pipeline", text: "Disk prices", held: null, match: { id: pipelineId, name: "Disk prices" } }]);
+    await agent.put(`/api/apps/${appId}`).send({ source: WITH_BUTTON, bindings: { pipelines: { "Disk prices": pipelineId } } }).expect(200);
+    expect((await pressFetch(appId)).pipelineId).toBe(pipelineId);
   });
 
   it("a pipeline holds by id the one it follows, saved after it in the file", async () => {
@@ -335,7 +345,12 @@ pipelines:
 
   it("saves nothing when a save fails halfway through the file", async () => {
     // The second pipeline's save fails, after the App and the first are in.
-    const failing = jest.spyOn(AppsService.prototype, "bindPipeline").mockResolvedValueOnce().mockRejectedValueOnce(new Error("The disk is full"));
+    const pipelines = api.app.get(PipelinesService);
+    const create = pipelines.create.bind(pipelines);
+    const failing = jest
+      .spyOn(pipelines, "create")
+      .mockImplementationOnce((...args) => create(...args))
+      .mockRejectedValueOnce(new Error("The disk is full"));
     try {
       await agent.post("/api/bundles").send({ text: file(APP, SAVE, READ) }).expect(500);
     } finally {

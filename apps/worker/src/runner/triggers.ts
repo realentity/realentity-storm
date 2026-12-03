@@ -147,15 +147,20 @@ export class Triggers {
 
 /**
  * M39-T3: what an event is about is matched by id where both sides have one (the finished pipeline, the changed
- * entity's App), so a rename breaks nothing; by name for a version saved before M39 or a name that had no pipeline yet.
+ * entity's App), so a rename breaks nothing; by name for a version saved before M39. M72-T10: a pipeline it names that
+ * is bound to none matches none, until it is chosen (references by id: nothing binds itself later).
  */
 function matches(trigger: EventTrigger, job: EventJob, app: string | undefined, refs: DefinitionRefs | undefined): boolean {
   if (trigger.on !== job.event) return false;
   const data = job.data;
   switch (trigger.on) {
     case "run.finished": {
-      const target = refs?.pipelines[trigger.pipeline];
-      const same = target && job.source.pipelineId ? target === job.source.pipelineId : data.pipeline === trigger.pipeline;
+      if (refs) {
+        const target = refs.pipelines[trigger.pipeline];
+        if (!target || !job.source.pipelineId || target !== job.source.pipelineId) return false;
+        return (trigger.status ?? ["DONE"]).includes(data.status as "DONE");
+      }
+      const same = data.pipeline === trigger.pipeline;
       return same && (trigger.status ?? ["DONE"]).includes(data.status as "DONE");
     }
     case "recipe.broken":
