@@ -59,6 +59,15 @@ describe("a question about runs", () => {
     for (const refused of changes) expect(refused).toMatchObject({ is_error: true, content: expect.stringContaining("only reads") as unknown });
     expect(answered.messages.at(-1)).toMatchObject({ text: "It hasn't run yet.", proposal: null, appProposal: null, plan: null });
     expect(answered.plan).toBeNull();
+    // M72-T9: the steps it took, under its answer: the refused ones marked.
+    expect(answered.messages.at(-1)?.steps).toEqual([
+      { tool: "list_runs", about: "", failed: false },
+      { tool: "state_plan", about: expect.any(String) as unknown, failed: true },
+      { tool: "create_part", about: "More news", failed: true },
+      { tool: "edit_part", about: "News", failed: true },
+      { tool: "build", about: "", failed: true },
+    ]);
+    expect(answered.messages[0].steps).toEqual([]);
     expect(userText(llm.requests[0])).toContain("<question_about_runs>");
 
     llm.answer(say("Still nothing."));

@@ -191,10 +191,19 @@ export interface AppProposalView {
   savedAppId: string | null;
 }
 
+/** M72-T9: a tool an answer used: which, what it named (a part, a step, a run), and whether it failed. */
+export interface BuilderStepView {
+  tool: string;
+  about: string;
+  failed: boolean;
+}
+
 export interface BuilderMessageView {
   messageId: string;
   role: "user" | "assistant";
   text: string;
+  /** M72-T9: the tools it used, in order, shown folded under the answer; none for the user's messages. */
+  steps: BuilderStepView[];
   proposal: BuilderProposalView | null;
   /** M34: an App and its pipelines proposed together. */
   appProposal: AppProposalView | null;

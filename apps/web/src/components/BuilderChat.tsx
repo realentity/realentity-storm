@@ -1,5 +1,14 @@
-import { type BuilderChatView, type BuilderMessageView, type BuilderPlanView, type BuilderTurnView, type PipelineSuggestionView } from "@realentity/storm-shared";
+import {
+  type BuilderChatView,
+  type BuilderMessageView,
+  type BuilderPlanView,
+  type BuilderStepView,
+  type BuilderTurnView,
+  type PipelineSuggestionView,
+} from "@realentity/storm-shared";
+import { stepsSummary, stepWords } from "../lib/builder-steps";
 import { turnLines } from "../lib/builder-turn";
+import { AnswerText } from "./AnswerText";
 import { NeedsCard } from "./NeedsCard";
 import { IconBulb, IconDeviceFloppy, IconEye, IconPencil, IconSend } from "@tabler/icons-react";
 import { useEffect, useRef, useState, type KeyboardEvent } from "react";
@@ -182,6 +191,25 @@ function TurnProgress({ turn, messageCapUsd }: Readonly<{ turn: BuilderTurnView;
   );
 }
 
+/** M72-T9: the tools an answer used, folded under it: what each did, what it named, and which failed. */
+function Steps({ steps }: Readonly<{ steps: BuilderStepView[] }>) {
+  return (
+    <details className="small text-secondary" data-testid="builder-steps">
+      <summary>{stepsSummary(steps)}</summary>
+      <ol className="mb-0 mt-1 ps-3">
+        {steps.map((step, i) => (
+          // The same step can come twice: their order is all there is.
+          <li key={`${i}:${step.tool}`} data-testid="builder-step">
+            {stepWords(step.tool)}
+            {step.about && <span className="text-body">: {step.about}</span>}
+            {step.failed && <span className="badge bg-red-lt ms-2">failed</span>}
+          </li>
+        ))}
+      </ol>
+    </details>
+  );
+}
+
 function UserBubble({ text }: { text: string }) {
   return (
     <div className="d-flex justify-content-end">
@@ -209,7 +237,8 @@ function Message({
   return (
     <div className="d-flex flex-column gap-2" data-testid="builder-answer">
       {message.plan && <PlanCard plan={message.plan.plan} version={message.plan.version} asks={message.plan.version === 1 && !message.proposal && !message.appProposal} />}
-      {message.text && <div className="text-pre-line">{message.text}</div>}
+      {message.text && <AnswerText text={message.text} />}
+      {message.steps.length > 0 && <Steps steps={message.steps} />}
       {message.error && <div className="alert alert-danger mb-0">{message.error}</div>}
       {message.compileErrors && <CompileErrors errors={message.compileErrors} title="The builder's last proposal doesn't compile" />}
       {message.proposal && <Proposal chat={chat} message={message} onSaved={onSaved} onChanged={onChanged} onUse={onUse} />}

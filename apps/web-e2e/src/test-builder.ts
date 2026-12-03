@@ -17,7 +17,7 @@ function chatApp(name = CHAT_APP): { summary: string; app: string; pipelines: un
  * daily" that plan changed; anything else gets a question back. "A new idea to run: …" gets the brief of an App to run, and "Agreed" then that App (M67-T5). An editor's draft (M38-T5) wins
  * over the saved version. "Also include <place>, as planned" states a plan of that change first, and changes the
  * description besides, which it doesn't take out when the check says so (M72-T6). A message ending ", slowly" is
- * answered after a while, so the turn's progress can be seen (M72-T9).
+ * answered after a while, so the turn's progress can be seen, and one ending "in Markdown" gets MARKDOWN_ANSWER (M72-T9).
  */
 export const TEST_BUILDER_LLM = {
   async send(request: SentRequest) {
@@ -30,6 +30,18 @@ export const TEST_BUILDER_LLM = {
 
 type SentRequest = { messages: { role: string; content: { type: string; [key: string]: unknown }[] }[] };
 const SLOWLY_MS = 3000;
+export const MARKDOWN_ANSWER = [
+  "It does **two** things:",
+  "",
+  "1. reads the `INBOX`",
+  "2. replies to recruiters",
+  "",
+  "| Step | Does |",
+  "| --- | --- |",
+  "| fetch | reads |",
+  "",
+  'See [the docs](https://example.com/docs), not [this](javascript:alert("x")). <b id="raw">raw</b>',
+].join("\n");
 
 function answer(request: SentRequest) {
   const usage = {
@@ -71,6 +83,10 @@ function answer(request: SentRequest) {
     )
     .filter(Boolean)
     .at(-1);
+  // M72-T9: an answer in Markdown, with what must never run: raw HTML and a javascript: link.
+  if (/in markdown\.?$/i.test(texts.at(-1) ?? "")) {
+    return Promise.resolve({ content: [{ type: "text", text: MARKDOWN_ANSWER }], stopReason: "end_turn", usage });
+  }
   // M67-T5: a new idea to run: a brief of the starter's kind; agreed, the starter proposed as an App of its own,
   // named as the idea said ("a new idea to run as <name>: …", M72-T2), else CHAT_APP.
   const idea = texts.map((t) => /a new idea to run(?: as ([^:]+))?:/i.exec(t)).filter(Boolean).at(-1);
