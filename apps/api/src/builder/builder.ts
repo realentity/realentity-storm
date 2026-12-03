@@ -11,7 +11,7 @@ import {
   type LlmUsage,
   type ModelChoice,
 } from "@realentity/storm-llm";
-import { AppDefinitionSchema, BuilderPlanSchema, definitionToSource, NeedsSchema, PipelineDefinitionSchema, plainIssues, type AppDefinition, type BuilderCheckView, type BuilderPlan, type CompiledDefinition, type CompileIssue, type CompileResult } from "@realentity/storm-shared";
+import { AppDefinitionSchema, BuilderPlanSchema, definitionToSource, NeedsSchema, PipelineDefinitionSchema, plainIssues, type AppDefinition, type BuilderCheckView, type BuilderPlan, type BuilderTurnView, type CompiledDefinition, type CompileIssue, type CompileResult } from "@realentity/storm-shared";
 import { applyEdits, beyondPlaces, describeFormat, describeIndex, describeSteps, diffApps, diffDefinitions, type PipelineCompiler, type StepCatalog } from "@realentity/storm-steps";
 import { Logger } from "@nestjs/common";
 import { parse, stringify } from "yaml";
@@ -74,6 +74,8 @@ export interface TurnRequest {
   user: ChatMessage;
   /** M72-T9: a question about runs: what would change something (a plan, a build, a part) is refused. */
   readOnly?: boolean;
+  /** M72-T9: told how far the turn is, after each call and when a build begins or finishes a part; it mustn't throw. */
+  progress?: (progress: Omit<BuilderTurnView, "startedAt">) => Promise<void>;
   /** The current version (null: a new pipeline): proposals are compared with it. */
   current: CompiledDefinition | null;
   runs: BuilderRuns | null;
@@ -340,7 +342,7 @@ export class Builder {
 
   async turn(request: TurnRequest): Promise<TurnResult> {
     const added: ChatMessage[] = [request.user];
-    const spent: Spent = { usage: emptyUsage(), calls: 0 };
+    const spent: Spent = { usage: emptyUsage(), calls: 0, doing: null, built: [] };
     let plan: BuilderPlan | null = null;
     // M72-T4: its answer before the check's errors went back to it: what the turn ends with when fixing them fails.
     let answered: TurnResult | null = null;
@@ -487,9 +489,16 @@ export class Builder {
       return { ok: false, why: "unreachable", text: `The builder could not be reached: ${error instanceof Error ? error.message : String(error)}` };
     }
     spent.usage = addUsage(spent.usage, response.usage);
+    await this.report(request, spent);
     if (response.stopReason === "refusal") return { ok: false, why: "answer", text: "The model declined to answer this." };
     if (response.stopReason === "max_tokens") return { ok: false, why: "answer", text: "The answer was cut off at the output limit." };
     return { ok: true, response };
+  }
+
+  /** M72-T9: how far the turn is, to whoever shows it. */
+  private async report(request: TurnRequest, spent: Spent): Promise<void> {
+    const { calls, usage, doing, built } = spent;
+    await request.progress?.({ calls, costUsd: usage.costUsd, tokens: tokensOf(usage), doing, built: [...built] });
   }
 
   /**
@@ -524,11 +533,16 @@ export class Builder {
         lines.push(`- "${part.name}": not begun: ${halted}`);
         continue;
       }
+      spent.doing = `building ${part.kind === "app" ? "the App" : "the pipeline"} "${part.name}"`;
+      await this.report(request, spent);
       const outcome = await this.buildPart(part, parts, request, workspace, plan, spent);
+      spent.doing = null;
       lines.push(`- "${part.name}": ${outcome.status}. ${outcome.said}`.trim());
       if (outcome.status !== "not built") changed = true;
       if (outcome.status === "built") {
         finished++;
+        spent.built.push(part.name);
+        await this.report(request, spent);
         left.delete(part.name);
       } else if (outcome.halted) halted = "no more calls could be made";
       else if (part.kind === "app") halted = `"${part.name}" comes first`;
@@ -1155,6 +1169,9 @@ function asPart<T extends { ok: boolean; message: string; errors?: CompileIssue[
 interface Spent {
   usage: LlmUsage;
   calls: number;
+  /** M72-T9: what it is doing now (null: answering), and the parts its builds have finished: reported with the rest. */
+  doing: string | null;
+  built: string[];
 }
 
 /** M72-T5: a call's answer, or why there is none. `answer`: there was one, cut off or declined. */

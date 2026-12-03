@@ -2,6 +2,8 @@ import { type ChatBlock, type ChatRequest, type ChatResponse, type LlmChat, type
 
 /** One scripted model call: what it answers, given what it was sent. */
 export type Reply = (request: ChatRequest) => ChatResponse;
+/** M72-T9: one that answers once it has looked at something (what the chat shows while it is answered). */
+export type LaterReply = (request: ChatRequest) => Promise<ChatResponse>;
 
 /**
  * The builder's LLM in tests: answers from a script, one entry per call, and keeps every request (its messages
@@ -9,10 +11,10 @@ export type Reply = (request: ChatRequest) => ChatResponse;
  */
 export class ScriptedChat implements LlmChat {
   readonly requests: ChatRequest[] = [];
-  private script: Reply[] = [];
+  private script: (Reply | LaterReply)[] = [];
 
   /** Replaces what the next calls answer. */
-  answer(...replies: Reply[]): this {
+  answer(...replies: (Reply | LaterReply)[]): this {
     this.script = [...replies];
     return this;
   }
