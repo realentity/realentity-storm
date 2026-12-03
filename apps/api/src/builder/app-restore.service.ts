@@ -205,7 +205,7 @@ export class AppRestoreService {
       view.others.push(...othersNow(namedPipelines(was), ids, names).map((other) => otherNow(`"${pipeline.name}"`, other)));
       view.pipelines.push({ name: pipeline.name, changes: summary.split("\n").filter(Boolean) });
       // Changed from the version saved now: Save all says what is saved meanwhile.
-      pipelines.push({ definition, baseVersionId: pipeline.currentVersionId });
+      pipelines.push({ definition, baseVersionId: pipeline.currentVersionId, pipelineId: pipeline.pipelineId });
     }
     return { view, app, source: view.app.length > 0 ? source : now, pipelines };
   }

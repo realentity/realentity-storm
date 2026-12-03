@@ -11,7 +11,7 @@ import {
   type LlmUsage,
   type ModelChoice,
 } from "@realentity/storm-llm";
-import { AppDefinitionSchema, BuilderPlanSchema, definitionToSource, NeedsSchema, PipelineDefinitionSchema, plainIssues, type AppDefinition, type BuilderCheckView, type BuilderPlan, type BuilderTurnView, type CompiledDefinition, type CompileIssue, type CompileResult } from "@realentity/storm-shared";
+import { AppDefinitionSchema, BuilderPlanSchema, definitionToSource, NeedsSchema, PipelineDefinitionSchema, plainIssues, type AppDefinition, type AppDraftIds, type BuilderCheckView, type BuilderPlan, type BuilderTurnView, type CompiledDefinition, type CompileIssue, type CompileResult } from "@realentity/storm-shared";
 import { applyEdits, beyondPlaces, describeFormat, describeIndex, describeSteps, diffApps, diffDefinitions, type PipelineCompiler, type StepCatalog } from "@realentity/storm-steps";
 import { Logger } from "@nestjs/common";
 import { parse, stringify } from "yaml";
@@ -86,6 +86,11 @@ export interface TurnRequest {
   apps: AppDefinition[];
   /** M34: a chat about an App: its pipelines as they are (by name), checked against a proposed version. */
   appPipelines?: CompiledDefinition[];
+  /** M72-T10: the App this chat is about, by id, and its saved pipelines' ids by their names. */
+  appId?: string;
+  appPipelineIds?: Record<string, string>;
+  /** M72-T10: the user's Apps' ids by their names: an App the builder names is resolved to one once, then kept. */
+  appIds?: Record<string, string>;
   /** M70-T4: the chat's open App proposal (not saved): proposals change it in place, in parts. */
   draft?: DraftApp | null;
   /** M72-T4: the chat's open pipeline proposal (not saved): edit_part changes it, not the saved version. */
@@ -113,6 +118,8 @@ export interface AppProposal {
   pipelines: Compiled[];
   /** M70-T4: what changed since the chat's last (unsaved) proposal of this App; null: the first one. */
   changedSince: string[] | null;
+  /** M72-T10: what it is a version of, by id: never by its name. */
+  ids: AppDraftIds;
 }
 
 /** M70-T4: the chat's open App proposal, not saved yet: the next proposal changes it in place. */
@@ -120,6 +127,20 @@ export interface DraftApp {
   app: AppDefinition;
   source: string;
   pipelines: CompiledDefinition[];
+  /** M72-T10: what it is a version of, by id. */
+  ids: AppDraftIds;
+}
+
+/** M72-T10: what an App's change is made on: the draft version whose pipelines it keeps (null: none), and its ids. */
+interface AppBase {
+  draft: DraftApp | null;
+  ids: AppDraftIds;
+}
+
+/** M72-T10: a pipeline renamed by an edit: the same pipeline, under its new name. */
+interface Renamed {
+  from: string;
+  to: string;
 }
 
 export interface TurnResult {
@@ -648,12 +669,18 @@ export class Builder {
   private partTool(name: string, input: unknown, request: TurnRequest, workspace: Workspace): { ok: boolean; message: string } {
     // A part that doesn't hold leaves the ones changed before it in the turn; a whole proposal (from before) replaces them.
     const whole = name === "propose_app" || name === "propose_pipeline";
-    const app = (given: unknown, base: DraftApp | null = workspace.open) => {
-      const outcome = asPart(this.proposeApp(given, request, base), name);
+    // M72-T10: an App change is a version of what the App it names is, resolved once: a rename keeps that.
+    const app = (given: unknown, base: AppBase, renamed?: Renamed) => {
+      const outcome = asPart(this.proposeApp(given, request, base, renamed), name);
       if (outcome.ok) {
         workspace.changed.add(outcome.proposal.app.name);
         workspace.appProposal = outcome.proposal;
-        workspace.open = { app: outcome.proposal.app, source: outcome.proposal.source, pipelines: outcome.proposal.pipelines.map((p) => p.definition) };
+        workspace.open = {
+          app: outcome.proposal.app,
+          source: outcome.proposal.source,
+          pipelines: outcome.proposal.pipelines.map((p) => p.definition),
+          ids: outcome.proposal.ids,
+        };
         workspace.lastProposed = outcome.proposal;
         workspace.proposal = null;
         workspace.compileErrors = null;
@@ -663,15 +690,17 @@ export class Builder {
       }
       return outcome;
     };
-    const pipeline = (given: unknown) => {
+    const pipeline = (given: unknown, from?: string) => {
       // M70-T4: a pipeline of the App proposed (not saved) in this chat joins that proposal, changed in place. M72-T4: a
       // part tool's pipeline of the App this chat is about (saved) joins its draft too, so a turn that changes both keeps
       // both; on the App as it is now, its unsaved changes in the editor included.
-      const base = whole ? (intoDraft(given, request, workspace.open) ? workspace.open!.source : null) : draftBase(given, request, workspace);
-      if (base !== null) {
+      const open = workspace.open;
+      const joins = whole ? (open && intoDraft(given, open) ? { source: open.source, base: { draft: open, ids: open.ids } } : null) : joinedApp(given, request, workspace);
+      if (joins !== null) {
         const parsed = ProposeInput.safeParse(given);
-        const joined = app({ summary: parsed.data?.summary ?? "", app: base, pipelines: [parsed.data!.pipeline] });
-        if (joined.ok) workspace.changed.add(String(parsed.data!.pipeline.name).trim());
+        const to = String(parsed.data!.pipeline.name).trim();
+        const joined = app({ summary: parsed.data?.summary ?? "", app: joins.source, pipelines: [parsed.data!.pipeline] }, joins.base, from ? { from, to } : undefined);
+        if (joined.ok) workspace.changed.add(to);
         return joined;
       }
       const outcome = this.propose(given, request.current, request.apps);
@@ -688,13 +717,13 @@ export class Builder {
       return outcome;
     };
 
-    if (name === "propose_app") return app(input);
+    if (name === "propose_app") return app(input, appBase(nameOf((input as { app?: unknown } | null)?.app), request, workspace));
     if (name === "propose_pipeline") return pipeline(input);
     if (name === "create_part") {
       const parsed = CreatePartInput.safeParse(input);
       if (!parsed.success) return { ok: false, message: "create_part needs { summary, kind: app or pipeline, part }" };
       const { summary, kind, part } = parsed.data;
-      if (kind === "app") return app({ summary, app: part, pipelines: [] });
+      if (kind === "app") return app({ summary, app: part, pipelines: [] }, appBase(nameOf(part), request, workspace));
       const definition = typeof part === "string" ? readYamlText(part) : part;
       if (typeof definition === "string") return { ok: false, message: definition };
       return pipeline({ summary, pipeline: definition });
@@ -709,7 +738,12 @@ export class Builder {
       const done = `Applied: ${edited.applied.map((a) => `${a.kind} ${a.at}`).join("; ")}.`;
       const definition = found.kind === "app" ? null : readYamlText(edited.source);
       if (typeof definition === "string") return { ok: false, message: definition };
-      const outcome = found.kind === "app" ? app({ summary: parsed.data.summary, app: edited.source, pipelines: [] }) : pipeline({ summary: parsed.data.summary, pipeline: definition });
+      // The part edited is the one changed, whatever the edits call it now.
+      const wanted = parsed.data.part.trim();
+      const outcome =
+        found.kind === "app"
+          ? app({ summary: parsed.data.summary, app: edited.source, pipelines: [] }, appBase(wanted, request, workspace))
+          : pipeline({ summary: parsed.data.summary, pipeline: definition }, wanted);
       return { ok: outcome.ok, message: `${outcome.ok ? done : "Not changed: with these edits the part doesn't hold. Send them again, fixed (all of them: none was kept)."}\n${outcome.message}` };
     }
     if (name === "remove_part") {
@@ -719,8 +753,8 @@ export class Builder {
       const named = parsed.data.part.trim();
       const added = open?.pipelines.find((p) => p.name === named);
       if (!open || !added) return { ok: false, message: `"${named}" isn't a pipeline added in this chat's draft: only those can be removed here; a saved pipeline is deleted on its page.` };
-      if (request.appPipelines?.some((p) => p.name === named)) return { ok: false, message: `"${named}" is saved: it is deleted on its page, not here.` };
-      return app({ summary: parsed.data.summary, app: open.source, pipelines: [] }, { ...open, pipelines: open.pipelines.filter((p) => p !== added) });
+      if (open.ids.pipelines[named] !== undefined) return { ok: false, message: `"${named}" is saved: it is deleted on its page, not here.` };
+      return app({ summary: parsed.data.summary, app: open.source, pipelines: [] }, { draft: { ...open, pipelines: open.pipelines.filter((p) => p !== added) }, ids: open.ids });
     }
     return { ok: false, message: `Unknown tool "${name}".` };
   }
@@ -765,9 +799,16 @@ export class Builder {
 
   /**
    * M34: an App and its pipelines as one change. The App must be valid; each pipeline must name it and compile against
-   * it; so must the App's pipelines that the proposal leaves as they are (a chat about an App).
+   * it; so must the App's pipelines that the proposal leaves as they are (a chat about an App). M72-T10: it is a version
+   * of what `base` is, by id: renamed, it is still that App (a pipeline `renamed`, still that pipeline), and another
+   * App's or pipeline's name is refused, never taken for it.
    */
-  private proposeApp(input: unknown, request: TurnRequest, open: DraftApp | null): { ok: true; proposal: AppProposal; message: string } | { ok: false; errors: CompileIssue[]; message: string } {
+  private proposeApp(
+    input: unknown,
+    request: TurnRequest,
+    base: AppBase,
+    renamed?: Renamed,
+  ): { ok: true; proposal: AppProposal; message: string } | { ok: false; errors: CompileIssue[]; message: string } {
     const refuse = (errors: CompileIssue[]) => ({
       ok: false as const,
       errors,
@@ -777,13 +818,29 @@ export class Builder {
     if (!parsed.success) return refuse([{ path: "", message: "propose_app needs { summary, app, pipelines }" }]);
     if (JSON.stringify(parsed.data).length > MAX_DEFINITION_CHARS) return refuse([{ path: "", message: "the proposal is too large" }]);
     const appResult = AppDefinitionSchema.safeParse(parsed.data.app);
-    const named = (d: DraftApp | null | undefined) => (d && d.app.name === (appResult.success ? appResult.data.name : undefined) ? d : null);
-    // The draft's last version (what changed since is told against that one, M72-T2), and the one open now (its pipelines stay).
-    const [draft, kept] = [named(request.draft), named(open)];
     if (!appResult.success) {
       return refuse(plainIssues(appResult.error.issues, ["app"]).map(({ path, message }) => ({ path: path.join("."), message })));
     }
     const app = appResult.data;
+    // A chat about an App changes that one, or makes new ones: another saved App is changed in a chat about it.
+    if (request.appId && base.ids.appId !== null && base.ids.appId !== request.appId) {
+      return refuse([{ path: "app.name", message: `"${app.name}" is another App of yours: it is changed in a chat about it, not here` }]);
+    }
+    const holder = request.appIds?.[app.name];
+    if (holder !== undefined && holder !== base.ids.appId) return refuse([{ path: "app.name", message: `"${app.name}" is another App of yours: give this one another name` }]);
+    // The one open now (its pipelines stay), and the draft's last version (what changed since is told against that one, M72-T2).
+    const kept = base.draft;
+    // A base with a draft is the chat's own draft (a new App's has none yet).
+    const draft = base.ids.draftId !== null ? (request.draft ?? null) : null;
+    // Its pipelines that change saved ones, by id: a renamed one under its new name.
+    const ids = { ...base.ids.pipelines };
+    if (renamed && renamed.to !== renamed.from) {
+      if (ids[renamed.to] !== undefined || kept?.pipelines.some((p) => p.name === renamed.to)) {
+        return refuse([{ path: "name", message: `"${renamed.to}" is another pipeline of this App: give this one another name` }]);
+      }
+      if (ids[renamed.from] !== undefined) ids[renamed.to] = ids[renamed.from];
+      delete ids[renamed.from];
+    }
     const errors: CompileIssue[] = [];
     const pipelines: Compiled[] = [];
     parsed.data.pipelines.forEach((pipeline, i) => {
@@ -796,27 +853,37 @@ export class Builder {
       else errors.push(...result.errors.map((e) => ({ path: `pipelines[${i}].${e.path}`, message: e.message })));
     });
     const proposed = new Set(pipelines.map((p) => p.definition.name));
-    // M70-T4: the pipelines proposed earlier in this chat and left out this time stay, checked against the App as it is now.
+    // M70-T4: the pipelines proposed earlier in this chat and left out this time stay, checked against the App as it is
+    // now (renamed, under its name). The one renamed is there under its new name.
     for (const earlier of kept?.pipelines ?? []) {
-      if (proposed.has(earlier.name)) continue;
-      const again = this.compiler.compile(definitionAsAuthored(earlier), { app });
+      if (proposed.has(earlier.name) || earlier.name === renamed?.from) continue;
+      const again = this.compiler.compile({ ...definitionAsAuthored(earlier), app: app.name }, { app });
       if (again.ok) {
         pipelines.push(again);
         proposed.add(earlier.name);
       } else errors.push(...again.errors.map((e) => ({ path: `"${earlier.name}" (proposed before).${e.path}`, message: e.message })));
     }
-    for (const existing of request.appPipelines ?? []) {
-      if (proposed.has(existing.name)) continue;
-      const again = this.compiler.compile(definitionAsAuthored(existing), { app });
+    // The saved pipelines of the App it changes, left as they are.
+    const savedNow = (name: string) => (base.ids.appId !== null && base.ids.appId === request.appId ? request.appPipelines?.find((e) => e.name === name) : undefined);
+    const changing = new Set(pipelines.flatMap((p) => (ids[p.definition.name] === undefined ? [] : [ids[p.definition.name]])));
+    for (const existing of base.ids.appId !== null && base.ids.appId === request.appId ? (request.appPipelines ?? []) : []) {
+      const id = request.appPipelineIds?.[existing.name];
+      if (proposed.has(existing.name) || (id !== undefined && changing.has(id))) continue;
+      const again = this.compiler.compile({ ...definitionAsAuthored(existing), app: app.name }, { app });
       if (!again.ok) errors.push(...again.errors.map((e) => ({ path: `"${existing.name}" (as it is).${e.path}`, message: e.message })));
     }
     if (errors.length > 0) return refuse(errors);
-    const current = request.apps.find((a) => a.name === app.name);
+    const current = base.ids.appId === null ? undefined : request.apps.find((a) => request.appIds?.[a.name] === base.ids.appId);
+    const was = (name: string) => {
+      const id = ids[name];
+      const savedName = id === undefined ? undefined : Object.keys(request.appPipelineIds ?? {}).find((n) => request.appPipelineIds?.[n] === id);
+      return savedName === undefined ? undefined : savedNow(savedName);
+    };
     const lines = [
       "Compiled. The user sees the App and its pipelines as one proposal with Save all.",
-      current ? `Changes to "${app.name}":\n${diffApps(current, app).join("\n") || "none"}` : `A new App "${app.name}".`,
+      current ? `Changes to "${current.name}":\n${diffApps(current, app).join("\n") || "none"}` : `A new App "${app.name}".`,
       ...pipelines.map((p) => {
-        const before = request.appPipelines?.find((e) => e.name === p.definition.name);
+        const before = was(p.definition.name);
         return before ? `"${p.definition.name}":\n${diffDefinitions(before, p.definition).summary || "no changes"}` : `"${p.definition.name}": new.`;
       }),
     ];
@@ -826,7 +893,12 @@ export class Builder {
     // M70-T4: what changed since the draft's last version (M72-T2: from any chat about the App), for the builder and on the proposal's card.
     const changedSince = draft ? changesSince(draft, app, pipelines.map((p) => p.definition)) : null;
     if (changedSince) lines.push(`Changed since the draft's last version:\n${changedSince.join("\n") || "nothing"}`);
-    return { ok: true, proposal: { summary: parsed.data.summary.trim().slice(0, 300), app, source, pipelines, changedSince }, message: lines.join("\n") };
+    const pipelineIds = Object.fromEntries(pipelines.flatMap((p) => (ids[p.definition.name] === undefined ? [] : [[p.definition.name, ids[p.definition.name]]])));
+    return {
+      ok: true,
+      proposal: { summary: parsed.data.summary.trim().slice(0, 300), app, source, pipelines, changedSince, ids: { appId: base.ids.appId, draftId: base.ids.draftId, pipelines: pipelineIds } },
+      message: lines.join("\n"),
+    };
   }
 
   /** M72-T1: steps whole, from the catalog (the prompt has only the index); a type it doesn't have is said. */
@@ -1146,10 +1218,38 @@ ${index}`;
 }
 
 /** M70-T4: a pipeline proposed for the App this chat proposed (not saved yet): it joins that proposal. */
-function intoDraft(input: unknown, request: TurnRequest, draft: DraftApp | null): boolean {
+function intoDraft(input: unknown, draft: DraftApp): boolean {
   const named = ProposeInput.safeParse(input);
-  if (!named.success || !draft || named.data.pipeline.app !== draft.app.name) return false;
-  return !request.apps.some((a) => a.name === draft.app.name);
+  return named.success && named.data.pipeline.app === draft.app.name && draft.ids.appId === null;
+}
+
+/**
+ * M72-T10: what a change of the App the builder names is a version of, by id: this chat's draft, the App this chat is
+ * about, another of the user's Apps, else a new App. Resolved once, from the name it gives: a rename then keeps it.
+ */
+function appBase(name: string | undefined, request: TurnRequest, workspace: Workspace): AppBase {
+  const wanted = name?.trim();
+  const open = workspace.open;
+  // The App this chat is about: its saved pipelines by id, but those its draft has (under their names there).
+  const saved = (ids: Record<string, string>) => ({
+    ...Object.fromEntries(Object.entries(request.appPipelineIds ?? {}).filter(([, id]) => !Object.values(ids).includes(id))),
+    ...ids,
+  });
+  if (wanted === undefined) return { draft: null, ids: { appId: null, draftId: null, pipelines: {} } };
+  if (open && open.app.name === wanted) {
+    return { draft: open, ids: open.ids.appId !== null && open.ids.appId === request.appId ? { ...open.ids, pipelines: saved(open.ids.pipelines) } : open.ids };
+  }
+  if (request.appId && request.appSource && readAppName(request.appSource) === wanted) {
+    return { draft: null, ids: { appId: request.appId, draftId: null, pipelines: saved({}) } };
+  }
+  return { draft: null, ids: { appId: request.appIds?.[wanted] ?? null, draftId: null, pipelines: {} } };
+}
+
+/** The name an App or a pipeline is given (as YAML text, or an object); undefined: none. */
+function nameOf(part: unknown): string | undefined {
+  const value = typeof part === "string" ? readYamlText(part) : part;
+  const name = value && typeof value === "object" ? (value as { name?: unknown }).name : undefined;
+  return typeof name === "string" ? name.trim() : undefined;
 }
 
 /** M72-T4: the part tools, and the proposals of before them (chats and recordings from before still call those). */
@@ -1381,15 +1481,15 @@ function partOf(name: string, request: TurnRequest, workspace: Workspace): { kin
 }
 
 /**
- * M72-T4: the source of the App a pipeline joins, as partOf gives it (the editor's, the draft's, as saved), when the
- * chat works on that App. Null for a pipeline of no App, or of another one.
+ * M72-T4: the App a pipeline joins, when the chat works on that App: its source as partOf gives it (the editor's, the
+ * draft's, as saved) and (M72-T10) what the change is a version of. Null for a pipeline of no App, or of another one.
  */
-function draftBase(given: unknown, request: TurnRequest, workspace: Workspace): string | null {
+function joinedApp(given: unknown, request: TurnRequest, workspace: Workspace): { source: string; base: AppBase } | null {
   const parsed = ProposeInput.safeParse(given);
   const named = parsed.success ? parsed.data.pipeline.app : undefined;
   if (typeof named !== "string") return null;
   const found = partOf(named, request, workspace);
-  return typeof found !== "string" && found.kind === "app" ? found.source : null;
+  return typeof found !== "string" && found.kind === "app" ? { source: found.source, base: appBase(named, request, workspace) } : null;
 }
 
 /** The editor's draft: an App (it has types) or a pipeline, by its name. */

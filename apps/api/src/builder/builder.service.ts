@@ -30,7 +30,7 @@ import {
   BUILDER_MESSAGE_MAX_USD,
 } from "@realentity/storm-shared";
 import { diffApps, diffDefinitions, RecipeSchema, setupOf } from "@realentity/storm-steps";
-import { readAppSource, type AppProposalView } from "@realentity/storm-shared";
+import { readAppSource, type AppDraftIds, type AppProposalView } from "@realentity/storm-shared";
 import { AppsService } from "../apps/apps.service";
 import { BadRequestException, ConflictException, Inject, Injectable, Logger, NotFoundException, ServiceUnavailableException } from "@nestjs/common";
 import { PrismaService } from "../database/prisma.service";
@@ -75,6 +75,8 @@ interface StoredAppProposal {
   changedSince?: string[] | null;
   /** M72-T4: as it was when proposed; missing before it. */
   check?: BuilderCheckView | null;
+  /** M72-T10: what it is a version of, by id; missing before it (then it is of the chat's App, or a new one). */
+  ids?: AppDraftIds;
 }
 
 interface StoredProposal {
@@ -156,7 +158,7 @@ export class BuilderService {
     ]);
     const version = await this.currentVersion(chat.pipelineId);
     const current = (version?.definition as unknown as CompiledDefinition | undefined) ?? null;
-    const apps = await this.apps.definitions(userId);
+    const apps = await this.savedApps(userId);
     const appPipelines = await this.pipelineDefinitions(userId);
     const plans = plansOf(messages);
     const limits = await this.limits(userId);
@@ -344,23 +346,23 @@ export class BuilderService {
     if (!message || stored?.kind !== "app") throw new NotFoundException();
     if (stored.status !== "open") throw new ConflictException(`This proposal was ${stored.status}`);
 
-    // The draft this proposal is the latest version of. Never an older proposal over a newer draft.
-    let draft = await this.drafts.ofChat(userId, chat);
-    if (chat.appDraftId && draft?.draftId !== chat.appDraftId) throw new ConflictException(`The draft of "${stored.appName}" was saved or discarded since`);
-    // Another App's draft, unless it is this proposal's, its App renamed since.
-    if (draft && draft.name !== stored.appName && !(await this.drafts.madeBy(draft.draftId, messageId))) draft = null;
-    if (draft && draft.messageId !== messageId) {
+    // M72-T10: the draft this proposal is a version of: the one its message made, by id. Never an older proposal over a
+    // newer draft.
+    const made = await this.drafts.ofMessage(userId, messageId);
+    if (made && made.status !== "open") throw new ConflictException(`The draft of "${stored.appName}" was ${made.status} since`);
+    if (made && made.messageId !== messageId) {
       throw new ConflictException(`The draft of "${stored.appName}" changed since this proposal (in another chat, or in the designer): save it from there`);
     }
-    if (!draft) {
-      // A proposal from before drafts: it becomes one, unless another chat's draft of the App is open.
-      if (await this.drafts.openByName(userId, stored.appName)) throw new ConflictException(`A newer draft of "${stored.appName}" is open in another chat`);
-      const change = { appName: stored.appName, appSource: stored.appSource, pipelines: stored.pipelines, summary: stored.summary };
-      const draftId = await this.prisma.client.$transaction((tx) => this.drafts.record(tx, userId, chatId, messageId, change));
-      draft = await this.drafts.ofChat(userId, { appDraftId: draftId, appId: null });
+    let draftId = made?.draftId;
+    if (!draftId) {
+      // A proposal from before drafts: it becomes one, of the chat's App (or a new one), unless that App's draft is open.
+      const ids = stored.ids ?? { appId: chat.appId, draftId: null, pipelines: {} };
+      if (ids.appId && (await this.drafts.ofApp(userId, ids.appId))) throw new ConflictException(`A newer draft of "${stored.appName}" is open in another chat`);
+      const change = { ids, appSource: stored.appSource, pipelines: stored.pipelines, summary: stored.summary };
+      draftId = await this.prisma.client.$transaction((tx) => this.drafts.record(tx, userId, chatId, messageId, change));
     }
 
-    const { appId } = await this.drafts.save(userId, draft!.draftId, body, chatId);
+    const { appId } = await this.drafts.save(userId, draftId, body, chatId);
     await this.prisma.client.$transaction([
       this.prisma.client.builderMessage.update({ where: { builderMessageId: messageId }, data: { proposal: json({ ...stored, status: "saved", savedAppId: appId }) } }),
       this.prisma.client.builderChat.update({ where: { builderChatId: chatId }, data: { appId } }),
@@ -451,7 +453,9 @@ export class BuilderService {
       system: chat.system ?? undefined,
       budget: await this.budget(userId, chat),
       apps: appsList,
-      ...(about ? { appPipelines: about.pipelines } : {}),
+      // M72-T10: by id: what the builder names is resolved to one once.
+      appIds: Object.fromEntries((await this.savedApps(userId)).map((a) => [a.definition.name, a.appId])),
+      ...(about && chat.appId ? { appPipelines: about.pipelines, appId: chat.appId, appPipelineIds: about.pipelineIds } : {}),
       // M70-T4, M72-T2: the App draft the chat works on, changed in place by the next proposal.
       draft: draftApp(await this.drafts.ofChat(userId, chat)),
       // M72-T4: what edit_part changes: the chat's open pipeline proposal, the App as written, the editor's draft.
@@ -461,7 +465,7 @@ export class BuilderService {
       // M72-T4: an App's draft checked as Save all checks it, a pipeline as its Save does.
       check: async (what) =>
         "app" in what
-          ? this.drafts.check(userId, { appName: what.app.app.name, appSource: what.app.source, pipelines: what.app.pipelines })
+          ? this.drafts.check(userId, { ids: what.app.ids, appSource: what.app.source, pipelines: what.app.pipelines })
           : { errors: await this.pipelines.problems(userId, definitionToSource(what.pipeline), chat.pipelineId ?? undefined), warnings: [] },
       // M72-T5: what each part's build is shown too, whatever the chat was shown before.
       context: [appsShown, recipes].join("\n\n"),
@@ -502,6 +506,7 @@ export class BuilderService {
       savedAppId: null,
       changedSince: result.appProposal.changedSince,
       check: result.check,
+      ids: result.appProposal.ids,
     };
     const ok = result.transcript !== null;
     await this.prisma.client.$transaction(async (tx) => {
@@ -538,7 +543,7 @@ export class BuilderService {
       // M72-T2: an App proposal is the next version of its App's draft.
       if (appProposal) {
         await this.drafts.record(tx, userId, chat.builderChatId, answer.builderMessageId, {
-          appName: appProposal.appName,
+          ids: result.appProposal!.ids,
           appSource: appProposal.appSource,
           pipelines: appProposal.pipelines,
           summary: appProposal.summary,
@@ -564,11 +569,18 @@ export class BuilderService {
     }
   }
 
-  /** The user's pipelines' current definitions (M34: an App proposal's pipelines are compared with them by name). */
-  private async pipelineDefinitions(userId: string): Promise<CompiledDefinition[]> {
+  /** The user's pipelines' current definitions, with their ids (M72-T10: an App proposal's are compared with them by id). */
+  private async pipelineDefinitions(userId: string): Promise<SavedPipeline[]> {
     const pipelines = await this.prisma.client.pipeline.findMany({ where: { userId, currentVersionId: { not: null } } });
     const versions = await this.prisma.client.pipelineVersion.findMany({ where: { pipelineVersionId: { in: pipelines.map((p) => p.currentVersionId!) } } });
-    return versions.map((v) => v.definition as unknown as CompiledDefinition);
+    return versions.map((v) => ({ pipelineId: v.pipelineId, definition: v.definition as unknown as CompiledDefinition }));
+  }
+
+  /** M72-T10: the user's saved Apps' current definitions, with their ids. */
+  private async savedApps(userId: string): Promise<SavedApp[]> {
+    const apps = await this.prisma.client.app.findMany({ where: { userId, currentVersionId: { not: null } } });
+    const versions = await this.prisma.client.appVersion.findMany({ where: { appVersionId: { in: apps.map((a) => a.currentVersionId!) } } });
+    return versions.map((v) => ({ appId: v.appId, definition: readAppSource(v.source) }));
   }
 
   private runsOf(userId: string, pipelineId: string): BuilderRuns {
@@ -676,11 +688,21 @@ function summary(chat: BuilderChat, first: BuilderMessage | undefined): BuilderC
   };
 }
 
+/** M72-T10: a saved App, or pipeline, with its id. */
+interface SavedApp {
+  appId: string;
+  definition: AppDefinition;
+}
+interface SavedPipeline {
+  pipelineId: string;
+  definition: CompiledDefinition;
+}
+
 function messageView(
   message: BuilderMessage,
   current: CompiledDefinition | null,
-  apps: AppDefinition[],
-  pipelines: CompiledDefinition[],
+  apps: SavedApp[],
+  pipelines: SavedPipeline[],
   plan: StatedPlan | null,
 ): BuilderMessageView {
   const raw = message.proposal as unknown as (StoredProposal & { kind?: undefined }) | StoredAppProposal | null;
@@ -726,7 +748,10 @@ function openPipeline(messages: BuilderMessage[], savedAt: Date | null): Compile
 
 /** M72-T2: a draft as the builder changes it: the App and its pipelines, each whole. */
 function draftApp(draft: OpenDraft | null): DraftApp | null {
-  return draft && { app: readAppSource(draft.source), source: draft.source, pipelines: draft.pipelines.map((p) => p.definition) };
+  if (!draft) return null;
+  // M72-T10: what it is a version of, by id: its App, itself, and the saved pipelines its pipelines change.
+  const pipelines = Object.fromEntries(draft.pipelines.flatMap((p) => (p.pipelineId ? [[p.definition.name, p.pipelineId]] : [])));
+  return { app: readAppSource(draft.source), source: draft.source, pipelines: draft.pipelines.map((p) => p.definition), ids: { appId: draft.appId, draftId: draft.draftId, pipelines } };
 }
 
 /** M72-T3: a plan the builder stated in a message, and which version of the chat's plan it is. */
@@ -750,15 +775,18 @@ function plansOf(messages: BuilderMessage[]): Map<string, StatedPlan> {
 }
 
 /** An App proposal against the user's Apps and pipelines as they are now: another version may have been saved since. */
-function appProposalView(stored: StoredAppProposal, apps: AppDefinition[], pipelines: CompiledDefinition[]): AppProposalView {
-  const current = apps.find((a) => a.name === stored.appName);
+function appProposalView(stored: StoredAppProposal, apps: SavedApp[], pipelines: SavedPipeline[]): AppProposalView {
+  // M72-T10: compared with what it is a version of, by id (as Save saves it); a proposal from before by its names.
+  const { ids } = stored;
+  const current = (ids ? apps.find((a) => a.appId === ids.appId) : apps.find((a) => a.definition.name === stored.appName))?.definition;
   const open = stored.status === "open";
   return {
     status: stored.status,
     summary: stored.summary,
     app: { name: stored.appName, source: stored.appSource, isNew: !current, changes: open && current ? diffApps(current, readAppSource(stored.appSource)) : [] },
     pipelines: stored.pipelines.map((definition) => {
-      const before = pipelines.find((p) => p.name === definition.name);
+      const id = ids?.pipelines[definition.name];
+      const before = (ids ? pipelines.find((p) => p.pipelineId === id) : pipelines.find((p) => p.definition.name === definition.name))?.definition;
       return {
         name: definition.name,
         source: definitionToSource(definition),
