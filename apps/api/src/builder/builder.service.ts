@@ -43,6 +43,7 @@ import { appLookupText, appsBlock, currentAppBlock, editorDraftBlock } from "./b
 import { Builder, chatLimit, chatState, lastPlan, sameName, tokensOf, type BuilderRuns, type DraftApp, type TurnBudget } from "./builder";
 import { estimateOf } from "./estimate";
 import { runData, runList } from "./run-data";
+import { stepsOf } from "./steps-taken";
 
 /** The builder's LLM: the model servers of Settings → AI, looked up at each call (M62). */
 export const BUILDER_LLM = Symbol("BUILDER_LLM");
@@ -700,6 +701,7 @@ function messageView(
     messageId: message.builderMessageId,
     role: message.role === "user" ? "user" : "assistant",
     text: message.text,
+    steps: message.role === "assistant" ? stepsOf((message.transcript as ChatMessage[] | null) ?? []) : [],
     proposal,
     appProposal,
     plan,

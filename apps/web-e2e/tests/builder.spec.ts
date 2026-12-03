@@ -170,3 +170,34 @@ test("while the builder answers, the chat shows how far it is, and nothing of it
   await expect(chat.getByTestId("builder-proposal")).toContainText("Also search in Plovdiv");
   await expect(progress).toHaveCount(0);
 });
+
+// M72-T9: an answer as Markdown, never running what is in it; the steps it took folded under it.
+test("an answer is shown as Markdown, its HTML as text and a script link dropped; the steps it took are folded under it", async ({ page }) => {
+  const name = unique("Steps");
+  const pipeline = await createPipeline(page, REPLIES(name));
+  await page.goto(`/pipelines/${pipeline.pipelineId}`);
+  const chat = page.getByTestId("pipeline-chat");
+  await chat.getByTestId("builder-input").fill("Also include Plovdiv");
+  await chat.getByTestId("builder-send").click();
+  await expect(chat.getByTestId("builder-proposal")).toContainText("Also search in Plovdiv");
+  const steps = chat.getByTestId("builder-steps");
+  await expect(steps.locator("summary")).toHaveText("1 step");
+  await expect(steps.getByTestId("builder-step")).toBeHidden();
+  await steps.locator("summary").click();
+  await expect(steps.getByTestId("builder-step")).toHaveText([`Changed: ${name}`]);
+
+  await chat.getByTestId("builder-input").fill("Say what it does, in Markdown");
+  await chat.getByTestId("builder-send").click();
+  const answer = chat.getByTestId("builder-answer-text").last();
+  await expect(answer.locator("strong")).toHaveText("two");
+  await expect(answer.locator("ol > li")).toHaveText(["reads the INBOX", "replies to recruiters"]);
+  await expect(answer.locator("code")).toHaveText("INBOX");
+  await expect(answer.locator("table td").first()).toHaveText("fetch");
+  const docs = answer.getByRole("link", { name: "the docs" });
+  await expect(docs).toHaveAttribute("href", "https://example.com/docs");
+  await expect(docs).toHaveAttribute("target", "_blank");
+  await expect(answer.locator('[href^="javascript"]')).toHaveCount(0);
+  await expect(answer.locator("#raw")).toHaveCount(0);
+  await expect(answer).toContainText('<b id="raw">raw</b>');
+  await expect(chat.getByTestId("builder-steps")).toHaveCount(1);
+});
