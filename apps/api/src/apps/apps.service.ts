@@ -195,18 +195,26 @@ export class AppsService {
     return Promise.resolve(this.compiler.compileText(source, { app }));
   }
 
-  /** Pipeline source as YAML, compiled against its App. */
-  async compileSource(userId: string, source: string) {
+  /**
+   * Pipeline source as YAML, compiled against its App. `app` (M72-T10): its App, chosen by id, whatever the text
+   * names (null: none); left out, the App the text names.
+   */
+  async compileSource(userId: string, source: string, app?: { appId: string; name: string } | null) {
     let parsed: unknown;
     try {
       parsed = parseYaml(source);
     } catch {
       return this.compiler.compileText(source);
     }
+    if (app !== undefined && parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+      const { app: _named, ...rest } = parsed as Record<string, unknown>;
+      parsed = app ? { ...parsed, app: app.name } : rest;
+    }
     const result = this.compiler.compile(parsed, await this.contextFor(userId, parsed));
     if (result.ok) {
       // M39-T2: what it names, by id; a pipeline it names that isn't there yet is a warning, found by name when it runs.
       const { refs, missing } = await this.refsOf(userId, result.definition);
+      if (app) refs.appId = app.appId;
       result.definition.refs = refs;
       for (const name of missing) {
         result.warnings.push({ path: "", message: `There is no pipeline named "${name}" yet: it is looked up by name when this runs` });

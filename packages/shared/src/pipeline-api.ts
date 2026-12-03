@@ -2,8 +2,15 @@ import { z } from "zod";
 import { type CompiledDefinition, type CompiledPolicy, type CompileResult } from "./pipeline";
 import { type LastRunView, type RunDetailView } from "./runs-api";
 
+/**
+ * M72-T10: what the source's references are, by id, as the user chose them in a selector (references by id, never by
+ * name). `app`: the pipeline's App, null for none. One left out is kept as the pipeline holds it.
+ */
+export const ReferenceBindingsSchema = z.object({ app: z.uuid().nullable().optional() }).strict();
+export type ReferenceBindings = z.infer<typeof ReferenceBindingsSchema>;
+
 /** Pipeline source as authored: YAML (JSON is valid YAML). */
-export const PipelineSourceSchema = z.object({ source: z.string().min(1).max(200_000) });
+export const PipelineSourceSchema = z.object({ source: z.string().min(1).max(200_000), bindings: ReferenceBindingsSchema.optional() });
 export type PipelineSourceRequest = z.infer<typeof PipelineSourceSchema>;
 
 export const CompilePipelineSchema = PipelineSourceSchema.extend({
@@ -21,6 +28,30 @@ export const DryRunPipelineSchema = CompilePipelineSchema.extend({
   stopAfter: z.string().min(1).max(64).optional(),
 });
 export type DryRunPipelineRequest = z.infer<typeof DryRunPipelineSchema>;
+
+/** Something a reference can be bound to: what a selector lists, by its name now. */
+export interface ReferenceChoiceView {
+  id: string;
+  name: string;
+}
+
+/**
+ * M72-T10: a reference whose text names something other than what the pipeline holds: the save asks first, as a
+ * selector with `match` chosen (null: nothing has that name), and is sent again with the answer in `bindings`.
+ */
+export interface ReferenceQuestionView {
+  reference: "app";
+  /** What the text names; null: nothing. */
+  text: string | null;
+  held: ReferenceChoiceView | null;
+  match: ReferenceChoiceView | null;
+}
+
+/** The 409 of a save that asks first (M72-T10). */
+export interface ReferenceConflictView {
+  message: string;
+  questions: ReferenceQuestionView[];
+}
 
 export interface DryRunPipelineResponse {
   pipeline: PipelineDetailView;

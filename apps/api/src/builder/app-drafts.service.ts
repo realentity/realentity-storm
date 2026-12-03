@@ -229,8 +229,10 @@ export class AppDraftsService {
     // Its other pipelines and its data were checked against it, and are again there; the draft's next versions follow.
     else if (checked.appChanges) await this.apps.save(userId, appId, latest.source, { savedWith: names });
     for (const { source, pipelineId, changed } of checked.writes) {
-      if (!pipelineId) await this.pipelines.create(userId, source, chatId ?? undefined);
-      else if (changed) await this.pipelines.addVersion(userId, pipelineId, source, chatId ?? undefined);
+      // M72-T10: in this App, by its id.
+      const options = { builderChatId: chatId ?? undefined, app: appId };
+      if (!pipelineId) await this.pipelines.create(userId, source, options);
+      else if (changed) await this.pipelines.addVersion(userId, pipelineId, source, options);
     }
     await this.prisma.client.appDraft.update({ where: { appDraftId: draft.appDraftId }, data: { appId } });
     return { appId };

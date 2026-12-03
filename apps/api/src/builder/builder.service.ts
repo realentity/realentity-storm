@@ -310,8 +310,8 @@ export class BuilderService {
     const { message, proposal } = await this.openProposal(chatId, messageId);
     const source = definitionToSource(proposal.definition);
     const pipeline = chat.pipelineId
-      ? await this.pipelines.addVersion(userId, chat.pipelineId, source, chatId)
-      : await this.pipelines.create(userId, source, chatId);
+      ? await this.pipelines.addVersion(userId, chat.pipelineId, source, { builderChatId: chatId })
+      : await this.pipelines.create(userId, source, { builderChatId: chatId });
     await this.prisma.client.$transaction(async (tx) => {
       await tx.builderMessage.update({
         where: { builderMessageId: message.builderMessageId },
