@@ -12,7 +12,8 @@ import { AppRestoreController } from "./app-restore.controller";
 import { AppRestoreService } from "./app-restore.service";
 import { Builder } from "./builder";
 import { BuilderController } from "./builder.controller";
-import { BUILDER_LLM, BuilderService } from "./builder.service";
+import { BUILDER_LLM, BuilderService, EXAMPLE_LOOKUPS } from "./builder.service";
+import { ExampleLookups } from "./example-lookups";
 
 @Module({
   imports: [AppsModule, PipelinesModule, RunsModule],
@@ -34,6 +35,8 @@ import { BUILDER_LLM, BuilderService } from "./builder.service";
       inject: [BUILDER_LLM, PipelineCompiler, StepCatalog],
       useFactory: (llm: LlmChat, compiler: PipelineCompiler, catalog: StepCatalog) => new Builder(llm, compiler, catalog),
     },
+    // M70-T3: the example Apps it may look up; M72-T10: the eval's hide the one a case rebuilds.
+    { provide: EXAMPLE_LOOKUPS, useValue: new ExampleLookups() },
     AppDraftsService,
     AppRestoreService,
     BuilderService,

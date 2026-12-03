@@ -1,0 +1,10 @@
+{
+  "preset": "ts-jest",
+  "testEnvironment": "node",
+  "rootDir": "..",
+  "testRegex": "evals/builder\\.eval-spec\\.ts$",
+  "moduleFileExtensions": ["ts", "js", "json"],
+  "globalSetup": "@realentity/storm-testing/jest-global-setup",
+  "globalTeardown": "@realentity/storm-testing/jest-global-teardown",
+  "testTimeout": 86400000
+}
