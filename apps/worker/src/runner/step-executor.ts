@@ -14,7 +14,10 @@ export interface StepContext {
   app?: string;
   /** M39-T3: its id, as resolved when the version was saved: what the App is found by (a rename breaks nothing). */
   appId?: string;
-  /** M39-T3: the pipelines the version names (flow.later's), by name → id, as resolved when it was saved. */
+  /**
+   * M39-T3: the pipelines the version names (flow.later's), by name → id, as resolved when it was saved. Undefined for a
+   * version from before M39, which names them by name (M72-T10: otherwise, one not in it is bound to none).
+   */
   pipelineIds?: Readonly<Record<string, string>>;
   /** LLM steps report each call's usage; it is saved on the step (Step.llmUsage), also when the step fails. */
   recordUsage(usage: LlmUsage): void;

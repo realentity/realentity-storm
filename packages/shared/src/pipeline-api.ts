@@ -4,9 +4,16 @@ import { type LastRunView, type RunDetailView } from "./runs-api";
 
 /**
  * M72-T10: what the source's references are, by id, as the user chose them in a selector (references by id, never by
- * name). `app`: the pipeline's App, null for none. One left out is kept as the pipeline holds it.
+ * name). `app`: the pipeline's App, null for none. `pipelines`: each pipeline it starts or follows (a trigger, a
+ * flow.later, an App's button), by the name in the text; null: none, so it starts nothing. One left out is kept as the
+ * source holds it.
  */
-export const ReferenceBindingsSchema = z.object({ app: z.uuid().nullable().optional() }).strict();
+export const ReferenceBindingsSchema = z
+  .object({
+    app: z.uuid().nullable().optional(),
+    pipelines: z.record(z.string().min(1).max(200), z.uuid().nullable()).optional(),
+  })
+  .strict();
 export type ReferenceBindings = z.infer<typeof ReferenceBindingsSchema>;
 
 /** Pipeline source as authored: YAML (JSON is valid YAML). */
@@ -40,7 +47,8 @@ export interface ReferenceChoiceView {
  * selector with `match` chosen (null: nothing has that name), and is sent again with the answer in `bindings`.
  */
 export interface ReferenceQuestionView {
-  reference: "app";
+  /** The pipeline's App, or a pipeline it names (answered under `bindings.pipelines[text]`). */
+  reference: "app" | "pipeline";
   /** What the text names; null: nothing. */
   text: string | null;
   held: ReferenceChoiceView | null;

@@ -1673,7 +1673,11 @@ export interface AppDetailView extends AppSummaryView {
 }
 
 export const SaveAppRequestSchema = z
-  .object({ source: z.string().min(1).max(200_000) })
+  .object({
+    source: z.string().min(1).max(200_000),
+    /** M72-T10: the pipelines its buttons run, as chosen in a selector, by the name in the text (null: none). */
+    bindings: z.object({ pipelines: z.record(z.string().min(1).max(200), z.uuid().nullable()).optional() }).strict().optional(),
+  })
   .strict();
 export type SaveAppRequest = z.infer<typeof SaveAppRequestSchema>;
 

@@ -29,7 +29,7 @@ export class PipelinesController {
     @CurrentUser() user: AuthenticatedUser,
     @Body(new ZodBodyPipe(CompilePipelineSchema)) body: CompilePipelineRequest,
   ): Promise<CompilePipelineResponse> {
-    return this.pipelines.compile(user.userId, body.source, body.pipelineId, body.bindings?.app);
+    return this.pipelines.compile(user.userId, body.source, body.pipelineId, body.bindings);
   }
 
   /** Dry run before saving: the source becomes the draft (of a new pipeline without pipelineId) and a dry run starts. */
@@ -39,7 +39,7 @@ export class PipelinesController {
     @CurrentUser() user: AuthenticatedUser,
     @Body(new ZodBodyPipe(DryRunPipelineSchema)) body: DryRunPipelineRequest,
   ): Promise<DryRunPipelineResponse> {
-    return this.pipelines.dryRun(user.userId, body.source, body.pipelineId, body.stopAfter, body.bindings?.app);
+    return this.pipelines.dryRun(user.userId, body.source, body.pipelineId, body.stopAfter, body.bindings);
   }
 
   @Get()
@@ -52,7 +52,7 @@ export class PipelinesController {
     @CurrentUser() user: AuthenticatedUser,
     @Body(new ZodBodyPipe(PipelineSourceSchema)) body: PipelineSourceRequest,
   ): Promise<PipelineDetailView> {
-    return this.pipelines.create(user.userId, body.source, { app: body.bindings?.app });
+    return this.pipelines.create(user.userId, body.source, { ...body.bindings });
   }
 
   @Get(":pipelineId")
@@ -99,7 +99,7 @@ export class PipelinesController {
     @Param("pipelineId", ParseUUIDPipe) pipelineId: string,
     @Body(new ZodBodyPipe(PipelineSourceSchema)) body: PipelineSourceRequest,
   ): Promise<PipelineDetailView> {
-    return this.pipelines.addVersion(user.userId, pipelineId, body.source, { app: body.bindings?.app });
+    return this.pipelines.addVersion(user.userId, pipelineId, body.source, { ...body.bindings });
   }
 
   @Get(":pipelineId/versions/:version")
