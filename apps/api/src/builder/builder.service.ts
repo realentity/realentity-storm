@@ -1,4 +1,4 @@
-import { ExampleLookups } from "./example-lookups";
+import { type ExampleLookups } from "./example-lookups";
 import { Prisma, type BuilderChat, type BuilderMessage } from "@realentity/storm-db";
 import { Integrations } from "@realentity/storm-db";
 import { hasCost, ModelRouter, type ChatMessage, type LlmChat, type LlmUsage } from "@realentity/storm-llm";
@@ -47,6 +47,8 @@ import { stepsOf } from "./steps-taken";
 
 /** The builder's LLM: the model servers of Settings → AI, looked up at each call (M62). */
 export const BUILDER_LLM = Symbol("BUILDER_LLM");
+/** M70-T3: the example Apps the builder may look up (an ExampleLookups; M72-T10: the eval's hide the case's own). */
+export const EXAMPLE_LOOKUPS = Symbol("EXAMPLE_LOOKUPS");
 
 const RECENT_CHATS = 20;
 const TITLE_CHARS = 80;
@@ -102,8 +104,6 @@ export class BuilderService {
   private readonly turns = new Map<string, BuilderTurnView>();
   /** M72-T7: the users whose chats wait for something (whileIdle). */
   private readonly held = new Set<string>();
-  /** M70-T3: the example Apps the builder may look up. */
-  private readonly examples = new ExampleLookups();
 
   constructor(
     private readonly prisma: PrismaService,
@@ -116,6 +116,7 @@ export class BuilderService {
     private readonly events: EventsService,
     private readonly apps: AppsService,
     private readonly drafts: AppDraftsService,
+    @Inject(EXAMPLE_LOOKUPS) private readonly examples: Pick<ExampleLookups, "list" | "read">,
   ) {}
 
   /** Recent chats about one pipeline, or (without one) about new pipelines not saved yet. */
