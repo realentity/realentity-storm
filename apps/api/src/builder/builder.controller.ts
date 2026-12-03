@@ -33,7 +33,7 @@ export class BuilderController {
     @CurrentUser() user: AuthenticatedUser,
     @Body(new ZodBodyPipe(CreateBuilderChatSchema)) body: CreateBuilderChatRequest,
   ): Promise<BuilderChatView> {
-    return this.builder.create(user.userId, body.pipelineId, body.appId);
+    return this.builder.create(user.userId, body.pipelineId, body.appId, body.readOnly);
   }
 
   @Get(":chatId")

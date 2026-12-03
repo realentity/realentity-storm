@@ -185,7 +185,7 @@ A list recipe ([packages/steps/src/recipe.ts](../packages/steps/src/recipe.ts)) 
 Each pipeline page has a chat panel bound to that pipeline:
 
 - "Also include remote roles" changes the parameters of the `search` step. It's shown as a diff, and saved as a new version after you confirm.
-- "Why did it skip the Acme job?" makes the builder read that run's step outputs and answer from them.
+- "Why did it skip the Acme job?" makes the builder read that run's step outputs and answer from them. Asked in a chat started as a question (*Ask about its runs* on the pipeline's page, *Ask about this run* on a run's: M72), it only reads: a plan, a build and a change are refused in code, whatever it is told.
 - Suggestions from the reflection job ("you rejected 8 of 10 agency jobs that passed the filter; tighten it") appear in the same chat as a proposed diff.
 
 **How the builder works** ([apps/api/src/builder](../apps/api/src/builder)): Claude Opus with a cached system prompt: how to work and Storm's rules, written; a pipeline's and an App's format (every key, its bounds and default, what it means) generated from their zod schemas, triggers and slots included, so a change of a schema reaches the prompt; and the step index, one line per step from the catalog (what it is for, its parameters' names, side effects marked). It reads the steps it uses whole with `read_step`. Its tools:

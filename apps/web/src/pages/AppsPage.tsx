@@ -1,4 +1,4 @@
-import { IconPlus } from "@tabler/icons-react";
+import { IconMessage, IconPlus } from "@tabler/icons-react";
 import { Link } from "react-router-dom";
 import { AppDrafts } from "../components/AppDrafts";
 import { ExamplesGallery } from "../components/ExamplesGallery";
@@ -18,6 +18,11 @@ export function AppsPage() {
         actions={
           <div className="btn-list">
             <ImportYaml onImported={apps.reload} />
+            {/* M72-T9: a new App from a sentence, in the builder's chat. */}
+            <Link to="/builder" className="btn" data-testid="describe-app">
+              <IconMessage size={18} className="me-1" />
+              Describe a new App
+            </Link>
             <Link to="/apps/new" className="btn btn-primary">
               <IconPlus size={18} className="me-1" />
               New App

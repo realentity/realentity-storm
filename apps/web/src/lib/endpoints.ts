@@ -430,7 +430,9 @@ export const api = {
     /** Without a pipeline: chats about new pipelines, not saved yet. */
     list: (pipelineId?: string, appId?: string) =>
       request<BuilderChatSummaryView[]>("GET", `/builder/chats${query({ pipelineId, appId })}`),
-    create: (pipelineId?: string, appId?: string) => request<BuilderChatView>("POST", "/builder/chats", { pipelineId, appId }),
+    /** M72-T9: `readOnly`, a question about the pipeline's runs. */
+    create: (pipelineId?: string, appId?: string, readOnly?: boolean) =>
+      request<BuilderChatView>("POST", "/builder/chats", { pipelineId, appId, ...(readOnly ? { readOnly } : {}) }),
     get: (chatId: string) => request<BuilderChatView>("GET", `/builder/chats/${chatId}`),
     /** M38-T5: from an editor, with what it has open and what the user is on there. */
     send: (chatId: string, text: string, suggestionId?: string, editor?: { source: string; focus?: string }) =>

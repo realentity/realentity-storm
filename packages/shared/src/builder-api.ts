@@ -10,9 +10,12 @@ export const CreateBuilderChatSchema = z
     pipelineId: z.uuid().optional(),
     /** M34: a chat about an App: changing it (and its pipelines) from a sentence. */
     appId: z.uuid().optional(),
+    /** M72-T9: a question about the pipeline's runs: the chat only reads, it can't change anything. */
+    readOnly: z.boolean().optional(),
   })
   .strict()
-  .refine((c) => !(c.pipelineId && c.appId), "a chat is about a pipeline or an App, not both");
+  .refine((c) => !(c.pipelineId && c.appId), "a chat is about a pipeline or an App, not both")
+  .refine((c) => !c.readOnly || c.pipelineId, "a question about runs is about a pipeline");
 export type CreateBuilderChatRequest = z.infer<typeof CreateBuilderChatSchema>;
 
 export const BuilderChatFilterSchema = z.object({ pipelineId: z.uuid().optional(), appId: z.uuid().optional() }).strict();
@@ -210,6 +213,8 @@ export interface BuilderChatSummaryView {
   pipelineId: string | null;
   /** M34: the App this chat changes. */
   appId: string | null;
+  /** M72-T9: a question about runs: it only reads. */
+  readOnly: boolean;
   /** The first message, shortened. */
   title: string;
   model: string;
