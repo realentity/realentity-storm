@@ -222,6 +222,19 @@ export interface BuilderChatSummaryView {
   dateUpdated: string;
 }
 
+/** M72-T9: the turn running in a chat, as it goes: written after each of its calls, and when it begins a part. */
+export interface BuilderTurnView {
+  startedAt: string;
+  calls: number;
+  /** What its calls cost so far, and their tokens (for a model without a price). */
+  costUsd: number;
+  tokens: number;
+  /** What it is doing now ("building the pipeline \"Weekly news\""); null: answering. */
+  doing: string | null;
+  /** The parts it has built so far, by name. */
+  built: string[];
+}
+
 export interface BuilderChatView extends BuilderChatSummaryView {
   pipelineName: string | null;
   /** The pipeline's saved version the proposals are compared with; null: none yet (saving makes v1). */
@@ -233,6 +246,10 @@ export interface BuilderChatView extends BuilderChatSummaryView {
   /** M72-T5: what the chat may cost (Settings → AI); null: its model has no price, and tokens are its limit. */
   costCapUsd: number | null;
   messages: BuilderMessageView[];
+  /** M72-T9: the turn running now; null: none. */
+  turn: BuilderTurnView | null;
+  /** M72-T5: what one message may cost (Settings → AI); null: its model has no price. */
+  messageCapUsd: number | null;
   /** M72-T3: the plan as it is now, shown beside the chat; null before one is stated. */
   plan: BuilderPlanView | null;
   /** Open reflection suggestions for the pipeline (docs/design.md §2.5). */

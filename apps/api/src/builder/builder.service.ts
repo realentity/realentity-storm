@@ -8,6 +8,7 @@ import {
   EFFORTS,
   type BuilderChatFilter,
   type BuilderCheckView,
+  type BuilderTurnView,
   type SaveAppDraftRequest,
   type BuilderChatSummaryView,
   type BuilderChatView,
@@ -31,7 +32,7 @@ import {
 import { diffApps, diffDefinitions, RecipeSchema, setupOf } from "@realentity/storm-steps";
 import { readAppSource, type AppProposalView } from "@realentity/storm-shared";
 import { AppsService } from "../apps/apps.service";
-import { BadRequestException, ConflictException, Inject, Injectable, NotFoundException, ServiceUnavailableException } from "@nestjs/common";
+import { BadRequestException, ConflictException, Inject, Injectable, Logger, NotFoundException, ServiceUnavailableException } from "@nestjs/common";
 import { PrismaService } from "../database/prisma.service";
 import { SAVE_MS } from "../apps/app-lock";
 import { EventsService } from "../events/events.service";
@@ -50,6 +51,7 @@ const RECENT_CHATS = 20;
 const TITLE_CHARS = 80;
 /** M72-T8: the last exchanges (a message of the user's, its answer and its tool calls) a turn is sent again. */
 export const EXCHANGES_SENT = 3;
+const logger = new Logger("BuilderService");
 /** M72-T9: what a chat started as a question about runs is told it is. */
 const QUESTION =
   "<question_about_runs>This chat is a question about this pipeline's runs: it only reads. Answer from the runs " +
@@ -95,6 +97,8 @@ export class BuilderService {
   /** Chats with a turn in progress: one at a time per chat. */
   /** The chats being answered, each with its user. */
   private readonly busy = new Map<string, string>();
+  /** M72-T9: how far each of them is, shown with the chat while it is answered. */
+  private readonly turns = new Map<string, BuilderTurnView>();
   /** M72-T7: the users whose chats wait for something (whileIdle). */
   private readonly held = new Set<string>();
   /** M70-T3: the example Apps the builder may look up. */
@@ -165,6 +169,8 @@ export class BuilderService {
       tokenCap: limits.chatTokens,
       costUsd: costOf(messages),
       costCapUsd: hasCost(chat.model) ? limits.chatUsd : null,
+      messageCapUsd: hasCost(chat.model) ? limits.messageUsd : null,
+      turn: this.turns.get(chatId) ?? null,
       messages: messages.map((m) => messageView(m, current, apps, appPipelines, plans.get(m.builderMessageId) ?? null)),
       plan: await this.planView(userId, chat, messages, plans),
       suggestions: suggestions.map((s) => ({
@@ -260,11 +266,25 @@ export class BuilderService {
     if (this.busy.has(chatId)) throw new ConflictException("The builder is still answering the previous message");
     if (this.held.has(userId)) throw new ConflictException("A draft is being restored: send the message again in a moment");
     this.busy.set(chatId, userId);
+    // M72-T9: how far the turn is, kept beside `busy` while it runs, shown to whoever has the chat open. An event that
+    // isn't sent doesn't stop the turn.
+    const startedAt = new Date().toISOString();
+    const progress = async (now: Omit<BuilderTurnView, "startedAt">) => {
+      this.turns.set(chatId, { startedAt, ...now });
+      await this.events.publish(userId, { type: "builder", chatId }).catch((error: unknown) => {
+        logger.warn(`A chat's progress wasn't sent: ${error instanceof Error ? error.message : String(error)}`);
+      });
+    };
+    let answered: BuilderChatView;
     try {
-      return await this.turn(userId, chat, body);
+      await progress({ calls: 0, costUsd: 0, tokens: 0, doing: null, built: [] });
+      answered = await this.turn(userId, chat, body, progress);
     } finally {
       this.busy.delete(chatId);
+      this.turns.delete(chatId);
+      await this.events.publish(userId, { type: "builder", chatId });
     }
+    return { ...answered, turn: null };
   }
 
   /**
@@ -357,7 +377,12 @@ export class BuilderService {
     return { chat: await this.get(userId, chatId), run };
   }
 
-  private async turn(userId: string, chat: BuilderChat, body: BuilderMessageRequest): Promise<BuilderChatView> {
+  private async turn(
+    userId: string,
+    chat: BuilderChat,
+    body: BuilderMessageRequest,
+    progress: (now: Omit<BuilderTurnView, "startedAt">) => Promise<void>,
+  ): Promise<BuilderChatView> {
     const suggestion = body.suggestionId ? await this.openSuggestion(userId, chat, body.suggestionId) : null;
     const earlier = await this.prisma.client.builderMessage.findMany({
       where: { builderChatId: chat.builderChatId },
@@ -418,6 +443,7 @@ export class BuilderService {
       state,
       user,
       readOnly: chat.readOnly,
+      progress,
       current: currentDefinition,
       runs: chat.pipelineId ? this.runsOf(userId, chat.pipelineId) : null,
       system: chat.system ?? undefined,

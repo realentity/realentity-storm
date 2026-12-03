@@ -154,3 +154,19 @@ test("a new App is described from the Apps page; a question about a run is asked
   await expect(chat.getByTestId("builder-proposal")).toContainText("Also search in Plovdiv");
   await expect(chat.getByRole("combobox", { name: "Chat" }).getByRole("option")).toContainText([/^Also include Plovdiv/, /^Question: About the run/]);
 });
+
+// M72-T9: while it answers, how far it is: what it is doing and what it has spent of what one message may; gone once
+// it has answered.
+test("while the builder answers, the chat shows how far it is, and nothing of it once it has answered", async ({ page }) => {
+  const pipeline = await createPipeline(page, REPLIES(unique("Slowly")));
+  await page.goto(`/pipelines/${pipeline.pipelineId}`);
+  const chat = page.getByTestId("pipeline-chat");
+  await chat.getByTestId("builder-input").fill("Also include Plovdiv, slowly");
+  await chat.getByTestId("builder-send").click();
+
+  const progress = chat.getByTestId("builder-progress");
+  await expect(progress.getByTestId("builder-progress-doing")).toHaveText("Starting…");
+  await expect(progress.getByTestId("builder-progress-spent")).toHaveText(/^0 calls, \$0 of this message's \$\d+\.\d\d$/);
+  await expect(chat.getByTestId("builder-proposal")).toContainText("Also search in Plovdiv");
+  await expect(progress).toHaveCount(0);
+});

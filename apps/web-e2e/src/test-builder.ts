@@ -16,107 +16,118 @@ function chatApp(name = CHAT_APP): { summary: string; app: string; pipelines: un
  * after a tool result it answers in one sentence; "a new idea: …" gets a plan back (M70-T2, M72-T3), and "weekly, not
  * daily" that plan changed; anything else gets a question back. "A new idea to run: …" gets the brief of an App to run, and "Agreed" then that App (M67-T5). An editor's draft (M38-T5) wins
  * over the saved version. "Also include <place>, as planned" states a plan of that change first, and changes the
- * description besides, which it doesn't take out when the check says so (M72-T6).
+ * description besides, which it doesn't take out when the check says so (M72-T6). A message ending ", slowly" is
+ * answered after a while, so the turn's progress can be seen (M72-T9).
  */
 export const TEST_BUILDER_LLM = {
-  send(request: { messages: { role: string; content: { type: string; [key: string]: unknown }[] }[] }) {
-    const usage = {
-      models: ["claude-opus-5-5"],
-      calls: 1,
-      inputTokens: 100,
-      outputTokens: 20,
-      cacheReadTokens: 0,
-      cacheWriteTokens: 0,
-      costUsd: 0.001,
-    };
+  async send(request: SentRequest) {
     const last = request.messages.at(-1)?.content ?? [];
-    if (last.some((b) => b.type === "tool_result")) {
-      const failed = last.some((b) => b.type === "tool_result" && b.is_error);
-      const briefed = last.some((b) => b.type === "tool_result" && String(b.content).startsWith("Shown to the user as the plan"));
-      const replanned = last.some((b) => b.type === "tool_result" && String(b.content).startsWith("Kept as the plan"));
-      const app = last.some((b) => b.type === "tool_result" && String(b.content).startsWith("Compiled. The user sees the App"));
-      let text = "The search now includes it.";
-      if (failed) text = "That didn't compile.";
-      else if (briefed) text = "That's what I'd build: agreed?";
-      else if (replanned && last.length === 1) text = "The plan says weekly now.";
-      else if (app) text = "Here it is: save it, then try it.";
-      return Promise.resolve({
-        content: [{ type: "text", text }],
-        stopReason: "end_turn",
-        usage,
-      });
-    }
+    const said = last.map((b) => (b.type === "text" ? String(b.text) : "")).join("");
+    if (/, slowly$/i.test(said.trim())) await new Promise((resolve) => setTimeout(resolve, SLOWLY_MS));
+    return answer(request);
+  },
+};
 
-    // The pipeline as last shown to the builder, and what the test asked.
-    const texts = request.messages
-      .filter((m) => m.role === "user")
-      .flatMap((m) => m.content.filter((b) => b.type === "text").map((b) => String(b.text)));
-    const shown = texts
-      .map(
-        (t) =>
-          /<editor_draft>\n([\s\S]*?)<\/editor_draft>/.exec(t)?.[1] ??
-          /<current_pipeline[^>]*>\n([\s\S]*?)<\/current_pipeline>/.exec(t)?.[1],
-      )
-      .filter(Boolean)
-      .at(-1);
-    // M67-T5: a new idea to run: a brief of the starter's kind; agreed, the starter proposed as an App of its own,
-    // named as the idea said ("a new idea to run as <name>: …", M72-T2), else CHAT_APP.
-    const idea = texts.map((t) => /a new idea to run(?: as ([^:]+))?:/i.exec(t)).filter(Boolean).at(-1);
-    const named = idea?.[1]?.trim() ?? CHAT_APP;
-    if (/a new idea to run(?: as [^:]+)?:/i.test(texts.at(-1) ?? "")) {
-      const brief = {
-        summary: "Reads the release feeds of the projects you follow and keeps each new release to read.",
-        app: { name: named, types: [{ name: "Release", about: "a release of a project you follow", fields: ["its title", "its page"] }] },
-        pipelines: [{ name: "Read feeds", trigger: "every day at 9:00, and its Check now button", does: "reads each feed", sends: "nothing" }],
-        setup: [],
-        cannot: [],
-      };
-      return Promise.resolve({ content: [{ type: "tool_use", id: "toolu_run_brief", name: "state_plan", input: brief }], stopReason: "tool_use", usage });
-    }
-    if (/\bagreed: propose it/i.test(texts.at(-1) ?? "") && idea) {
-      return Promise.resolve({ content: [{ type: "tool_use", id: "toolu_run_app", name: "propose_app", input: chatApp(named) }], stopReason: "tool_use", usage });
-    }
-    // M70-T2: a new idea is said back as a plan first; M72-T3: "weekly, not daily" changes it.
-    const weekly = /weekly, not daily/i.test(texts.at(-1) ?? "");
-    if (/a new idea:/i.test(texts.at(-1) ?? "") || (weekly && texts.some((t) => /a new idea:/i.test(t)))) {
-      const brief = {
-        summary: "Watches the prices of the products you choose and tells you when one gets cheaper.",
-        app: { name: "Prices", types: [{ name: "Product", about: "a product you watch, by its page", fields: ["its page (you type it)", "the price"] }] },
-        pipelines: [{ name: "Watch", trigger: weekly ? "every Monday at 8:00" : "every day at 8:00", does: "reads each product's price", sends: "a Telegram message to you" }],
-        setup: ["Telegram"],
-        cannot: ["buying for you"],
-        ...(weekly ? { decisions: ["weekly, not daily: one message a week is enough"] } : {}),
-      };
-      return Promise.resolve({ content: [{ type: "tool_use", id: weekly ? "toolu_replan" : "toolu_brief", name: "state_plan", input: brief }], stopReason: "tool_use", usage });
-    }
-    if (texts.at(-1)?.startsWith("<check>")) {
-      return Promise.resolve({ content: [{ type: "text", text: "The search now includes it. I described it too." }], stopReason: "end_turn", usage });
-    }
-    const place = /also include (\w+)/i.exec(texts.at(-1) ?? "")?.[1];
-    if (!shown || !place) {
-      return Promise.resolve({ content: [{ type: "text", text: "Which place should I add?" }], stopReason: "end_turn", usage });
-    }
-    // M72-T4: the change made at its place with edit_part, on the pipeline as shown (the editor's draft first).
-    const pipeline = parse(shown) as { name: string; steps: { id: string; with: Record<string, unknown> }[] };
-    const search = pipeline.steps.find((s) => s.id === "search");
-    const edits = search ? [{ op: "set", at: "steps.search.with.query", value: `${String(search.with.query)} ${place}` }] : [];
-    if (search && /, as planned$/i.test(texts.at(-1) ?? "")) {
-      const touches = [{ part: pipeline.name, at: ["steps.search.with.query"] }];
-      const plan = { summary: `Searches in ${place} too.`, pipelines: [], changes: [`search in ${place} too`], touches };
-      const all = [...edits, { op: "add", at: "description", value: `Searches in ${place}` }];
-      return Promise.resolve({
-        content: [
-          { type: "tool_use", id: "toolu_plan", name: "state_plan", input: plan },
-          { type: "tool_use", id: "toolu_planned", name: "edit_part", input: { summary: `Also search in ${place}`, part: pipeline.name, edits: all } },
-        ],
-        stopReason: "tool_use",
-        usage,
-      });
-    }
+type SentRequest = { messages: { role: string; content: { type: string; [key: string]: unknown }[] }[] };
+const SLOWLY_MS = 3000;
+
+function answer(request: SentRequest) {
+  const usage = {
+    models: ["claude-opus-5-5"],
+    calls: 1,
+    inputTokens: 100,
+    outputTokens: 20,
+    cacheReadTokens: 0,
+    cacheWriteTokens: 0,
+    costUsd: 0.001,
+  };
+  const last = request.messages.at(-1)?.content ?? [];
+  if (last.some((b) => b.type === "tool_result")) {
+    const failed = last.some((b) => b.type === "tool_result" && b.is_error);
+    const briefed = last.some((b) => b.type === "tool_result" && String(b.content).startsWith("Shown to the user as the plan"));
+    const replanned = last.some((b) => b.type === "tool_result" && String(b.content).startsWith("Kept as the plan"));
+    const app = last.some((b) => b.type === "tool_result" && String(b.content).startsWith("Compiled. The user sees the App"));
+    let text = "The search now includes it.";
+    if (failed) text = "That didn't compile.";
+    else if (briefed) text = "That's what I'd build: agreed?";
+    else if (replanned && last.length === 1) text = "The plan says weekly now.";
+    else if (app) text = "Here it is: save it, then try it.";
     return Promise.resolve({
-      content: [{ type: "tool_use", id: "toolu_e2e", name: "edit_part", input: { summary: `Also search in ${place}`, part: pipeline.name, edits } }],
+      content: [{ type: "text", text }],
+      stopReason: "end_turn",
+      usage,
+    });
+  }
+
+  // The pipeline as last shown to the builder, and what the test asked.
+  const texts = request.messages
+    .filter((m) => m.role === "user")
+    .flatMap((m) => m.content.filter((b) => b.type === "text").map((b) => String(b.text)));
+  const shown = texts
+    .map(
+      (t) =>
+        /<editor_draft>\n([\s\S]*?)<\/editor_draft>/.exec(t)?.[1] ??
+        /<current_pipeline[^>]*>\n([\s\S]*?)<\/current_pipeline>/.exec(t)?.[1],
+    )
+    .filter(Boolean)
+    .at(-1);
+  // M67-T5: a new idea to run: a brief of the starter's kind; agreed, the starter proposed as an App of its own,
+  // named as the idea said ("a new idea to run as <name>: …", M72-T2), else CHAT_APP.
+  const idea = texts.map((t) => /a new idea to run(?: as ([^:]+))?:/i.exec(t)).filter(Boolean).at(-1);
+  const named = idea?.[1]?.trim() ?? CHAT_APP;
+  if (/a new idea to run(?: as [^:]+)?:/i.test(texts.at(-1) ?? "")) {
+    const brief = {
+      summary: "Reads the release feeds of the projects you follow and keeps each new release to read.",
+      app: { name: named, types: [{ name: "Release", about: "a release of a project you follow", fields: ["its title", "its page"] }] },
+      pipelines: [{ name: "Read feeds", trigger: "every day at 9:00, and its Check now button", does: "reads each feed", sends: "nothing" }],
+      setup: [],
+      cannot: [],
+    };
+    return Promise.resolve({ content: [{ type: "tool_use", id: "toolu_run_brief", name: "state_plan", input: brief }], stopReason: "tool_use", usage });
+  }
+  if (/\bagreed: propose it/i.test(texts.at(-1) ?? "") && idea) {
+    return Promise.resolve({ content: [{ type: "tool_use", id: "toolu_run_app", name: "propose_app", input: chatApp(named) }], stopReason: "tool_use", usage });
+  }
+  // M70-T2: a new idea is said back as a plan first; M72-T3: "weekly, not daily" changes it.
+  const weekly = /weekly, not daily/i.test(texts.at(-1) ?? "");
+  if (/a new idea:/i.test(texts.at(-1) ?? "") || (weekly && texts.some((t) => /a new idea:/i.test(t)))) {
+    const brief = {
+      summary: "Watches the prices of the products you choose and tells you when one gets cheaper.",
+      app: { name: "Prices", types: [{ name: "Product", about: "a product you watch, by its page", fields: ["its page (you type it)", "the price"] }] },
+      pipelines: [{ name: "Watch", trigger: weekly ? "every Monday at 8:00" : "every day at 8:00", does: "reads each product's price", sends: "a Telegram message to you" }],
+      setup: ["Telegram"],
+      cannot: ["buying for you"],
+      ...(weekly ? { decisions: ["weekly, not daily: one message a week is enough"] } : {}),
+    };
+    return Promise.resolve({ content: [{ type: "tool_use", id: weekly ? "toolu_replan" : "toolu_brief", name: "state_plan", input: brief }], stopReason: "tool_use", usage });
+  }
+  if (texts.at(-1)?.startsWith("<check>")) {
+    return Promise.resolve({ content: [{ type: "text", text: "The search now includes it. I described it too." }], stopReason: "end_turn", usage });
+  }
+  const place = /also include (\w+)/i.exec(texts.at(-1) ?? "")?.[1];
+  if (!shown || !place) {
+    return Promise.resolve({ content: [{ type: "text", text: "Which place should I add?" }], stopReason: "end_turn", usage });
+  }
+  // M72-T4: the change made at its place with edit_part, on the pipeline as shown (the editor's draft first).
+  const pipeline = parse(shown) as { name: string; steps: { id: string; with: Record<string, unknown> }[] };
+  const search = pipeline.steps.find((s) => s.id === "search");
+  const edits = search ? [{ op: "set", at: "steps.search.with.query", value: `${String(search.with.query)} ${place}` }] : [];
+  if (search && /, as planned$/i.test(texts.at(-1) ?? "")) {
+    const touches = [{ part: pipeline.name, at: ["steps.search.with.query"] }];
+    const plan = { summary: `Searches in ${place} too.`, pipelines: [], changes: [`search in ${place} too`], touches };
+    const all = [...edits, { op: "add", at: "description", value: `Searches in ${place}` }];
+    return Promise.resolve({
+      content: [
+        { type: "tool_use", id: "toolu_plan", name: "state_plan", input: plan },
+        { type: "tool_use", id: "toolu_planned", name: "edit_part", input: { summary: `Also search in ${place}`, part: pipeline.name, edits: all } },
+      ],
       stopReason: "tool_use",
       usage,
     });
-  },
-};
+  }
+  return Promise.resolve({
+    content: [{ type: "tool_use", id: "toolu_e2e", name: "edit_part", input: { summary: `Also search in ${place}`, part: pipeline.name, edits } }],
+    stopReason: "tool_use",
+    usage,
+  });
+}

@@ -1,4 +1,5 @@
-import { type BuilderChatView, type BuilderMessageView, type BuilderPlanView, type PipelineSuggestionView } from "@realentity/storm-shared";
+import { type BuilderChatView, type BuilderMessageView, type BuilderPlanView, type BuilderTurnView, type PipelineSuggestionView } from "@realentity/storm-shared";
+import { turnLines } from "../lib/builder-turn";
 import { NeedsCard } from "./NeedsCard";
 import { IconBulb, IconDeviceFloppy, IconEye, IconPencil, IconSend } from "@tabler/icons-react";
 import { useEffect, useRef, useState, type KeyboardEvent } from "react";
@@ -115,11 +116,12 @@ export function BuilderChat({
       {view?.messages.map((message) => (
         <Message key={message.messageId} chat={view} message={message} onSaved={onSaved} onChanged={chat.reload} onUse={onUse} />
       ))}
-      {sending && (
-        <>
-          <UserBubble text={sending} />
-          <Loading label="The builder is thinking (this can take a minute)…" />
-        </>
+      {sending && <UserBubble text={sending} />}
+      {/* M72-T9: how far it is, also in another tab with this chat open. */}
+      {view?.turn ? (
+        <TurnProgress turn={view.turn} messageCapUsd={view.messageCapUsd} />
+      ) : (
+        sending && <Loading label="The builder is thinking (this can take a minute)…" />
       )}
       <ErrorAlert error={action.error} />
       <div>
@@ -155,6 +157,26 @@ export function BuilderChat({
             Send
           </button>
         </div>
+      </div>
+    </div>
+  );
+}
+
+function TurnProgress({ turn, messageCapUsd }: Readonly<{ turn: BuilderTurnView; messageCapUsd: number | null }>) {
+  const { doing, spent, built } = turnLines(turn, messageCapUsd);
+  return (
+    <div className="d-flex align-items-start gap-2 text-secondary py-2" data-testid="builder-progress">
+      <span className="spinner-border spinner-border-sm mt-1" role="status" />
+      <div>
+        <div data-testid="builder-progress-doing">{doing}…</div>
+        <div className="small" data-testid="builder-progress-spent">
+          {spent}
+        </div>
+        {built && (
+          <div className="small" data-testid="builder-progress-built">
+            {built}
+          </div>
+        )}
       </div>
     </div>
   );
