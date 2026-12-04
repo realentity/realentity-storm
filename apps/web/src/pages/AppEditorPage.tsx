@@ -31,7 +31,7 @@ import { UsedByList } from "../components/UsedByList";
 import { APP_TEMPLATES, EMPTY_APP } from "../lib/apps";
 import { agreedTo, conflictOf, type SaveAnswers } from "../lib/draft-conflict";
 import { api } from "../lib/endpoints";
-import { bindingsOf, referenceConflictOf } from "../lib/reference-conflict";
+import { bindingsFor, NOTHING_PICKED, referenceConflictOf, withAnswers } from "../lib/reference-conflict";
 import { asObject, loose, text } from "../lib/loose-app";
 import { useAction, useLoad } from "../lib/use-load";
 
@@ -73,9 +73,8 @@ export function AppEditorPage() {
   const action = useAction();
   // M66-T4: a save that other Apps' uses would no longer fit asks first.
   const [asking, setAsking] = useState<{ usedBy: AppUsedByView[]; answers: SaveAnswers } | null>(null);
-  // M72-T10: what a save asked first (the pipelines its buttons run), and what was chosen, for this YAML.
+  // M72-T10: what a save asked first (the pipelines its buttons run), for this YAML; answered by id, with the same save.
   const [askedRefs, setAskedRefs] = useState<{ source: string; conflict: ReferenceConflictView; answers: SaveAnswers } | null>(null);
-  const [answered, setAnswered] = useState<{ source: string; bindings: ReferenceBindings } | null>(null);
 
   useEffect(() => {
     if (source !== null) return;
@@ -117,8 +116,7 @@ export function AppEditorPage() {
   };
   const entities = Object.fromEntries((existing.data?.types ?? []).map((t) => [t.name, t.entities]));
 
-  const chosen = answered?.source === source ? answered.bindings : undefined;
-  const save = async (answers: SaveAnswers = {}, bindings = chosen) => {
+  const save = async (answers: SaveAnswers = {}, bindings?: ReferenceBindings) => {
     setAsking(null);
     setAskedRefs(null);
     if (appId) {
@@ -258,9 +256,7 @@ export function AppEditorPage() {
                 busy={action.busy}
                 action="Save"
                 onAnswer={(choices) => {
-                  const bindings = bindingsOf(askedRefs.conflict.questions, choices, chosen);
-                  setAnswered({ source, bindings });
-                  void save(askedRefs.answers, bindings);
+                  void save(askedRefs.answers, bindingsFor(withAnswers(NOTHING_PICKED, askedRefs.conflict.questions, choices), null));
                 }}
                 onCancel={() => {
                   setAskedRefs(null);

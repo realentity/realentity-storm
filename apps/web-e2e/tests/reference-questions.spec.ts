@@ -26,15 +26,22 @@ async function pipelineOf(page: Page, pipelineId: string): Promise<PipelineDetai
   return (await (await page.request.get(`/api/pipelines/${pipelineId}`)).json()) as PipelineDetailView;
 }
 
+/** The App its text names, written by hand on the YAML tab: not picked, so a save asks. */
+async function writeApp(page: Page, from: string, to: string): Promise<void> {
+  await page.getByTestId("pipeline-tab-yaml").click();
+  const yaml = page.getByTestId("pipeline-source");
+  await yaml.fill((await yaml.inputValue()).replace(`app: ${from}`, `app: ${to}`));
+}
+
 // M72-T10 (references by id): what a save or a dry run asks first is a selector each; nothing binds itself
 test.describe("reference questions", () => {
-  test("the pipeline editor's save asks which App it is in, and saves it in the one chosen", async ({ page }) => {
+  test("the pipeline editor's save asks which App it is in when its text names another, and saves it in the one chosen", async ({ page }) => {
     const shelf = await createApp(page, appSource(unique("Shelf")));
     const library = await createApp(page, appSource(unique("Library")));
     const pipeline = await createPipeline(page, pipelineSource(unique("Books in"), `app: ${shelf.name}\n`));
 
     await page.goto(`/pipelines/${pipeline.pipelineId}/edit`);
-    await page.getByTestId("pipeline-app").selectOption(library.name);
+    await writeApp(page, shelf.name, library.name);
     await page.getByTestId("save").click();
     const asked = page.getByTestId("reference-questions");
     await expect(asked).toContainText(`It is in "${shelf.name}", and the text names "${library.name}", another App of yours: choose its App`);
@@ -51,7 +58,7 @@ test.describe("reference questions", () => {
     const pipeline = await createPipeline(page, pipelineSource(unique("Books kept"), `app: ${shelf.name}\n`));
 
     await page.goto(`/pipelines/${pipeline.pipelineId}/edit`);
-    await page.getByTestId("pipeline-app").selectOption(library.name);
+    await writeApp(page, shelf.name, library.name);
     await page.getByTestId("save").click();
     await expect(page.getByTestId("reference-questions")).toBeVisible();
     await page.getByRole("button", { name: "Don't save" }).click();
@@ -66,10 +73,10 @@ test.describe("reference questions", () => {
     const pipeline = await createPipeline(page, pipelineSource(unique("Books changed"), `app: ${shelf.name}\n`));
 
     await page.goto(`/pipelines/${pipeline.pipelineId}/edit`);
-    await page.getByTestId("pipeline-app").selectOption(library.name);
+    await writeApp(page, shelf.name, library.name);
     await page.getByTestId("save").click();
     await expect(page.getByTestId("reference-questions")).toBeVisible();
-    await page.getByTestId("pipeline-app").selectOption(shelf.name);
+    await writeApp(page, library.name, shelf.name);
     await expect(page.getByTestId("reference-questions")).toHaveCount(0);
 
     const fetchName = unique("Fetch changed");
