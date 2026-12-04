@@ -142,3 +142,39 @@ test("an App's slot only on the pipelines that use it: one that doesn't switches
   await expect(page.getByText(/Fill in "The database to check" first/)).toBeVisible();
   await expect(page.getByTestId("enable-pipeline")).not.toBeChecked();
 });
+
+// M50-T4: a credential chosen on a step's card fills the slot it makes, by id, when the pipeline is saved
+test("a credential chosen on a step's card fills its slot when the pipeline is saved", async ({ page }) => {
+  const id = Date.now().toString(36);
+  const host = `api.cards-${id}.example`;
+  const credential = async (name: string) => {
+    const created = await page.request.post("/api/credentials", { data: { name, kind: "API_KEY", allowedHosts: [host], secret: `made-up-${id}` } });
+    expect(created.status(), await created.text()).toBe(201);
+    return ((await created.json()) as { credentialId: string }).credentialId;
+  };
+  // Two that fit: the one chosen, not the first.
+  await credential(`cards-first-${id}`);
+  const credentialId = await credential(`cards-token-${id}`);
+  const pipeline = await createPipeline(
+    page,
+    `name: ${unique("Cards token")}
+policy: { allowedDomains: [${host}] }
+steps:
+  - id: fetch
+    type: http.fetch
+    with: { url: "https://${host}/items", headers: { Accept: application/json } }
+`,
+  );
+
+  await page.goto(`/pipelines/${pipeline.pipelineId}/edit`);
+  await page.locator('[data-step="fetch"]').getByLabel("A credential for headers").selectOption({ label: `cards-token-${id}` });
+  await expect(page.locator('[data-step="fetch"]').getByTestId("input-headers")).toContainText("{{cred:");
+  await page.getByTestId("save").click();
+  await page.waitForURL(`/pipelines/${pipeline.pipelineId}`);
+
+  const bindings = (await (await page.request.get(`/api/pipelines/${pipeline.pipelineId}/bindings`)).json()) as {
+    owner: string;
+    credential: { credentialId: string } | null;
+  }[];
+  expect(bindings.filter((b) => b.owner === "pipeline").map((b) => b.credential?.credentialId)).toEqual([credentialId]);
+});
