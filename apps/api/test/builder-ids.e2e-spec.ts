@@ -250,6 +250,25 @@ describe("the builder's Apps and pipelines, by id (M72-T10)", () => {
     });
   });
 
+  // M72-T10 (decided 2026-12-04): Save all, a save of several, asks nothing: what it would ask is kept as held, and said
+  it("Save all keeps a pipeline's trigger bound to none so, though a pipeline of its name was saved since", async () => {
+    const app = await newApp(READING);
+    const after = await newPipeline({
+      name: "After the feed",
+      app: "Reading list",
+      trigger: { on: "run.finished", pipeline: "Book feed" },
+      steps: [{ id: "read", type: "data.read", with: { type: "Book" } }],
+    });
+    await newPipeline(FEED);
+    llm.answer(edits("After the feed", [{ op: "add", at: "description", value: "After each feed" }]), say("Described."), say("Described."));
+    const answered = await send((await aboutApp(app.appId)).chatId, "Describe it.");
+    await save(answered).expect(201);
+    const pipeline = await db.client.pipeline.findUniqueOrThrow({ where: { pipelineId: after.pipelineId } });
+    const version = await db.client.pipelineVersion.findUniqueOrThrow({ where: { pipelineVersionId: pipeline.currentVersionId! } });
+    expect((version.definition as unknown as CompiledDefinition).refs?.pipelines).toEqual({});
+    expect(version.changeSummary).toContain('"Book feed" left with no pipeline, as it was: choose it in the editor');
+  });
+
   describe("drafts, by id", () => {
     const drafts = () => api.app.get(AppDraftsService);
     const userId = async () => (await db.client.user.findFirstOrThrow({ orderBy: { dateCreated: "asc" } })).userId;

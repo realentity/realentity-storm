@@ -173,6 +173,48 @@ policy: { allowedDomains: [status.example.org] }
     expect(await current(watcher.pipelineId)).toMatchObject({ version: 2, refs: { Jobs: jobs.pipelineId } });
   });
 
+  // M72-T10 (decided 2026-12-04): a save of several asks nothing; what it would ask is kept as held, and said
+  describe("a save of several", () => {
+    const changeSummary = async (appId: string) => {
+      const app = await db.client.app.findUniqueOrThrow({ where: { appId } });
+      return (await db.client.appVersion.findUniqueOrThrow({ where: { appVersionId: app.currentVersionId! } })).changeSummary;
+    };
+
+    it("Save all keeps a button bound to none so, though a pipeline of its name was saved since, and says so", async () => {
+      const app = (await agent.post("/api/apps").send({ source: appSource("Weekly digest") }).expect(201)).body as AppDetailView;
+      await agent.put(`/api/apps/${app.appId}`).send({ source: `${appSource("Weekly digest")}description: Books\n` }).expect(200);
+      await newPipeline(pipelineSource("Weekly digest"));
+      const { points } = (await agent.get(`/api/apps/${app.appId}/restore`).expect(200)).body as { points: { savePointId: string }[] };
+      const { draftId } = (await agent.post(`/api/apps/${app.appId}/restore`).send({ savePointId: points.at(-1)!.savePointId }).expect(201)).body as {
+        draftId: string;
+      };
+      await agent.post(`/api/app-drafts/${draftId}/save`).send({}).expect(201);
+      expect(await appRefs(app.appId)).toEqual({ pipelines: {} });
+      expect(await changeSummary(app.appId)).toContain('"Weekly digest" left with no pipeline, as it was: choose it in the editor');
+    });
+
+    it("an import of a changed App keeps a button bound to none so, and says so", async () => {
+      const app = (await agent.post("/api/apps").send({ source: appSource("Weekly digest") }).expect(201)).body as AppDetailView;
+      await newPipeline(pipelineSource("Weekly digest"));
+      await agent.post("/api/bundles").send({ text: `${appSource("Weekly digest")}description: Books\n`, mode: "update" }).expect(201);
+      expect(await appRefs(app.appId)).toEqual({ pipelines: {} });
+      expect(await changeSummary(app.appId)).toContain('"Weekly digest" left with no pipeline, as it was: choose it in the editor');
+    });
+
+    it("an import keeps the pipeline a trigger follows as held, its name in the file the one it had", async () => {
+      const jobs = await newPipeline(pipelineSource("Jobs"));
+      const watcher = await newPipeline(follower("Jobs"));
+      await save(jobs.pipelineId, pipelineSource("Jobs daily")).expect(201);
+      await newPipeline(pipelineSource("Jobs", "Another"));
+      await agent.post("/api/bundles").send({ text: follower("Jobs", "Imported"), mode: "update" }).expect(201);
+      expect(await current(watcher.pipelineId)).toMatchObject({
+        version: 2,
+        refs: { Jobs: jobs.pipelineId },
+        summary: expect.stringContaining('"Jobs" kept as the pipeline it was, "Jobs daily"') as unknown,
+      });
+    });
+  });
+
   it("one chosen that isn't there is refused; the review screen says what saving asks", async () => {
     const watcher = await newPipeline(follower("Jobs"));
     await save(watcher.pipelineId, follower("Jobs", "Second"), { Jobs: "00000000-0000-4000-8000-000000000000" }).expect(404);

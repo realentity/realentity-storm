@@ -44,7 +44,7 @@ import { readItems } from "./app-data";
 import { savingApp } from "./app-lock";
 import { pipelinesByApp } from "./app-pipelines";
 import { keepSavePoint } from "./save-points";
-import { boundChanges, resolvePipelineRefs, type HeldPipelineRefs, type PipelineRow, type ResolvedPipelineRefs } from "./pipeline-refs";
+import { boundChanges, keptAsHeld, resolvePipelineRefs, type HeldPipelineRefs, type PipelineRow, type ResolvedPipelineRefs } from "./pipeline-refs";
 import { AppImportsService } from "./app-imports.service";
 
 type Item = Record<string, unknown>;
@@ -53,6 +53,8 @@ interface SavedApp {
   savedWith?: readonly string[];
   /** M72-T10: its buttons' pipelines as chosen in a selector, by the name in the text (null: none). */
   pipelines?: Readonly<Record<string, string | null>>;
+  /** M72-T10: a save of several (Save all, an import): what would be asked is kept as held, and said. */
+  keep?: boolean;
 }
 
 /**
@@ -506,7 +508,7 @@ export class AppsService {
     return savingApp(this.prisma, userId, appId, () => this.saveNow(userId, appId, source, saved));
   }
 
-  private async saveNow(userId: string, appId: string, source: string, { savedWith = [], pipelines = {} }: SavedApp): Promise<AppDetailView> {
+  private async saveNow(userId: string, appId: string, source: string, { savedWith = [], pipelines = {}, keep = false }: SavedApp): Promise<AppDetailView> {
     const definition = parseApp(source);
     const app = await this.prisma.client.app.findFirst({ where: { appId, userId } });
     const current = app?.currentVersionId
@@ -514,10 +516,14 @@ export class AppsService {
       : null;
     if (!app || !current) throw new NotFoundException();
     const previous = readAppSource(current.source);
-    // M72-T10: its buttons' pipelines held by id: one named otherwise, or bound since, is asked first; one chosen
-    // otherwise is a change of its own, though the text is the same.
+    // M72-T10: its buttons' pipelines held by id: one named otherwise, or bound since, is asked first (a save of several
+    // keeps it as held instead, and says so); one chosen otherwise is a change of its own, though the text is the same.
     const heldRefs = (current.refs as AppRefs | null)?.pipelines ?? null;
-    const { refs: appRefs, questions } = await this.appRefsOf(userId, definition, { named: buttonRuns(previous), refs: heldRefs }, pipelines);
+    const resolved = await this.appRefsOf(userId, definition, { named: buttonRuns(previous), refs: heldRefs }, pipelines);
+    const { pipelines: bound, questions, kept } = keep
+      ? keptAsHeld({ ...resolved, pipelines: resolved.refs.pipelines })
+      : { pipelines: resolved.refs.pipelines, questions: resolved.questions, kept: [] };
+    const appRefs = { pipelines: bound };
     if (questions.length > 0) {
       throw new ConflictException({
         message: `${questions.map((q) => q.message).join("; ")}. Nothing was saved`,
@@ -527,6 +533,7 @@ export class AppsService {
     const names = (await this.currentNames(userId)).pipelines;
     const changes = [...diffApps(previous, definition), ...boundChanges(heldRefs, appRefs.pipelines, names)];
     if (changes.length === 0) throw new UnprocessableEntityException("No changes compared to the current version");
+    changes.push(...kept);
 
     const refusal = await this.refusalOf(userId, { appId, name: app.name, definition: previous }, definition, savedWith);
     if (refusal) throw new ConflictException(refusal);

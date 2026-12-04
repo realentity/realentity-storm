@@ -1,5 +1,5 @@
 import { NotFoundException } from "@nestjs/common";
-import { boundChanges, resolvePipelineRefs } from "./pipeline-refs";
+import { boundChanges, keptAsHeld, resolvePipelineRefs } from "./pipeline-refs";
 
 // M72-T10 (references by id): the pipelines a version's text names, bound by id
 describe("resolvePipelineRefs", () => {
@@ -66,5 +66,25 @@ describe("boundChanges", () => {
     ]);
     expect(boundChanges({ Jobs: "p-jobs" }, {}, names)).toEqual(['"Jobs" is no pipeline']);
     expect(boundChanges(undefined, {}, names)).toEqual([]);
+  });
+});
+
+// M72-T10 (decided 2026-12-04): a save of several asks nothing, it keeps what would be asked as it is held
+describe("keptAsHeld", () => {
+  it("binds the one held, leaves a name bound to none so, and says each", () => {
+    const pipelines = [
+      { pipelineId: "p-jobs", name: "Jobs" },
+      { pipelineId: "p-old", name: "Jobs daily" },
+      { pipelineId: "p-digest", name: "Weekly digest" },
+    ];
+    const held = { named: ["Jobs", "Weekly digest", "Later"], refs: { Jobs: "p-old" } };
+    const resolved = resolvePipelineRefs(["Jobs", "Weekly digest", "Later"], held, pipelines);
+    expect(resolved.questions).toHaveLength(2);
+    expect(keptAsHeld(resolved)).toEqual({
+      pipelines: { Jobs: "p-old" },
+      questions: [],
+      unbound: ["Later", "Weekly digest"],
+      kept: ['"Jobs" kept as the pipeline it was, "Jobs daily"', '"Weekly digest" left with no pipeline, as it was: choose it in the editor'],
+    });
   });
 });

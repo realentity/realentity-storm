@@ -68,6 +68,29 @@ export function resolvePipelineRefs(
   return resolved;
 }
 
+/**
+ * M72-T10 (decided 2026-12-04): a save of several at once (Save all, an import) asks nothing: what would be asked is
+ * kept as it is held, the one held bound, a name bound to none left so. Each is said in a line, for the version's
+ * change summary; the user changes it with the pickers in the editor or the designer.
+ */
+export function keptAsHeld(resolved: ResolvedPipelineRefs): ResolvedPipelineRefs & { kept: string[] } {
+  const kept: string[] = [];
+  const pipelines = { ...resolved.pipelines };
+  const unbound = [...resolved.unbound];
+  for (const { question } of resolved.questions) {
+    // A pipeline's question always has the name in the text.
+    if (question.text === null) continue;
+    if (question.held) {
+      pipelines[question.text] = question.held.id;
+      kept.push(`"${question.text}" kept as the pipeline it was, "${question.held.name}"`);
+    } else {
+      unbound.push(question.text);
+      kept.push(`"${question.text}" left with no pipeline, as it was: choose it in the editor`);
+    }
+  }
+  return { pipelines, questions: [], unbound, kept };
+}
+
 function question(text: string, held: PipelineRow | null, match: PipelineRow | null, message: string) {
   return {
     message,

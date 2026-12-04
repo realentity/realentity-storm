@@ -244,11 +244,12 @@ export class AppDraftsService {
     let appId = checked.existing?.appId ?? null;
     if (!appId) appId = (await this.apps.create(userId, latest.source)).appId;
     // Its other pipelines and its data were checked against it, and are again there; the draft's next versions follow.
-    else if (checked.appChanges) await this.apps.save(userId, appId, latest.source, { savedWith: names });
+    else if (checked.appChanges) await this.apps.save(userId, appId, latest.source, { savedWith: names, keep: true });
     // M72-T10: in this App, by its id; what they name of each other bound among themselves once all are saved.
     const saved: Record<string, string> = {};
     for (const { name, source, pipelineId, changed } of checked.writes) {
-      const options = { builderChatId: chatId ?? undefined, app: appId };
+      // A save of several asks nothing: what it would ask is kept as held, and said in the version (decided 2026-12-04).
+      const options = { builderChatId: chatId ?? undefined, app: appId, keep: true };
       if (!pipelineId) saved[name] = (await this.pipelines.create(userId, source, options)).pipelineId;
       else {
         if (changed) await this.pipelines.addVersion(userId, pipelineId, source, options);
