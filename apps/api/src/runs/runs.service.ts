@@ -1,4 +1,4 @@
-import { Integrations, realEvent, type Prisma, type Takeover } from "@realentity/storm-db";
+import { AppPausedError, assertRuns, Integrations, realEvent, type Prisma, type PrismaClient, type Takeover } from "@realentity/storm-db";
 import { JobQueue } from "@realentity/storm-queue";
 import {
   type CompiledDefinition,
@@ -70,6 +70,8 @@ export class RunsService {
     await this.controls.assertNotPaused(userId);
     const version = await this.prisma.client.pipelineVersion.findUniqueOrThrow({ where: { pipelineVersionId } });
     if (!version.savedAt && !dryRun) throw new ConflictException("A draft only gets dry runs; save it first");
+    // M72-T7e: however it would start (a button, Run, Telegram, a recipe); a dry run does, as it changes no data.
+    if (!dryRun) await refusedWhilePaused(this.prisma.client, userId, version.definition);
     const definition = version.definition as unknown as CompiledDefinition;
     // A pipeline started by an event or a webhook gets one in a dry run, so {{trigger.*}} has values: a real one when
     // there is one (its last real event, a start scheduled for it, an item of the type it watches), else an example.
@@ -184,6 +186,10 @@ export class RunsService {
     if (!run) throw new NotFoundException();
     const check = this.retryCheck(run.status, run.steps);
     if (!check?.possible) throw new ConflictException(check?.reason ?? "Only a failed run can be retried");
+    if (!run.dryRun) {
+      const { definition } = await this.prisma.client.pipelineVersion.findUniqueOrThrow({ where: { pipelineVersionId: run.pipelineVersionId } });
+      await refusedWhilePaused(this.prisma.client, userId, definition);
+    }
     await this.prisma.client.$transaction([
       this.prisma.client.step.deleteMany({ where: { runId, status: "FAILED" } }),
       this.prisma.client.run.update({ where: { runId }, data: { status: "QUEUED", finishedAt: null, summary: null, resumeAt: null } }),
@@ -313,4 +319,13 @@ function runSummary(run: RunWithPipeline, costUsd: number): RunSummaryView {
     finishedAt: run.finishedAt?.toISOString() ?? null,
     resumeAt: run.resumeAt?.toISOString() ?? null,
   };
+}
+
+/** M72-T7e: a new run of a paused App's pipeline is refused, saying why. */
+async function refusedWhilePaused(prisma: PrismaClient, userId: string, definition: unknown): Promise<void> {
+  try {
+    await assertRuns(prisma, userId, definition);
+  } catch (error) {
+    throw error instanceof AppPausedError ? new ConflictException(error.message) : error;
+  }
 }

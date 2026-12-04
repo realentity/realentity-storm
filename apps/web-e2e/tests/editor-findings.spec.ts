@@ -22,7 +22,7 @@ async function createApp(page: Page, name: string): Promise<AppDetailView> {
 test("on cards: a new pipeline has no made-up description, its address shown up front, a site allowed from the card", async ({ page }) => {
   const app = await createApp(page, unique("Posts"));
   await page.goto("/pipelines/new");
-  await page.getByTestId("pipeline-app").selectOption(app.name);
+  await page.getByTestId("pipeline-app").selectOption({ label: `in ${app.name}` });
   await addStep(page, "http.fetch");
   // Its address is shown without More, and a data step's type in an App.
   const url = card(page, "fetch").getByTestId("input-url");

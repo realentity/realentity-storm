@@ -447,9 +447,9 @@ export const CORE_STEPS: StepDefinition[] = [
   {
     type: "data.dedupe",
     description:
-      "Removes items whose `key` field repeats, keeping the first; with `againstType` (a type of the pipeline's App, " +
-      "M33), also the items whose key is already an entity of it, so each comes through once; with `againstCollection` " +
-      "(M71), the items already saved in that list of yours (data.save's `collection`, the same `key`).",
+      "Removes items whose `key` field repeats, keeping the first; with `againstType` (a type of the pipeline's App), " +
+      "also the items whose key is already an entity of it, so each comes through once; with `againstCollection`, " +
+      "the items already saved in that list of yours (data.save's `collection`, the same `key`).",
     sideEffect: false,
     saasSafe: true,
     input: z.object({
@@ -482,7 +482,7 @@ export const CORE_STEPS: StepDefinition[] = [
       "Saves items and says what changed since the last save. With " +
       "`collection`: into that named list, one item per `key`; `changed` compares `fields` (default every field); " +
       "`complete: true` means the items are the whole list, so missing ones are `removed`. With `type` (a type of the " +
-      "pipeline's App, M30): as entities of that type, by its key; each field read as its kind, a wrong one left out " +
+      "pipeline's App): as entities of that type, by its key; each field read as its kind, a wrong one left out " +
       "and said in `invalid`, an item without a required field not saved.",
     sideEffect: false,
     // M52: an encrypted field's value stays sealed into an encrypted field of the App (sealed again for its entity).
@@ -509,7 +509,7 @@ export const CORE_STEPS: StepDefinition[] = [
         .min(1)
         .max(40)
         .optional()
-        .describe("with type: move each item to this stage, as its type's moves allow a pipeline (M33)"),
+        .describe("with type: move each item to this stage, as its type's moves allow a pipeline"),
     }).refine((i) => i.collection !== undefined || i.type !== undefined, "data.save needs `collection` (a list of yours) or `type` (a type of the pipeline's App)"),
     output: z.object({
       /** A dry run: that nothing was saved, and what a run would save (the counts are that). */
@@ -537,9 +537,9 @@ export const CORE_STEPS: StepDefinition[] = [
   {
     type: "data.read",
     description:
-      "Reads entities of a type of the pipeline's App (M30), as items: their fields, mine included. `where` keeps " +
+      "Reads entities of a type of the pipeline's App, as items: their fields, mine included. `where` keeps " +
       'those matching every condition (as data.filter, on the type\'s fields), `sort` orders them ("-salary": highest ' +
-      "first), `limit` caps them; `removed: true` reads the removed ones instead. `stageDates: true` (M71) adds " +
+      "first), `limit` caps them; `removed: true` reads the removed ones instead. `stageDates: true` adds " +
       '"@stages": when each entity first reached each stage (data.save never keeps an @ name).',
     sideEffect: false,
     saasSafe: true,
@@ -566,7 +566,7 @@ export const CORE_STEPS: StepDefinition[] = [
       "previous, change, changePct, min, max, count, direction (new, up, down, same), lowest (the lowest so far), " +
       "usualChange (the median change between the earlier values, once there are 3) and vsUsual (change ÷ usualChange: " +
       "3 is three times the usual growth), median (of the earlier values kept, once there are 2) and vsMedian (value ÷ " +
-      'median: 1.3 is 30% above the usual, M71). The value may be text such as "1 299,00 лв.". Filter on it with ' +
+      'median: 1.3 is 30% above the usual). The value may be text such as "1 299,00 лв.". Filter on it with ' +
       "data.filter, e.g. history.change lt 0, or tell once with data.alert, e.g. history.vsUsual above 3.",
     sideEffect: false,
     saasSafe: true,
@@ -605,7 +605,10 @@ export const CORE_STEPS: StepDefinition[] = [
       "`above`, per `key`, remembered between runs. `crossed` has the items that went past the line in this run, " +
       "`cleared` those back past `clearAt` (default: the line; set it a little further, e.g. below 10 and clearAt 12, " +
       "so a value going back and forth isn't told every time). Each gets `alert` (value, line, since); `text` says " +
-      "both, a line each, for a message with `when`. A dry run remembers nothing.",
+      "both, a line each, for a message with `when` ({{alert.text}}). A dry run remembers nothing. \"Tell me when it " +
+      "goes below / above N\" on a schedule is this, not data.filter, which would tell on every run. An API's JSON that " +
+      "isn't a list of objects is shaped with data.map first; \"faster than usual\" is data.history, then this on " +
+      "history.vsUsual.",
     sideEffect: false,
     saasSafe: true,
     input: z
@@ -707,7 +710,7 @@ export const CORE_STEPS: StepDefinition[] = [
   {
     type: "http.check",
     description:
-      "Checks whether a web address answers (M47, an uptime monitor): `state` up or down, the HTTP `status`, `ms` to " +
+      "Checks whether a web address answers (an uptime monitor): `state` up or down, the HTTP `status`, `ms` to " +
       "the answer, and for https the certificate's expiry (`certExpires`, `certDays`). Up: the status is `expect`, else " +
       "any 2xx or 3xx. It never fails the step (a timeout, a refused connection, a bad certificate are `down` with the " +
       "`error`) and never reads the page. The address is written in the pipeline or comes from a field of mine of an " +
@@ -739,7 +742,7 @@ export const CORE_STEPS: StepDefinition[] = [
   {
     type: "net.check",
     description:
-      "Checks whether a host answers (M47): `kind` tcp (a connection to `port`) or ping (one ICMP echo). `state` up or " +
+      "Checks whether a host answers: `kind` tcp (a connection to `port`) or ping (one ICMP echo). `state` up or " +
       "down, `ms`, `error`. Never fails the step. The host is written in the pipeline or comes from a field of mine of " +
       "an App entity: only such a one may be a private, LAN or Tailscale address; a cloud's metadata or a link-local " +
       "address never. Ping needs the system's ping and ICMP allowed: where it isn't, the check says so (use tcp).",
@@ -791,7 +794,8 @@ export const CORE_STEPS: StepDefinition[] = [
       "page's schema.org data or price meta tags without a browser; a page without them, or one that refuses, opens in " +
       "the headless browser, and with no data there either the cheap model reads the price from its text. `id` is the " +
       "product and the variant asked for: the key for data.history. Only hosts in policy.allowedDomains; a `url` that is " +
-      "a field of mine ({{item.url}} over data.read's items of a type of mine, M71) is read on its own host too.",
+      "a field of mine ({{item.url}} over data.read's items of a type of mine) is read on its own host too. A price " +
+      "watch of chosen products is this, then data.history keyed on id; browser.extract only for a whole search's results.",
     sideEffect: false,
     llm: true,
     saasSafe: true,
@@ -849,7 +853,7 @@ export const CORE_STEPS: StepDefinition[] = [
     type: "llm.score",
     description:
       "Scores each item 0–100 against `against` (a profile, a role, any criteria text); `top` keeps the best N. " +
-      "`examples` (M71): earlier items with what came of them (an outcome: an interview, a rejection, no answer), " +
+      "`examples`: earlier items with what came of them (an outcome: an interview, a rejection, no answer), " +
       "which calibrate the scores: an item like those that went well scores higher, the criteria first.",
     sideEffect: false,
     llm: true,
@@ -903,7 +907,7 @@ export const CORE_STEPS: StepDefinition[] = [
       "Reads named fields out of `content` (an email, a page's text) with the LLM: `fields` maps each name to what it " +
       "is. `values` has each as text (\"\" when the content doesn't say), `missing` the ones it doesn't, `found` is " +
       "true when none is missing. Dates and times come as ISO 8601 with the offset the content implies (else " +
-      "`timeZone`'s), e.g. 2026-11-12T10:00:00+02:00. `files` (M46): an entity's images and PDFs of the pipeline's App " +
+      "`timeZone`'s), e.g. 2026-11-12T10:00:00+02:00. `files`: an entity's images and PDFs of the pipeline's App " +
       "({{item.scan}}, {{trigger.item.receipt}}), which the model sees too: a receipt's merchant, a warranty's date; " +
       "an empty one is skipped. Not for a score or how well something fits criteria: that is llm.score.",
     sideEffect: false,
@@ -1004,7 +1008,7 @@ export const CORE_STEPS: StepDefinition[] = [
     type: "email.attachments",
     setup: "email",
     description:
-      "Reads the text of each email's readable attachments (PDFs, Word documents, text files), M71: `messages` come " +
+      "Reads the text of each email's readable attachments (PDFs, Word documents, text files): `messages` come " +
       "back with `files` (filename, contentType, text, truncated) and `attachmentText`, all of it in one text, for " +
       "llm.extract's content ({{item}}). `maxFiles` per email, `maxChars` per file; a file that can't be read is left " +
       "out and said in `problems`. `mailbox` must be the one the messages were read from (email.fetch's). Put " +
@@ -1031,7 +1035,7 @@ export const CORE_STEPS: StepDefinition[] = [
   {
     type: "topic.match",
     description:
-      "Which of the user's topics (M41, docs/design.md §8.1) each email belongs to: their exact directions and the thread " +
+      "Which of the user's topics each email belongs to: their exact directions and the thread " +
       "first, without an LLM; the cheap model only for emails no direction settles. An email may have several topics; " +
       "none is normal. Found by a direction or the thread: LINKED; only by the LLM: SUGGESTED, waiting for the user on the " +
       "Topics page; the user's own decisions stay. Use it after triage (email.classify's kept), not on all mail. `linked`: " +
@@ -1059,7 +1063,7 @@ export const CORE_STEPS: StepDefinition[] = [
   {
     type: "topic.extract",
     description:
-      "What `messages` state that is worth remembering about the topics they belong to (M42, docs/design.md §8.1): " +
+      "What `messages` state that is worth remembering about the topics they belong to: " +
       "decisions, dates, numbers, owners, requirements, and changes to them. Only emails linked to a topic (topic.match's " +
       "`linked`; suggested links wait for the user) are read, without their quoted thread. The cheap model first asks " +
       "whether an email states anything at all (most don't); only those go to the writing model, which compares them with " +
@@ -1092,7 +1096,7 @@ export const CORE_STEPS: StepDefinition[] = [
     type: "topic.apply",
     description:
       "Writes fact proposals the user approved at a gate.review of the same run (topic.extract's or topic.tidy's " +
-      "proposals; M42, M44-T8): a new fact, a change (the old one superseded, kept as history), a conflict (both in " +
+      "proposals): a new fact, a change (the old one superseded, kept as history), a conflict (both in " +
       "dispute, for the user to settle), a merge (the facts superseded by the one that says them together) or a retired " +
       "fact (superseded, kept as history); a merge or retirement of facts that changed since is skipped. " +
       "Evidence counts by its source's date: a change older than the fact it replaces goes into the history. Each is a " +
@@ -1109,7 +1113,7 @@ export const CORE_STEPS: StepDefinition[] = [
   {
     type: "topic.tidy",
     description:
-      "A periodic tidy-up of the topics' facts (M44-T8, docs/design.md §8.1): for each active topic with more current " +
+      "A periodic tidy-up of the topics' facts: for each active topic with more current " +
       "facts than fit in a draft (the room its Facts card shows), the writing model proposes to merge facts that say " +
       "parts of one thing into one statement, and to retire facts that no longer hold (a date that has passed, a status a " +
       "later fact overtook). `proposals` go to gate.review (items: proposals, when: proposals), then topic.apply: merged " +
@@ -1134,7 +1138,7 @@ export const CORE_STEPS: StepDefinition[] = [
   {
     type: "git.changes",
     description:
-      "The files changed in the user's topics' GitHub sources since each was last indexed (M43, docs/design.md §8.1): at " +
+      "The files changed in the user's topics' GitHub sources since each was last indexed: at " +
       "each source's branch head, only text files under its path; the first read lists every one. Seeing that nothing " +
       "changed is one API call, no LLM. A private repository's token is a credential for api.github.com only. Reads " +
       "only: topic.index (with: changes, sources) indexes them and moves each source on, so a failed index is read again.",
@@ -1153,8 +1157,8 @@ export const CORE_STEPS: StepDefinition[] = [
     type: "topic.attachments",
     description:
       "The readable attachments (PDFs, Word documents, text files) of emails linked to a topic become its sources, by reference (the " +
-      "email, its mailbox and UID, the file's name: never a copy), and their passages are indexed for drafts to quote " +
-      "(M43, docs/design.md §8.1). An attachment never changes: it is read once, again only after a rebuild on the " +
+      "email, its mailbox and UID, the file's name: never a copy), and their passages are indexed for drafts to quote. " +
+      "An attachment never changes: it is read once, again only after a rebuild on the " +
       "Topics page. `mailbox` must be the one `messages` were read from (email.fetch's; a UID means something only " +
       "there): give it the inbox's triaged emails, not the Sent folder's. A dry run reads and writes nothing.",
     sideEffect: false,
@@ -1172,7 +1176,7 @@ export const CORE_STEPS: StepDefinition[] = [
   {
     type: "drive.changes",
     description:
-      "The files changed in the user's topics' Google Drive sources (M43-T2, docs/design.md §8.1): a folder and its " +
+      "The files changed in the user's topics' Google Drive sources: a folder and its " +
       "subfolders, read through the user's Google connection (read-only Drive access, allowed at the sign-in in " +
       "Settings). Google Docs (as Markdown), Slides, PDFs, Word documents (.docx) and text files under the source's path. Seeing that nothing " +
       "changed is one call to Drive's changes list, no LLM; the first read lists the folder. A file deleted, trashed or " +
@@ -1191,7 +1195,7 @@ export const CORE_STEPS: StepDefinition[] = [
   {
     type: "topic.index",
     description:
-      "Indexes git.changes' and drive.changes' files into their topics' passages (M43): each file split at its headings, " +
+      "Indexes git.changes' and drive.changes' files into their topics' passages: each file split at its headings, " +
       "with its path and commit (a Drive file: its version) and, with an embeddings provider, its embedding; a removed " +
       "file's passages go. Each source is then marked read where it was read to. The index is a cache: deleted (the " +
       "topic's page: Rebuild), the next read makes the same passages. Drafts get the passages closest to the email. " +
@@ -1240,9 +1244,9 @@ export const CORE_STEPS: StepDefinition[] = [
     type: "email.awaiting",
     setup: "email",
     description:
-      "The user's sent emails that got no answer (M22): threads whose last message is the user's (the Sent folder), older than " +
+      "The user's sent emails that got no answer: threads whose last message is the user's (the Sent folder), older than " +
       "`afterDays`, with nothing from the other side in `mailbox` since. Every such thread, each run: keeping track is the " +
-      "pipeline's (an App's rows; data.dedupe against a collection, M71). Draft the nudge with email.draftFollowUp (message: " +
+      "pipeline's (an App's rows; data.dedupe against a collection). Draft the nudge with email.draftFollowUp (message: " +
       "{{item.message}}) and send it with email.send to {{item.to}}, inReplyTo {{item.message.messageId}}, " +
       "references {{item.references}}. Read-only.",
     sideEffect: false,
@@ -1297,7 +1301,7 @@ export const CORE_STEPS: StepDefinition[] = [
     description:
       "Sends an email from one of the user's email accounts (SMTP); with `inReplyTo` (and the original's `references`) a reply in " +
       "the same thread: the message replied to is added to the references. A reply goes from the account the email came to: " +
-      "account {{item.message.account}} (or the item's own `account`). `attachments` (M59-T1): files kept in the " +
+      "account {{item.message.account}} (or the item's own `account`). `attachments`: files kept in the " +
       "pipeline's App, an entity's file field or a list of them (a receipt: {{trigger.item.document}}; the papers picked: " +
       "{{pick.selected.document}}), at most 20 and 18 MB together; the gate shows them by name and size, and only " +
       "those files go.",
@@ -1349,7 +1353,8 @@ export const CORE_STEPS: StepDefinition[] = [
       "Creates an event in the user's Google Calendar: `title`, `start`, `end` or `durationMinutes`, `timeZone` (for a time " +
       "without an offset), `description`, `location`, `meet` (a Google Meet link). With `attendees`, Google emails them " +
       "an invitation from the user's account (sendInvites). An event with the same title at the same start already there is " +
-      "not created again (created: false, existing). Behind a gate like every side effect.",
+      "not created again (created: false, existing). Behind a gate like every side effect. A time in an email is read " +
+      "by llm.extract first (as ISO 8601, for `start`).",
     sideEffect: true,
     targets: { attendees: "recipient" },
     saasSafe: true,
@@ -1381,7 +1386,8 @@ export const CORE_STEPS: StepDefinition[] = [
       "Starts another pipeline (by name; its trigger must be { on: flow.later }) `after` a while (30m, 36h, 7d) or " +
       "`at` a time, with `data` as its {{trigger.data}}. Once, unless cancelled first: by flow.cancel with its `key`, " +
       "or by an event matching `cancelOn` (e.g. { event: entity.changed, match: { key: …, by: pipeline } }). " +
-      "Another flow.later with the same key replaces it. A dry run schedules nothing.",
+      "Another flow.later with the same key replaces it. A dry run schedules nothing. For \"later\", \"remind me in N " +
+      "days\" or \"if there's no answer in N days\": the pipeline it starts does what comes then.",
     sideEffect: false,
     saasSafe: true,
     input: z.object({
@@ -1450,7 +1456,9 @@ export const CORE_STEPS: StepDefinition[] = [
       "Reads a list (e.g. job postings) from a site with saved recipes (Recipes page), headless and without an LLM: " +
       "every page up to the recipe's limit, each item's fields plus `source` (the recipe). A list param runs one " +
       "search per value. Read-only. Fails clearly, and marks the recipe broken, when the page no longer matches it; " +
-      "with `fallback`, browser.agent finds the list instead and a fixed recipe is proposed for the user to approve, read with now.",
+      "with `fallback`, browser.agent finds the list instead and a fixed recipe is proposed for the user to approve, read with now. " +
+      "A site without a recipe can't be read yet: the user teaches it first (Recipes page, Teach); a pipeline may name " +
+      "the recipe it will have (\"<site>/search\").",
     sideEffect: false,
     saasSafe: false,
     input: z.object({
@@ -1471,7 +1479,8 @@ export const CORE_STEPS: StepDefinition[] = [
       "Opens each item's own page (the link field the recipe's `detail` names, on the recipe's site) and adds the " +
       "recipe's detail fields to it (a job ad's description, a listing's photos), headless and without an LLM, at the " +
       "recipe's pace. Put it after data.dedupe so only new items are opened. Items over maxItems, or whose page " +
-      "fails, come back as they were. Fails when none of the pages opened has the detail fields (the pages changed). Read-only.",
+      "fails, come back as they were. Fails when none of the pages opened has the detail fields (the pages changed). Read-only. " +
+      "Only for a recipe with detail fields.",
     sideEffect: false,
     saasSafe: false,
     primary: ["items"],
@@ -1490,9 +1499,9 @@ export const CORE_STEPS: StepDefinition[] = [
   {
     type: "browser.teach",
     description:
-      "Teach mode: opens `url` in the live browser; the user brings it to the list to read and press Continue; the LLM " +
-      "proposes a recipe from the page, it is checked on the page (items outlined), and Continue saves it as the next " +
-      "version of `recipe`. Used once per site, not in scheduled pipelines.",
+      "Makes a recipe for browser.extract, once per site and not in scheduled pipelines (teach mode): opens `url` in the " +
+      "live browser; the user brings it to the list to read and press Continue; the LLM proposes a recipe from the page, " +
+      "it is checked on the page (items outlined), and Continue saves it as the next version of `recipe`.",
     sideEffect: false,
     llm: true,
     headed: true,
@@ -1520,7 +1529,9 @@ export const CORE_STEPS: StepDefinition[] = [
       "Opens an application form (a job's, a tender's, a grant's: following the page's Apply button when the form isn't " +
       "there) and reads every field, typing and attaching nothing. Proposes each value from the user's profile (Settings) " +
       "and writes free-text answers following `message`, about `about`; attaches the stored `document` to the form's file " +
-      "field. Its output is the payload for browser.fillAndSubmit, which the user sees and edits at the gate.",
+      "field. Its output is the payload for browser.fillAndSubmit, which the user sees and edits at the gate: map, " +
+      "then fillAndSubmit with url {{map.formUrl}}, both over the same items. A form it can't read (behind dialogs, " +
+      "custom widgets, several pages) is browser.agent's.",
     sideEffect: false,
     llm: true,
     llmOutput: true,
@@ -1606,7 +1617,7 @@ export const CORE_STEPS: StepDefinition[] = [
     type: "file.read",
     description:
       "Reads the text of one of the user's stored documents (`document`, e.g. cv-main), of a file browser.download " +
-      "kept (`artifact`), or of an entity's file of the pipeline's App (`file`: {{item.receipt}}, M46): text files as " +
+      "kept (`artifact`), or of an entity's file of the pipeline's App (`file`: {{item.receipt}}): text files as " +
       "they are, PDFs' and Word documents' (.docx) text (an image: llm.extract's files). Its output also binds a document by content for " +
       "browser.upload.",
     sideEffect: false,
@@ -1632,8 +1643,8 @@ export const CORE_STEPS: StepDefinition[] = [
     type: "file.keep",
     description:
       "Keeps an email's attachments (`message`, from `mailbox`), a file browser.download kept (`artifact`) or a photo or " +
-      "file sent with a Telegram command (`telegram`: {{trigger.file}}, M49; null keeps nothing) as files of the " +
-      "pipeline's App, for `type`'s file or image `field` (M46): checked by content (an image field takes only " +
+      "file sent with a Telegram command (`telegram`: {{trigger.file}}; null keeps nothing) as files of the " +
+      "pipeline's App, for `type`'s file or image `field`: checked by content (an image field takes only " +
       "images), at most `max`. `files` (and `first`) are their references, to put in that field of data.save's items, " +
       "which attaches them to the entity; kept files no entity takes go after a day. Nothing leaves Storm. A dry run " +
       "keeps nothing: `found` says how many it would.",
@@ -1662,7 +1673,9 @@ export const CORE_STEPS: StepDefinition[] = [
       "without a recipe, from the page's accessibility outline: navigate, click, type, select, tick, attach one of " +
       "`documents`, read. Only on the start address's site and the pipeline's allowed domains, at most `maxActions` " +
       "actions. It sends nothing: no submit button is pressed, nothing typed leaves the page, no file is picked. " +
-      "Its recorded actions and final button are the payload of browser.submit, which the user sees at the gate.",
+      "Its recorded actions and final button are the payload of browser.submit, which the user sees at the gate: " +
+      "browser.submit with url {{agent.url}}, and actions, files and submit from its output, over the same items. Keep " +
+      "maxActions low.",
     sideEffect: false,
     llm: true,
     llmOutput: true,

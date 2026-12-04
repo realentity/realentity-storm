@@ -2,7 +2,7 @@ import { type PipelineDetailView } from "@realentity/storm-shared";
 import { NeedsCard } from "../components/NeedsCard";
 import { IconEye, IconPencil, IconPlayerPlay } from "@tabler/icons-react";
 import { useState } from "react";
-import { Link, useNavigate, useParams } from "react-router-dom";
+import { Link, useLocation, useNavigate, useParams } from "react-router-dom";
 import { ExportYaml } from "../components/ImportYaml";
 import { DeleteButton } from "../components/DeleteButton";
 import { toast } from "react-toastify";
@@ -24,6 +24,8 @@ import { useAction, useLoad } from "../lib/use-load";
 export function PipelinePage() {
   const { pipelineId = "" } = useParams();
   const navigate = useNavigate();
+  // M72-T9: from a run's page, a question about that run.
+  const ask = (useLocation().state as { ask?: string } | null)?.ask;
   const catalog = useCatalog();
   const pipeline = useLoad(() => api.pipelines.get(pipelineId), [pipelineId]);
   const runs = useLoad(
@@ -118,7 +120,7 @@ export function PipelinePage() {
               </div>
             </div>
           )}
-          <PipelineChat pipelineId={pipelineId} onSaved={() => pipeline.reload()} />
+          <PipelineChat key={ask ?? "chat"} pipelineId={pipelineId} onSaved={() => pipeline.reload()} ask={ask} />
           <div className="card">
             <div className="card-header">
               <h3 className="card-title">Recent runs</h3>

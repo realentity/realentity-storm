@@ -656,3 +656,78 @@ test("a first App and pipeline say where to start and what each tab holds", asyn
   await expect(page.getByTestId("no-steps")).toContainText("No steps yet");
   await expect(page.getByTestId("tab-intro")).toContainText("same pipeline");
 });
+
+// M72-T7e: a save never changes data: one that the data doesn't allow says why, and changes nothing
+const SHELF = (name: string, fields: string, states = "[new, read, done]") => `name: ${name}
+types:
+  Book:
+    key: id
+    mine: true
+    stages:
+      field: status
+      initial: new
+      states: ${states}
+      moves:
+        - { from: new, to: [done] }
+    fields:
+      id: { type: text, required: true }
+${fields}`;
+const TEXT = (...names: string[]) => names.map((n) => `      ${n}: { type: text }\n`).join("");
+
+async function shelf(page: Page, name: string) {
+  const created = await page.request.post("/api/apps", { data: { source: SHELF(name, TEXT("author", "place")) } });
+  expect(created.status(), await created.text()).toBe(201);
+  const { appId } = (await created.json()) as { appId: string };
+  const added = await page.request.post(`/api/apps/${appId}/pages/Book`, { data: { values: { id: "Dune", author: "Herbert", place: "Attic" } } });
+  expect(added.status(), await added.text()).toBe(201);
+  const book = async () => ((await (await page.request.get(`/api/apps/${appId}/pages/Book/Dune`)).json()) as { row: { value: Record<string, unknown> } }).row.value;
+  return { appId, book };
+}
+
+test("the designer says what the saved data doesn't allow, before Save and when it refuses; the rest can be saved", async ({ page }) => {
+  const name = unique("Shelf");
+  const { appId, book } = await shelf(page, name);
+  const before = await book();
+  const version = async () => ((await (await page.request.get(`/api/apps/${appId}`)).json()) as { version: number }).version;
+  await page.goto(`/apps/${appId}/edit`);
+  await page.getByTestId("tab-yaml").click();
+  // Renamed, and the stage its book is in gone.
+  await page.getByTestId("app-source").fill(SHELF(name, TEXT("writer", "place"), "[read, done]").replace("initial: new", "initial: read").replace("from: new", "from: read"));
+  const issues = page.getByTestId("app-data-issues").getByRole("listitem");
+  const reasons = ["Book.author can't be removed: 1 item has a value", "Book stage new can't be removed: 1 item is in it"];
+  await expect(issues).toHaveText(reasons);
+  await expect(page.getByTestId("app-check")).toContainText("2 problems");
+  await page.getByTestId("save-app").click();
+  const refusal = page.getByRole("alert").filter({ hasText: `The data saved in "${name}" doesn't allow this change` });
+  await expect(refusal.getByRole("listitem")).toHaveText(reasons);
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  expect([await version(), await book()]).toEqual([1, before]);
+
+  // A new field beside it, and another name on the page, are allowed.
+  await page.getByTestId("app-source").fill(SHELF(name, `      author: { type: text, label: Written by }\n${TEXT("place", "writer")}`));
+  await expect(page.getByTestId("app-changes")).toContainText("Book.writer added");
+  await expect(page.getByTestId("app-data-issues")).toHaveCount(0);
+  await page.getByTestId("save-app").click();
+  await expect(page).toHaveURL(new RegExp(`/apps/${appId}$`));
+  expect([await version(), await book()]).toEqual([2, before]);
+});
+
+test("an import the saved data doesn't allow can't update the App; it can be installed as a copy", async ({ page }) => {
+  const name = unique("Shelf");
+  const { appId, book } = await shelf(page, name);
+  const before = await book();
+  await page.goto("/apps");
+  await page.getByTestId("import-yaml").click();
+  await page.getByTestId("import-text").fill(SHELF(name, TEXT("writer", "place")));
+  await page.getByTestId("import-mode-update").check();
+  const dialog = page.getByRole("dialog");
+  const reason = dialog.getByText("can't be removed: 1 item has a value");
+  await expect(reason).toBeVisible();
+  await expect(page.getByTestId("import-save")).toBeDisabled();
+  await page.getByTestId("import-mode-copy").check();
+  await expect(reason).toHaveCount(0);
+  await page.getByTestId("import-save").click();
+  await expect(page).toHaveURL(/\/apps\/[0-9a-f-]{36}$/);
+  expect(page.url()).not.toContain(appId);
+  expect(await book()).toEqual(before);
+});

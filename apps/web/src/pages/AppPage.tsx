@@ -1,10 +1,12 @@
 import { entityValueAt, type AppPipelineView, type DataType, type EntityView } from "@realentity/storm-shared";
 import { NeedsCard } from "../components/NeedsCard";
 import { UsesCard } from "../components/UsesCard";
-import { IconAlertTriangle, IconMessage, IconPencil } from "@tabler/icons-react";
+import { IconAlertTriangle, IconHistory, IconMessage, IconPencil } from "@tabler/icons-react";
 import { useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { AppMap } from "../components/AppMap";
+import { AppDataActions } from "../components/AppDataActions";
+import { PausedNotice, PauseButton } from "../components/AppPause";
 import { DeleteButton } from "../components/DeleteButton";
 import { AppChecklist } from "../components/AppChecklist";
 import { ExportYaml } from "../components/ImportYaml";
@@ -66,6 +68,7 @@ export function AppPage() {
               <IconMessage size={18} className="me-1" />
               Describe a change
             </button>
+            <PauseButton app={data} onChange={app.reload} />
             <ExportYaml what="app" id={appId} />
             <Link to={`/apps/${appId}/edit`} className="btn" data-testid="edit-app">
               <IconPencil size={18} className="me-1" />
@@ -101,6 +104,8 @@ export function AppPage() {
         }
       />
       {data.definition.description && <p className="text-secondary">{data.definition.description}</p>}
+      {data.paused && <PausedNotice paused={data.paused} />}
+      <AppDataActions app={data} onDone={app.reload} />
       <PipelinesOff pipelines={data.pipelines} />
       <AppChecklist appId={appId} />
       <div className="mb-3">
@@ -266,6 +271,12 @@ export function AppPage() {
           <div className="card">
             <div className="card-header">
               <h3 className="card-title">Versions</h3>
+              <div className="card-actions">
+                <Link to={`/apps/${appId}/restore`} className="btn btn-sm" data-testid="restore-app">
+                  <IconHistory size={16} className="me-1" />
+                  Restore
+                </Link>
+              </div>
             </div>
             <div className="list-group list-group-flush">
               {data.versions.map((v) => (

@@ -23,6 +23,7 @@ import { AppEntityPage } from "./pages/AppEntityPage";
 import { AppListPage } from "./pages/AppListPage";
 import { AppPage } from "./pages/AppPage";
 import { AppReportPage } from "./pages/AppReportPage";
+import { AppRestoreListPage, AppRestorePage } from "./pages/AppRestorePage";
 import { AppsPage } from "./pages/AppsPage";
 import { RunPage } from "./pages/RunPage";
 import { RulesPage } from "./pages/RulesPage";
@@ -70,6 +71,8 @@ export function App() {
             <Route path="apps/new" element={<AppEditorPage />} />
             <Route path="apps/:appId" element={<AppPage />} />
             <Route path="apps/:appId/edit" element={<AppEditorPage />} />
+            <Route path="apps/:appId/restore" element={<AppRestoreListPage />} />
+            <Route path="apps/:appId/restore/:point" element={<AppRestorePage />} />
             <Route path="a/:appId" element={<AppHome />} />
             <Route path="a/:appId/:type" element={<AppListPage />} />
             <Route path="a/:appId/:type/:key" element={<AppEntityPage />} />

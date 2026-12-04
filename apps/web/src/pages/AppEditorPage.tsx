@@ -1,21 +1,39 @@
-import { checkAppSource, tabOf, type AppCheckView, type AppDesignerTab, type AppIssue, type AppUsedByView } from "@realentity/storm-shared";
+import {
+  checkAppSource,
+  setButtonRuns,
+  tabOf,
+  type AppCheckView,
+  type AppDesignerTab,
+  type AppDraftConflictView,
+  type AppIssue,
+  type AppUsedByView,
+  type AppDefinition,
+  type ReferenceConflictView,
+} from "@realentity/storm-shared";
 import { IconAlertTriangle, IconArrowBackUp, IconCircleCheck, IconDeviceFloppy, IconFile, IconLoader2 } from "@tabler/icons-react";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Link, useNavigate, useParams } from "react-router-dom";
+import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { toast } from "react-toastify";
 import { parseDocument } from "yaml";
 import { Issues } from "../components/AppIssues";
+import { DataIssues } from "../components/DataIssues";
+import { DraftConflict } from "../components/DraftConflict";
 import { DraftTypeCard } from "../components/DraftTypeCard";
 import { BuilderMarksBanner, EditorChat } from "../components/EditorChat";
 import { PagesDesigner } from "../components/PagesDesigner";
+import { ReferenceQuestions } from "../components/ReferenceQuestions";
+import { PipelinePick, type PipelinePicks } from "../components/PipelinePick";
 import { RenameNote } from "../components/RenameNote";
 import { appMarks, type BuilderMarks } from "../lib/builder-marks";
 import { focusOf } from "../lib/focus";
 import { StagesDesigner } from "../components/StagesDesigner";
 import { AppProperties, TypesDesigner, type DesignerEdit } from "../components/TypesDesigner";
 import { ErrorAlert, Loading, Modal, PageHeader } from "../components/ui";
+import { UsedByList } from "../components/UsedByList";
 import { APP_TEMPLATES, EMPTY_APP } from "../lib/apps";
+import { agreedTo, conflictOf, type SaveAnswers } from "../lib/draft-conflict";
 import { api } from "../lib/endpoints";
+import { bindingsFor, NOTHING_PICKED, referenceConflictOf, withAnswers, type Picked } from "../lib/reference-conflict";
 import { asObject, loose, text } from "../lib/loose-app";
 import { useAction, useLoad } from "../lib/use-load";
 
@@ -40,24 +58,43 @@ export function AppEditorPage() {
   const { appId } = useParams();
   const navigate = useNavigate();
   const existing = useLoad(() => (appId ? api.apps.get(appId) : Promise.resolve(null)), [appId]);
+  // M72-T2: an App's draft opened here (?draft=): its latest version, what is kept in it, Save all saving it whole.
+  const draftId = useSearchParams()[0].get("draft");
+  const draft = useLoad(() => (draftId ? api.appDrafts.get(draftId) : Promise.resolve(null)), [draftId]);
+  const [kept, setKept] = useState<string | null>(null);
+  const [asked, setAsked] = useState<{ conflict: AppDraftConflictView; answers: SaveAnswers } | null>(null);
   const [source, setSource] = useState<string | null>(null);
   const [tab, setTab] = useState<Tab>("types");
   const [line, setLine] = useState<number | null>(null);
   /** What the YAML was before each of the designer's edits, for Undo (typing on the YAML tab is its own). */
   const [undo, setUndo] = useState<string[]>([]);
-  const check = useCheck(source, appId);
+  const [picked, setPicked] = useState<Picked>(NOTHING_PICKED);
+  const check = useCheck(source, appId, bindingsFor(picked, null)?.pipelines);
   // M38-T5: what the user is on (sent to the builder), and what its proposal changed once used here.
   const [focus, setFocus] = useState<string | undefined>(undefined);
   const [marks, setMarks] = useState<BuilderMarks | null>(null);
   const action = useAction();
   // M66-T4: a save that other Apps' uses would no longer fit asks first.
-  const [asking, setAsking] = useState<AppUsedByView[] | null>(null);
+  const [asking, setAsking] = useState<{ usedBy: AppUsedByView[]; answers: SaveAnswers } | null>(null);
+  // M72-T10: what a save asked first (the pipelines its buttons run), for this YAML; and what was picked or answered, by
+  // id: it goes with each check and save while the YAML names the same.
+  const [askedRefs, setAskedRefs] = useState<{ source: string; conflict: ReferenceConflictView; answers: SaveAnswers } | null>(null);
+  const pipelines = useLoad(() => api.pipelines.list(), []);
 
   useEffect(() => {
-    if (existing.data && source === null) setSource(existing.data.source);
-  }, [existing.data, source]);
+    if (source !== null) return;
+    if (!draftId) {
+      if (existing.data) setSource(existing.data.source);
+    } else if (draft.data) {
+      setSource(draft.data.source);
+      setKept(draft.data.source);
+    }
+  }, [existing.data, draft.data, draftId, source]);
 
-  if (appId && source === null) return existing.error ? <ErrorAlert error={existing.error} /> : <Loading />;
+  if ((appId || draftId) && source === null) {
+    const error = existing.error ?? draft.error;
+    return error ? <ErrorAlert error={error} /> : <Loading />;
+  }
   if (source === null) return <StartFrom onStart={setSource} />;
 
   const app = loose(source);
@@ -84,13 +121,58 @@ export function AppEditorPage() {
   };
   const entities = Object.fromEntries((existing.data?.types ?? []).map((t) => [t.name, t.entities]));
 
-  const save = async (sure = false) => {
-    const breaks = check.result?.usedBy ?? [];
-    if (!sure && breaks.length > 0) return setAsking(breaks);
+  const save = async (answers: SaveAnswers = {}, bindings = bindingsFor(picked, null)) => {
     setAsking(null);
-    const saved = await action.run(() => (appId ? api.apps.save(appId, source) : api.apps.create(source)));
+    setAskedRefs(null);
+    if (appId) {
+      // Checked again now: the check here may be behind. What can't be saved is refused below, without asking.
+      const now = await action.run(() => api.apps.check(source, appId));
+      if (!now) return;
+      if (now.ok && !answers.breakUses && now.usedBy.length > 0) return setAsking({ usedBy: now.usedBy, answers });
+    }
+    const saved = await action.run(
+      () => (appId ? api.apps.save(appId, source, bindings?.pipelines) : api.apps.create(source, bindings?.pipelines)),
+      (error) => {
+        const conflict = referenceConflictOf(error);
+        setAskedRefs(conflict && { source, conflict, answers });
+      },
+    );
     if (!saved) return;
     toast.success(`Saved as v${saved.version}`);
+    void navigate(`/apps/${saved.appId}`);
+  };
+  /** M72-T2: what is here kept as the draft's next version (when it changed since). */
+  const keep = async () => {
+    if (!draftId || source === kept) return draft.data;
+    const next = await api.appDrafts.addVersion(draftId, source);
+    setKept(source);
+    return next;
+  };
+  const keepInDraft = async () => {
+    const next = await action.run(keep);
+    if (next) toast.success(`Kept in the draft as version ${next.version}`);
+  };
+  /**
+   * M72-T2: the draft saved whole (its pipelines too). It asks first (M72-T4: the server too, when the check here is
+   * behind) when the saved App changed since it began, or another App's use would no longer fit.
+   */
+  const saveDraft = async (answers: SaveAnswers = {}) => {
+    const breaks = check.result?.usedBy ?? [];
+    if (!answers.breakUses && breaks.length > 0) return setAsking({ usedBy: breaks, answers });
+    setAsking(null);
+    setAsked(null);
+    const saved = await action.run(
+      async () => {
+        await keep();
+        return api.appDrafts.save(draftId!, answers);
+      },
+      (error) => {
+        const conflict = conflictOf(error);
+        setAsked(conflict && { conflict, answers });
+      },
+    );
+    if (!saved?.appId) return;
+    toast.success(`Saved "${saved.name}" and ${saved.pipelines.length} pipeline(s)`);
     void navigate(`/apps/${saved.appId}`);
   };
 
@@ -98,7 +180,13 @@ export function AppEditorPage() {
     <>
       <PageHeader
         pretitle={existing.data ? <Link to={`/apps/${existing.data.appId}`}>{existing.data.name}</Link> : <Link to="/apps">Apps</Link>}
-        title={existing.data ? `Design: next is v${(existing.data.version ?? 0) + 1}` : `New App: ${app.name ?? "…"}`}
+        title={
+          draft.data
+            ? `Draft: ${draft.data.name}${source === kept ? "" : ", changed here"}`
+            : existing.data
+              ? `Design: next is v${(existing.data.version ?? 0) + 1}`
+              : `New App: ${app.name ?? "…"}`
+        }
         actions={
           <div className="btn-list">
             <button
@@ -115,23 +203,75 @@ export function AppEditorPage() {
               <IconArrowBackUp size={18} className="me-1" />
               Undo
             </button>
-            <button
-              type="button"
-              className="btn btn-primary"
-              disabled={action.busy || !source.trim()}
-              onClick={() => void save()}
-              data-testid="save-app"
-            >
-              <IconDeviceFloppy size={18} className="me-1" />
-              Save
-            </button>
+            {draftId ? (
+              <>
+                <button type="button" className="btn" disabled={action.busy || source === kept} onClick={() => void keepInDraft()} data-testid="keep-in-draft">
+                  Keep in the draft
+                </button>
+                <button type="button" className="btn btn-primary" disabled={action.busy || !source.trim()} onClick={() => void saveDraft()} data-testid="save-draft">
+                  <IconDeviceFloppy size={18} className="me-1" />
+                  Save all
+                </button>
+              </>
+            ) : (
+              <button
+                type="button"
+                className="btn btn-primary"
+                disabled={action.busy || !source.trim()}
+                onClick={() => void save()}
+                data-testid="save-app"
+              >
+                <IconDeviceFloppy size={18} className="me-1" />
+                Save
+              </button>
+            )}
           </div>
         }
       />
       <div className="row g-3">
         {/* M38-T1: the diagram and the pages take the page's width; the check goes under them. */}
         <div className={wide ? "col-12" : "col-xl-8"}>
-          <ErrorAlert error={action.error} />
+          {draft.data && (
+            <div className="alert alert-info" data-testid="draft-note">
+              Not saved yet: the draft of {draft.data.appId ? `"${draft.data.name}"` : `the new App "${draft.data.name}"`}, version {draft.data.version}.
+              {draft.data.pipelines.length > 0 && ` Save all saves its pipelines too: ${draft.data.pipelines.join(", ")}.`} A change here is kept in
+              it with Keep in the draft, and its chat goes on from there.
+              {draft.data.restored && (
+                <div className="mt-2" data-testid="draft-restored">
+                  {draft.data.restored}
+                </div>
+              )}
+            </div>
+          )}
+          {asked ? (
+            <div className="mb-3">
+              <DraftConflict
+                conflict={asked.conflict}
+                busy={action.busy}
+                onSave={() => void saveDraft(agreedTo(asked.answers, asked.conflict))}
+                onKeep={() => setAsked(null)}
+                testId="draft-conflict"
+                saveTestId="save-draft-over-changes"
+              />
+            </div>
+          ) : askedRefs?.source === source ? (
+            <div className="mb-3">
+              <ReferenceQuestions
+                conflict={askedRefs.conflict}
+                busy={action.busy}
+                action="Save"
+                onAnswer={(choices) => {
+                  void save(askedRefs.answers, bindingsFor(withAnswers(picked, askedRefs.conflict.questions, choices), null));
+                }}
+                onCancel={() => {
+                  setAskedRefs(null);
+                  action.clearError();
+                }}
+              />
+            </div>
+          ) : (
+            <ErrorAlert error={action.error} />
+          )}
           <Issues issues={general} onLine={showLine} testId="app-issues" />
           <div className="card">
             <AppProperties
@@ -203,24 +343,25 @@ export function AppEditorPage() {
         </div>
         <div className={`${wide ? "col-12" : "col-xl-4"} d-flex flex-column gap-3`}>
           <CheckCard check={check} isNew={!appId} />
+          {/* M72-T10: what its buttons start, picked by id; Save all of a draft keeps them as held (it takes no picks). */}
+          {!draftId && (
+            <ButtonsCard
+              runs={buttonRunsOf(source)}
+              picks={{
+                pipelines: (pipelines.data ?? []).filter((p) => p.currentVersion !== null).map((p) => ({ id: p.pipelineId, name: p.name })),
+                bound: { ...check.result?.buttons, ...picked.pipelines },
+                onPick: (name, id) => setPicked((p) => ({ ...p, pipelines: { ...p.pipelines, [name]: id } })),
+              }}
+              onName={(from, to) => edit((s) => setButtonRuns(s, from, to))}
+              editable={editable}
+            />
+          )}
           {asking && (
-            <Modal
-              title="Other Apps read what this changes"
+            <AskModal
+              usedBy={asking.usedBy}
               onClose={() => setAsking(null)}
-              footer={
-                <>
-                  <button type="button" className="btn" onClick={() => setAsking(null)}>
-                    Keep editing
-                  </button>
-                  <button type="button" className="btn btn-warning" onClick={() => void save(true)} data-testid="save-anyway">
-                    Save anyway
-                  </button>
-                </>
-              }
-            >
-              <p>After this save, each of these will need its data chosen again (or its App changed):</p>
-              <UsedByList usedBy={asking} />
-            </Modal>
+              onSave={() => void (draftId ? saveDraft : save)({ ...asking.answers, breakUses: true })}
+            />
           )}
           <EditorChat
             appId={appId}
@@ -248,7 +389,7 @@ export function AppEditorPage() {
 }
 
 /** The draft checked a moment after typing stops; the last answer kept while the next one comes. */
-function useCheck(source: string | null, appId: string | undefined) {
+function useCheck(source: string | null, appId: string | undefined, pipelines?: Record<string, string | null>) {
   const [result, setResult] = useState<{ source: string; view: AppCheckView } | null>(null);
   const [error, setError] = useState<unknown>(null);
   const latest = useRef(0);
@@ -257,7 +398,7 @@ function useCheck(source: string | null, appId: string | undefined) {
     const ticket = ++latest.current;
     const timer = setTimeout(() => {
       api.apps
-        .check(source, appId)
+        .check(source, appId, pipelines)
         .then((view) => {
           if (ticket !== latest.current) return;
           setResult({ source, view });
@@ -266,7 +407,9 @@ function useCheck(source: string | null, appId: string | undefined) {
         .catch((e: unknown) => ticket === latest.current && setError(e));
     }, 400);
     return () => clearTimeout(timer);
-  }, [source, appId]);
+    // The picks by what they are, not by the object made each render.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [source, appId, JSON.stringify(pipelines ?? null)]);
   return { result: result?.view ?? null, checking: result?.source !== source && !error, error };
 }
 
@@ -335,22 +478,9 @@ function StartFrom({ onStart }: { onStart: (source: string) => void }) {
   );
 }
 
-/** M66-T4: other Apps' uses a draft would no longer fit, and why. */
-function UsedByList({ usedBy }: Readonly<{ usedBy: AppUsedByView[] }>) {
-  return (
-    <ul className="small mb-0 ps-3" data-testid="used-by-list">
-      {usedBy.map((u) => (
-        <li key={`${u.appId}:${u.use}`}>
-          <Link to={`/apps/${u.appId}`}>{u.app}</Link> reads its {u.type} ({u.fields.join(", ")}): {u.problems?.join("; ")}
-        </li>
-      ))}
-    </ul>
-  );
-}
-
 function CheckCard({ check, isNew }: { check: ReturnType<typeof useCheck>; isNew: boolean }) {
   const view = check.result;
-  const problems = (view?.errors.length ?? 0) + (view?.pipelines.length ?? 0);
+  const problems = (view?.errors.length ?? 0) + (view?.pipelines.length ?? 0) + (view?.data.length ?? 0);
   return (
     <div className="card" data-testid="app-check">
       <div className="card-header">
@@ -391,6 +521,17 @@ function CheckCard({ check, isNew }: { check: ReturnType<typeof useCheck>; isNew
           <div data-testid="used-by">
             <div className="fw-bold mb-1">Other Apps read it</div>
             <UsedByList usedBy={view.usedBy} />
+          </div>
+        )}
+        {view && <DataIssues issues={view.data} testId="app-data-issues" />}
+        {view && view.asked.length > 0 && (
+          <div data-testid="app-asked">
+            <div className="fw-bold mb-1">Save will ask</div>
+            <ul className="small mb-0 ps-3">
+              {view.asked.map((a) => (
+                <li key={a}>{a}</li>
+              ))}
+            </ul>
           </div>
         )}
         {!isNew && view && view.errors.length === 0 && (
@@ -465,4 +606,61 @@ function rootOf(source: string): unknown {
   } catch {
     return null;
   }
+}
+
+/** What the designer's Save asks first. */
+function AskModal({ usedBy, onClose, onSave }: Readonly<{ usedBy: AppUsedByView[]; onClose: () => void; onSave: () => void }>) {
+  return (
+    <Modal
+      title="Other Apps read what this changes"
+      onClose={onClose}
+      footer={
+        <>
+          <button type="button" className="btn" onClick={onClose}>
+            Keep editing
+          </button>
+          <button type="button" className="btn btn-warning" onClick={onSave} data-testid="save-anyway">
+            Save anyway
+          </button>
+        </>
+      }
+    >
+      <p>After this save, each of these will need its data chosen again (or its App changed):</p>
+      <UsedByList usedBy={usedBy} />
+    </Modal>
+  );
+}
+
+/** The pipelines its buttons' `run` names, as written (the YAML read as it is). */
+function buttonRunsOf(source: string): string[] {
+  const definition: AppDefinition | null = checkAppSource(source).definition;
+  return [...new Set((definition?.pages ?? []).flatMap((p) => ("actions" in p ? p.actions.map((a) => a.run) : [])))];
+}
+
+/**
+ * M72-T10 (references by id): what each of its buttons starts, picked from the user's pipelines: shown as it is bound,
+ * by id, or bound to none; a pick writes the pipeline's name in each button that names it, and binds it by id.
+ */
+function ButtonsCard({
+  runs,
+  picks,
+  onName,
+  editable,
+}: Readonly<{ runs: string[]; picks: PipelinePicks; onName: (from: string, to: string) => void; editable: boolean }>) {
+  if (runs.length === 0) return null;
+  return (
+    <div className="card" data-testid="app-buttons">
+      <div className="card-header">
+        <h3 className="card-title">What its buttons start</h3>
+      </div>
+      <div className="card-body d-flex flex-column gap-2">
+        {runs.map((run) => (
+          <div key={run} className="d-flex align-items-center gap-2 small" data-testid="app-button-run" data-run={run}>
+            <span className="text-secondary">Buttons running &quot;{run}&quot;:</span>
+            <PipelinePick name={run} picks={picks} onName={(to) => onName(run, to)} disabled={!editable} label={`The pipeline "${run}" names`} testId="button-pipeline" />
+          </div>
+        ))}
+      </div>
+    </div>
+  );
 }

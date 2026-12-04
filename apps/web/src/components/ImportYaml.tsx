@@ -17,7 +17,7 @@ const ACTION: Record<BundleItemView["action"], { label: string; badge: string }>
  * M35-T5: "Import YAML": a file (or pasted text) holding an App and its pipelines, or pipelines alone, checked as a
  * whole first: what each would be (new, its next version with what changes, the same) and every problem with its line.
  * When some of it is here already, the user chooses: update it, or install a copy under free names. Import saves all of
- * it, App first, or nothing.
+ * it, App first, or nothing; an update that the saved data doesn't allow is a problem of its App (M72-T7e).
  */
 export function ImportYaml({ onImported }: Readonly<{ onImported?: () => void }>) {
   const [open, setOpen] = useState(false);

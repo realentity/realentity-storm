@@ -1,6 +1,6 @@
 import { type RunDetailView, type RunStepView } from "@realentity/storm-shared";
 import { Fragment, useMemo, useState } from "react";
-import { IconRefresh } from "@tabler/icons-react";
+import { IconMessageQuestion, IconRefresh } from "@tabler/icons-react";
 import { Link, useParams } from "react-router-dom";
 import { toast } from "react-toastify";
 import { LiveView } from "../components/LiveView";
@@ -43,6 +43,13 @@ export function RunPage() {
             Run {r.dryRun && <span className="badge bg-azure-lt">dry run</span>}
             <StatusBadge status={runStatus(r)} />
           </span>
+        }
+        actions={
+          // M72-T9: a question about this run, in a chat on its pipeline's page that only reads.
+          <Link to={`/pipelines/${r.pipelineId}`} state={{ ask: r.runId }} className="btn" data-testid="ask-about-run">
+            <IconMessageQuestion size={18} className="me-1" />
+            Ask about this run
+          </Link>
         }
       />
       <div className="row g-3 mb-3">

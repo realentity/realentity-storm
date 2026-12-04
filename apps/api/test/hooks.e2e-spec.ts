@@ -10,7 +10,7 @@ import { z } from "zod";
 import { TelegramBot } from "../src/telegram/telegram-bot";
 import { TELEGRAM_CHAT_IDLE_MS } from "../src/telegram/telegram-builder";
 import { TELEGRAM_FETCH } from "../src/telegram/telegram-notices";
-import { propose, say, ScriptedChat, stateBrief } from "./support/scripted-chat";
+import { propose, say, ScriptedChat, statePlan } from "./support/scripted-chat";
 import { freeName } from "./support/names";
 import { createTestApp, withTelegram, type TestApp } from "./support/test-app";
 
@@ -532,7 +532,7 @@ describe("M12: the Storm bot and webhooks", () => {
     const chats = () => db.client.builderChat.findMany({ orderBy: { dateCreated: "asc" }, include: { messages: true } });
     /** M70-T1: a new idea is said back first (a brief); the answers scripted already come after it. */
     async function briefed(): Promise<Call> {
-      llm.first(...stateBrief());
+      llm.first(...statePlan());
       return talk("I have an idea.");
     }
 
@@ -544,6 +544,9 @@ describe("M12: the Storm bot and webhooks", () => {
       expect(String(brief.body.text).split("\n")).toEqual([
         "What I'll make: Drafts a reply to each recruiter who writes to me, for me to approve.",
         "Pipeline Recruiter replies, every 15 minutes: reads new email, keeps recruiters', drafts a reply (waits for you: each reply; sends: the reply, to the sender)",
+        "",
+        // M72-T5: what building it costs, about.
+        "About $0.12 to $0.20 to build its part (a rough estimate).",
         "",
         "That's what I'd build: agreed?",
         "",
@@ -634,7 +637,7 @@ describe("M12: the Storm bot and webhooks", () => {
       llm.answer(propose(MORNING, "First"), say("One."));
       await briefed();
       const first = await talk("Say hi every morning");
-      llm.answer(propose({ ...MORNING, name: "Evening hi" }, "Second"), say("Two."));
+      llm.answer(propose({ ...MORNING, name: "Evening hi" }, "Second", MORNING.name), say("Two."));
       const second = await talk("No, in the evening");
 
       await telegram(press(button(first, "Save")!)).expect(200);

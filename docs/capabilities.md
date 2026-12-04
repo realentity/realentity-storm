@@ -189,11 +189,75 @@ types:
   also a PDF, an office document (DOCX, XLSX, ODT, ODS) or text (TXT, MD, CSV), a download. The entity holds
   `{ id, name, mime, size }`, never the bytes; a file replaced or cleared on the form, or whose entity or App is
   deleted, goes with it. A pipeline keeps a file with `file.keep` (an email's attachments, a download) and puts its
-  reference in data.save's item; a save that doesn't name the field keeps the file there. `file.read` reads a file's
+  reference in data.save's item; a save that doesn't name the field keeps the file there, and `null` clears it (the
+  file goes once nothing in its entity names it). `file.read` reads a file's
   text, `llm.extract`'s `files` shows the model its images and PDFs. Only the pipeline's own App's files.
-- **Writing:** each field is read as its kind (`"4 500"` → 4500, an ISO date and time → its date); a wrong one is
-  left out and said in `invalid`; an item without a required field, or without its key, isn't saved. What the type
-  doesn't name is kept with the entity as it came.
+- **Writing:** each field is read as its kind (`"4 500"` → 4500, an ISO date and time → its date). An item is
+  saved over what pipelines wrote before, by one rule for every kind of value (M72):
+
+  | The item gives | The field |
+  | --- | --- |
+  | nothing, or a value of another kind (said in `invalid`) | stays as it was |
+  | `null` | is cleared, a file and an encrypted value too |
+  | `""` | is cleared when it is text (`text`, `longtext`, a list of text); any other kind stays as it was |
+  | a value of its kind | is that value |
+
+  A required field is never cleared, and an item without one, or without its key, isn't saved. To clear a field, a
+  pipeline sends `null`: leaving it out keeps it. What the type doesn't name is the item's, as it came: also a field
+  you removed, when a pipeline still sends it (an encrypted one's as plain text, so change the pipeline too).
+- **Changing an App with data (M72):** saving an App never changes its data: not from the designer, an import, the
+  builder or Restore. A change the data doesn't allow is refused, with the reasons, and nothing is saved:
+  - A field with a value in any item can't be removed, and only its `label`, `help`, `required`, `when`, `match`,
+    `unique` and `caseSensitive` can change, or an enum get new values. For anything else, add a new field. For
+    another name on the pages, change its `label`.
+  - A type with items can't be removed or renamed, nor its key or its own `mine` changed.
+  - A stage with items in it can't be removed. The first stage can't change while items have none set (they count
+    as in the first), nor all stages go while any item has a stage or stage dates.
+  - A field or type added under a name that items already have has to fit all of them. Over such values, a field
+    can't be `mine`, encrypted, a file, an image or a credential.
+
+  Items no longer in their source count too. An import that the data doesn't allow can still be installed as a copy.
+- **Changing an App's data (M72):** on a paused App's page (below), **Change its data**: a field's values deleted
+  (what pipelines wrote and what you set; a field defined inside it stays, and data the App doesn't define goes by its
+  name too), a type's items deleted, a type's stage data deleted (the stage and every date), or the items in one
+  stage, or with none of their own, moved to another (dated there if they weren't; `moves` doesn't limit you), or a
+  field copied to another of its type. The App itself doesn't change: a field emptied so is then removed by an ordinary
+  save, and a copy goes to a field the App has already.
+  - **Look first:** it says how many items, values and files it changes, and nothing changes. Then your yes does
+    exactly that: with the App to itself, it looks again and does nothing if that changed. All of it in one
+    transaction, in batches. Deleted data comes back only from a database backup.
+  - **Refused** while the App runs, while a run of it isn't over (dry runs too), and while something reads what it
+    deletes: a pipeline that wouldn't compile without it, another App that reads it, a page that a save wouldn't change
+    by itself (one showing a type's stage). A field's place on its type's pages isn't a use: the save that removes it
+    takes it off them. The App's own rules don't count, as it doesn't change: a type's title, a sum's currency, a ref
+    from another of its types, its only type. The key can't be deleted, only its type's items.
+  - **What Storm can't check:** a pipeline that names the field where the compiler doesn't follow it (a `data.map`
+    expression, `llm.extract`'s fields) is named in the preview; it may still read or write it.
+  - **Copying a field:** to rename `city` to `town`, add `town` and save, copy `city` to `town`, switch the pages and
+    pipelines to `town`, then delete `city`'s values and remove it. The source never changes. What pipelines wrote and
+    what you set go each to the same place, as they are (a value you emptied stays emptied, over the pipelines'), and
+    to a field only you set, the value shown (yours over the pipelines'). An empty list is no value, as nothing is.
+    Each value is read as `data.save` and the forms read it, and only if read back it is the same: a copy never keeps
+    part of a value (`012` to a number, a date-time to a date, a long text to a shorter one), so the item is skipped.
+    So is one whose target has a value already, so it can be run again, and one with something in the way of a nested
+    target. The preview lists what it skips, and why. Neither field is the key or the stage. An encrypted field can't
+    be copied (Storm doesn't open it); plain text copied to one is sealed there. A ref goes only to one pointing at the
+    same type, a credential only to one for the same host, a file to a file field, an image to either: each way round.
+    An item's own file gets a copy of its own, on disk and as the item's; the preview says the space it takes, and a
+    copy that fails leaves no file behind.
+  - A file goes once nothing in its item names it. No pipeline is told. The App's page lists what was done: when, what
+    and how many, never a value.
+- **Pausing an App (M72):** **Pause** on the App's page, after it says what that does; **Resume** undoes it.
+  - No new run of its pipelines starts, however it would: a button, Run, a schedule, an event, a webhook, Telegram, a
+    recipe or `flow.later`. What would have started one is skipped, not kept, as with the kill switch: a webhook's
+    sender is still told it was accepted, and a `flow.later` start that falls due is lost. A failed run isn't
+    retried. Dry runs still work.
+  - Runs already going may finish, also after you approve them. The App's page lists the ones that aren't over, to
+    finish or cancel.
+  - Its data can't be changed by you (an edit, an addition, a deletion, an upload, a stage moved, a list moved into a
+    type), nor by a run that started after it was paused. Each of its pages says it is paused. The App and its
+    pipelines can still be edited and saved.
+  - A run is of the App its own version names. Resuming turns on no pipeline: each stays on or off as it was.
 - **`mine: true`:** a field you set; no pipeline can write it, and every save keeps it.
 - **`encrypted: true` (M52):** a secret the App keeps, a token or a password to send elsewhere (a repository's GitHub
   secrets). Only on a `text` or `longtext` field that isn't the key, the title or a currency. It is sealed in the
@@ -202,16 +266,21 @@ types:
   the api, a run's page, a gate and Telegram show `***`. In a pipeline it is the sealed value, a handle: `data.read`
   and `{{trigger.item}}` give it, `data.save` keeps it (sealing it again for another entity), `data.map` passes it on
   as it is (sealed), and a save that doesn't
-  give it keeps the one there. Only `http.request` sends it, in `headers`, `query` or `body` (§4.2); `{{item.value}}`
+  give it keeps the one there; `null` or `""` clears it. Only `http.request` sends it, in `headers`, `query` or `body` (§4.2); `{{item.value}}`
   anywhere else is refused when the pipeline is saved, and a whole item reaching another step (an LLM's, a
   notification's) shows `***` there. `{{item.value.hash}}` is a keyed hash of the value, usable anywhere: whether it
-  changed since it was last sent, without opening it. A `where` or `sort` can't name it. A version that makes a field encrypted seals the values it holds; one that stops it is
-  refused while any entity holds a value (clear them, or remove the field). `pnpm keys:rotate` and `storm check` cover
+  changed since it was last sent, without opening it. A `where` or `sort` can't name it. A field with values can't
+  become encrypted, nor stop being it (clear them first, or add a new field). `pnpm keys:rotate` and `storm check` cover
   them.
 - **`auto: true` on the key (M48):** Storm makes the key (12 letters and digits) when an entity is added, on its list
   or by a pipeline's item without one, so what names it (a task's title) can change. Only on a text key.
 - **Versions:** each save of an App is a new version, with what changed. A version that would break one of its
   pipelines (a type, field or name they use gone) is refused, naming each pipeline and why.
+- **Restore:** *Restore* on an App's page lists its earlier saves. Choose one to see what it would change, then open
+  it as a draft: the App, and its pipelines as they were with it. *Save all* saves it, after its usual checks. Names
+  and switches stay as they are, and no data changes: if the data doesn't allow it, the preview says so and *Save
+  all* refuses it. Deleted data and deleted pipelines don't come back, and a pipeline that has left the App stays
+  where it is. From before Storm recorded which versions belong together, only the App can be restored.
 - **A type from a source:** on the App's editor, *Try the source* dry-runs a pipeline and drafts a type from a
   step's items: each field's kind from its values, without the LLM. A draft to rename and trim before saving.
 
@@ -394,7 +463,8 @@ pipelines:
 A pipeline's key is the file's own: a button's `run:`, a `run.finished` trigger's `pipeline` and a `flow.later` step's
 `pipeline` may use it, and the import puts the pipeline there by id. `app:` also takes the App's `needs` (its slots, §2.6).
 `fullName` instead of `name` saves a pipeline under exactly that name. A name that isn't a key of the file is looked up as
-a pipeline you have. An App without `setup` (one made in the chat or by hand) still gets a checklist, from what its
+a pipeline you have. Once saved, each is held by its id (M72-T10): renamed, it is still the one; a name that was no pipeline when it was
+saved starts none until you choose one, and a save whose text names another than the one held asks you which, first. An App without `setup` (one made in the chat or by hand) still gets a checklist, from what its
 pipelines' steps need: an email account, Google Calendar, Telegram, the LLM, each recipe they read. The chat's proposal
 says it before the App is saved. Files with an App and its pipelines as documents with `---` between them still import.
 
@@ -506,7 +576,7 @@ steps:
 | --- | --- | --- |
 | `manual` (default) | You press Run, or send `/run <name>` on Telegram | — |
 | `{ schedule: "0 8 * * 1-5", tz: Europe/Sofia }` | A five-field cron time, in `tz` (default: the server's time zone) | — |
-| `{ on: run.finished, pipeline: Bills, status: [FAILED] }` | Another pipeline's run ends (default: only `DONE`) | `runId`, `pipeline`, `status`, `summary` (for a failed run, the step and its error), `outputs` |
+| `{ on: run.finished, pipeline: Bills, status: [FAILED] }` | The pipeline it names (held by id once saved: §2) ends a run (default: only `DONE`) | `runId`, `pipeline`, `status`, `summary` (for a failed run, the step and its error), `outputs` |
 | `{ on: recipe.broken, site: jobs.example.com }` | A browser recipe stops matching its site | `site`, `recipe`, `version`, `reason`, `fixProposed` |
 | `{ on: email.classified, label: [interview] }` | An `email.classify` step labels an email | `label`, `reason`, `message` (the email) |
 | `{ on: flow.later }` | Another pipeline's `flow.later` fires | `data`, `key`, `scheduledAt`, `scheduledByRunId` |
@@ -567,6 +637,9 @@ Saves items and says what changed since the last save, with `collection` or `typ
 - **With `type`** (a type of the pipeline's App, §2.5): as entities, by the type's key; each field as its kind, your
   (`mine`) fields never written. `fields` and `complete` as with a collection; `key` and `collection` aren't taken.
   `stage` (M33) moves every item to that stage, as the type's moves allow a pipeline (`stage: skipped` for the agencies).
+  All its items or none (M72). It never runs during a save of the App: one waits for the other, and it saves by the
+  App as it is then; after a wait of 11 minutes it fails, with nothing saved (a save of an App takes 10 at most).
+  Meanwhile its run is one of the few that run at once, so others may start later. An edit of yours isn't lost.
 - In: `items`, `collection`, `key`, `fields`, `complete` [false], `type`, `stage`.
 - Out: `saved`, `created`, `skipped`, `added` (new), `changed` (with `before`/`after`), `removed`, `invalid` (with
   `type`: `key`, `saved`, `problems`). In a dry run nothing is saved: `preview` says so first, and the counts are what
@@ -588,7 +661,8 @@ Reads entities of a type of the pipeline's App (§2.5) as items, your (`mine`) f
 the App uses (`uses:`, §2.5): from the App you chose for it, only the fields the use names, never a target.
 - In: `type`, `where` (as `data.filter`, on the type's fields), `sort` (`"-salary"`, `"@firstSeen"`), `limit` [100],
   `removed` [false: the removed ones instead], `stageDates` [false: with stages, each item's `@stages`, when it
-  first reached each stage, e.g. `{ applied: "2026-11-02T09:00:00.000Z" }`; sort and filter on it as `@stages.applied`;
+  first reached each stage the type has, e.g. `{ applied: "2026-11-02T09:00:00.000Z" }`; sort and filter on it as
+  `@stages.applied`;
   `data.save` never keeps an `@` name].
 - Out: `items` (typed by the type: `{{item.salary}}` is checked), `count` (matching, before `limit`).
 
@@ -1467,7 +1541,8 @@ file sent to the Storm bot with a command (`telegram: "{{trigger.file}}"`, M49; 
 pipeline's App, for a type's file or image `field` (M46). Checked by content: an image field takes only PNG,
 JPEG, WebP or GIF; a file field also PDFs, office documents and text. Their references go into that field of
 `data.save`'s items, which attaches them to the entity; kept files no entity takes are removed after a day. Nothing
-leaves Storm. A dry run keeps nothing and says how many it would.
+leaves Storm. A dry run keeps nothing and says how many it would. It fails when the field went, or takes something
+else, while it ran (M72).
 - In: `type`, `field`, `message`, `artifact` or `telegram`, `mailbox` [INBOX], `max` [5].
 - Out: `files` (`{ id, name, mime, size }` each), `first` (or null), `found`, `skipped` (name and why).
 
@@ -1546,7 +1621,8 @@ steps:
 #### `flow.later`
 Starts another pipeline (whose trigger is `{ on: flow.later }`) `after` a while (`30m`, `36h`, `7d`) or `at` a time,
 with `data` as its `{{trigger.data}}`. It fires once, unless cancelled first by `flow.cancel` with its `key`, or by an
-event matching `cancelOn`. Another `flow.later` with the same key replaces it.
+event matching `cancelOn`. Another `flow.later` with the same key replaces it. The pipeline is the one its version holds by id (§2);
+one not chosen fails the step, starting none.
 - In: `pipeline`, `after` or `at`, `timeZone`, `data`, `key`, `cancelOn` (`{ event, match }`; `event`: run.finished,
   recipe.broken, email.classified or entity.changed).
 - Out: `scheduledStartId`, `fireAt`, `replaced`.
@@ -1608,12 +1684,12 @@ What the steps add up to, with the pipeline that does it:
 | Keep your trips' bookings from email, with a reminder the day before each, a weather briefing three days before a trip and a packing list on a button | `email.fetch` → `email.classify` → `llm.extract` → `data.map` → `data.save` → `calendar.create`; `entity.changed` → `data.map` → `flow.later` / `flow.cancel`; `http.fetch` (Open-Meteo) → `data.read` → `llm.generate` → `notify.telegram` | the Trips App ([trips.yaml](../examples/apps/trips.yaml)) with [trip-bookings.yaml](../examples/apps/trips.yaml), [trip-booking-reminders.yaml](../examples/apps/trips.yaml), [trip-countdown.yaml](../examples/apps/trips.yaml), [trip-briefing.yaml](../examples/apps/trips.yaml), [packing-list.yaml](../examples/apps/trips.yaml) |
 | Freelance work: inquiries become scored leads, a proposal and a payment reminder to a client you added, an invoice draft for a won lead, watched until paid | `email.fetch` → `email.classify` → `data.read` → `llm.extract` → `data.map` → `data.save`; `entity.action` → `data.read` (a `mine` type: its address may be a target) → `llm.generate` → `email.send` → `data.save { stage }`; `entity.changed { stage: won }` → `data.map` → `data.save`; `data.read` → `data.map` → `data.save { stage: overdue }` | the Clients App ([clients.yaml](../examples/apps/clients.yaml)) with [client-inquiries.yaml](../examples/apps/clients.yaml), [proposal.yaml](../examples/apps/clients.yaml), [lead-won.yaml](../examples/apps/clients.yaml), [overdue-invoices.yaml](../examples/apps/clients.yaml), [payment-reminder.yaml](../examples/apps/clients.yaml) |
 | Find a place to rent: new listings marked against what you look for, price drops on your favorites, a request for a viewing to an agent you added, the viewing in your calendar | `browser.extract` → `data.history` → `data.dedupe { againstType }` → `llm.classify` → `data.map` → `data.save`; `entity.action` → `data.read` (a `mine` type) → `llm.generate` → `email.send` → `data.save { stage }`; `entity.changed { field }` → `calendar.create` | the Apartments App ([apartments.yaml](../examples/apps/apartments.yaml)) with a listing site's recipe ([example-listings.yaml](../recipes/example-listings.yaml)), [listings.yaml](../examples/apps/apartments.yaml), [ask-for-viewing.yaml](../examples/apps/apartments.yaml), [viewing.yaml](../examples/apps/apartments.yaml), [compare-favorites.yaml](../examples/apps/apartments.yaml) |
-| Keep your online orders from the shops' emails, each email merged into its order, with a reminder before the return window closes | `email.fetch` → `email.classify` → `data.read` → `llm.extract` → `data.map` (merged into the saved entity: `data.save` writes it whole) → `data.save`; `entity.changed` → `data.map` → `flow.later` / `flow.cancel` | the Orders App ([orders.yaml](../examples/apps/orders.yaml)) with [orders.yaml](../examples/apps/orders.yaml), [return-window.yaml](../examples/apps/orders.yaml), [return-reminder.yaml](../examples/apps/orders.yaml), [return-request.yaml](../examples/apps/orders.yaml) |
+| Keep your online orders from the shops' emails, each email merged into its order, with a reminder before the return window closes | `email.fetch` → `email.classify` → `data.read` → `llm.extract` → `data.map` (merged into the saved entity) → `data.save`; `entity.changed` → `data.map` → `flow.later` / `flow.cancel` | the Orders App ([orders.yaml](../examples/apps/orders.yaml)) with [orders.yaml](../examples/apps/orders.yaml), [return-window.yaml](../examples/apps/orders.yaml), [return-reminder.yaml](../examples/apps/orders.yaml), [return-request.yaml](../examples/apps/orders.yaml) |
 | Keep what you pay for every month or year, with its price history, a reminder before a trial ends or a yearly renewal, and a monthly review | `email.fetch` → `email.classify` → `data.read` → `llm.extract` → `data.map` (merged, a month's price) → `data.history` → `data.filter` → `data.save`; `entity.changed` → `data.map` → `flow.later` / `flow.cancel`; `data.read` → `data.map` (totals per currency) → `llm.generate` | the Subscriptions App ([subscriptions.yaml](../examples/apps/subscriptions.yaml)) with [subscriptions.yaml](../examples/apps/subscriptions.yaml), [renewal-watch.yaml](../examples/apps/subscriptions.yaml), [renewal-reminder.yaml](../examples/apps/subscriptions.yaml), [subscription-review.yaml](../examples/apps/subscriptions.yaml), [cancel-subscription.yaml](../examples/apps/subscriptions.yaml) |
 | Your car's papers and services: told a month and a week before one runs out (or 1 000 km before a service) and when it's renewed, each date in your calendar | `data.read` (two `mine` types) → `data.map` (days and km left) → `data.alert` → `notify.telegram`; `entity.changed { field }` → `data.map` → `calendar.create` | the Car App ([car.yaml](../examples/apps/car.yaml)) with [car-papers-due.yaml](../examples/apps/car.yaml), [paper-in-calendar.yaml](../examples/apps/car.yaml) |
 | Tasks by due date and tag (a calendar of due days; `/task Buy milk #errands`), open until done, added from your phone, the ones due told every morning | `telegram.command` → `data.map` → `data.save`; `schedule` → `data.read` → `data.map` → `notify.telegram` | the Tasks App ([tasks.yaml](../examples/apps/tasks.yaml)) with [task-from-telegram.yaml](../examples/apps/tasks.yaml), [tasks-due.yaml](../examples/apps/tasks.yaml) |
 | Notes with a photo and tags (`#tag` in `/memo`), newest first, by tag or day on a calendar, kept from your phone | `telegram.command` → `file.keep { telegram }` → `data.map` → `data.save` | the Memos App ([memos.yaml](../examples/apps/memos.yaml)) with [memo-from-telegram.yaml](../examples/apps/memos.yaml) |
-| Receipts, warranties and contracts read from their photo or PDF (sent from your phone too), a warranty's end in your calendar, a claim (its receipt attached) or a cancellation to the merchant you chose, a reminder before a contract's notice runs out, last month's expenses to your accountant with their documents (and the month's bills, from your Bills App when you have one: `uses:`) | `telegram.command` → `file.keep { telegram }` → `data.save`; `entity.changed { field: document }` → `llm.extract { files }` → `data.save`; `entity.changed { field: warrantyUntil }` → `data.map` → `calendar.create`; `entity.action` → `data.read` (a `mine` type: its address may be a target) X `data.map` → `flow.later` / `flow.cancel`; `schedule` → `data.read` → `data.map` → `gate.review` → `data.map` → `email.send` (to `{{setting.accountant}}`, `attachments`) | the Papers App ([papers.yaml](../examples/apps/papers.yaml)) with [paper-from-telegram.yaml](../examples/apps/papers.yaml), [read-paper.yaml](../examples/apps/papers.yaml), [warranty-in-calendar.yaml](../examples/apps/papers.yaml), [warranty-claim.yaml](../examples/apps/papers.yaml), [contract-cancel.yaml](../examples/apps/papers.yaml), [contract-watch.yaml](../examples/apps/papers.yaml), [contract-reminder.yaml](../examples/apps/papers.yaml), [expense-report.yaml](../examples/apps/papers.yaml) |
+| Receipts, warranties and contracts read from their photo or PDF (sent from your phone too), a warranty's end in your calendar, a claim (its receipt attached) or a cancellation to the merchant you chose, a reminder before a contract's notice runs out, last month's expenses to your accountant with their documents (and the month's bills, from your Bills App when you have one: `uses:`) | `telegram.command` → `file.keep { telegram }` → `data.save`; `entity.changed { field: document }` → `llm.extract { files }` → `data.map` (what it can't read as `null`, to clear it) → `data.save`; `entity.changed { field: warrantyUntil }` → `data.map` → `calendar.create`; `entity.action` → `data.read` (a `mine` type: its address may be a target) X `data.map` → `flow.later` / `flow.cancel`; `schedule` → `data.read` → `data.map` → `gate.review` → `data.map` → `email.send` (to `{{setting.accountant}}`, `attachments`) | the Papers App ([papers.yaml](../examples/apps/papers.yaml)) with [paper-from-telegram.yaml](../examples/apps/papers.yaml), [read-paper.yaml](../examples/apps/papers.yaml), [warranty-in-calendar.yaml](../examples/apps/papers.yaml), [warranty-claim.yaml](../examples/apps/papers.yaml), [contract-cancel.yaml](../examples/apps/papers.yaml), [contract-watch.yaml](../examples/apps/papers.yaml), [contract-reminder.yaml](../examples/apps/papers.yaml), [expense-report.yaml](../examples/apps/papers.yaml) |
 | Your projects' GitHub variables and secrets kept here (secrets encrypted) by path and environment, sent to a repository, one of its environments, an organisation or Dependabot when you press Sync, with the token of its GitHub owner (a credential field); a later path overrides an earlier one; never deletes | `entity.action` → `data.read` → `data.map` → `http.fetch` (the public key, the variables there) → `http.request` with `{{item.secret \| sealedBox: key.json.key}}`, `onError: continue`, auto-approved (§2.3) | the Lockbox App ([lockbox.yaml](../examples/apps/lockbox.yaml)) with [lockbox-sync.yaml](../examples/apps/lockbox.yaml) |
 | Your monitors (web addresses, ports, ping; on your network too) checked every five minutes, with their response times; incidents on what you run, each resolved when its cause is gone: a monitor down, a database check above 0, the database out of reach; a monitor's runbooks (your restart or redeploy webhook) proposed when it goes down; a GitHub issue after you approve it, in the monitor's repository (or the default one) with its GitHub owner's token, and the week in numbers | `schedule` → `data.read` → `http.check`, `net.check` → `data.map` → `data.save`, `data.history`; `{ webhook: token }` → `data.read` → `data.map` → `data.save`; `db.query` → `data.alert` → `data.map` → `data.save`; `run.finished { status: [FAILED] }` → `data.save`; `entity.action` → `data.read` (repositories, GitHub owners with a credential field) → `data.map` → `http.request` → `data.save { stage }`, `notify.telegram` when there is none; `entity.changed { stage: open }`, `entity.action` → `data.read` (a `mine` type, its encrypted token in a header) → `http.request` → `notify.telegram` → `data.save { stage }` | the Server ops App ([server-ops.yaml](../examples/apps/server-ops.yaml)) with [check-monitors.yaml](../examples/apps/server-ops.yaml), [monitor-alerts.yaml](../examples/apps/server-ops.yaml), [database-check.yaml](../examples/apps/server-ops.yaml), [database-down.yaml](../examples/apps/server-ops.yaml), [incident-issue.yaml](../examples/apps/server-ops.yaml), [ops-week.yaml](../examples/apps/server-ops.yaml), [fix-offer.yaml](../examples/apps/server-ops.yaml), [fix.yaml](../examples/apps/server-ops.yaml) |
 | Tell you when a watched product is worth buying: a shop at or under your target, the lowest in 90 days, back in stock, with the cheapest shop named | `data.read` (your Products and Shops, `mine` types) → `shop.product` (forEach, a Shop's page: no `allowedDomains`) → `data.map` → `data.save` → `data.history` → `data.alert` → `data.map` → `notify.telegram` | the Prices App ([prices.yaml](../examples/apps/prices.yaml)) with [prices.yaml](../examples/apps/prices.yaml) |

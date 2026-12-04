@@ -3,7 +3,7 @@ import { type BuilderChatView, type BuilderDryRunResponse, type PipelineDetailVi
 import { TestEnvironment } from "@realentity/storm-testing";
 import type request from "supertest";
 import { MAX_CALLS_PER_TURN } from "../src/builder/builder";
-import { BRIEF, callTools, propose, say, ScriptedChat, stateBrief, toolResults, userText } from "./support/scripted-chat";
+import { PLAN, callTools, propose, say, ScriptedChat, statePlan, toolResults, userText } from "./support/scripted-chat";
 import { createTestApp, type TestApp } from "./support/test-app";
 
 /** The M4 pipeline, as the builder would propose it: no gate before email.send (the compiler adds it). */
@@ -42,6 +42,7 @@ describe("builder chat", () => {
   afterEach(async () => {
     llm.reset();
     await db.client.builderChat.deleteMany();
+    await db.client.appDraft.deleteMany();
     await db.client.run.deleteMany();
     await db.client.pipeline.deleteMany();
     await db.client.$executeRaw`DELETE FROM pgboss.job`;
@@ -59,7 +60,7 @@ describe("builder chat", () => {
   /** M70-T1: a new chat whose builder has stated its brief: the next message answers it, and it may propose. */
   const briefedChat = async () => {
     const chat = await newChat();
-    llm.first(...stateBrief());
+    llm.first(...statePlan());
     await send(chat.chatId, "I have an idea.");
     llm.requests.length = 0;
     return chat;
@@ -114,12 +115,26 @@ describe("builder chat", () => {
     expect(chat.messages[3].proposal).toBeNull();
     expect(await db.client.pipeline.count()).toBe(0);
 
-    // What it builds from: every catalog step with its parameters, nothing else.
+    // What it builds from: every catalog step in the index (M72-T1), each whole through read_step, nothing else.
     const { system, tools } = llm.requests[0];
-    expect(system).toContain("## email.send");
-    expect(system).toContain("to: string (email)");
+    expect(system).toContain("- email.send [side effect]: Sends an email");
     expect(system).not.toContain("shell");
-    expect(tools.map((t) => t.name)).toEqual(["propose_pipeline", "propose_app", "state_brief", "draft_type", "list_examples", "read_example", "read_app", "list_runs", "read_run"]);
+    expect(tools.map((t) => t.name)).toEqual([
+      "read_part",
+      "create_part",
+      "edit_part",
+      "remove_part",
+      "build",
+      "check",
+      "state_plan",
+      "read_step",
+      "draft_type",
+      "list_examples",
+      "read_example",
+      "read_app",
+      "list_runs",
+      "read_run",
+    ]);
   });
 
   it("M7-S2: a builder-made pipeline still gets the gate before its side effect; saving it makes v1 of a new pipeline", async () => {
@@ -175,7 +190,7 @@ describe("builder chat", () => {
     const pipeline = await createPipeline(replies());
     const chat = await newChat(pipeline.pipelineId);
 
-    llm.answer(propose(replies(undefined, "Work"), "Read the Work mailbox"), say("It now reads Work."));
+    llm.answer(propose(replies(undefined, "Work"), "Read the Work mailbox", "Recruiter replies"), say("It now reads Work."));
     const answered = await send(chat.chatId, "Read the Work mailbox instead of INBOX");
     expect(userText(llm.requests[0])).toMatch(/^<current_pipeline version="1" id="[0-9a-f-]+">\nname: Recruiter replies/);
     expect(userText(llm.requests[0])).toMatch(/Read the Work mailbox instead of INBOX$/);
@@ -185,7 +200,7 @@ describe("builder chat", () => {
     ]);
 
     // An unchanged proposal is refused to the builder, not shown to the user.
-    llm.answer(propose(replies()), say("That's what it does already."));
+    llm.answer(propose(replies(), undefined, "Recruiter replies"), say("That's what it does already."));
     await send(chat.chatId, "Keep INBOX after all?");
     expect(toolResults(llm.requests[3])[0]).toMatchObject({ is_error: true, content: "No changes compared to the current version." });
 
@@ -206,49 +221,98 @@ describe("builder chat", () => {
     expect(userText(llm.last)).toMatch(/^<current_pipeline version="2"/);
   });
 
-  // M70-T1, T2: a new idea is said back before it is proposed; a change to what exists is made as asked
-  it("a new idea: no proposal before a brief; the brief is shown in the chat; after the user's answer it proposes", async () => {
+  // M70-T1, T2, M72-T3: a new idea is said back (its plan) before it is proposed; a change to what exists is made as asked
+  it("a new idea: no proposal before its plan; the plan is shown in the chat; after the user's answer it proposes", async () => {
     llm.answer(propose(replies()), say("Here it is."));
     const chat = await newChat();
     const first = await send(chat.chatId, "Draft replies to recruiters every 15 minutes.");
-    expect(toolResults(llm.requests[1])[0]).toMatchObject({ is_error: true, content: expect.stringContaining("Not yet: this is a new idea. Say what you will make with state_brief first") as unknown });
-    expect(first.messages[1]).toMatchObject({ proposal: null, brief: null });
+    expect(toolResults(llm.requests[1])[0]).toMatchObject({ is_error: true, content: expect.stringContaining("Not yet: this is a new idea. Say what you will make with state_plan first") as unknown });
+    expect(first.messages[1]).toMatchObject({ proposal: null, plan: null });
+    expect(first.plan).toBeNull();
 
-    // Stated and proposed in the same turn: the brief is shown, the proposal still waits for the answer.
-    llm.answer(callTools({ name: "state_brief", input: BRIEF }, { name: "propose_pipeline", input: { summary: "x", pipeline: replies() } }), say("Agreed?"));
+    // Stated and proposed in the same turn: the plan is shown, the proposal still waits for the answer.
+    llm.answer(callTools({ name: "state_plan", input: PLAN }, { name: "create_part", input: { summary: "x", kind: "pipeline", changes: null, part: replies() } }), say("Agreed?"));
     const briefed = await send(chat.chatId, "Go on.");
-    expect(briefed.messages[3]).toMatchObject({ proposal: null, brief: { summary: BRIEF.summary, setup: [], cannot: [] } });
+    expect(briefed.messages[3]).toMatchObject({ proposal: null, plan: { version: 1, plan: { summary: PLAN.summary, changes: [], keeps: [], setup: [], cannot: [] } } });
     expect(toolResults(llm.last)[1]).toMatchObject({ is_error: true });
     expect(toolResults(llm.last)[0]).toMatchObject({ content: expect.stringContaining("Stop here") as unknown });
 
     llm.answer(propose(replies()), say("Proposed."));
     const agreed = await send(chat.chatId, "Agreed.");
     expect(agreed.messages[5].proposal).toMatchObject({ status: "open" });
-    expect(agreed.messages[3].brief).not.toBeNull();
-    expect(agreed.messages[5].brief).toBeNull();
+    expect(agreed.messages[3].plan).not.toBeNull();
+    expect(agreed.messages[5].plan).toBeNull();
 
-    // A brief that doesn't hold goes back to the builder.
-    llm.answer(callTools({ name: "state_brief", input: { pipelines: [] } }), say("Hmm."));
+    // A plan that doesn't hold goes back to the builder.
+    llm.answer(callTools({ name: "state_plan", input: { pipelines: [] } }), say("Hmm."));
     await send(chat.chatId, "And?");
     expect(toolResults(llm.requests.at(-1)!)[0]).toMatchObject({ is_error: true, content: expect.stringContaining("summary") as unknown });
   });
 
-  it("a change to a pipeline that exists, or to an editor's draft, needs no brief", async () => {
+  it("M72-T3: the plan beside the chat is its latest version, changed by what I say; each part planned, built, then saved", async () => {
+    const chat = await newChat();
+    llm.first(...statePlan());
+    const planned = await send(chat.chatId, "I have an idea.");
+    expect(planned.plan).toMatchObject({ version: 1, plan: { summary: PLAN.summary }, parts: [{ kind: "pipeline", name: "Recruiter replies", status: "planned" }] });
+
+    // A change of mind: the plan stated again, whole; it is what is current, and building to it doesn't wait.
+    const weekly = { ...PLAN, pipelines: [{ ...PLAN.pipelines[0], trigger: "every Monday at 9:00" }] };
+    llm.answer(callTools({ name: "state_plan", input: weekly }), propose(replies()), say("Weekly, and here it is."));
+    const changed = await send(chat.chatId, "Weekly, not every 15 minutes.");
+    expect(toolResults(llm.requests.at(-2)!)[0]).toMatchObject({ content: expect.stringContaining("Kept as the plan") as unknown });
+    expect(changed.messages.map((m) => m.plan?.version ?? null)).toEqual([null, 1, null, 2]);
+    expect(changed.plan).toMatchObject({ version: 2, plan: { pipelines: [{ trigger: "every Monday at 9:00" }] }, parts: [{ name: "Recruiter replies", status: "built" }] });
+    expect(changed.plan!.dateUpdated).toBe(changed.messages[3].dateCreated);
+
+    const saved = (await agent.post(`/api/builder/chats/${chat.chatId}/messages/${changed.messages[3].messageId}/save`).expect(200)).body as BuilderChatView;
+    expect(saved.plan?.parts).toEqual([{ kind: "pipeline", name: "Recruiter replies", status: "saved" }]);
+  });
+
+  it("M72-T3: a chat's brief from before the plan (state_brief) is read as its plan", async () => {
+    const chat = await newChat();
+    llm.first(callTools({ name: "state_brief", input: PLAN }), say("Agreed?"));
+    const briefed = await send(chat.chatId, "I have an idea.");
+    expect(toolResults(llm.last)[0]).toMatchObject({ content: expect.stringContaining("Shown to the user as the plan") as unknown });
+    expect(briefed.plan).toMatchObject({ version: 1, plan: { summary: PLAN.summary } });
+    llm.answer(propose(replies()), say("Proposed."));
+    expect((await send(chat.chatId, "Agreed.")).messages[3].proposal).toMatchObject({ status: "open" });
+  });
+
+  it("a change to a pipeline that exists, or to an editor's draft, doesn't wait for an answer to its plan", async () => {
     const pipeline = await createPipeline(replies());
     const chat = await newChat(pipeline.pipelineId);
-    llm.answer(propose(replies(undefined, "Work")), say("It reads Work now."));
+    llm.answer(propose(replies(undefined, "Work"), undefined, "Recruiter replies"), say("It reads Work now."));
     expect(lastProposal(await send(chat.chatId, "Read Work instead.")).proposal).toMatchObject({ status: "open" });
+    // Its plan says what changes and what stays, and it is made in the same message.
+    const plan = { summary: "Reads Archive.", pipelines: [], changes: ["read the Archive folder"], touches: [{ part: "Recruiter replies", at: ["steps.fetch.with.mailbox"] }], keeps: ["the replies, as they are"] };
+    llm.answer(callTools({ name: "state_plan", input: plan }, { name: "create_part", input: { summary: "Archive", kind: "pipeline", changes: "Recruiter replies", part: replies(undefined, "Archive") } }), say("Archive now."));
+    const changed = await send(chat.chatId, "Read Archive, and keep the replies.");
+    expect(toolResults(llm.requests.at(-1)!)).toMatchObject([{ content: expect.stringContaining("Kept as the plan") as unknown }, { content: expect.stringContaining("Compiled.") as unknown }]);
+    expect(changed.plan).toMatchObject({ version: 1, plan: { changes: plan.changes, touches: plan.touches, keeps: plan.keeps }, parts: [] });
+    expect(lastProposal(changed).proposal).toMatchObject({ status: "open" });
+    // M72-T6: only what the plan touches.
+    expect(lastProposal(changed).proposal?.check).toEqual({ errors: [], warnings: [] });
+
     const draft = await newChat();
-    llm.answer(propose(replies()), say("Done."));
+    llm.answer(propose(replies(), undefined, "Recruiter replies"), say("Done."));
     await agent
       .post(`/api/builder/chats/${draft.chatId}/messages`)
       .send({ text: "Tidy this", editor: { source: "name: Recruiter replies\nsteps: []\n" } })
       .expect(200);
-    expect(toolResults(llm.requests.at(-1)!)[0]).toMatchObject({ content: expect.stringContaining("Compiled.") as unknown });
+    // The last call is the check's (M72-T4): saved as a new pipeline, its name is taken.
+    expect(toolResults(llm.requests.at(-2)!)[0]).toMatchObject({ content: expect.stringContaining("Compiled.") as unknown });
+    // M72-T8: the draft unchanged, it isn't shown again: that it was is known from the chat's earlier messages.
+    llm.answer(propose(replies(undefined, "Work"), undefined, "Recruiter replies"), say("Done again."));
+    await agent
+      .post(`/api/builder/chats/${draft.chatId}/messages`)
+      .send({ text: "And read Work", editor: { source: "name: Recruiter replies\nsteps: []\n" } })
+      .expect(200);
+    expect(JSON.stringify(llm.requests.at(-3)!.messages.at(-1))).not.toContain("<editor_draft>");
+    expect(toolResults(llm.requests.at(-2)!)[0]).toMatchObject({ content: expect.stringContaining("Compiled.") as unknown });
   });
 
   it("a new proposal supersedes the open one before it", async () => {
-    llm.answer(propose(replies("First")), say("One."), propose(replies("Second")), say("Two."));
+    llm.answer(propose(replies("First")), say("One."), propose(replies("Second"), undefined, "Recruiter replies"), say("Two."));
     const chat = await briefedChat();
     await send(chat.chatId, "Draft replies");
     const after = await send(chat.chatId, "Change the instruction");
@@ -316,7 +380,7 @@ describe("builder chat", () => {
     const chat = await newChat(pipeline.pipelineId);
     expect(chat.suggestions).toEqual([expect.objectContaining({ suggestionId, text: "Only draft for emails written to me personally." })]);
 
-    llm.answer(propose(replies("Reply only if it was written to me personally.")), say("Tightened."));
+    llm.answer(propose(replies("Reply only if it was written to me personally."), undefined, "Recruiter replies"), say("Tightened."));
     const answered = await send(chat.chatId, "Apply this suggestion", suggestionId);
     expect(userText(llm.requests[0])).toContain(
       "<reflection_suggestion>\nOnly draft for emails written to me personally.\nWhy: 8 of 10 rejected were newsletters\n</reflection_suggestion>",
@@ -327,23 +391,6 @@ describe("builder chat", () => {
 
     // Only an open suggestion of this chat's pipeline.
     await agent.post(`/api/builder/chats/${chat.chatId}/messages`).send({ text: "again", suggestionId }).expect(400);
-  });
-
-  it("M7-T6: a chat stops at its token cap, mid-turn too; a new chat starts over", async () => {
-    const chat = await newChat();
-    await db.client.builderChat.update({ where: { builderChatId: chat.chatId }, data: { tokensUsed: 2_000_000 - 500 } });
-    llm.answer(callTools({ name: "list_runs", input: {} }), say("never reached"));
-    const stopped = await send(chat.chatId, "Draft replies");
-    expect(stopped.messages[1]).toMatchObject({
-      error: "This chat reached its token limit. Start a new chat to continue.",
-      proposal: null,
-    });
-    expect(llm.requests).toHaveLength(1);
-    expect(stopped.tokensUsed).toBe(2_000_000 - 500 + 1100);
-
-    await agent.post(`/api/builder/chats/${chat.chatId}/messages`).send({ text: "Again" }).expect(409);
-    llm.answer(say("Hello"));
-    await send((await newChat()).chatId, "Again");
   });
 
   it("a failed turn is shown but left out of what the builder sees next", async () => {

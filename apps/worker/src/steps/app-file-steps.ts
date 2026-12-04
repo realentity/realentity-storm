@@ -1,12 +1,12 @@
-import { type AppFile, type PrismaClient } from "@realentity/storm-db";
-import { FileProblem, readStored, recordFile, storeFile, sweepFiles, detectFile, safeName, type EntityFile } from "@realentity/storm-files";
+import { type AppFile, type Prisma, type PrismaClient } from "@realentity/storm-db";
+import { FileProblem, readStored, recordFile, removeFromDisk, storeFile, sweepFiles, detectFile, safeName, type EntityFile } from "@realentity/storm-files";
 import { downloadTelegramFile, FILE_KINDS, fileRefId, telegramReady, type TelegramSource } from "@realentity/storm-shared";
 import { type EmailMessage } from "@realentity/storm-steps";
 import { type ArtifactStore } from "../browser/artifact-store";
 import { mailWho, type MailConnector } from "../mail/mail-connector";
 import { settingOf, type Setting } from "../runner/setting";
 import { type StepContext, type StepExecutor } from "../runner/step-executor";
-import { appType } from "./entity-steps";
+import { appType, changingData } from "./entity-steps";
 
 /** The download limit's default (Settings → Runs & browser). */
 const DEFAULT_MAX_MB = 25;
@@ -39,6 +39,20 @@ async function appOf(prisma: PrismaClient, context: StepContext): Promise<string
     : await prisma.app.findUnique({ where: { userId_name: { userId: context.userId, name: context.app } } });
   if (!app) throw new Error(`There is no App named "${context.app}"`);
   return app.appId;
+}
+
+/** A file field a pipeline may write, as its App is now: the App, and what the field takes. */
+async function fileField(
+  prisma: Prisma.TransactionClient,
+  context: StepContext,
+  typeName: string,
+  fieldName: string,
+): Promise<{ appId: string; kind: "file" | "image" }> {
+  const { appId, type } = await appType(prisma, context, typeName);
+  const field = type.fields[fieldName];
+  if (!field || !FILE_KINDS.includes(field.type)) throw new Error(`${typeName}.${fieldName} isn't a file or an image`);
+  if (field.mine) throw new Error(`${typeName}.${fieldName} is mine: a pipeline can't write it`);
+  return { appId, kind: field.type as "file" | "image" };
 }
 
 interface KeepInput {
@@ -75,11 +89,7 @@ export class FileKeepStep implements StepExecutor {
     const sources = [message, artifact, telegram].filter((s) => s !== undefined);
     if (sources.length !== 1)
       throw new Error("file.keep keeps the files of one email (message), one download (artifact) or one Telegram message (telegram)");
-    const { appId, type } = await appType(this.prisma, context, typeName);
-    const field = type.fields[fieldName];
-    if (!field || !FILE_KINDS.includes(field.type)) throw new Error(`${typeName}.${fieldName} isn't a file or an image`);
-    if (field.mine) throw new Error(`${typeName}.${fieldName} is mine: a pipeline can't write it`);
-    const kind = field.type as "file" | "image";
+    const { appId, kind } = await fileField(this.prisma, context, typeName, fieldName);
     const maxMb = await settingOf(this.limitMb, context.userId);
 
     const candidates: { name: string; content: Buffer }[] = [];
@@ -132,7 +142,18 @@ export class FileKeepStep implements StepExecutor {
       if (context.dryRun) continue;
       try {
         const stored = await storeFile(this.files.root, candidate.content, name, kind);
-        kept.push(await recordFile(this.prisma, appId, typeName, fieldName, stored));
+        // The App as it is now: saved since this began, the field may be gone or take something else (M72-T7).
+        const recorded = changingData(this.prisma, appId, context, async (tx) => {
+          const now = await fileField(tx, context, typeName, fieldName);
+          if (now.appId !== appId || now.kind !== kind) throw new Error(`${typeName}.${fieldName} changed while its files were kept: run it again`);
+          return recordFile(tx, appId, typeName, fieldName, stored);
+        });
+        kept.push(
+          await recorded.catch(async (error: unknown) => {
+            await removeFromDisk(this.files.root, [stored]);
+            throw error;
+          }),
+        );
       } catch (error) {
         if (!(error instanceof FileProblem)) throw error;
         found--;

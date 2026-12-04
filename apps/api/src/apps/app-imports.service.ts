@@ -1,7 +1,19 @@
+import { SealKeys, sealField } from "@realentity/storm-crypto";
 import { type Prisma } from "@realentity/storm-db";
-import { checkEntity, readAppSource, type AppImportRequest, type AppDefinition, type AppImportResult, type AppImportView } from "@realentity/storm-shared";
+import {
+  checkEntity,
+  encryptedFields,
+  FILE_KINDS,
+  readAppSource,
+  sealedAt,
+  type AppImportRequest,
+  type AppDefinition,
+  type AppImportResult,
+  type AppImportView,
+} from "@realentity/storm-shared";
 import { ConflictException, Injectable, NotFoundException } from "@nestjs/common";
 import { PrismaService } from "../database/prisma.service";
+import { changingData } from "./app-lock";
 
 /**
  * M33-T5: a collection a pipeline's data.save kept (M13) moved into one of an App's types, when a pipeline grows into an
@@ -9,7 +21,10 @@ import { PrismaService } from "../database/prisma.service";
  */
 @Injectable()
 export class AppImportsService {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly keys: SealKeys,
+  ) {}
 
   /** The collections this App can take: any, into a type pipelines write. */
   async available(userId: string, app: AppDefinition): Promise<AppImportView[]> {
@@ -18,7 +33,11 @@ export class AppImportsService {
     return collections.map((c) => ({ from: "collection", collection: c.collection, label: `the "${c.collection}" collection`, count: c._count._all }));
   }
 
-  async move(userId: string, appId: string, { collection, type }: AppImportRequest): Promise<AppImportResult> {
+  move(userId: string, appId: string, request: AppImportRequest): Promise<AppImportResult> {
+    return changingData(this.prisma, userId, appId, () => this.moveNow(userId, appId, request));
+  }
+
+  private async moveNow(userId: string, appId: string, { collection, type }: AppImportRequest): Promise<AppImportResult> {
     const row = await this.prisma.client.app.findFirst({ where: { appId, userId } });
     const version = row?.currentVersionId
       ? await this.prisma.client.appVersion.findUnique({ where: { appVersionId: row.currentVersionId } })
@@ -46,6 +65,14 @@ export class AppImportsService {
       const checked = checkEntity(type, record.value as Record<string, unknown>);
       if (checked.rejected || !checked.key || here.has(checked.key)) continue;
       here.add(checked.key);
+      // M72-T7e: as data.save writes it: an encrypted field's text sealed for its entity, one sealed elsewhere left out
+      // (the api never opens one); a file a row names isn't one of this App's, which only an entity of it has.
+      for (const name of encryptedFields(type)) {
+        const text = checked.value[name];
+        if (typeof text === "string") checked.value[name] = sealField(this.keys, sealedAt(appId, typeName, checked.key, name), text);
+        else delete checked.value[name];
+      }
+      for (const [name, field] of Object.entries(type.fields)) if (FILE_KINDS.includes(field.type)) delete checked.value[name];
       const marks = Object.keys((record.marks ?? {}) as Record<string, string>);
       const mine = Object.fromEntries(marks.filter((m) => type.fields[m]?.mine && type.fields[m]?.type === "yesno").map((m) => [m, true]));
       data.push({

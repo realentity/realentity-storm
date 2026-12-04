@@ -26,13 +26,15 @@ jest.setTimeout(60_000);
 
 const read = (file: string) => exampleYaml(file);
 
+const RECEIPT = { kind: "receipt", merchant: "Northwind Appliances", amount: "499.00", currency: "EUR", date: "2026-11-10", category: "equipment", warrantyUntil: "2028-11-10" };
+
 /** Reads a receipt the way a model would: from the photo it is shown. */
 class ReceiptReader implements LlmClient {
   seen: LlmFile[][] = [];
+  values: Record<string, string> = RECEIPT;
   structured<S extends z.ZodObject>(request: StructuredRequest<S>): Promise<{ output: z.infer<S>; usage: LlmUsage }> {
     this.seen.push(request.files ?? []);
-    const values = { kind: "receipt", merchant: "Northwind Appliances", amount: "499.00", currency: "EUR", date: "2026-11-10", category: "equipment", warrantyUntil: "2028-11-10" };
-    return Promise.resolve({ output: request.schema.parse({ values: Object.entries(values).map(([name, value]) => ({ name, value })) }), usage: { ...emptyUsage(), calls: 1 } });
+    return Promise.resolve({ output: request.schema.parse({ values: Object.entries(this.values).map(([name, value]) => ({ name, value })) }), usage: { ...emptyUsage(), calls: 1 } });
   }
 }
 
@@ -148,6 +150,17 @@ describe("Tasks and Papers", () => {
       category: "equipment",
       warrantyUntil: "2028-11-10",
     });
+
+    // M72-T7e: another document, which shows less: what it doesn't show is cleared, not kept from the one before.
+    reader.values = { kind: "receipt", merchant: "Northwind Appliances", amount: "52.00", currency: "EUR", category: "" };
+    const again = await runner.start(versionId, {
+      trigger: "event",
+      triggerData: { app: "Papers", appId, type: "Paper", key: "p1", item: entityItem(saved.value, saved.mine), before: item, changed: ["document"], stage: null, by: "me" },
+    });
+    expect(await runner.advance(again)).toBe("DONE");
+    const reread = await db.client.dataEntity.findUniqueOrThrow({ where: { appId_type_key: { appId, type: "Paper", key: "p1" } } });
+    expect(entityItem(reread.value, reread.mine)).toEqual({ id: "p1", title: "Washing machine", document, merchant: "Northwind", kind: "receipt", amount: 52, currency: "EUR" });
+    reader.values = RECEIPT;
   });
 
   // M58-T1: a warranty claim and a contract's cancellation to the Merchant you chose, a contract's reminder, last

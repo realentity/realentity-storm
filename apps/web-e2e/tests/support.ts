@@ -24,6 +24,15 @@ export async function createPipeline(page: Page, source: string): Promise<Pipeli
   return (await response.json()) as PipelineDetailView;
 }
 
+/**
+ * M72-T10: the pipelines an App's buttons run, chosen for them by id, as a selector does; for an App saved ahead of
+ * them, whose buttons then start none.
+ */
+export async function chooseForButtons(page: Page, appId: string, source: string, pipelines: Record<string, string>): Promise<void> {
+  const response = await page.request.put(`/api/apps/${appId}`, { data: { source, bindings: { pipelines } } });
+  expect(response.status(), await response.text()).toBe(200);
+}
+
 export async function startRun(page: Page, pipelineId: string): Promise<RunDetailView> {
   const response = await page.request.post(`/api/pipelines/${pipelineId}/runs`, { data: {} });
   expect(response.status(), await response.text()).toBe(202);

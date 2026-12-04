@@ -67,59 +67,72 @@ export function asFileRef(value: unknown): FileRef | null {
 const KEY_KINDS: readonly FieldKind[] = ["text", "url", "email", "number"];
 
 /** Field values an entity must have: one, or one of a list (a button's `when`, a total's, a due date's `unless`). */
-const Conditions = z.record(z.string().regex(ENTITY_FIELD), z.union([z.string().max(60), z.boolean(), z.array(z.string().max(60)).min(1)]));
+const Conditions = z.record(
+  z.string().regex(ENTITY_FIELD).describe("field"),
+  z.union([z.string().max(60), z.boolean(), z.array(z.string().max(60)).min(1)]),
+);
 
 /** M56: kinds a field's `when` looks at: the form shows the field while they have its values. */
 const WHEN_KINDS: readonly FieldKind[] = ["enum", "yesno"];
 
 export const EntityFieldSchema = z
   .object({
-    type: z.enum(FIELD_KINDS),
+    // M46 (file, image), M55 (ref), M56 (list of ref), M57 (credential), M65 (list of text)
+    type: z
+      .enum(FIELD_KINDS)
+      .describe(
+        "money: with `currency`; file, image: uploaded on the form or kept by a pipeline's file.keep; ref: an entity of " +
+          "the type `to` (it holds its key); list: of ref or of text (`of`); credential: one of the user's credentials " +
+          "(`for` its host), only on a type of mine",
+      ),
     label: z.string().trim().min(1).max(40).optional(),
     required: z.boolean().default(false),
-    /** Set by the user (M32's forms); a pipeline never writes it. */
-    mine: z.boolean().default(false),
-    /** enum: the values it may take. */
-    values: z.array(z.string().trim().min(1).max(60)).min(1).max(50).optional(),
-    /** money: the field holding the currency code. */
-    currency: z.string().regex(ENTITY_FIELD).optional(),
-    /** M55: ref: the type of this App it points at; the field holds that entity's key. */
-    to: z.string().regex(TYPE_NAME).optional(),
+    // M32's forms
+    mine: z.boolean().default(false).describe("the user's to set, on the form; a pipeline never writes it"),
+    values: z.array(z.string().trim().min(1).max(60)).min(1).max(50).optional().describe("enum: the values it may take"),
+    currency: z.string().regex(ENTITY_FIELD).optional().describe("money: the text field holding its currency code"),
+    // M55
+    to: z.string().regex(TYPE_NAME).optional().describe("ref, list of ref: the type it points at"),
+    // M56 (list of ref), M65 (list of text)
+    of: z
+      .enum(["ref", "text"])
+      .optional()
+      .describe("list: of refs, in the order picked ({ type: list, of: ref, to: Path }), or of text (tags)"),
+    // M65
+    unique: z.boolean().optional().describe("list of text: each value once, the first spelling kept (default true)"),
+    caseSensitive: z.boolean().optional().describe('list of text: "Home" and "home" differ (default false)'),
+    // M56
+    match: z
+      .string()
+      .regex(ENTITY_FIELD)
+      .optional()
+      .describe("ref: picked only among those whose field of this name is this entity's (an Entry's path among its project's: match: project)"),
     /**
-     * M56: a list of refs (`to` says of what), in the order they are picked: { type: list, of: ref, to: Path }.
-     * M65: a list of text (tags): { type: list, of: text }, each value trimmed, empty ones dropped.
+     * M57: the field holds one of the user's credentials, by id; a pipeline gets it as a handle, opened only as
+     * http.fetch or http.request sends it to a host the credential allows.
      */
-    of: z.enum(["ref", "text"]).optional(),
-    /** M65: a list of text: each value once, the first spelling kept (default true). */
-    unique: z.boolean().optional(),
-    /** M65: a list of text: "Home" and "home" differ, when saved, filtered and searched (default false). */
-    caseSensitive: z.boolean().optional(),
+    for: z
+      .string()
+      .regex(HOST_PATTERN, "a host, e.g. api.github.com")
+      .optional()
+      .describe("credential: the host it is for (api.github.com), sent only there"),
+    // M56
+    when: Conditions.optional().describe("on the form only while other fields (enum, yesno) have these values; required only then"),
+    // M55, M57
+    help: z.string().trim().min(1).max(1000).optional().describe("a line under its input on the form: what to write there"),
+    // M48
+    auto: z
+      .boolean()
+      .optional()
+      .describe("the key only (text): Storm makes it when an entity is added, so a task's or a note's title can change"),
     /**
-     * M56: a ref (or a list of refs) picked only among the ones whose field of this name is this entity's: an Entry's
-     * path among its project's paths (match: project). Both are refs to the same type.
+     * M52: sealed in the database like a credential (docs/design.md §7); a pipeline holds it as a handle that prints
+     * `***`, opened only by the worker as an `http.request` sends it.
      */
-    match: z.string().regex(ENTITY_FIELD).optional(),
-    /**
-     * M57: credential: the host it is for (api.github.com). The field holds one of the user's credentials, by id, picked
-     * on the form among the ones allowed there; a pipeline gets it as a handle, opened only as http.fetch or
-     * http.request sends it to a host the credential allows.
-     */
-    for: z.string().regex(HOST_PATTERN, "a host, e.g. api.github.com").optional(),
-    /** M56: on the form only while other fields have these values (enum or yes/no ones); required only then. */
-    when: Conditions.optional(),
-    /** M55: a line under its input on the form: what to write there (M57: up to 1000: a token's permissions). */
-    help: z.string().trim().min(1).max(1000).optional(),
-    /**
-     * M48: the key, made by Storm when an entity is added (on its list, or by a pipeline's item without it): a task or a
-     * memo is named by its title, which can change. Only on a text key.
-     */
-    auto: z.boolean().optional(),
-    /**
-     * M52: a secret the App keeps (a token, a password to send elsewhere). Sealed in the database like a credential
-     * (docs/design.md §7), never shown on a form, page or list; a pipeline holds it as a handle that prints `***`, opened
-     * only by the worker as an `http.request` sends it. Only on a text or longtext field that names nothing.
-     */
-    encrypted: z.boolean().optional(),
+    encrypted: z
+      .boolean()
+      .optional()
+      .describe("a secret the App keeps (a token to send elsewhere): never shown, sent only by http.request; text or longtext, naming nothing"),
   })
   .strict();
 export type EntityField = z.output<typeof EntityFieldSchema>;
@@ -265,14 +278,13 @@ export const STAGE_ACTORS = ["me", "pipeline"] as const;
 export type StageActor = (typeof STAGE_ACTORS)[number];
 const STATE = z.string().trim().min(1).max(40);
 
-/**
- * An entity's stage (M32): where it is (new, applied, interview…), moved only as `moves` allow and by whom:
- * the user (`me`) on its page, or a pipeline's data.save. The date it first reached each state is kept.
- */
+// An entity's stage (M32). The date it first reached each state is kept.
 export const StagesSchema = z
   .object({
-    /** The field that holds it, e.g. status: not one of `fields`, an enum of `states` for pages and pipelines. */
-    field: z.string().regex(/^[A-Za-z_][\w-]{0,63}$/, 'a field name, e.g. "status"'),
+    field: z
+      .string()
+      .regex(/^[A-Za-z_][\w-]{0,63}$/, 'a field name, e.g. "status"')
+      .describe("the field that holds it, e.g. status: not one of `fields`; pages and pipelines read it as an enum of `states`"),
     label: z.string().trim().min(1).max(40).optional(),
     initial: STATE,
     states: z.array(STATE).min(2).max(20),
@@ -282,15 +294,15 @@ export const StagesSchema = z
           .object({
             from: z.union([STATE, z.array(STATE).min(1)]),
             to: z.array(STATE).min(1),
-            /** Default: only the user (`me`), on its page. */
-            by: z.array(z.enum(STAGE_ACTORS)).min(1).default(["me"]),
+            by: z.array(z.enum(STAGE_ACTORS)).min(1).default(["me"]).describe("me: the user, on its page; pipeline: a data.save with stage"),
           })
           .strict(),
       )
       .min(1)
       .max(40),
   })
-  .strict();
+  .strict()
+  .describe("where an entity is (new, applied, interview…), moved only as `moves` allow and by whom");
 export type Stages = z.output<typeof StagesSchema>;
 
 /** Can `by` move an entity from `from` to `to`? */
@@ -306,15 +318,19 @@ export function movesFrom(stages: Stages, from: string, by: StageActor): string[
 export const DataTypeSchema = z
   .object({
     description: z.string().max(500).optional(),
-    /** A type the user writes (M32), on its pages' forms: things to watch, people. Pipelines only read it. */
-    mine: z.boolean().default(false),
+    // M32
+    mine: z
+      .boolean()
+      .default(false)
+      .describe("a type the user writes, on its forms (things to watch, people); pipelines only read it, and an entity of it may be a target"),
     stages: StagesSchema.optional(),
-    /** The field that identifies an entity: one per key, as data.save's key. */
-    key: z.string().regex(ENTITY_FIELD),
-    /** The entity's name on its page; default: the key. */
-    title: z.string().regex(ENTITY_FIELD).optional(),
+    key: z
+      .string()
+      .regex(ENTITY_FIELD)
+      .describe("the field that identifies an entity (one per key, as data.save's key): text, url, email or number, never mine"),
+    title: z.string().regex(ENTITY_FIELD).optional().describe("the field it is named by on its page; default the key"),
     fields: z
-      .record(z.string().regex(ENTITY_FIELD, 'a field name, e.g. "salary" or "company.name"'), EntityFieldSchema)
+      .record(z.string().regex(ENTITY_FIELD, 'a field name, e.g. "salary" or "company.name"').describe("field"), EntityFieldSchema)
       .refine((fields) => Object.keys(fields).length >= 1, "at least one field")
       .refine((fields) => Object.keys(fields).length <= 60, "at most 60 fields"),
   })
@@ -400,21 +416,19 @@ export type DataType = z.output<typeof DataTypeSchema>;
 export const ENTITY_META = ["@firstSeen", "@lastSeen"] as const;
 const PageField = z.union([z.enum(ENTITY_META), z.string().regex(ENTITY_FIELD, 'a field of the type, e.g. "salary"')]);
 const PageMenu = z.object({ label: z.string().trim().min(1).max(30), icon: z.enum(VIEW_ICONS).optional() }).strict();
-/** A button (M32): starts a pipeline by name; `confirm` is asked first. */
+// A button (M32).
 const PageAction = z
   .object({
     label: z.string().trim().min(1).max(30),
-    run: z.string().trim().min(1).max(100),
-    confirm: z.string().trim().min(1).max(200).optional(),
+    run: z.string().trim().min(1).max(100).describe("the pipeline it starts, by name"),
+    confirm: z.string().trim().min(1).max(200).optional().describe("asked first"),
   })
   .strict();
 
-/**
- * An entity's button (M32): starts a pipeline triggered by { on: entity.action } with the entity. `when`: only while
- * its fields have these values (one, or one of a list), e.g. { status: favorite }.
- */
+// An entity's button (M32).
 const EntityAction = PageAction.extend({
-  when: Conditions.optional(),
+  run: PageAction.shape.run.describe("the pipeline it starts, by name, triggered by { on: entity.action } with the entity"),
+  when: Conditions.optional().describe("only while its fields have these values (one, or one of a list): { status: favorite }"),
 }).strict();
 export type EntityActionDef = z.output<typeof EntityAction>;
 
@@ -433,26 +447,25 @@ export const PageSourceSchema = z.union([
     .object({
       from: z.string().regex(TYPE_NAME),
       distinct: PageField,
-      /** A date's or a time's day, in the instance's time zone (TZ). */
-      by: z.literal("day").optional(),
+      by: z.literal("day").optional().describe("a date's or a time's day"),
     })
-    .strict(),
+    .strict()
+    .describe("the distinct values of a field, with how many have each (the tags in use)"),
   z
     .object({
       from: z.string().regex(TYPE_NAME),
-      /** data.read's conditions. */
       where: z
         .array(z.object({ field: PageField, op: z.enum(CONDITION_OPS), value: z.unknown() }).strict())
         .max(10)
-        .optional(),
+        .optional()
+        .describe("as data.read's"),
       sort: PageSort.optional(),
-      /** The field that is an item's id; default its key. */
-      id: PageField.optional(),
-      /** The field it is shown by; default its title (else its key). */
-      display: PageField.optional(),
+      id: PageField.optional().describe("the field that is an item's id; default its key"),
+      display: PageField.optional().describe("the field it is shown by; default its title"),
       limit: z.number().int().min(1).max(500).default(200),
     })
-    .strict(),
+    .strict()
+    .describe("entities of a type, each with an id and a label"),
 ]);
 export type PageSource = z.output<typeof PageSourceSchema>;
 
@@ -477,10 +490,10 @@ export function filterControlsOf(kind: FieldKind | undefined): readonly FilterCo
  */
 const PageControlSchema = z
   .object({
-    control: z.enum(FILTER_CONTROLS),
+    control: z.enum(FILTER_CONTROLS).describe("dropdown, buttons, chips: of values; date, calendar: of a date's days"),
     filters: PageField,
-    source: z.string().regex(SOURCE_NAME, 'a source of the page, e.g. "tags"').optional(),
-    multiple: z.boolean().default(false),
+    source: z.string().regex(SOURCE_NAME, 'a source of the page, e.g. "tags"').optional().describe("its choices; default the field's own values"),
+    multiple: z.boolean().default(false).describe("several picked, any of them matching"),
     label: z.string().trim().min(1).max(40).optional(),
   })
   .strict();
@@ -493,8 +506,7 @@ export type PageControl = z.output<typeof PageControlSchema>;
 export const ListPageSchema = z
   .object({
     list: z.string().regex(TYPE_NAME),
-    /** In the menu; false: reached from the App only. Default: the type's name. */
-    menu: z.union([PageMenu, z.literal(false)]).optional(),
+    menu: z.union([PageMenu, z.literal(false)]).optional().describe("in the menu (default: the type's name); false: reached from the App only"),
     columns: z
       .array(
         z.union([
@@ -503,10 +515,14 @@ export const ListPageSchema = z
             .object({
               field: PageField,
               label: z.string().trim().min(1).max(40).optional(),
-              /** M65: how the value is shown: text (default), or a list's or an enum's values as chips. */
-              control: z.enum(READ_CONTROLS).optional(),
-              /** A date field (M33): a badge when it is past, today or within `days`, unless the entity is as `unless` says. */
-              due: z.object({ days: z.number().int().min(0).max(60).default(3), unless: Conditions.optional() }).strict().optional(),
+              // M65
+              control: z.enum(READ_CONTROLS).optional().describe("text (default), or a list's or an enum's values as chips"),
+              // M33
+              due: z
+                .object({ days: z.number().int().min(0).max(60).default(3), unless: Conditions.optional() })
+                .strict()
+                .optional()
+                .describe("a date field: a badge when it is past, today or within `days`, unless the entity is as `unless` says"),
             })
             .strict(),
         ]),
@@ -514,30 +530,23 @@ export const ListPageSchema = z
       .min(1)
       .max(8)
       .optional(),
-    /**
-     * Fields to filter by: enum and yes/no ones, picked from their values; M65: a list's values (a tag), a date's day
-     * or range (@firstSeen too).
-     */
-    filters: z.array(PageField).max(6).optional(),
-    /** M65: named queries of the App's own data, for the page's controls: { tags: { from: Memo, distinct: tags } }. */
+    // M65: lists and dates
+    filters: z.array(PageField).max(6).optional().describe("fields to filter by: enum, yesno, ref, a list's values (a tag), a date's day or range"),
+    // M65
     sources: z
-      .record(z.string().regex(SOURCE_NAME, 'a name, e.g. "tags"'), PageSourceSchema)
+      .record(z.string().regex(SOURCE_NAME, 'a name, e.g. "tags"').describe("name"), PageSourceSchema)
       .refine((sources) => Object.keys(sources).length <= 6, "6 sources at most")
-      .optional(),
-    /** M65: filters drawn by a control, besides `filters` (each a dropdown or a date input). */
-    controls: z.array(PageControlSchema).max(6).optional(),
-    /** Fields the search box looks in; default: the text fields. */
-    search: z.array(z.string().regex(ENTITY_FIELD)).min(1).max(10).optional(),
+      .optional()
+      .describe("named queries of the App's data, for the page's controls: { tags: { from: Memo, distinct: tags } }"),
+    // M65
+    controls: z.array(PageControlSchema).max(6).optional().describe("filters drawn by a control, besides `filters`"),
+    search: z.array(z.string().regex(ENTITY_FIELD)).min(1).max(10).optional().describe("fields the search box looks in; default the text fields"),
     sort: PageSort.optional(),
-    /** Rows in groups, with counts and totals: by a field, or a date field's month or year. */
     group: z
       .object({
         by: PageField,
-        period: z.enum(["month", "year"]).optional(),
-        /**
-         * Number or money fields summed per group (money per currency); `when` sums only the entities that are as it
-         * says, e.g. { field: amount, label: Unpaid, when: { status: due } } (M33).
-         */
+        period: z.enum(["month", "year"]).optional().describe("a date field's month or year"),
+        // M33
         totals: z
           .array(
             z.union([
@@ -546,42 +555,45 @@ export const ListPageSchema = z
             ]),
           )
           .max(4)
-          .default([]),
+          .default([])
+          .describe("number or money fields summed per group; `when` sums only those as it says: { field: amount, label: Unpaid, when: { status: due } }"),
       })
       .strict()
-      .optional(),
-    /** A Removed tab: entities a complete save no longer had. */
-    removed: z.boolean().default(false),
-    /** Buttons above the list (M32): each starts a pipeline that is manual or scheduled, as a manual run. */
-    actions: z.array(PageAction).max(4).default([]),
-    /** Each row's stage moves (mine) as buttons on the row, e.g. Mark paid (M33). */
-    moves: z.boolean().default(false),
-    /**
-     * M45: entities added (New on the list: the key and the form's fields) and deleted by hand, on a type pipelines
-     * write too. What I set stays over what they write. A type of mine is always added by hand.
-     */
-    add: z.boolean().default(false),
-    /**
-     * A data.history collection keyed by the entities' keys, drawn above the list (M33, as M29-T8's): a line per key,
-     * the five with the highest latest value; `stepped` for prices.
-     */
+      .optional()
+      .describe("rows in groups, with counts and totals"),
+    removed: z.boolean().default(false).describe("a Removed tab: entities a complete save no longer had"),
+    // M32
+    actions: z.array(PageAction).max(4).default([]).describe("buttons above the list, each starting a manual or scheduled pipeline"),
+    // M33
+    moves: z.boolean().default(false).describe("each row's stage moves that are the user's as buttons on the row (Mark paid)"),
+    // M45
+    add: z
+      .boolean()
+      .default(false)
+      .describe(
+        "the user adds (the key and the form's fields) and deletes them by hand too, on a type pipelines write; never with a " +
+          "complete data.save. A type of mine is always added by hand",
+      ),
+    // M33, as M29-T8's
     chart: z
       .object({
         history: z.string().regex(/^[a-z][a-z0-9._-]{0,63}$/),
         label: z.string().trim().min(1).max(40).optional(),
-        stepped: z.boolean().default(false),
+        stepped: z.boolean().default(false).describe("for prices"),
       })
       .strict()
-      .optional(),
+      .optional()
+      .describe("a data.history collection keyed by the entities' keys, drawn above the list: the five with the highest latest value"),
   })
-  .strict();
+  .strict()
+  .describe("a type's list page");
 export type ListPage = z.output<typeof ListPageSchema>;
 
 /** An entity's own page (M31): its fields (in sections), and a data.history collection by its key as a chart. */
 export const ViewPageSchema = z
   .object({
     view: z.string().regex(TYPE_NAME),
-    fields: z.array(PageField).min(1).max(40).optional(),
+    fields: z.array(PageField).min(1).max(40).optional().describe("or in `sections`"),
     sections: z
       .array(z.object({ title: z.string().trim().min(1).max(40), fields: z.array(PageField).min(1).max(40) }).strict())
       .min(1)
@@ -594,25 +606,20 @@ export const ViewPageSchema = z
         stepped: z.boolean().default(false),
       })
       .strict()
-      .optional(),
-    actions: z.array(EntityAction).max(6).default([]),
-    /**
-     * M55: the entities pointing at this one (a ref field of theirs, `by`), listed on its page; `add`: one added there,
-     * `by` set to this one.
-     */
+      .optional()
+      .describe("a data.history collection by the entity's key, as a chart"),
+    actions: z.array(EntityAction).max(6).default([]).describe("the entity's buttons"),
+    // M55
     related: z
       .array(
         z
           .object({
             type: z.string().regex(TYPE_NAME),
-            by: z.string().regex(ENTITY_FIELD),
+            by: z.string().regex(ENTITY_FIELD).describe("their ref field pointing at this one"),
             label: z.string().trim().min(1).max(40).optional(),
             columns: z.array(z.string().regex(ENTITY_FIELD)).min(1).max(8).optional(),
             filters: z.array(z.string().regex(ENTITY_FIELD)).max(4).optional(),
-            /**
-             * true: an Add button; M56: or a button each, its form with fields set: { label: Add secret, set: { kind:
-             * secret } }. An add takes the list's filters and group too.
-             */
+            // M56: a button each
             add: z
               .union([
                 z.boolean(),
@@ -628,19 +635,23 @@ export const ViewPageSchema = z
                   .min(1)
                   .max(4),
               ])
-              .default(false),
-            /**
-             * M56: rows in groups by an enum or a ref field, a group for each of its values (a ref's: the entities of its
-             * type, the ones matching this entity when it matches by `by`), empty ones too: each with its own Add.
-             */
-            group: z.string().regex(ENTITY_FIELD).optional(),
+              .default(false)
+              .describe("true: an Add button, `by` set to this one; or a button each, its form with fields set: { label: Add secret, set: { kind: secret } }"),
+            /** M56: a ref's groups: the entities of its type, the ones matching this entity when it matches by `by`. */
+            group: z
+              .string()
+              .regex(ENTITY_FIELD)
+              .optional()
+              .describe("rows in groups by an enum or a ref field, a group for each of its values, empty ones too, each with its own Add"),
           })
           .strict(),
       )
       .max(4)
-      .optional(),
+      .optional()
+      .describe("the entities pointing at this one, listed on its page"),
   })
-  .strict();
+  .strict()
+  .describe("an entity's own page");
 export type ViewPage = z.output<typeof ViewPageSchema>;
 
 /**
@@ -650,9 +661,15 @@ export type ViewPage = z.output<typeof ViewPageSchema>;
 export const FormPageSchema = z
   .object({
     form: z.string().regex(TYPE_NAME),
-    fields: z.array(z.string().regex(ENTITY_FIELD)).min(1).max(40).optional(),
+    fields: z
+      .array(z.string().regex(ENTITY_FIELD))
+      .min(1)
+      .max(40)
+      .optional()
+      .describe("which, in what order (default the fields of mine): any but the key and the stage"),
   })
-  .strict();
+  .strict()
+  .describe("the form on an entity's page: what the user sets there stays over what pipelines write");
 export type FormPage = z.output<typeof FormPageSchema>;
 
 /**
@@ -662,10 +679,10 @@ export type FormPage = z.output<typeof FormPageSchema>;
 const ReportState = z.string().trim().min(1).max(40);
 const ReportMeasure = {
   label: z.string().trim().min(1).max(30),
-  count: z.literal(true).optional(),
-  sum: z.string().regex(ENTITY_FIELD).optional(),
-  reached: z.union([ReportState, z.array(ReportState).min(1).max(10)]).optional(),
-  when: Conditions.optional(),
+  count: z.literal(true).optional().describe("the entities"),
+  sum: z.string().regex(ENTITY_FIELD).optional().describe("a number or money field"),
+  reached: z.union([ReportState, z.array(ReportState).min(1).max(10)]).optional().describe("the ones that reached this state (or any of these)"),
+  when: Conditions.optional().describe("only the ones as it says"),
 };
 
 /**
@@ -675,38 +692,45 @@ const ReportMeasure = {
 export const ReportPageSchema = z
   .object({
     report: z.string().regex(TYPE_NAME),
-    /** In the menu, after the App's lists. Default: "<type> report". */
-    menu: PageMenu.optional(),
-    /** What puts an entity in a period: a date field, or when it was first or last seen. */
-    date: PageField.default("@firstSeen"),
-    /** The periods to pick from, in days; the first is shown first. All time is always offered. */
-    periods: z.array(z.number().int().min(1).max(3650)).min(1).max(6).default([30, 90, 365]),
-    tiles: z
-      .array(z.object({ ...ReportMeasure, of: z.string().trim().min(1).max(30).optional() }).strict())
+    menu: PageMenu.optional().describe('in the menu, after the App\'s lists; default "<type> report"'),
+    date: PageField.default("@firstSeen").describe("what puts an entity in a period: a date field, or when it was first or last seen"),
+    periods: z
+      .array(z.number().int().min(1).max(3650))
       .min(1)
-      .max(8),
-    /** A line over the period, a point per day, week or month. */
+      .max(6)
+      .default([30, 90, 365])
+      .describe("the periods to pick from, in days, the first shown first; all time is always offered"),
+    tiles: z
+      .array(
+        z
+          .object({ ...ReportMeasure, of: z.string().trim().min(1).max(30).optional().describe("another tile's label: shown as a share of it") })
+          .strict(),
+      )
+      .min(1)
+      .max(8)
+      .describe("counts and sums over the period, each one measure"),
     trends: z
       .array(z.object({ ...ReportMeasure, every: z.enum(["day", "week", "month"]).default("week") }).strict())
       .max(4)
-      .default([]),
-    /** The tiles again, a row per value of a field (or per band of a number). */
+      .default([])
+      .describe("a line over the period, a point per day, week or month"),
     tables: z
       .array(
         z
           .object({
             by: z.string().regex(ENTITY_FIELD),
             label: z.string().trim().min(1).max(40).optional(),
-            /** A number field in bands, from their lower bounds: [80, 60, 40, 0]. */
-            bands: z.array(z.number()).min(1).max(8).optional(),
-            columns: z.array(z.string().trim().min(1).max(30)).min(1).max(6),
+            bands: z.array(z.number()).min(1).max(8).optional().describe("a number field in bands, from their lower bounds: [80, 60, 40, 0]"),
+            columns: z.array(z.string().trim().min(1).max(30)).min(1).max(6).describe("tiles' labels"),
           })
           .strict(),
       )
       .max(4)
-      .default([]),
+      .default([])
+      .describe("the tiles again, a row per value of a field (or per band of a number)"),
   })
-  .strict();
+  .strict()
+  .describe("a type's report, a page of its own beside the list: of the entities whose `date` falls in the period");
 export type ReportPage = z.output<typeof ReportPageSchema>;
 
 export const AppPageSchema = z.union([ListPageSchema, ViewPageSchema, FormPageSchema, ReportPageSchema]);
@@ -730,19 +754,21 @@ export const AppUseSchema = z
       .array(z.string().regex(ENTITY_FIELD, 'a field name, e.g. "amount"'))
       .min(1, "at least one field")
       .max(60)
-      .refine((fields) => new Set(fields).size === fields.length, "a field is named once"),
-    /** Why it is used, shown where the user chooses which App fills it. */
-    help: z.string().trim().min(1).max(500).optional(),
-    /**
-     * The App works without it (Papers without a Bills App): not chosen, data.read gives no items and the checklist
-     * doesn't wait for it. Chosen and no longer fitting still stops, as a mistake to fix.
-     */
-    optional: z.boolean().optional(),
-    /**
-     * M66-T6: its fields that are mine there (a Person's email you typed in Contacts), so they may be targets here, as a
-     * type of mine's are: a recipient, an address. Only a type where each is a field of mine fits.
-     */
-    mine: z.array(z.string().regex(ENTITY_FIELD, 'a field name, e.g. "email"')).min(1).max(20).optional(),
+      .refine((fields) => new Set(fields).size === fields.length, "a field is named once")
+      .describe("the only ones read, with its key, title and stage; never encrypted, credential or file fields"),
+    help: z.string().trim().min(1).max(500).optional().describe("why it is used, shown where the user chooses which App fills it"),
+    /** Chosen and no longer fitting still stops, as a mistake to fix. */
+    optional: z
+      .boolean()
+      .optional()
+      .describe("the App works without it: not chosen, data.read gives no items and the checklist doesn't wait for it"),
+    // M66-T6: only a type where each is a field of mine fits.
+    mine: z
+      .array(z.string().regex(ENTITY_FIELD, 'a field name, e.g. "email"'))
+      .min(1)
+      .max(20)
+      .optional()
+      .describe("its fields that are the user's there (a Person's email typed in Contacts), so they may be targets here"),
   })
   .strict()
   .superRefine((use, ctx) => {
@@ -828,18 +854,20 @@ export const AppDefinitionSchema = z
     description: z.string().max(2000).optional(),
     icon: z.enum(VIEW_ICONS).default("list"),
     types: z
-      .record(z.string().regex(TYPE_NAME, 'a type name, e.g. "Job": a capital letter, then letters and digits'), DataTypeSchema)
+      .record(z.string().regex(TYPE_NAME, 'a type name, e.g. "Job": a capital letter, then letters and digits').describe("Type"), DataTypeSchema)
       .refine((types) => Object.keys(types).length >= 1, "at least one type")
-      .refine((types) => Object.keys(types).length <= 20, "at most 20 types"),
-    /** M31: list and view pages; a type without one gets a default from its fields. */
-    pages: z.array(AppPageSchema).max(40).default([]),
-    /** M50: credentials and settings its pipelines share, by slot; each install of the App fills its own. */
-    needs: NeedsSchema.optional(),
-    /** M66: other Apps' types it reads, by a local name; each install chooses which App fills each. */
+      .refine((types) => Object.keys(types).length <= 20, "at most 20 types")
+      .describe("what it keeps; a type means what the schema.org type of the same name does, with only the fields this App needs"),
+    // M31
+    pages: z.array(AppPageSchema).max(40).default([]).describe("a type without a list or view page gets one from its fields"),
+    // M50
+    needs: NeedsSchema.optional().describe("credentials and settings two or more of its pipelines share, by slot; each install fills its own"),
+    // M66
     uses: z
-      .record(z.string().regex(TYPE_NAME, 'a name, e.g. "Bill": a capital letter, then letters and digits'), AppUseSchema)
+      .record(z.string().regex(TYPE_NAME, 'a name, e.g. "Bill": a capital letter, then letters and digits').describe("Name"), AppUseSchema)
       .refine((uses) => Object.keys(uses).length <= 10, "at most 10")
-      .optional(),
+      .optional()
+      .describe("another App's type this one reads, never writes, under a local name (data.read { type: <Name> }); the user chooses which App fills it"),
   })
   .strict()
   .superRefine((app, ctx) => {
@@ -1207,7 +1235,8 @@ export function entityValueAt(value: Record<string, unknown>, path: string): unk
   return current;
 }
 
-function setAt(value: Record<string, unknown>, path: string, next: unknown): void {
+/** Sets a field's value by dotted path, with what holds it. */
+export function setAt(value: Record<string, unknown>, path: string, next: unknown): void {
   const segments = path.split(".");
   let current = value;
   for (const segment of segments.slice(0, -1)) {
@@ -1218,7 +1247,8 @@ function setAt(value: Record<string, unknown>, path: string, next: unknown): voi
   current[segments[segments.length - 1]] = next;
 }
 
-function deleteAt(value: Record<string, unknown>, path: string): void {
+/** Removes a field's value by dotted path. */
+export function deleteAt(value: Record<string, unknown>, path: string): void {
   const segments = path.split(".");
   const parent = entityValueAt(value, segments.slice(0, -1).join("."));
   if (segments.length === 1) delete value[path];
@@ -1345,39 +1375,79 @@ export interface CheckedEntity {
   rejected: boolean;
 }
 
-/** An item a pipeline wrote, checked against its type. Fields of mine are never taken from it. */
+/** An item a pipeline wrote, checked against its type, as a new entity: nothing saved to keep (`nextValue`). */
 export function checkEntity(type: DataType, item: Record<string, unknown>): CheckedEntity {
+  const { value, key, problems, rejected } = nextValue(type, item, null);
+  return { value, key, problems, rejected };
+}
+
+/** Kinds whose values are text: "" is one of them, and clears the field. For any other kind it isn't one. */
+function holdsText(field: EntityField): boolean {
+  return field.type === "text" || field.type === "longtext" || isTextList(field);
+}
+
+/**
+ * M72-T7e: what pipelines wrote to an entity, as an item a pipeline writes makes it, the same for every kind of value:
+ * each field the type defines is the item's value when it gives one the field takes; `null` clears it, and so does
+ * `""` for text; otherwise (not given, `""` for another kind, a value of another kind) it stays as it was (`stored`;
+ * null for a new entity). A required field is never cleared: an entity without it isn't saved, nor one without its
+ * key. What the type doesn't define is the item's, as it came. The fields of mine are never taken from it. `sent`:
+ * the fields whose value is the item's, for the caller to attach a file or seal; a kept one already is.
+ */
+export function nextValue(
+  type: DataType,
+  item: Record<string, unknown>,
+  stored: Record<string, unknown> | null,
+  /** The user's values: a required field they set needn't be written by pipelines too (M48). */
+  mine: Record<string, unknown> = {},
+): CheckedEntity & { sent: string[] } {
   const value = structuredClone(item);
   const problems: string[] = [];
-  let rejected = false;
+  const said = new Set<string>();
+  const sent: string[] = [];
   for (const [name, field] of Object.entries(type.fields)) {
+    const raw = entityValueAt(value, name);
     if (field.mine) {
-      if (entityValueAt(value, name) !== undefined) problems.push(`${name} is mine: a pipeline can't set it`);
+      if (raw !== undefined) problems.push(`${name} is mine: a pipeline can't set it`);
       deleteAt(value, name);
       continue;
     }
-    const raw = entityValueAt(value, name);
     if ((raw === undefined || raw === null || raw === "") && name === type.key && field.auto) {
       // M48: a new entity's key, made here (a task from a message).
       setAt(value, name, newKey());
+      sent.push(name);
       continue;
     }
-    if (raw === undefined || raw === null || raw === "") {
-      deleteAt(value, name);
-      // M56: a field the entity's other fields leave out (when) isn't required then.
-      if ((field.required && fieldApplies(field, item)) || name === type.key) {
-        problems.push(`${name} is missing`);
-        rejected = true;
-      }
+    const kept = stored ? entityValueAt(stored, name) : undefined;
+    const keep = () => (kept === undefined ? deleteAt(value, name) : setAt(value, name, structuredClone(kept)));
+    if (raw === null || (raw === "" && holdsText(field))) {
+      if (field.required || name === type.key) keep();
+      else deleteAt(value, name);
+      continue;
+    }
+    if (raw === undefined || raw === "") {
+      keep();
       continue;
     }
     const checked = fieldValue(field, raw);
     if (checked.ok) {
       setAt(value, name, checked.value);
+      sent.push(name);
     } else {
-      deleteAt(value, name);
       problems.push(`${name} ${checked.problem}`);
-      if (field.required || name === type.key) rejected = true;
+      said.add(name);
+      keep();
+    }
+  }
+  // Required as the entity will be: a field its other fields leave out (when, M56) isn't required then.
+  const whole = entityItem(value, mine);
+  let rejected = false;
+  for (const [name, field] of Object.entries(type.fields)) {
+    if (field.mine || !((field.required && fieldApplies(field, whole)) || name === type.key)) continue;
+    const now = entityValueAt(whole, name);
+    if (now === undefined || now === null || now === "") {
+      if (!said.has(name)) problems.push(`${name} is missing`);
+      rejected = true;
     }
   }
   // M52: a sealed value under a field the type doesn't name isn't kept.
@@ -1394,7 +1464,17 @@ export function checkEntity(type: DataType, item: Record<string, unknown>): Chec
   }
   const keyValue = entityValueAt(value, type.key);
   const key = typeof keyValue === "string" ? keyValue : typeof keyValue === "number" ? String(keyValue) : null;
-  return { value, key: rejected ? null : key, problems, rejected: rejected || key === null };
+  return { value, key: rejected ? null : key, problems, rejected: rejected || key === null, sent };
+}
+
+/** The key an item a pipeline writes gives, as its type reads it; null without one (or one Storm makes, M48). */
+export function keyOf(type: DataType, item: Record<string, unknown>): string | null {
+  const field = type.fields[type.key];
+  const raw = entityValueAt(item, type.key);
+  if (!field || raw === undefined || raw === null || raw === "") return null;
+  const checked = fieldValue(field, raw);
+  if (!checked.ok) return null;
+  return typeof checked.value === "string" ? checked.value : typeof checked.value === "number" ? String(checked.value) : null;
 }
 
 /** An entity as pipelines and pages see it: what pipelines wrote, with the fields of mine over it. */
@@ -1519,7 +1599,70 @@ export interface AppUsedByView {
   problems?: string[];
 }
 
+/** M72-T7e: a paused App: since when, and its runs that aren't over (queued, running, waiting for you; dry runs too). */
+export interface AppPausedView {
+  since: string;
+  runs: { runId: string; pipelineId: string; pipeline: string; status: string; dryRun: boolean; startedAt: string }[];
+}
+
+export const PauseAppRequestSchema = z.object({ paused: z.boolean() }).strict();
+export type PauseAppRequest = z.infer<typeof PauseAppRequestSchema>;
+
+/**
+ * M72-T7e: what the user does to a paused App's data, never to the App: a field's values deleted (both what pipelines
+ * wrote and what the user set), a type's items deleted, its stage data deleted, or its items in one stage (or none of
+ * their own: null) moved to another.
+ */
+export const DataActionSchema = z.discriminatedUnion("kind", [
+  z.object({ kind: z.literal("deleteField"), type: z.string().min(1).max(100), field: z.string().min(1).max(200) }).strict(),
+  z.object({ kind: z.literal("deleteItems"), type: z.string().min(1).max(100) }).strict(),
+  z.object({ kind: z.literal("deleteStages"), type: z.string().min(1).max(100) }).strict(),
+  z.object({ kind: z.literal("moveStage"), type: z.string().min(1).max(100), from: z.string().min(1).max(100).nullable(), to: z.string().min(1).max(100) }).strict(),
+  z.object({ kind: z.literal("copyField"), type: z.string().min(1).max(100), from: z.string().min(1).max(200), to: z.string().min(1).max(200) }).strict(),
+]);
+export type DataAction = z.infer<typeof DataActionSchema>;
+
+const DataActionCountsSchema = z
+  .object({ items: z.number().int().min(0), values: z.number().int().min(0), files: z.number().int().min(0), skipped: z.number().int().min(0) })
+  .strict();
+/** How many items it changes (or deletes), values it deletes (or copies), files that go with them (or are copied), items a copy skips. */
+export type DataActionCounts = z.infer<typeof DataActionCountsSchema>;
+
+export const PreviewDataActionSchema = z.object({ action: DataActionSchema }).strict();
+export type PreviewDataActionRequest = z.infer<typeof PreviewDataActionSchema>;
+
+/** A data action as the user said yes to it: done only if what it would do is still that. */
+export const RunDataActionSchema = z.object({ action: DataActionSchema, expect: DataActionCountsSchema }).strict();
+export type RunDataActionRequest = z.infer<typeof RunDataActionSchema>;
+
+/** What a data action would do, nothing changed: refused while `refusals` has any. */
+export interface DataActionPreview {
+  /** What it is about: "Bill.period", "Bill", "Bill stages", "Job: new → applied". */
+  target: string;
+  counts: DataActionCounts;
+  /** Why it can't be done now: not paused, runs not over, a use of what it deletes. */
+  refusals: AppIssue[];
+  /** The App's pipelines whose text names the field: a use the check can't follow (data.map, an LLM's fields). */
+  mentions: string[];
+  /** A copy: the items it skips, and why (the first 100 by key; `counts.skipped` has them all). */
+  skipped: { key: string; reason: string }[];
+  /** A copy: the space its copies of files take, in bytes. */
+  bytes: number;
+}
+
+/** One line of the App's history of data actions: never a value. */
+export interface AppDataActionView {
+  kind: DataAction["kind"];
+  target: string;
+  counts: DataActionCounts;
+  dateCreated: string;
+}
+
 export interface AppDetailView extends AppSummaryView {
+  /** M72-T7e: null while it runs. */
+  paused: AppPausedView | null;
+  /** M72-T7e: its data actions, newest first. */
+  dataActions: AppDataActionView[];
   definition: AppDefinition;
   /** M66-T4: the other Apps that read its types (`uses:`, this App chosen for them). */
   usedBy: AppUsedByView[];
@@ -1529,7 +1672,13 @@ export interface AppDetailView extends AppSummaryView {
   versions: AppVersionSummaryView[];
 }
 
-export const SaveAppRequestSchema = z.object({ source: z.string().min(1).max(200_000) }).strict();
+export const SaveAppRequestSchema = z
+  .object({
+    source: z.string().min(1).max(200_000),
+    /** M72-T10: the pipelines its buttons run, as chosen in a selector, by the name in the text (null: none). */
+    bindings: z.object({ pipelines: z.record(z.string().min(1).max(200), z.uuid().nullable()).optional() }).strict().optional(),
+  })
+  .strict();
 export type SaveAppRequest = z.infer<typeof SaveAppRequestSchema>;
 
 export interface AppIssue {
@@ -1539,7 +1688,7 @@ export interface AppIssue {
   line?: number;
 }
 
-/** A save that would break one of its pipelines: refused, naming each one and why. */
+/** A save that would break one of its pipelines, naming each one and why; or that its data doesn't allow (M72-T7e): refused. */
 export interface AppSaveRefusal {
   message: string;
   errors: AppIssue[];

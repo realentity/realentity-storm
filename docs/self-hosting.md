@@ -120,7 +120,9 @@ The app listens on `127.0.0.1:7100` only. Publish it to yourself, not to the Int
 - **Tailscale:** `sudo tailscale serve --bg --https=8100 7100`; `tailscale serve status` must say `(tailnet only)`.
   `APP_ORIGIN=https://<machine>.<tailnet>.ts.net:8100`.
 - **A reverse proxy** (Caddy, nginx, Traefik) on a private network or behind a VPN, with a certificate, forwarding
-  everything (WebSockets included) to `127.0.0.1:7100`.
+  everything (WebSockets included) to `127.0.0.1:7100`. A save of an App with a lot of data may take up to 10 minutes:
+  let a request wait as long (nginx: `proxy_read_timeout 600s;`). If the proxy gives up sooner, the browser shows an
+  error while the save goes on: reload the App to see whether it was saved before you try again.
 
 Open `APP_ORIGIN`, sign in. The dot at the top right turns **green** when the live updates are connected.
 
@@ -200,6 +202,9 @@ git pull --ff-only && ./docker/storm up && ./docker/storm check
 - A run in progress continues after the restart: the interrupted step runs again (an interrupted LLM call is paid
   twice). An interrupted **send** is never repeated: it fails and shows on the run.
 - After a `.env` change: `./docker/storm up --force-recreate`.
+- **Once, updating to a version with M72:** the api and the worker go together. Don't save an App until both are the
+  new version: the old worker doesn't wait for a save of the App, so it could write by the App as it was before.
+  The same when going back to an older version.
 - **A new encryption key:** add `ENCRYPTION_KEY_V2` (then `_V3`, …) to `.env`, set `ENCRYPTION_KEY_VERSION=2`,
   `./docker/storm up --force-recreate`, then `./docker/storm rotate`: every secret's data key moves to the new version
   without any value being decrypted. Keep the old key as long as backups made before it exist.

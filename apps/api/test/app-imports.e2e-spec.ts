@@ -1,7 +1,8 @@
 import { exampleYaml } from "@realentity/storm-shared/example-files";
 import { createPrismaConnection, type PrismaConnection } from "@realentity/storm-db";
-import { type AppDetailView, type AppImportResult, type AppListView } from "@realentity/storm-shared";
+import { isSealed, sealedAt, type AppDetailView, type AppImportResult, type AppListView } from "@realentity/storm-shared";
 import { TestEnvironment } from "@realentity/storm-testing";
+import { randomUUID } from "node:crypto";
 import type request from "supertest";
 import { createTestApp, type TestApp } from "./support/test-app";
 
@@ -65,6 +66,23 @@ describe("moving a collection into an App", () => {
     });
     const list = (await agent.get(`/api/apps/${tables.appId}/pages/Table`).expect(200)).body as AppListView;
     expect(list.chart).toEqual({ series: [{ key: "orders", label: "orders", points: [expect.objectContaining({ value: 100 }), expect.objectContaining({ value: 120 })] }], more: 0 });
+  });
+
+  // M72-T7e: as data.save writes them: an encrypted field's text sealed, never kept as it came; a file a row names isn't
+  // one of this App's
+  it("seals an encrypted field's text, and leaves out a file a row names", async () => {
+    await db.client.dataRecord.create({ data: { userId, collection: "secrets", key: "API_TOKEN", value: { name: "API_TOKEN", value: "s3cret", scan: { id: randomUUID() } } } });
+    const source = JSON.stringify({
+      name: "Vault",
+      types: { Secret: { key: "name", fields: { name: { type: "text" }, value: { type: "text", encrypted: true }, scan: { type: "file" } } } },
+    });
+    const app = (await agent.post("/api/apps").send({ source }).expect(201)).body as AppDetailView;
+    await agent.post(`/api/apps/${app.appId}/import`).send({ from: "collection", collection: "secrets", type: "Secret" }).expect(201);
+    const value = (await db.client.dataEntity.findUniqueOrThrow({ where: { appId_type_key: { appId: app.appId, type: "Secret", key: "API_TOKEN" } } }))
+      .value as Record<string, unknown>;
+    expect(JSON.stringify(value)).not.toContain("s3cret");
+    expect(isSealed(value.value) && value.value.$sealed.at).toBe(sealedAt(app.appId, "Secret", "API_TOKEN", "value"));
+    expect(value).not.toHaveProperty("scan");
   });
 
   // M71: only collections; the old pages' bills, prices and jobs are gone

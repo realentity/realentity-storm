@@ -1,4 +1,10 @@
 import {
+  type AppDraftSummaryView,
+  type AppDraftView,
+  type RestoreListView,
+  type RestorePreviewView,
+  type RestoreRequest,
+  type ReferenceBindings,
   type IntegrationCreate,
   type IntegrationTestView,
   type IntegrationUpdate,
@@ -25,6 +31,9 @@ import {
   type TopicUpdateRequest,
   type TopicView,
   type AppDetailView,
+  type DataAction,
+  type DataActionCounts,
+  type DataActionPreview,
   type AppDriftView,
   type AppImportResult,
   type AppEntityView,
@@ -111,6 +120,7 @@ import {
   type UpdateRuleRequest,
 } from "@realentity/storm-shared";
 import { query, request } from "./api";
+import type { SaveAnswers } from "./draft-conflict";
 
 /** Every api route the web app uses, typed with the shared DTOs. */
 export const api = {
@@ -131,13 +141,20 @@ export const api = {
     moveSlotToApp: (pipelineId: string, slot: string) =>
       request<PipelineDetailView>("POST", `/pipelines/${pipelineId}/needs/${encodeURIComponent(slot)}/app`),
     version: (pipelineId: string, version: number) => request<PipelineVersionView>("GET", `/pipelines/${pipelineId}/versions/${version}`),
-    compile: (source: string, pipelineId?: string) =>
-      request<CompilePipelineResponse>("POST", "/pipelines/compile", { source, pipelineId }),
-    dryRun: (source: string, pipelineId?: string, stopAfter?: string) =>
-      request<DryRunPipelineResponse>("POST", "/pipelines/dry-run", { source, pipelineId, ...(stopAfter ? { stopAfter } : {}) }),
-    create: (source: string) => request<PipelineDetailView>("POST", "/pipelines", { source }),
-    addVersion: (pipelineId: string, source: string) =>
-      request<PipelineDetailView>("POST", `/pipelines/${pipelineId}/versions`, { source }),
+    /** M72-T10: `bindings`, what was chosen in the selectors a save asked (409), by id. */
+    compile: (source: string, pipelineId?: string, bindings?: ReferenceBindings) =>
+      request<CompilePipelineResponse>("POST", "/pipelines/compile", { source, pipelineId, ...(bindings ? { bindings } : {}) }),
+    dryRun: (source: string, pipelineId?: string, stopAfter?: string, bindings?: ReferenceBindings) =>
+      request<DryRunPipelineResponse>("POST", "/pipelines/dry-run", {
+        source,
+        pipelineId,
+        ...(stopAfter ? { stopAfter } : {}),
+        ...(bindings ? { bindings } : {}),
+      }),
+    create: (source: string, bindings?: ReferenceBindings) =>
+      request<PipelineDetailView>("POST", "/pipelines", { source, ...(bindings ? { bindings } : {}) }),
+    addVersion: (pipelineId: string, source: string, bindings?: ReferenceBindings) =>
+      request<PipelineDetailView>("POST", `/pipelines/${pipelineId}/versions`, { source, ...(bindings ? { bindings } : {}) }),
     discardDraft: (pipelineId: string) => request<void>("DELETE", `/pipelines/${pipelineId}/draft`),
     update: (pipelineId: string, body: UpdatePipelineRequest) => request<PipelineDetailView>("PATCH", `/pipelines/${pipelineId}`, body),
     run: (pipelineId: string, dryRun: boolean) => request<RunDetailView>("POST", `/pipelines/${pipelineId}/runs`, { dryRun }),
@@ -278,8 +295,16 @@ export const api = {
   apps: {
     list: () => request<AppSummaryView[]>("GET", "/apps"),
     get: (appId: string) => request<AppDetailView>("GET", `/apps/${appId}`),
-    create: (source: string) => request<AppDetailView>("POST", "/apps", { source }),
-    save: (appId: string, source: string) => request<AppDetailView>("PUT", `/apps/${appId}`, { source }),
+    /** M72-T10: `pipelines`, those its buttons run as chosen in the selectors a save asked (409), by id. */
+    create: (source: string, pipelines?: ReferenceBindings["pipelines"]) =>
+      request<AppDetailView>("POST", "/apps", { source, ...(pipelines ? { bindings: { pipelines } } : {}) }),
+    save: (appId: string, source: string, pipelines?: ReferenceBindings["pipelines"]) =>
+      request<AppDetailView>("PUT", `/apps/${appId}`, { source, ...(pipelines ? { bindings: { pipelines } } : {}) }),
+    /** M72-T7: the saves it can be restored to, what one would change, and one opened as its draft. */
+    restorePoints: (appId: string, { offset, limit }: { offset: number; limit: number }) =>
+      request<RestoreListView>("GET", `/apps/${appId}/restore?offset=${offset}&limit=${limit}`),
+    restorePreview: (appId: string, point: RestoreRequest) => request<RestorePreviewView>("POST", `/apps/${appId}/restore/preview`, point),
+    restore: (appId: string, point: RestoreRequest) => request<{ draftId: string }>("POST", `/apps/${appId}/restore`, point),
     /** M50: the App install's slots, shared by its pipelines. */
     bindings: (appId: string) => request<BindingView[]>("GET", `/apps/${appId}/bindings`),
     setBindings: (appId: string, body: BindingsRequest) => request<BindingView[]>("PUT", `/apps/${appId}/bindings`, body),
@@ -292,7 +317,9 @@ export const api = {
     removeApp: (appId: string) => request<void>("DELETE", `/apps/${appId}`),
     /** The App with its pipelines. */
     uninstall: (appId: string) => request<void>("POST", `/apps/${appId}/uninstall`),
-    check: (source: string, appId?: string) => request<AppCheckView>("POST", "/apps/check", appId ? { source, appId } : { source }),
+    /** M72-T10: `pipelines`, those its buttons run as picked in the designer, by id. */
+    check: (source: string, appId?: string, pipelines?: ReferenceBindings["pipelines"]) =>
+      request<AppCheckView>("POST", "/apps/check", { source, ...(appId ? { appId } : {}), ...(pipelines ? { bindings: { pipelines } } : {}) }),
     preview: (source: string, type: string, appId?: string) =>
       request<AppPreviewView>("POST", "/apps/preview", appId ? { source, type, appId } : { source, type }),
     entities: (appId: string, type: string, q: Partial<EntityQuery> = {}) =>
@@ -310,6 +337,11 @@ export const api = {
       request<AppImportResult>("POST", `/apps/${appId}/import`, { from: "collection", ...into }),
     menu: () => request<AppMenuItem[]>("GET", "/apps/menu"),
     pin: (appId: string, pinned: boolean) => request<void>("PUT", `/apps/${appId}/pinned`, { pinned }),
+    /** M72-T7e: paused, or resumed. */
+    pause: (appId: string, paused: boolean) => request<AppDetailView>("PUT", `/apps/${appId}/paused`, { paused }),
+    /** M72-T7e: what a data action would change, nothing changed; then done, after a yes to that. */
+    previewData: (appId: string, action: DataAction) => request<DataActionPreview>("POST", `/apps/${appId}/data/preview`, { action }),
+    runData: (appId: string, action: DataAction, expect: DataActionCounts) => request<DataActionPreview>("POST", `/apps/${appId}/data`, { action, expect }),
     page: (appId: string, type: string, q: Partial<AppListQuery> = {}) =>
       request<AppListView>("GET", `/apps/${appId}/pages/${encodeURIComponent(type)}${query(q)}`),
     /** `days` left out: the page's first period; null: all time. */
@@ -411,7 +443,9 @@ export const api = {
     /** Without a pipeline: chats about new pipelines, not saved yet. */
     list: (pipelineId?: string, appId?: string) =>
       request<BuilderChatSummaryView[]>("GET", `/builder/chats${query({ pipelineId, appId })}`),
-    create: (pipelineId?: string, appId?: string) => request<BuilderChatView>("POST", "/builder/chats", { pipelineId, appId }),
+    /** M72-T9: `readOnly`, a question about the pipeline's runs. */
+    create: (pipelineId?: string, appId?: string, readOnly?: boolean) =>
+      request<BuilderChatView>("POST", "/builder/chats", { pipelineId, appId, ...(readOnly ? { readOnly } : {}) }),
     get: (chatId: string) => request<BuilderChatView>("GET", `/builder/chats/${chatId}`),
     /** M38-T5: from an editor, with what it has open and what the user is on there. */
     send: (chatId: string, text: string, suggestionId?: string, editor?: { source: string; focus?: string }) =>
@@ -419,7 +453,17 @@ export const api = {
     save: (chatId: string, messageId: string) => request<BuilderChatView>("POST", `/builder/chats/${chatId}/messages/${messageId}/save`),
     dryRun: (chatId: string, messageId: string) =>
       request<BuilderDryRunResponse>("POST", `/builder/chats/${chatId}/messages/${messageId}/dry-run`),
-    saveApp: (chatId: string, messageId: string) =>
-      request<BuilderChatView>("POST", `/builder/chats/${chatId}/messages/${messageId}/save-app`),
+    /** M72-T2: its App's draft saved; `answers`: what the user said yes to of what it asked (M72-T4). */
+    saveApp: (chatId: string, messageId: string, answers: SaveAnswers = {}) =>
+      request<BuilderChatView>("POST", `/builder/chats/${chatId}/messages/${messageId}/save-app`, answers),
+  },
+  /** M72-T2: the App drafts, changed and not saved yet: one per App. */
+  appDrafts: {
+    list: () => request<AppDraftSummaryView[]>("GET", "/app-drafts"),
+    get: (draftId: string) => request<AppDraftView>("GET", `/app-drafts/${draftId}`),
+    save: (draftId: string, answers: SaveAnswers = {}) => request<AppDraftView>("POST", `/app-drafts/${draftId}/save`, answers),
+    discard: (draftId: string) => request<void>("POST", `/app-drafts/${draftId}/discard`),
+    /** A change made by hand (the designer), as the draft's next version. */
+    addVersion: (draftId: string, source: string) => request<AppDraftView>("POST", `/app-drafts/${draftId}/versions`, { source }),
   },
 };

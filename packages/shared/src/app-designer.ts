@@ -364,3 +364,19 @@ function flowMove(node: unknown): void {
   node.flow = true;
   for (const pair of node.items) if (isSeq(pair.value)) pair.value.flow = true;
 }
+
+/**
+ * M72-T10: the pipeline its buttons run, picked in the designer: each button whose `run` names `from` names `to`
+ * instead (the pick binds it by id; the text says its name).
+ */
+export function setButtonRuns(source: string, from: string, to: string): string {
+  return editAppSource(source, (document) => {
+    const pages = document.get("pages");
+    if (!isSeq(pages)) return;
+    for (const page of pages.items) {
+      const actions = isMap(page) ? page.get("actions") : null;
+      if (!isSeq(actions)) continue;
+      for (const action of actions.items) if (isMap(action) && action.get("run") === from) action.set("run", to);
+    }
+  });
+}

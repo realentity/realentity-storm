@@ -38,6 +38,29 @@ test("Settings opens on AI; each tab is a page of its own; the old #email and #g
   await expect(page).toHaveURL(/\/settings\/ai$/);
 });
 
+// M72-T5: what a builder message and a chat may cost; tokens for a model without a price
+test("AI: the builder's limits, saved and kept", async ({ page }) => {
+  const before = (await (await page.request.get("/api/settings")).json()) as { builderMessageMaxUsd: number; builderChatMaxUsd: number };
+  expect(before).toMatchObject({ builderMessageMaxUsd: 1, builderChatMaxUsd: 5 });
+  try {
+    await page.goto("/settings/ai");
+    const card = page.getByTestId("builder-limit");
+    await expect(card.getByLabel("Builder message limit in USD")).toHaveValue("1");
+    await expect(card.getByLabel("Builder chat tokens")).toHaveValue("2000000");
+    await card.getByLabel("Builder message limit in USD").fill("0");
+    await expect(card.getByRole("button", { name: "Save" })).toBeDisabled();
+    await card.getByLabel("Builder message limit in USD").fill("1.5");
+    await card.getByLabel("Builder chat limit in USD").fill("7.25");
+    await card.getByRole("button", { name: "Save" }).click();
+    await expect(page.getByText("Builder chat limits saved")).toBeVisible();
+    await page.reload();
+    await expect(card.getByLabel("Builder message limit in USD")).toHaveValue("1.5");
+    await expect(card.getByLabel("Builder chat limit in USD")).toHaveValue("7.25");
+  } finally {
+    await page.request.put("/api/settings", { data: { builderMessageMaxUsd: null, builderChatMaxUsd: null, builderChatMaxTokens: null } });
+  }
+});
+
 // M62: the model servers on the AI page; the models chosen from them
 test("AI: Claude among the model servers; a task's effort chosen, then reset; a server switched off and on", async ({ page }) => {
   await page.goto("/settings/ai");
@@ -79,6 +102,25 @@ test("AI: a model server's address and key are saved only with the authenticator
   await expect(dialog.getByTestId("model-server-save")).toBeDisabled();
   await dialog.getByRole("button", { name: "Cancel" }).click();
   await expect(page.getByRole("dialog")).toHaveCount(0);
+});
+
+// Opened before the servers were loaded, the form chose Claude, which was set up already and couldn't be added again.
+test("AI: a model server is added only once the servers are loaded, so the form offers what can be added", async ({ page }) => {
+  let release = () => {};
+  const held = new Promise<void>((resolve) => (release = resolve));
+  await page.route("**/api/integrations", async (route) => {
+    await held;
+    await route.continue();
+  });
+  await page.goto("/settings/ai");
+  const add = page.getByTestId("model-server-add");
+  await expect(add).toBeVisible();
+  await expect(add).toBeDisabled();
+  release();
+  await add.click();
+  const dialog = page.getByRole("dialog");
+  await expect(dialog.getByTestId("model-server-kind-openai")).toBeChecked();
+  await expect(dialog.getByTestId("model-server-name")).toHaveValue("Ollama");
 });
 
 test("Telegram: the morning brief switched off and on again on its page", async ({ page }) => {

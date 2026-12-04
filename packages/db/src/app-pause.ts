@@ -1,0 +1,62 @@
+import { type Prisma, type PrismaClient } from "./generated/prisma/client";
+
+type Db = PrismaClient | Prisma.TransactionClient;
+
+/** What a pipeline's version says of its App: its id since M39, its name before. */
+export interface RunsIn {
+  appId?: string | null;
+  app?: string | null;
+}
+
+/** The App a version's definition names: `refs.appId`, else `app`. */
+export function runsIn(definition: unknown): RunsIn {
+  const { app, refs } = (definition ?? {}) as { app?: unknown; refs?: { appId?: unknown } };
+  return {
+    ...(typeof refs?.appId === "string" ? { appId: refs.appId } : {}),
+    ...(typeof app === "string" ? { app } : {}),
+  };
+}
+
+/** M72-T7e: an App the user paused. No new run of it starts; its data changes only by runs that started before it. */
+export class AppPausedError extends Error {
+  constructor(
+    readonly app: string,
+    what = "no new run of its pipelines starts",
+  ) {
+    super(`"${app}" is paused: ${what} until it is resumed`);
+  }
+}
+
+/** The App a run of this version belongs to, when it is paused: by the id its version names, by name before M39. */
+export async function pausedApp(prisma: Db, userId: string, names: RunsIn): Promise<{ appId: string; name: string; pausedAt: Date } | null> {
+  const where = names.appId ? { appId: names.appId, userId } : names.app ? { userId, name: names.app } : null;
+  if (!where) return null;
+  const app = await prisma.app.findFirst({ where, select: { appId: true, name: true, pausedAt: true } });
+  return app?.pausedAt ? { appId: app.appId, name: app.name, pausedAt: app.pausedAt } : null;
+}
+
+/** Throws AppPausedError when the App a version belongs to is paused: a new run of it doesn't start (a dry run does). */
+export async function assertRuns(prisma: Db, userId: string, definition: unknown): Promise<void> {
+  const paused = await pausedApp(prisma, userId, runsIn(definition));
+  if (paused) throw new AppPausedError(paused.name);
+}
+
+/** Runs that aren't over: queued, running, or waiting for the user; dry runs too. */
+export const UNFINISHED = ["QUEUED", "RUNNING", "WAITING_FOR_USER"] as const;
+
+/** M72-T7e: an App's runs that aren't over, as each run's own version names its App, newest first. */
+export async function unfinishedRuns(prisma: Db, userId: string, app: { appId: string; name: string }) {
+  const runs = await prisma.run.findMany({
+    where: {
+      userId,
+      status: { in: [...UNFINISHED] },
+      pipelineVersion: { OR: [{ definition: { path: ["refs", "appId"], equals: app.appId } }, { definition: { path: ["app"], equals: app.name } }] },
+    },
+    include: { pipelineVersion: { select: { definition: true, pipeline: { select: { pipelineId: true, name: true } } } } },
+    orderBy: { startedAt: "desc" },
+  });
+  return runs.filter((run) => {
+    const names = runsIn(run.pipelineVersion.definition);
+    return names.appId ? names.appId === app.appId : names.app === app.name;
+  });
+}

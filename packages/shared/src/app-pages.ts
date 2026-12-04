@@ -449,6 +449,8 @@ export interface AppPageHeader {
   app: string;
   version: number;
   type: string;
+  /** M72-T7e: since when the App is paused: its data can't be changed here; null while it runs. */
+  paused: string | null;
 }
 
 export interface EntityGroup {

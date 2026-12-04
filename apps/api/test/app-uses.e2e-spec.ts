@@ -118,7 +118,8 @@ describe("an App's uses of other Apps' types (M66)", () => {
     expect(await filled(report)).toEqual({ Bill: "Household › Payment" });
 
     // Two types of one App that fit: offered by name, the App named first.
-    await agent.put(`/api/apps/${household}`).send({ source: BILLS("Household").replace("  Bill:", "  Payment:") + BILLS("x").replace(/^[\s\S]*types:\n/, "").replace("  Bill:", "  Invoice:") }).expect(200);
+    const both = BILLS("Household").replace("  Bill:", "  Payment:") + BILLS("x").replace(/^[\s\S]*types:\n/, "").replace("  Bill:", "  Invoice:");
+    await agent.put(`/api/apps/${household}`).send({ source: both }).expect(200);
     expect((await uses(report))[0].fits.map((f) => `${f.app} › ${f.type}`)).toEqual(["Bills › Bill", "Household › Invoice", "Household › Payment"]);
 
     await agent.put(`/api/apps/${household}`).send({ source: BILLS("Household").replace("  Bill:", "  Invoice:") }).expect(200);

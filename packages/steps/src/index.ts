@@ -1,4 +1,7 @@
 export * from "./app-diff";
+export * from "./app-data";
+export * from "./app-data-actions";
+export * from "./changed-places";
 export * from "./catalog";
 export * from "./compiler";
 export * from "./describe";
@@ -11,3 +14,5 @@ export * from "./type-info";
 export * from "./triggers";
 export * from "./equivalence";
 export * from "./setup";
+export * from "./formats";
+export * from "./edits";

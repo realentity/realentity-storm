@@ -116,6 +116,7 @@ model User {
   webhooks         Webhook[]
   dataRecords      DataRecord[]
   apps             App[]
+  appDrafts        AppDraft[]
   dataPoints       DataPoint[]
   httpCaches       HttpCache[]
   alertStates      AlertState[]
@@ -184,8 +185,12 @@ model UserSetting {
   embeddingsIntegrationId String?    @db.Uuid
   embeddingsIntegration Integration? @relation("Embeddings", fields: [embeddingsIntegrationId], references: [integrationId], onDelete: SetNull)
   embeddingsModel       String?
-  /// M62: a builder chat stops once its calls used this many tokens (cache reads included); null: 2,000,000.
+  /// M62: a builder chat stops once its calls used this many tokens (cache reads included); null: 2,000,000. Since
+  /// M72-T5 only for a model without a price.
   builderChatMaxTokens  Int?
+  /// M72-T5: what a builder message and a builder chat may cost; null: $1 and $5.
+  builderMessageMaxUsd  Decimal?  @db.Decimal(10, 2)
+  builderChatMaxUsd     Decimal?  @db.Decimal(10, 2)
   /// M63: the public address of the webhooks, e.g. https://hooks.example.com/hooks; null: only their paths are shown.
   hooksPublicUrl        String?
   /// M63: run files older than this many days are deleted nightly (0 keeps them); null: 90.
@@ -307,13 +312,18 @@ model BuilderChat {
   /// M34: the App this chat changes (null: none).
   appId         String?   @db.Uuid
   app           App?      @relation(fields: [appId], references: [appId], onDelete: SetNull)
+  /// M72-T2: the App draft this chat works on (a new App's, before it is saved; a saved App's changes).
+  appDraftId    String?   @db.Uuid
+  appDraft      AppDraft? @relation(fields: [appDraftId], references: [appDraftId], onDelete: SetNull)
   model         String
   effort        String
   /// The system prompt the chat started with (catalog included), kept for its lifetime: earlier thinking blocks are
   /// bound to it. Null for chats from before it was kept: they get the current one.
   system        String?
-  /// All tokens of the chat's calls, failed turns included: the per-chat cap (BUILDER_CHAT_MAX_TOKENS).
+  /// All tokens of the chat's calls, failed turns included: its limit, for a model without a price (M72-T5).
   tokensUsed    Int       @default(0)
+  /// M72-T9: started as a question about runs: it only reads; what would change something is refused.
+  readOnly      Boolean   @default(false)
   dateCreated   DateTime  @default(now())
   dateUpdated   DateTime  @updatedAt
 
@@ -790,6 +800,9 @@ model App {
   example          Json?
   /// Pinned to the sidebar, a square among the Apps there (and first in the Start menu).
   pinned           Boolean  @default(false)
+  /// M72-T7e: paused by the user, since then: no new run of its pipelines starts, and its data changes only by runs
+  /// that started before it. Null: it runs.
+  pausedAt         DateTime?
   dateCreated      DateTime @default(now())
   dateUpdated      DateTime @updatedAt
 
@@ -797,6 +810,10 @@ model App {
   entities     DataEntity[]
   builderChats BuilderChat[]
   files        AppFile[]
+  drafts       AppDraft[]
+  savePoints   AppSavePoint[]
+  /// M72-T7e: its data actions, newest last.
+  dataActions  AppDataAction[]
   bindings     Binding[]
   /// M66: the other Apps' types it uses, and which App fills each.
   uses         AppUse[] @relation("AppUses")
@@ -851,6 +868,52 @@ model AppFile {
 }
 
 /// A saved version of an App's definition; immutable, a change is a new one.
+/// M72-T2: an App's draft: what the builder (or the user) changed and hasn't saved yet. One open draft per App: a
+/// saved App's by its id, a new App's by its name (partial unique indexes in its migration, which Prisma can't
+/// express). Every change is a version of it; Save applies the latest, whole. Saved or discarded, it is kept.
+model AppDraft {
+  appDraftId    String   @id @default(uuid()) @db.Uuid
+  userId        String   @db.Uuid
+  user          User     @relation(fields: [userId], references: [userId], onDelete: Cascade)
+  /// The saved App it changes; null: a new App, until it is saved.
+  appId         String?  @db.Uuid
+  app           App?     @relation(fields: [appId], references: [appId], onDelete: SetNull)
+  /// The App's name in its latest version.
+  name          String
+  /// The App's version it started from (null: a new App): Save shows what changed there since.
+  baseVersionId String?  @db.Uuid
+  /// open | saved | discarded
+  status        String   @default("open")
+  dateCreated   DateTime @default(now())
+  dateUpdated   DateTime @updatedAt
+
+  versions AppDraftVersion[]
+  chats    BuilderChat[]
+
+  @@index([userId, status])
+  @@map("AppDrafts")
+}
+
+/// M72-T2: one version of an App draft: the App as written and its pipelines that are new or changed, each whole.
+model AppDraftVersion {
+  appDraftVersionId String   @id @default(uuid()) @db.Uuid
+  appDraftId        String   @db.Uuid
+  draft             AppDraft @relation(fields: [appDraftId], references: [appDraftId], onDelete: Cascade)
+  version           Int
+  /// The App's YAML, as written.
+  source            String
+  /// DraftPipeline[]: { definition, baseVersionId } each; baseVersionId null: a new pipeline.
+  pipelines         Json
+  summary           String?
+  /// The chat and its message that made it; null: the user, by hand.
+  builderChatId     String?  @db.Uuid
+  builderMessageId  String?  @db.Uuid
+  dateCreated       DateTime @default(now())
+
+  @@unique([appDraftId, version])
+  @@map("AppDraftVersions")
+}
+
 model AppVersion {
   appVersionId  String   @id @default(uuid()) @db.Uuid
   appId         String   @db.Uuid
@@ -864,8 +927,29 @@ model AppVersion {
   refs          Json?
   dateCreated   DateTime @default(now())
 
+  savePoints AppSavePoint[]
+
   @@unique([appId, version])
   @@map("AppVersions")
+}
+
+/// M72-T7: the versions of an App and its pipelines that belong together, after a save of any of them: what Restore
+/// goes back to. Never changed; there is none for what was saved before this table.
+model AppSavePoint {
+  appSavePointId String     @id @default(uuid()) @db.Uuid
+  appId          String     @db.Uuid
+  app            App        @relation(fields: [appId], references: [appId], onDelete: Cascade)
+  /// 1, 2, …: the order they were saved in.
+  number         Int
+  appVersionId   String     @db.Uuid
+  appVersion     AppVersion @relation(fields: [appVersionId], references: [appVersionId], onDelete: Cascade)
+  /// { pipelineId, pipelineVersionId, name }[]: by id, not by a relation, as one deleted since is still named.
+  pipelines      Json
+  dateCreated    DateTime   @default(now())
+
+  @@unique([appId, number])
+  @@index([appVersionId])
+  @@map("AppSavePoints")
 }
 
 /// An entity of an App's type (M30): what pipelines write with data.save { type }, by the type's key.
@@ -1567,4 +1651,22 @@ model EmailAccount {
 
   @@unique([userId, address])
   @@map("EmailAccounts")
+}
+
+/// M72-T7e: a data action of the user's on a paused App (data deleted, items moved to another stage): what, when and how
+/// many, never a value. Kept while the App is.
+model AppDataAction {
+  appDataActionId String   @id @default(uuid()) @db.Uuid
+  appId           String   @db.Uuid
+  app             App      @relation(fields: [appId], references: [appId], onDelete: Cascade)
+  /// deleteField, deleteItems, deleteStages, moveStage
+  kind            String
+  /// What it was about: "Bill.period", "Bill", "Job: new → applied"
+  target          String
+  /// How many items, values and files it changed: { items, values, files }
+  counts          Json
+  dateCreated     DateTime @default(now())
+
+  @@index([appId, dateCreated])
+  @@map("AppDataActions")
 }

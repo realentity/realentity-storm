@@ -397,7 +397,13 @@ export const CLAUDE_MODELS = [
 
 export const EFFORTS = ["low", "medium", "high", "xhigh", "max"] as const;
 
-/** A builder chat stops answering once its calls used this many tokens (Settings → AI can change it, M62). */
+/**
+ * What a builder message and a builder chat may cost (Settings → AI can change both, M72-T5). The builder stops once
+ * they are reached, so its last call can go a little over.
+ */
+export const BUILDER_MESSAGE_MAX_USD = 1;
+export const BUILDER_CHAT_MAX_USD = 5;
+/** With a model without a price, a builder chat stops once its calls used this many tokens (Settings → AI, M62). */
 export const BUILDER_CHAT_MAX_TOKENS = 2_000_000;
 export type EffortName = (typeof EFFORTS)[number];
 
@@ -436,7 +442,10 @@ export const SettingsSchema = z
     defaultModel: ModelId.nullable().optional(),
     /** M62: embeddings from a model server and its model (OpenAI's text-embedding-3-large, bge-m3 on Ollama); null: off. */
     embeddings: z.object({ integrationId: z.uuid(), model: z.string().min(1).max(200) }).strict().nullable().optional(),
-    /** M62: a builder chat stops at this many tokens; null: 2,000,000. */
+    /** M72-T5: what a builder message and a builder chat may cost; null: the defaults. */
+    builderMessageMaxUsd: z.number().min(0.01).max(1000).nullable().optional(),
+    builderChatMaxUsd: z.number().min(0.01).max(1000).nullable().optional(),
+    /** M62: a builder chat with a model without a price stops at this many tokens; null: 2,000,000. */
     builderChatMaxTokens: z.number().int().min(10_000).max(100_000_000).nullable().optional(),
     /** M63: the public address of the webhooks (https), e.g. https://hooks.example.com/hooks; null: only their paths. */
     hooksPublicUrl: z
@@ -475,7 +484,10 @@ export interface SettingsView {
   servers: { integrationId: string; kind: "CLAUDE" | "OPENAI_COMPATIBLE"; name: string; enabled: boolean; models: { id: string; name: string }[]; error: string | null }[];
   /** M62: the embeddings' server and model; null: off. */
   embeddings: { integrationId: string; model: string } | null;
-  /** M62: a builder chat stops at this many tokens. */
+  /** M72-T5: what a builder message and a builder chat may cost. */
+  builderMessageMaxUsd: number;
+  builderChatMaxUsd: number;
+  /** M62: a builder chat with a model without a price stops at this many tokens. */
   builderChatMaxTokens: number;
   rateLimits: Record<string, string>;
   /** The monthly LLM budget; null: no limit. */

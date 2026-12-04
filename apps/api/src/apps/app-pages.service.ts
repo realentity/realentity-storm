@@ -195,7 +195,7 @@ export class AppPagesService {
     );
     const first = listed.rows[0];
     return {
-      list: { appId: request.appId ?? "", app: definition.name, version, type: request.type, ...listed, chart: null },
+      list: { appId: request.appId ?? "", app: definition.name, version, type: request.type, paused: null, ...listed, chart: null },
       view: first ? { page: viewPageOf(definition, request.type), row: first } : null,
       sample,
     };
@@ -380,19 +380,19 @@ export class AppPagesService {
   }
 
   private async header(userId: string, appId: string, type: string): Promise<{ header: AppPageHeader; definition: AppDefinition }> {
-    const { version, definition } = await this.current(userId, appId);
+    const { version, definition, paused } = await this.current(userId, appId);
     if (!Object.hasOwn(definition.types, type)) throw new NotFoundException(`"${definition.name}" has no type "${type}"`);
-    return { header: { appId, app: definition.name, version, type }, definition };
+    return { header: { appId, app: definition.name, version, type, paused }, definition };
   }
 
   /** The user's App as its current version says. */
-  private async current(userId: string, appId: string): Promise<{ version: number; definition: AppDefinition }> {
+  private async current(userId: string, appId: string): Promise<{ version: number; definition: AppDefinition; paused: string | null }> {
     const app = await this.prisma.client.app.findFirst({ where: { appId, userId } });
     const version = app?.currentVersionId
       ? await this.prisma.client.appVersion.findUnique({ where: { appVersionId: app.currentVersionId } })
       : null;
     if (!app || !version) throw new NotFoundException();
-    return { version: version.version, definition: readAppSource(version.source) };
+    return { version: version.version, definition: readAppSource(version.source), paused: app.pausedAt?.toISOString() ?? null };
   }
 }
 

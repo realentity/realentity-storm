@@ -1,4 +1,11 @@
-import { type CompilePipelineResponse, type PipelineDetailView, type RunDetailView } from "@realentity/storm-shared";
+import {
+  setPipelineProperty,
+  type CompilePipelineResponse,
+  type PipelineDetailView,
+  type ReferenceBindings,
+  type ReferenceConflictView,
+  type RunDetailView,
+} from "@realentity/storm-shared";
 import { IconArrowBackUp, IconChecks, IconDeviceFloppy, IconEye, IconTrash, IconUpload } from "@tabler/icons-react";
 import { useEffect, useRef, useState, type ChangeEvent } from "react";
 import { parseDocument } from "yaml";
@@ -8,6 +15,7 @@ import { CompileErrors, DiffList, PlanView, StepGraphView } from "../components/
 import { StepCards } from "../components/StepCards";
 import { TryHere } from "../components/TryHere";
 import { BuilderMarksBanner, EditorChat } from "../components/EditorChat";
+import { ReferenceQuestions } from "../components/ReferenceQuestions";
 import { RenameNote } from "../components/RenameNote";
 import { focusOf } from "../lib/focus";
 import { pipelineMarks, type BuilderMarks } from "../lib/builder-marks";
@@ -18,6 +26,7 @@ import { type DesignerEdit } from "../components/TypesDesigner";
 import { ErrorAlert, Loading, PageHeader, StatusBadge } from "../components/ui";
 import { useCatalog } from "../lib/catalog";
 import { api } from "../lib/endpoints";
+import { bindingsFor, NOTHING_PICKED, referenceConflictOf, withAnswers, type Picked } from "../lib/reference-conflict";
 import { definitionToSource, NEW_PIPELINE_TEMPLATE } from "../lib/source";
 import { useAction, useLoad } from "../lib/use-load";
 
@@ -58,15 +67,21 @@ export function PipelineEditorPage() {
       return "";
     }
   })();
-  const appId = apps.data?.find((a) => a.name === appName)?.appId;
-  const app = useLoad(() => (appId ? api.apps.get(appId) : Promise.resolve(null)), [appId]);
-  const types = useTriggerTypes(app.data?.definition ?? null);
   const triggerData = useLoad(() => api.steps.triggers(), []);
   // M37-T3: the last "try up to here": its run, kept while editing, so the cards after it pick from what it gave.
   const [tried, setTried] = useState<{ runId: string; stopAfter: string } | null>(null);
   // M38-T5: what the user is on (sent to the builder), and what its proposal changed once used here.
   const [focus, setFocus] = useState<string | undefined>(undefined);
   const [marks, setMarks] = useState<BuilderMarks | null>(null);
+  // M72-T10: what a save or a dry run asked first (its App, the pipelines it names), for this text; and what was picked,
+  // in its selectors or on the cards, by id: it goes with each save, dry run and check while the text names the same.
+  const [asked, setAsked] = useState<{ source: string; conflict: ReferenceConflictView; action: string; redo: (bindings?: ReferenceBindings) => void } | null>(null);
+  const [picked, setPicked] = useState<Picked>(NOTHING_PICKED);
+  // What the text's references are bound to, by id: as the last check bound them, with what was picked since.
+  const refs = checked?.response.result.ok ? checked.response.result.definition.refs : undefined;
+  const appId = picked.app && picked.app.text === (appName || null) ? picked.app.id : (refs?.appId ?? null);
+  const app = useLoad(() => (appId ? api.apps.get(appId) : Promise.resolve(null)), [appId]);
+  const types = useTriggerTypes(app.data?.definition ?? null);
   const triedRun = useLoad(
     () => (tried ? api.runs.get(tried.runId) : Promise.resolve(null)),
     [tried?.runId],
@@ -80,12 +95,12 @@ export function PipelineEditorPage() {
     const ticket = ++latestCheck.current;
     const timer = setTimeout(() => {
       api.pipelines
-        .compile(source, pipelineId)
+        .compile(source, pipelineId, bindingsFor(picked, appName || null))
         .then((response) => ticket === latestCheck.current && setChecked({ source, response }))
         .catch(() => undefined);
     }, 500);
     return () => clearTimeout(timer);
-  }, [source, pipelineId]);
+  }, [source, pipelineId, picked, appName]);
 
   // Editing: start from the draft if there is one, else the current version.
   useEffect(() => {
@@ -118,21 +133,44 @@ export function PipelineEditorPage() {
   // The last check's problems, while the next one comes.
   const shownIssues = checked && !checked.response.result.ok ? checked.response.result.errors : [];
 
+  /** M72-T10: what was chosen for this text, sent with each try of it. */
+  const bindings = bindingsFor(picked, appName || null);
+  /** M72-T10: a save or a dry run that asks first shows its selectors; the answers go on with the same try. */
+  const asking = (what: string, redo: (bindings?: ReferenceBindings) => void) => (error: unknown) => {
+    const conflict = referenceConflictOf(error);
+    setAsked(conflict && { source: text, conflict, action: what, redo });
+  };
+  const answer = (answers: Record<string, string | null>) => {
+    if (!asked) return;
+    const next = withAnswers(picked, asked.conflict.questions, answers);
+    setPicked(next);
+    setAsked(null);
+    asked.redo(bindingsFor(next, appName || null));
+  };
+
   const check = async () => {
-    const response = await action.run(() => api.pipelines.compile(text, pipelineId));
+    const response = await action.run(() => api.pipelines.compile(text, pipelineId, bindings));
     if (response) setChecked({ source: text, response });
   };
 
-  const dryRun = async () => {
-    const response = await action.run(() => api.pipelines.dryRun(text, pipelineId));
+  const dryRun = async (chosen = bindings) => {
+    setAsked(null);
+    const response = await action.run(
+      () => api.pipelines.dryRun(text, pipelineId, undefined, chosen),
+      asking("Dry run", (b) => void dryRun(b)),
+    );
     if (!response) return;
     setPipelineId(response.pipeline.pipelineId);
     setPipeline(response.pipeline);
     setDryRunId(response.run.runId);
   };
 
-  const tryUpTo = async (stopAfter: string) => {
-    const response = await action.run(() => api.pipelines.dryRun(text, pipelineId, stopAfter));
+  const tryUpTo = async (stopAfter: string, chosen = bindings) => {
+    setAsked(null);
+    const response = await action.run(
+      () => api.pipelines.dryRun(text, pipelineId, stopAfter, chosen),
+      asking("Try", (b) => void tryUpTo(stopAfter, b)),
+    );
     if (!response) return;
     setPipelineId(response.pipeline.pipelineId);
     setPipeline(response.pipeline);
@@ -140,12 +178,16 @@ export function PipelineEditorPage() {
     setTried({ runId: response.run.runId, stopAfter });
   };
 
-  const save = async () => {
-    const saved = await action.run(async () => {
-      const pipeline = pipelineId ? await api.pipelines.addVersion(pipelineId, text) : await api.pipelines.create(text);
-      await fillChosen(pipeline.pipelineId);
-      return pipeline;
-    });
+  const save = async (chosen = bindings) => {
+    setAsked(null);
+    const saved = await action.run(
+      async () => {
+        const pipeline = pipelineId ? await api.pipelines.addVersion(pipelineId, text, chosen) : await api.pipelines.create(text, chosen);
+        await fillChosen(pipeline.pipelineId);
+        return pipeline;
+      },
+      asking("Save", (b) => void save(b)),
+    );
     if (!saved) return;
     toast.success(`Saved as v${saved.currentVersion}`);
     void navigate(`/pipelines/${saved.pipelineId}`);
@@ -271,9 +313,20 @@ export function PipelineEditorPage() {
                   editable={editable}
                   catalog={catalog}
                   issues={shownIssues}
-                  apps={(apps.data ?? []).map((a) => a.name)}
+                  apps={(apps.data ?? []).map((a) => ({ id: a.appId, name: a.name }))}
+                  appId={appId}
+                  onApp={(chosen) => {
+                    edit((s) => setPipelineProperty(s, "app", chosen?.name ?? ""));
+                    setPicked((p) => ({ ...p, app: { text: chosen?.name ?? null, id: chosen?.id ?? null } }));
+                  }}
                   types={types}
-                  pipelines={(pipelines.data ?? []).map((p) => p.name).filter((n) => n !== pipeline?.name)}
+                  pipelines={{
+                    pipelines: (pipelines.data ?? [])
+                      .filter((p) => p.currentVersion !== null && p.pipelineId !== pipelineId)
+                      .map((p) => ({ id: p.pipelineId, name: p.name })),
+                    bound: { ...refs?.pipelines, ...picked.pipelines },
+                    onPick: (name, id) => setPicked((p) => ({ ...p, pipelines: { ...p.pipelines, [name]: id } })),
+                  }}
                   credentials={credentials.data ?? []}
                   onCredential={(slot, credentialId) => setChosen((c) => ({ ...c, [slot]: credentialId }))}
                   picker={(stepIndex, input, kind, onPick) => {
@@ -355,7 +408,15 @@ export function PipelineEditorPage() {
             }}
             placeholder='What to change, e.g. "Also skip LinkedIn emails", or about the card you are on: "Why is this one empty?"'
           />
-          <ErrorAlert error={action.error} />
+          {asked?.source === text ? (
+            <ReferenceQuestions conflict={asked.conflict} busy={action.busy} action={asked.action} onAnswer={answer} onCancel={() => {
+                setAsked(null);
+                action.clearError();
+              }}
+            />
+          ) : (
+            <ErrorAlert error={action.error} />
+          )}
           {!checked && <div className="text-secondary">Check the definition to see its plan, what it may do and what changed.</div>}
           {checked && !upToDate && <div className="alert alert-warning">The definition changed since the last check. Check it again.</div>}
           {dryRunId && <DryRunStatus runId={dryRunId} />}

@@ -20,8 +20,10 @@
     "@tabler/icons-react": "catalog:",
     "react": "catalog:",
     "react-dom": "catalog:",
+    "react-markdown": "catalog:",
     "react-router-dom": "catalog:",
     "react-toastify": "catalog:",
+    "remark-gfm": "catalog:",
     "yaml": "catalog:"
   },
   "devDependencies": {

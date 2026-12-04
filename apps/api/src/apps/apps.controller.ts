@@ -6,6 +6,9 @@ import {
   DraftTypeRequestSchema,
   DraftTypeSampleRequestSchema,
   EntityQuerySchema,
+  PauseAppRequestSchema,
+  PreviewDataActionSchema,
+  RunDataActionSchema,
   SaveAppRequestSchema,
   type AddFieldRequest,
   type AppCheckRequest,
@@ -20,11 +23,16 @@ import {
   type DraftTypeView,
   type EntityListView,
   type EntityQuery,
+  type PauseAppRequest,
+  type PreviewDataActionRequest,
+  type RunDataActionRequest,
+  type DataActionPreview,
   type SaveAppRequest,
 } from "@realentity/storm-shared";
 import { Body, Controller, Delete, Get, HttpCode, Param, ParseUUIDPipe, Post, Put, Query } from "@nestjs/common";
 import { CurrentUser, type AuthenticatedUser } from "../auth/public.decorator";
 import { ZodBodyPipe } from "../common/zod-body.pipe";
+import { AppDataActionsService } from "./app-data-actions.service";
 import { AppImportsService } from "./app-imports.service";
 import { AppsService } from "./apps.service";
 
@@ -34,7 +42,30 @@ export class AppsController {
   constructor(
     private readonly apps: AppsService,
     private readonly imports: AppImportsService,
+    private readonly data: AppDataActionsService,
   ) {}
+
+  /** M72-T7e: what a data action would change, nothing changed. */
+  @Post(":appId/data/preview")
+  @HttpCode(200)
+  previewData(
+    @CurrentUser() user: AuthenticatedUser,
+    @Param("appId", ParseUUIDPipe) appId: string,
+    @Body(new ZodBodyPipe(PreviewDataActionSchema)) body: PreviewDataActionRequest,
+  ): Promise<DataActionPreview> {
+    return this.data.preview(user.userId, appId, body.action);
+  }
+
+  /** M72-T7e: a data action done, after the yes to what its preview said. */
+  @Post(":appId/data")
+  @HttpCode(200)
+  runData(
+    @CurrentUser() user: AuthenticatedUser,
+    @Param("appId", ParseUUIDPipe) appId: string,
+    @Body(new ZodBodyPipe(RunDataActionSchema)) body: RunDataActionRequest,
+  ): Promise<DataActionPreview> {
+    return this.data.run(user.userId, appId, body);
+  }
 
   /** M33: what a hand-built page kept, moved into this App. */
   @Post(":appId/import")
@@ -56,7 +87,7 @@ export class AppsController {
     @CurrentUser() user: AuthenticatedUser,
     @Body(new ZodBodyPipe(SaveAppRequestSchema)) body: SaveAppRequest,
   ): Promise<AppDetailView> {
-    return this.apps.create(user.userId, body.source);
+    return this.apps.create(user.userId, body.source, body.bindings?.pipelines);
   }
 
   /** M35-T1: a draft App checked while it is edited; nothing is saved. */
@@ -100,13 +131,23 @@ export class AppsController {
     return this.apps.get(user.userId, appId);
   }
 
+  /** M72-T7e: paused, or resumed. */
+  @Put(":appId/paused")
+  pause(
+    @CurrentUser() user: AuthenticatedUser,
+    @Param("appId", ParseUUIDPipe) appId: string,
+    @Body(new ZodBodyPipe(PauseAppRequestSchema)) body: PauseAppRequest,
+  ): Promise<AppDetailView> {
+    return this.apps.pause(user.userId, appId, body.paused);
+  }
+
   @Put(":appId")
   save(
     @CurrentUser() user: AuthenticatedUser,
     @Param("appId", ParseUUIDPipe) appId: string,
     @Body(new ZodBodyPipe(SaveAppRequestSchema)) body: SaveAppRequest,
   ): Promise<AppDetailView> {
-    return this.apps.save(user.userId, appId, body.source);
+    return this.apps.save(user.userId, appId, body.source, { pipelines: body.bindings?.pipelines });
   }
 
   /** M34-T4: fields the entities have that their types don't name. */

@@ -82,6 +82,19 @@ describe("M32: stages", () => {
   const job = (status?: string) => ({ url: "https://jobs.test/1", title: "Dev", ...(status ? { status } : {}) });
   const entity = () => db.client.dataEntity.findFirstOrThrow({ where: { key: "https://jobs.test/1" } });
 
+  // M72-T7e: they stay on the item, for when the stage is there again.
+  it("data.read gives the dates of the type's stages only, not those of one it had before", async () => {
+    await save([job()]);
+    const { dataEntityId, stageDates } = await entity();
+    const stored = { ...(stageDates as object), gone: "2026-01-01T00:00:00.000Z" };
+    await db.client.dataEntity.update({ where: { dataEntityId }, data: { stageDates: stored } });
+    const read = (await new ReadStep(db.client).execute(catalog.get("data.read")!.input.parse({ type: "Job", stageDates: true }), { ...context, userId })) as {
+      items: Record<string, unknown>[];
+    };
+    expect(read.items.map((item) => item["@stages"])).toEqual([stageDates]);
+    expect((await entity()).stageDates).toEqual(stored);
+  });
+
   it("starts at the initial stage, moves forward as a pipeline may, and never back", async () => {
     const first = await save([job()]);
     expect(first.added).toEqual([{ ...job(), status: "new" }]);

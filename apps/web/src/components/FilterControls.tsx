@@ -186,7 +186,11 @@ function Calendar({
   value: string | undefined;
   onPick: (day: string | null) => void;
 }>) {
-  const [month, setMonth] = useState(() => firstMonth(value, days));
+  // Null: not settled yet. It is by a day in the link, the first days marked (the items may come after the page) or
+  // the user; days marked later don't move it.
+  const [settled, setMonth] = useState<string | null>(null);
+  const month = settled ?? firstMonth(value, days);
+  if (settled === null && (days.size > 0 || (value && DAY.test(value)))) setMonth(month);
   const now = today();
   const [y, m] = month.split("-").map(Number);
   return (

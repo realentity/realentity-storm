@@ -2,7 +2,8 @@ import { createPrismaConnection, type PrismaConnection } from "@realentity/storm
 import { type AppDetailView, type AppDriftView, type BuilderChatView, type ChecklistView, type PipelineDetailView } from "@realentity/storm-shared";
 import { TestEnvironment } from "@realentity/storm-testing";
 import type request from "supertest";
-import { callTools, say, ScriptedChat, stateBrief, toolResults, userText } from "./support/scripted-chat";
+import { MAX_CALLS_PER_TURN } from "../src/builder/builder";
+import { callTools, planFor, say, ScriptedChat, statePlan, toolResults, userText } from "./support/scripted-chat";
 import { createTestApp, type TestApp } from "./support/test-app";
 
 /** A reading list, as the builder would propose it: the App, and the pipeline that fills it. */
@@ -40,8 +41,8 @@ const COLLECT = {
     { id: "save", type: "data.save", with: { items: "{{feed.items}}", type: "Book" } },
   ],
 };
-const proposeApp = (app: unknown, pipelines: unknown[], summary = "A reading list") =>
-  callTools({ name: "propose_app", input: { summary, app, pipelines } });
+const proposeApp = (app: unknown, pipelines: unknown[], summary = "A reading list", changes: string | null = null) =>
+  callTools({ name: "propose_app", input: { summary, changes, app, pipelines } });
 
 // M34-T1, T2, T3: the builder proposes an App with its pipelines, saved together; changes one from a sentence
 describe("the builder and Apps", () => {
@@ -61,6 +62,7 @@ describe("the builder and Apps", () => {
   afterEach(async () => {
     llm.reset();
     await db.client.builderChat.deleteMany();
+    await db.client.appDraft.deleteMany();
     await db.client.run.deleteMany();
     await db.client.pipeline.deleteMany();
     await db.client.app.deleteMany();
@@ -77,7 +79,7 @@ describe("the builder and Apps", () => {
   /** M70-T1: a new chat whose builder has stated its brief: the next message answers it, and it may propose. */
   const briefedChat = async () => {
     const chat = await newChat();
-    llm.first(...stateBrief({ summary: "A reading list filled from a feed.", app: { name: "Reading list", types: [{ name: "Book", about: "a book", fields: ["title"] }] }, pipelines: [] }));
+    llm.first(...statePlan(planFor({ name: "Reading list", types: ["Book"] }, "Book feed", "Second feed")));
     await send(chat.chatId, "I have an idea.");
     llm.requests.length = 0;
     return chat;
@@ -149,7 +151,7 @@ describe("the builder and Apps", () => {
       ...READING,
       types: { Book: { ...READING.types.Book, fields: { ...READING.types.Book.fields, publisher: { type: "text" } } } },
     };
-    llm.answer(proposeApp(renamed, []), proposeApp(withPublisher, [], "Books get their publisher"), say("Added the publisher."));
+    llm.answer(proposeApp(renamed, [], undefined, "Reading list"), proposeApp(withPublisher, [], "Books get their publisher", "Reading list"), say("Added the publisher."));
     const chat = await newChat({ appId: app.appId });
     const answered = await send(chat.chatId, "Add the publisher to books.");
 
@@ -175,7 +177,7 @@ describe("the builder and Apps", () => {
     expect(first).toMatchObject({ status: "open", changedSince: null, pipelines: [] });
 
     // A pipeline of the proposed App: it joins the proposal, which replaces the first one.
-    llm.answer(callTools({ name: "propose_pipeline", input: { summary: "The feed", pipeline: COLLECT } }), say("Now the feed."));
+    llm.answer(callTools({ name: "propose_pipeline", input: { summary: "The feed", changes: null, pipeline: COLLECT } }), say("Now the feed."));
     const joined = await send(chat.chatId, "Now fill it from the feed.");
     const second = joined.messages.at(-1)!;
     expect(second.proposal).toBeNull();
@@ -184,15 +186,15 @@ describe("the builder and Apps", () => {
 
     // The App changed, its pipeline left out: it stays, checked against the App as it is now.
     const withIsbn = { ...READING, types: { Book: { ...READING.types.Book, fields: { ...READING.types.Book.fields, isbn: { type: "text" } } } } };
-    llm.answer(proposeApp(withIsbn, [], "An ISBN too"), say("Added."));
+    llm.answer(proposeApp(withIsbn, [], "An ISBN too", "Reading list"), say("Added."));
     const third = (await send(chat.chatId, "Keep the ISBN too.")).messages.at(-1)!.appProposal!;
     expect(third.pipelines.map((p) => p.name)).toEqual([COLLECT.name]);
     expect(third.changedSince).toEqual([expect.stringMatching(/isbn/)]);
-    expect(toolResults(llm.last)[0].content).toContain("Changed since the last proposal in this chat:");
+    expect(toolResults(llm.last)[0].content).toContain("Changed since the draft's last version:");
 
     // A change that breaks the pipeline proposed before is sent back, naming it.
     const noBook = { ...READING, types: { Novel: READING.types.Book } };
-    llm.answer(proposeApp(noBook, []), say("Hmm."));
+    llm.answer(proposeApp(noBook, [], undefined, "Reading list"), say("Hmm."));
     await send(chat.chatId, "Call them novels.");
     expect(toolResults(llm.requests.at(-1)!)[0]).toMatchObject({ is_error: true, content: expect.stringContaining(`"${COLLECT.name}" (proposed before)`) as unknown });
 
@@ -211,8 +213,8 @@ describe("the builder and Apps", () => {
     const second = { ...COLLECT, name: "Second feed" };
     llm.answer(
       proposeApp(READING, [COLLECT]),
-      proposeApp(withIsbn, [], "An ISBN too"),
-      callTools({ name: "propose_pipeline", input: { summary: "Another feed", pipeline: second } }),
+      proposeApp(withIsbn, [], "An ISBN too", "Reading list"),
+      callTools({ name: "propose_pipeline", input: { summary: "Another feed", changes: null, pipeline: second } }),
       say("All three."),
     );
     const proposal = (await send(chat.chatId, "Agreed.")).messages.at(-1)!.appProposal!;
@@ -226,12 +228,12 @@ describe("the builder and Apps", () => {
   it("out of calls after a part was proposed: the part is kept, and the next message goes on from it", async () => {
     const chat = await briefedChat();
     const lookup = () => callTools({ name: "list_examples", input: {} });
-    llm.answer(proposeApp(READING, []), lookup(), lookup(), lookup(), lookup(), lookup(), lookup(), lookup());
+    llm.answer(proposeApp(READING, []), ...Array.from({ length: MAX_CALLS_PER_TURN - 1 }, lookup));
     const stopped = (await send(chat.chatId, "Agreed.")).messages.at(-1)!;
-    expect(stopped.text).toContain("say go on");
+    expect(stopped.text).toContain("Say go on");
     expect(stopped.appProposal).toMatchObject({ status: "open", app: { name: "Reading list" }, pipelines: [] });
 
-    llm.answer(callTools({ name: "propose_pipeline", input: { summary: "The feed", pipeline: COLLECT } }), say("Now the feed."));
+    llm.answer(callTools({ name: "propose_pipeline", input: { summary: "The feed", changes: null, pipeline: COLLECT } }), say("Now the feed."));
     const next = (await send(chat.chatId, "Go on.")).messages.at(-1)!;
     expect(next.appProposal).toMatchObject({ pipelines: [{ name: COLLECT.name }], changedSince: [`pipeline "${COLLECT.name}" added`] });
   });
@@ -292,7 +294,7 @@ describe("the builder and Apps", () => {
       .post("/api/apps")
       .send({ source: JSON.stringify(READING) })
       .expect(201);
-    llm.answer(callTools({ name: "propose_pipeline", input: { summary: "The feed", pipeline: COLLECT } }), say("Done."));
+    llm.answer(callTools({ name: "propose_pipeline", input: { summary: "The feed", changes: null, pipeline: COLLECT } }), say("Done."));
     const answered = await send((await briefedChat()).chatId, "Fill my reading list from the feed.");
     expect(answered.messages[3].proposal?.definition.app).toBe("Reading list");
   });

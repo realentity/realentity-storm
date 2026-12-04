@@ -3,6 +3,7 @@ import {
   addField,
   addType,
   setAppProperty,
+  setButtonRuns,
   removeField,
   removeType,
   renameField,
@@ -189,5 +190,36 @@ describe("a type from a sample (M35-T4)", () => {
     expect(edited).toBe(
       SOURCE.replace("      dueDate: { type: date }\n", "      dueDate: { type: date }\n      reference: { type: text }\n"),
     );
+  });
+});
+
+// M72-T10: a button's pipeline picked in the designer
+describe("setButtonRuns", () => {
+  const app = `name: Shelf
+types:
+  Book:
+    key: title
+    fields:
+      title: { type: text, required: true }
+pages:
+  - list: Book
+    actions:
+      - { label: Fetch, run: Fetch books } # the feed
+      - { label: Other, run: Other }
+  - page: Book
+    actions:
+      - label: Again
+        run: Fetch books
+`;
+
+  it("each button naming it names the one picked; the others, and the comments, stay", () => {
+    // The comment is kept at the column it was at.
+    const edited = setButtonRuns(app, "Fetch books", "Books in").replace(/ +# the feed/, " # the feed");
+    expect(edited).toBe(app.replaceAll("run: Fetch books", "run: Books in"));
+  });
+
+  it("an App without buttons, or none naming it, is left as it is", () => {
+    expect(setButtonRuns(app, "Nothing", "Books in")).toBe(app);
+    expect(setButtonRuns("name: Shelf\n", "Fetch books", "Books in")).toBe("name: Shelf\n");
   });
 });

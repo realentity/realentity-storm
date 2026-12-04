@@ -1,5 +1,6 @@
-import { IconPlus } from "@tabler/icons-react";
+import { IconMessage, IconPlus } from "@tabler/icons-react";
 import { Link } from "react-router-dom";
+import { AppDrafts } from "../components/AppDrafts";
 import { ExamplesGallery } from "../components/ExamplesGallery";
 import { ImportYaml } from "../components/ImportYaml";
 import { Empty, ErrorAlert, Loading, PageHeader } from "../components/ui";
@@ -17,6 +18,11 @@ export function AppsPage() {
         actions={
           <div className="btn-list">
             <ImportYaml onImported={apps.reload} />
+            {/* M72-T9: a new App from a sentence, in the builder's chat. */}
+            <Link to="/builder" className="btn" data-testid="describe-app">
+              <IconMessage size={18} className="me-1" />
+              Describe a new App
+            </Link>
             <Link to="/apps/new" className="btn btn-primary">
               <IconPlus size={18} className="me-1" />
               New App
@@ -25,6 +31,8 @@ export function AppsPage() {
         }
       />
       <ErrorAlert error={apps.error} />
+      {/* M72-T2: what was changed in a chat and not saved yet. */}
+      <AppDrafts onChanged={apps.reload} />
       {!apps.data && !apps.error && <Loading />}
       {apps.data?.length === 0 && <Empty>No Apps yet. An App groups data types and the pipelines that write, read and watch them.</Empty>}
       <div className="row row-cards">

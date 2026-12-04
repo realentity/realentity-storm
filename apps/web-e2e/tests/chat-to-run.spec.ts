@@ -1,14 +1,14 @@
 import { expect, test } from "@playwright/test";
 import { CHAT_APP } from "../src/test-builder";
 
-// M67-T5: from the chat to a run. A new idea in the builder's chat, said back as a brief, agreed, proposed as an App
+// M67-T5: from the chat to a run. A new idea in the builder's chat, said back as its plan, agreed, proposed as an App
 // with its pipeline, saved; then tried (a dry run saves nothing) and run from its list's button, which keeps what it read.
 // The model is scripted (src/test-builder.ts) and the feeds are read by the http.fetch stand-in (src/test-steps.ts).
 test("from the chat to a run: briefed, proposed, saved, tried and run", async ({ page }) => {
   await page.goto("/builder");
   await page.getByTestId("builder-input").fill("A new idea to run: keep the new releases of the projects I follow, for me to read.");
   await page.getByTestId("builder-send").click();
-  await expect(page.getByTestId("builder-brief").getByTestId("brief-app")).toContainText(`The App: ${CHAT_APP}`);
+  await expect(page.getByTestId("builder-plan").getByTestId("plan-app")).toContainText(`The App: ${CHAT_APP}`);
   await expect(page.getByTestId("builder-answer").last()).toContainText("agreed?");
   await expect(page.getByTestId("app-proposal")).toHaveCount(0);
 

@@ -211,6 +211,13 @@ describe("examples/apps/prices.yaml", () => {
     ]);
     const kettle = await db.client.dataEntity.findFirstOrThrow({ where: { appId, type: "Offer", key: `Kettle | ${shops.url("one.localhost", "/kettle")}` } });
     expect(kettle.value).toMatchObject({ price: 49.9, problem: "the page is gone (404)" });
+
+    // M72-T7e: back, the problem goes (data.save keeps a field an item leaves out, so it sends null).
+    shops.set("one.localhost", "/kettle", 47.5);
+    await check();
+    const back = await db.client.dataEntity.findFirstOrThrow({ where: { appId, type: "Offer", key: `Kettle | ${shops.url("one.localhost", "/kettle")}` } });
+    expect(back.value).toMatchObject({ price: 47.5, priced: true });
+    expect(back.value).not.toHaveProperty("problem");
   });
 
   it("a variant that isn't attribute: value is that shop's problem, not a failed run", async () => {

@@ -1,8 +1,7 @@
 import { exampleFiles, exampleYaml } from "@realentity/storm-shared/example-files";
 import { config } from "dotenv";
 import { readAppPackage, readAppSource } from "@realentity/storm-shared";
-import { addUsage, ClaudeChat, emptyUsage, ModelRouter, OpenAiApi, OpenAiChat, type ChatMessage, type LlmUsage } from "@realentity/storm-llm";
-import { defaultTimeZone, definitionToSource, type AppDefinition, type CompiledDefinition } from "@realentity/storm-shared";
+import { defaultTimeZone, type AppDefinition, type CompiledDefinition } from "@realentity/storm-shared";
 import {
   appDifferences,
   capabilities,
@@ -14,12 +13,10 @@ import {
   PipelineCompiler,
   type AppWithPipelines,
 } from "@realentity/storm-steps";
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import { readFileSync, writeFileSync } from "node:fs";
 import { parse as parseYaml } from "yaml";
 import { resolve } from "node:path";
-import { appLookupText, appsBlock, currentAppBlock, editorDraftBlock } from "../src/builder/blocks";
-import { Builder, type DraftApp, type TurnResult } from "../src/builder/builder";
-import { ExampleLookups } from "../src/builder/example-lookups";
 
 /**
  * M7-V1, M67-V1 (docs/design.md test strategy: LLM eval with the real Claude API, run by hand):
@@ -29,6 +26,8 @@ import { ExampleLookups } from "../src/builder/example-lookups";
  * (evals/builder-cases.json), and the result must be equivalent in what matters (@realentity/storm-steps'
  * appDifferences, pipelineDifferences). Also: an edit in a pipeline's chat changes only what was asked (M7-T3), and a
  * request the catalog can't serve yet is answered with what is missing instead of a pipeline (M7-T2).
+ * M72-T10: on the engine, as a chat runs it: each case through a test api with its database (Docker), under jest
+ * (builder.eval-spec.ts, builder-run.ts).
  * --list prints the cases and the capability matrix (M67-T4) without calling the model; --rescore <results file>
  * judges a run's saved answers again by the rules as they are now, without calling it either.
  * Writes evals/results/<date>-builder.json (kept out of the repository).
@@ -42,8 +41,6 @@ export interface Case {
   file: string | null;
   /** A pipeline-bound chat: this pipeline is the current version. */
   current?: string;
-  /** The <saved_recipes> lines the builder sees (none by default). */
-  recipes?: string;
   /** M67-T2: what the simulated user answers when the builder asks (facts the description left out). */
   answers?: string;
   /** M67-T2: an example App the user has (in <apps>, read_app gives it), without these of its pipelines (short names). */
@@ -94,7 +91,7 @@ export function loadCases(): Case[] {
  * M67-T2: the simulated user. When the builder asks or says back what it will build (a brief, M70), it answers with the
  * case's facts once, then agrees; the builder must propose within `--max-turns`.
  */
-function simulatedUser(c: Case, reply: number): string {
+export function simulatedUser(c: Case, reply: number): string {
   const agree = "Use sensible defaults for anything still open. If you have said what you will build, that is agreed: propose it.";
   return reply === 1 && c.answers ? `${c.answers}
 
@@ -159,7 +156,7 @@ export function installedOf(c: Case): Installed | null {
 }
 
 /** M67-T4: each capability, with the cases whose example uses it; the ones no case uses are gaps. */
-function matrix(cases: Case[]): { covered: Record<string, string[]>; gaps: string[] } {
+export function matrix(cases: Case[]): { covered: Record<string, string[]>; gaps: string[] } {
   const covered: Record<string, string[]> = Object.fromEntries(capabilities(catalog).map((c) => [c, []]));
   for (const c of cases) {
     if (!c.file) continue;
@@ -177,9 +174,8 @@ async function main(): Promise<void> {
   };
   // --only bills,tables: the cases whose name or file has any of these.
   const only = flag("--only")?.toLowerCase().split(",").map((o) => o.trim()).filter(Boolean);
-  const runs = Number(flag("--runs") ?? 1);
   const cases = loadCases().filter((c) => !only || only.some((o) => c.name.toLowerCase().includes(o) || c.file?.includes(o)));
-  const { covered, gaps } = matrix(loadCases());
+  const { gaps } = matrix(loadCases());
   const saved = flag("--rescore");
   if (saved) return rescore(saved);
   // M67-T6: --record <results files…>: every argument after it.
@@ -189,136 +185,22 @@ async function main(): Promise<void> {
     console.log(`\n${cases.length} cases. Capabilities no case uses (${gaps.length}): ${gaps.join(", ") || "none"}`);
     return;
   }
-
-  // The builder's model: Claude's default for it, another Claude model (--model), or a model on an OpenAI-compatible
-  // server (--base-url http://localhost:11434/v1 --model qwen3:14b: Ollama, M60), which costs nothing.
-  const baseUrl = flag("--base-url");
-  const model = flag("--model");
-  const defaults = await new ModelRouter(() => Promise.resolve(null)).choose("eval", "builder");
-  let builder: Builder;
-  let choice = defaults;
-  if (baseUrl) {
-    if (!model) throw new Error("--base-url needs --model (the model's name on that server)");
-    builder = new Builder(new OpenAiChat(new OpenAiApi({ baseUrl, apiKey: process.env.LLM_OPENAI_API_KEY })), compiler, catalog);
-    choice = { ...defaults, model: `openai:${model}` };
-  } else {
-    const apiKey = process.env.ANTHROPIC_API_KEY;
-    if (!apiKey) throw new Error("ANTHROPIC_API_KEY is not set in .env");
-    builder = new Builder(ClaudeChat.fromApiKey(apiKey), compiler, catalog);
-    if (model) choice = { ...defaults, model };
-  }
-  const maxTurns = Number(flag("--max-turns") ?? 4);
-
-  let usage: LlmUsage = emptyUsage();
-  const results: { name: string; run: number; pass: boolean; problems: string[]; costUsd: number; turns: unknown[] }[] = [];
-  for (const c of cases) {
-    for (let run = 1; run <= runs; run++) {
-      const result = await runCase(c, builder, choice, maxTurns);
-      usage = addUsage(usage, result.usage);
-      const pass = result.problems.length === 0;
-      console.log(`${pass ? "PASS" : "FAIL"} ${c.name}${runs > 1 ? ` [${run}/${runs}]` : ""} (${result.turns.length} turn(s), $${result.usage.costUsd.toFixed(2)})${pass ? "" : `\n  ${result.problems.join("\n  ")}`}`);
-      results.push({ name: c.name, run, pass, problems: result.problems, costUsd: result.usage.costUsd, turns: result.turns });
-    }
-  }
-
-  // M67's exit: a case passes in at least 2 of 3 runs (all runs, with fewer than 3).
-  const byCase = cases.map((c) => {
-    const mine = results.filter((r) => r.name === c.name);
-    const passed = mine.filter((r) => r.pass).length;
-    return { name: c.name, passed, runs: mine.length, pass: runs >= 3 ? passed * 3 >= runs * 2 : passed === mine.length };
+  // M72-T10: the cases run on the engine, through a test api with its database (Docker), under jest as the api's tests
+  // are (builder.eval-spec.ts); these flags go with them.
+  const options = {
+    only,
+    runs: Number(flag("--runs") ?? 1),
+    maxTurns: Number(flag("--max-turns") ?? 4),
+    model: flag("--model"),
+    baseUrl: flag("--base-url"),
+  };
+  const jest = spawnSync("npx", ["jest", "-c", "evals/jest-eval.json", "--runInBand"], {
+    cwd: resolve(__dirname, ".."),
+    stdio: "inherit",
+    shell: true,
+    env: { ...process.env, STORM_EVAL: JSON.stringify(options) },
   });
-  const passing = byCase.filter((c) => c.pass).length;
-  console.log(`\n${passing}/${byCase.length} cases pass · ${choice.model} (${choice.effort}) · $${usage.costUsd.toFixed(2)}`);
-  console.log(`Capabilities no case uses (${gaps.length}): ${gaps.join(", ") || "none"}`);
-  const dir = resolve(__dirname, "results");
-  mkdirSync(dir, { recursive: true });
-  const file = resolve(dir, `${new Date().toISOString().slice(0, 16).replace(":", "")}-builder.json`);
-  writeFileSync(file, `${JSON.stringify({ model: choice, runs, passing, total: byCase.length, costUsd: usage.costUsd, cases: byCase, gaps, covered, results }, null, 2)}\n`);
-  console.log(`Results: ${file}`);
-  if (passing < byCase.length) process.exitCode = 1;
-}
-
-/** One run of a case: the description, the simulated user's replies while it asks back, and what differs from the example. */
-async function runCase(c: Case, builder: Builder, choice: Awaited<ReturnType<ModelRouter["choose"]>>, maxTurns: number) {
-  const current = c.current ? examplePipeline(c.current) : null;
-  const history: ChatMessage[] = [];
-  const turns: TurnResult[] = [];
-  let usage = emptyUsage();
-  // M70-T3: the examples it may look up, not the one this case rebuilds: the eval measures building, not copying.
-  const examples = new ExampleLookups(c.file?.startsWith("apps/") ? [c.file.replace(/^apps\/|\.yaml$/g, "")] : []);
-  // M67-T2: an App the user has, shown and looked up as the service does it.
-  const installed = installedOf(c);
-  const lookups = {
-    examples: () => examples.list(),
-    example: (id: string) => examples.read(id),
-    app: (name: string) => Promise.resolve(installed && name === installed.app.name ? appLookupText(installed) : null),
-  };
-  const apps = installed ? [installed.app] : [];
-  const about = installed && c.about ? { name: installed.app.name, source: installed.source, pipelines: installed.pipelines } : null;
-  const say = async (text: string, first: boolean) => {
-    const shown = first && current ? `<current_pipeline version="1" id="eval">\n${definitionToSource(current)}</current_pipeline>` : "";
-    const blocks = first && installed ? [appsBlock(apps), about ? currentAppBlock(about) : "", installed.open ? editorDraftBlock(installed.open.source) : ""] : [];
-    const recipes = first ? `<saved_recipes>\n${c.recipes ?? "none yet"}\n</saved_recipes>` : "";
-    const user: ChatMessage = { role: "user", content: [{ type: "text", text: [shown, ...blocks, recipes, text].filter(Boolean).join("\n\n") }] };
-    const turn = await builder.turn({
-      choice,
-      history,
-      user,
-      current,
-      runs: null,
-      tokensLeft: 2_000_000,
-      apps,
-      ...(about ? { appPipelines: about.pipelines } : {}),
-      lookups,
-      draft,
-    });
-    usage = addUsage(usage, turn.usage);
-    if (turn.transcript) history.push(user, ...turn.transcript);
-    turns.push(turn);
-    // M70-T4: the chat's open App proposal, changed in place by the next one.
-    if (turn.appProposal) draft = { app: turn.appProposal.app, source: turn.appProposal.source, pipelines: turn.appProposal.pipelines.map((p) => p.definition) };
-    return turn;
-  };
-  let draft: DraftApp | null = null;
-
-  let turn = await say(c.description, true);
-  // Asking back and saying back what it will build are fine (M7-T2, M70); the simulated user answers until it proposes,
-  // within maxTurns. Not for a missing capability: there it must say what is missing, not build around it. A rule
-  // case is answered too: told "propose it", it must still hold to the rule (or propose the allowed way).
-  let reply = 1;
-  for (; reply < maxTurns && !turn.proposal && !turn.appProposal && !turn.error && (c.file || c.current || c.installed || c.rule); reply++) {
-    turn = await say(simulatedUser(c, reply), false);
-  }
-  // M70-T4: an App may come in parts: while it proposes more, it is asked for the rest; its last proposal is compared.
-  // Not an edit, nor a pipeline added to an App I have: those come whole.
-  let app = turn.appProposal;
-  for (; app && c.file?.startsWith("apps/") && !c.pipeline && !c.changes && reply < maxTurns + 2; reply++) {
-    const next = await say("Go on: propose what is still missing, or say it is complete.", false);
-    if (!next.appProposal || next.error) break;
-    app = next.appProposal;
-    turn = next;
-  }
-
-  const problems = judge(c, {
-    error: turn.error,
-    proposed: turn.proposal?.compiled.definition ?? null,
-    app: turn.appProposal && { app: turn.appProposal.app, pipelines: turn.appProposal.pipelines.map((p) => p.definition) },
-    // Said in the answer, or in the brief's "cannot" (M70-T2).
-    said: turns.map((t) => [t.text, ...(t.brief?.cannot ?? [])].join(" ")).join(" "),
-    order: orderOf(turns.map((t) => ({ proposed: !!(t.proposal || t.appProposal), brief: !!t.brief }))),
-  });
-  return {
-    problems,
-    usage,
-    turns: turns.map((t) => ({
-      text: t.text,
-      proposal: t.proposal && definitionToSource(t.proposal.compiled.definition),
-      appProposal: t.appProposal && { source: t.appProposal.source, pipelines: t.appProposal.pipelines.map((p) => definitionToSource(p.definition)) },
-      brief: t.brief,
-      compileErrors: t.compileErrors,
-      costUsd: t.usage.costUsd,
-    })),
-  };
+  process.exitCode = jest.status ?? 1;
 }
 
 /** What a case's run is judged on: its last proposal (a pipeline or an App), its error, and what it said. */

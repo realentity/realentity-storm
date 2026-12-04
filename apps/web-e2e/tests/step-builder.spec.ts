@@ -97,7 +97,7 @@ test("table-growth.yaml built on cards compiles the same as the template", async
 
   await page.goto("/pipelines/new");
   await commit(page, page.getByTestId("pipeline-name"), name);
-  await page.getByTestId("pipeline-app").selectOption(appName);
+  await page.getByTestId("pipeline-app").selectOption({ label: `in ${appName}` });
   await commit(
     page,
     page.getByLabel("The pipeline's description"),

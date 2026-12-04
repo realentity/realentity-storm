@@ -1,6 +1,6 @@
 import { createPrismaConnection, type PrismaConnection } from "@realentity/storm-db";
 import { QUEUES } from "@realentity/storm-queue";
-import { isSealed, sealedAt, type AppDetailView, type AppEntityView } from "@realentity/storm-shared";
+import { type AppSaveRefusal, isSealed, sealedAt, type AppDetailView, type AppEntityView } from "@realentity/storm-shared";
 import type request from "supertest";
 import { createTestApp, type TestApp } from "./support/test-app";
 
@@ -97,25 +97,27 @@ describe("encrypted fields on an App's pages", () => {
     expect(cleared.mine).toEqual({});
   });
 
-  it("seals the values a field holds when a version makes it encrypted, and refuses to stop while it holds any", async () => {
+  it("a field with a value can't become encrypted, nor stop being it: a save never changes data (M72-T7e)", async () => {
     const appId = await create(PLAIN);
     await agent
       .post(`/api/apps/${appId}/pages/Secret`)
       .send({ values: { name: "API_TOKEN", value: "was-plain" } })
       .expect(201);
+    const set = (value: string | null) => agent.put(`/api/apps/${appId}/pages/Secret/API_TOKEN/values`).send({ values: { value } }).expect(200);
+    const refused = async (source: string) => {
+      const before = await row(appId, "API_TOKEN");
+      const { errors } = (await agent.put(`/api/apps/${appId}`).send({ source }).expect(409)).body as AppSaveRefusal;
+      expect(errors).toEqual([{ path: "Secret.value", message: "can't change like this: 1 item has a value. Add a new field instead" }]);
+      expect(await row(appId, "API_TOKEN")).toEqual(before);
+    };
+    await refused(ENCRYPTED);
+    await set(null);
     await agent.put(`/api/apps/${appId}`).send({ source: ENCRYPTED }).expect(200);
-    const stored = await row(appId, "API_TOKEN");
-    expect(JSON.stringify(stored)).not.toContain("was-plain");
-    expect(isSealed((stored.mine as Record<string, unknown>).value)).toBe(true);
 
-    const refused = await agent.put(`/api/apps/${appId}`).send({ source: PLAIN }).expect(409);
-    expect((refused.body as { message: string }).message).toBe(
-      "Secret.value holds an encrypted value: clear it first, or remove the field, to keep it unencrypted",
-    );
-    await agent
-      .put(`/api/apps/${appId}/pages/Secret/API_TOKEN/values`)
-      .send({ values: { value: null } })
-      .expect(200);
+    await set("a-secret");
+    expect(isSealed(((await row(appId, "API_TOKEN")).mine as Record<string, unknown>).value)).toBe(true);
+    await refused(PLAIN);
+    await set(null);
     await agent.put(`/api/apps/${appId}`).send({ source: PLAIN }).expect(200);
   });
 });

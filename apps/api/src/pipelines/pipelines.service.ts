@@ -5,6 +5,7 @@ import {
   emptySlots,
   canonicalJson,
   definitionToSource,
+  namedPipelines,
   editAppSource,
   readAppSource,
   type CompiledDefinition,
@@ -18,12 +19,19 @@ import {
   type PipelineSummaryView,
   type PipelineVersionSummaryView,
   type PipelineVersionView,
+  type ReferenceBindings,
+  type ReferenceConflictView,
+  type ReferenceQuestionView,
   type UpdatePipelineRequest,
 } from "@realentity/storm-shared";
 import { diffDefinitions } from "@realentity/storm-steps";
+import { parse as parseYaml } from "yaml";
 import { BadRequestException, ConflictException, Injectable, NotFoundException, UnprocessableEntityException } from "@nestjs/common";
 import { appOf, pipelinesByApp } from "../apps/app-pipelines";
+import { boundChanges, keptAsHeld } from "../apps/pipeline-refs";
+import { holdPipeline, savingApp, savingApps } from "../apps/app-lock";
 import { AppsService } from "../apps/apps.service";
+import { keepSavePoint } from "../apps/save-points";
 import { ControlsService } from "../controls/controls.service";
 import { PrismaService } from "../database/prisma.service";
 import { lastRuns } from "../runs/last-runs";
@@ -35,12 +43,27 @@ type Compiled = Extract<CompileResult, { ok: true }>;
 
 type Tx = Prisma.TransactionClient;
 
+const SAVED_MEANWHILE = "Another version was saved at the same time; reload and try again";
+
+/**
+ * How a source is saved: `builderChatId`, the builder chat it came from (docs/design.md §2.1), kept with the version;
+ * and (M72-T10) its references as chosen by id: `app` (null: none), else the one it is in; `pipelines`, by the name in
+ * the text, else as it holds them.
+ */
+export interface SaveOptions extends ReferenceBindings {
+  builderChatId?: string;
+  /** M72-T10: a save of several (Save all, an import): the pipelines it names that would be asked are kept as held. */
+  keep?: boolean;
+}
+
 /**
  * Pipelines and their versions (docs/design.md §2.1–2.2). Every save compiles the source; a version stores the compiled
  * definition and policy, which is what runs execute. Saved versions are immutable; changes create a new one.
  * Before saving, a source can be dry-run as the pipeline's draft: one per pipeline, numbered after the latest saved
  * version, never run for real or on a schedule. Saving the draft's source keeps the draft (and its dry runs) as the
  * new version; saving anything else replaces it.
+ * A save has the pipeline's App to itself (M72-T7), both Apps when it moves from one to another, so each App's save
+ * point has every version saved before it, and it is compiled against the App as it is then.
  */
 @Injectable()
 export class PipelinesService {
@@ -55,9 +78,11 @@ export class PipelinesService {
   ) {}
 
   /** Compiles without saving, for the review screen; with a pipeline, also the diff against its current version. */
-  async compile(userId: string, source: string, pipelineId?: string): Promise<CompilePipelineResponse> {
-    const result = await this.apps.compileSource(userId, source);
+  async compile(userId: string, source: string, pipelineId?: string, bindings: ReferenceBindings = {}): Promise<CompilePipelineResponse> {
+    const { result, asked } = await this.compileAsked(userId, source, pipelineId ? await this.heldBy(userId, pipelineId) : undefined, bindings);
     if (result.ok) result.warnings.push(...(await this.calendarWarnings(userId, result.definition)));
+    // M72-T10: what saving it asks first.
+    if (result.ok) result.warnings.push(...asked.map((q) => ({ path: q.question.reference === "app" ? "app" : "", message: q.message })));
     if (!result.ok || !pipelineId) return { result };
     const current = await this.currentVersion(userId, pipelineId);
     if (!current) return { result };
@@ -74,10 +99,17 @@ export class PipelinesService {
     };
   }
 
-  /** `builderChatId`: the builder chat the source came from (docs/design.md §2.1), kept with the version. */
-  async create(userId: string, source: string, builderChatId?: string): Promise<PipelineDetailView> {
-    const compiled = await this.compileOrThrow(userId, source);
-    await this.assertNameFree(userId, compiled.definition.name);
+  async create(userId: string, source: string, options: SaveOptions = {}): Promise<PipelineDetailView> {
+    const appIds = await this.appsOf(userId, await this.compileHeld(userId, source, undefined, options, options.keep), null);
+    const pipelineId = await savingApps(this.prisma, userId, appIds, () => this.createNow(userId, source, appIds, options));
+    return this.get(userId, pipelineId);
+  }
+
+  private async createNow(userId: string, source: string, appIds: readonly string[], { builderChatId, keep, ...bindings }: SaveOptions): Promise<string> {
+    const compiled = await this.compileHeld(userId, source, undefined, bindings, keep);
+    const taken = await this.nameTaken(userId, compiled.definition.name);
+    if (taken) throw new ConflictException(taken);
+    await this.savePointsOf(userId, compiled, null, appIds);
     const pipeline = await this.prisma.client.$transaction(async (tx) => {
       const created = await tx.pipeline.create({ data: { userId, name: compiled.definition.name } });
       const version = await tx.pipelineVersion.create({
@@ -92,27 +124,70 @@ export class PipelinesService {
       });
       return tx.pipeline.update({ where: { pipelineId: created.pipelineId }, data: { currentVersionId: version.pipelineVersionId } });
     });
-    await this.apps.bindPipeline(userId, pipeline.name, pipeline.pipelineId);
     // M50: a slot one of the user's credentials alone fits is filled; the others wait for the user.
     await this.bindings.fillWhereOneFits(userId, { pipelineId: pipeline.pipelineId }, compiled.definition.needs ?? {});
-    return this.get(userId, pipeline.pipelineId);
+    return pipeline.pipelineId;
+  }
+
+  /** M72-T4: why saving this would be refused (as a pipeline's next version, else as a new one). Read only. */
+  async problems(userId: string, source: string, pipelineId?: string): Promise<CompileIssue[]> {
+    const pipeline = pipelineId ? await this.prisma.client.pipeline.findFirst({ where: { pipelineId, userId } }) : null;
+    const { result: compiled, asked } = await this.compileAsked(userId, source, pipeline ? await this.heldBy(userId, pipeline.pipelineId) : undefined);
+    if (!compiled.ok) return compiled.errors;
+    const taken = await this.nameTaken(userId, compiled.definition.name, pipelineId);
+    const clash = pipeline && (await this.commandTaken(userId, pipeline, compiled.definition));
+    return [
+      ...(taken ? [{ path: "name", message: taken }] : []),
+      ...(clash ? [{ path: "trigger", message: clash }] : []),
+      // M72-T10: asked first, so not saved as it is.
+      ...asked.map((q) => ({ path: q.question.reference === "app" ? "app" : "", message: q.message })),
+    ];
+  }
+
+  /** M49: a pipeline that is on keeps its command only while no other has it: which one does, null when none. */
+  async commandTaken(userId: string, pipeline: { pipelineId: string; enabled: boolean }, definition: CompiledDefinition): Promise<string | null> {
+    return pipeline.enabled ? this.commands.clash(userId, pipeline.pipelineId, definition) : null;
   }
 
   /**
    * Saves the next version with a change summary (v1 for a pipeline that only had a draft). Refuses a source that
    * changes nothing.
    */
-  async addVersion(userId: string, pipelineId: string, source: string, builderChatId?: string): Promise<PipelineDetailView> {
-    const compiled = await this.compileOrThrow(userId, source);
+  async addVersion(userId: string, pipelineId: string, source: string, options: SaveOptions = {}): Promise<PipelineDetailView> {
+    const compiled = await this.compileHeld(userId, source, await this.heldBy(userId, pipelineId), options, options.keep);
+    const before = await this.currentVersion(userId, pipelineId);
+    const appIds = await this.appsOf(userId, compiled, before);
+    await savingApps(this.prisma, userId, appIds, () => this.addVersionNow(userId, pipelineId, source, before, appIds, options));
+    return this.get(userId, pipelineId);
+  }
+
+  private async addVersionNow(
+    userId: string,
+    pipelineId: string,
+    source: string,
+    before: PipelineVersion | null,
+    appIds: readonly string[],
+    { builderChatId, keep, ...bindings }: SaveOptions,
+  ): Promise<void> {
+    await holdPipeline(this.prisma, userId, pipelineId);
+    const compiled = await this.compileHeld(userId, source, await this.heldBy(userId, pipelineId), bindings, keep);
     const pipeline = await this.prisma.client.pipeline.findFirst({ where: { pipelineId, userId } });
     if (!pipeline) throw new NotFoundException();
-    await this.assertNameFree(userId, compiled.definition.name, pipelineId);
+    const taken = await this.nameTaken(userId, compiled.definition.name, pipelineId);
+    if (taken) throw new ConflictException(taken);
     const current = await this.currentVersion(userId, pipelineId);
+    // Saved by another while this waited: refused, as two saves at once always were.
+    if (current?.pipelineVersionId !== before?.pipelineVersionId) throw new ConflictException(SAVED_MEANWHILE);
     const diff = current ? diffDefinitions(current.definition as unknown as CompiledDefinition, compiled.definition) : null;
-    if (diff?.changes.length === 0) throw new UnprocessableEntityException("No changes compared to the current version");
-    // M49: a pipeline that is on keeps its command only while no other has it.
-    const clash = pipeline.enabled ? await this.commands.clash(userId, pipelineId, compiled.definition) : null;
+    // M72-T10: a pipeline chosen otherwise is a change of its own, though the text is the same.
+    const bound = current
+      ? boundChanges((current.definition as unknown as CompiledDefinition).refs?.pipelines, compiled.definition.refs?.pipelines ?? {}, (await this.apps.currentNames(userId)).pipelines)
+      : [];
+    const summary = diff ? [diff.summary, ...bound, ...compiled.kept].filter(Boolean).join("\n") : null;
+    if (diff?.changes.length === 0 && bound.length === 0) throw new UnprocessableEntityException("No changes compared to the current version");
+    const clash = await this.commandTaken(userId, pipeline, compiled.definition);
     if (clash) throw new ConflictException(clash);
+    await this.savePointsOf(userId, compiled, current, appIds);
 
     await this.guardConcurrentSave(() =>
       this.prisma.client.$transaction(async (tx) => {
@@ -123,7 +198,7 @@ export class PipelinesService {
           // What was dry-run is what is saved: the draft and its dry runs become this version.
           saved = await tx.pipelineVersion.update({
             where: { pipelineVersionId: draft.pipelineVersionId },
-            data: { savedAt: now, changeSummary: diff?.summary ?? null, ...(builderChatId ? { builderChatId } : {}) },
+            data: { savedAt: now, changeSummary: summary, ...(builderChatId ? { builderChatId } : {}) },
           });
         } else {
           if (draft) await this.deleteDraft(tx, draft);
@@ -133,7 +208,7 @@ export class PipelinesService {
               version: (current?.version ?? 0) + 1,
               definition: toJson(compiled.definition),
               policy: toJson(compiled.policy),
-              changeSummary: diff?.summary ?? null,
+              changeSummary: summary,
               builderChatId,
               savedAt: now,
             },
@@ -145,10 +220,6 @@ export class PipelinesService {
         });
       }),
     );
-    // What names it, by the name it had (a draft's isn't its own yet) or the one it has now, holds it by id.
-    for (const name of new Set([...(pipeline.currentVersionId ? [pipeline.name] : []), compiled.definition.name])) {
-      await this.apps.bindPipeline(userId, name, pipelineId);
-    }
     // The new version may have another trigger, and other slots: a renamed one keeps its binding (M50-T15).
     await this.prisma.afterCommit(() => this.queue.requestScheduleSync());
     await this.bindings.carryOver(
@@ -158,7 +229,22 @@ export class PipelinesService {
     );
     await this.bindings.fillWhereOneFits(userId, { pipelineId }, compiled.definition.needs ?? {});
     if (pipeline.enabled) await this.prisma.afterCommit(() => this.commands.sync(userId));
-    return this.get(userId, pipelineId);
+  }
+
+  /** The Apps a save of this is in: the one it goes to, and the one its version now is in. */
+  private async appsOf(userId: string, { definition }: Compiled, current: PipelineVersion | null): Promise<string[]> {
+    const apps = await this.prisma.client.app.findMany({ where: { userId }, select: { appId: true, name: true } });
+    const found = [definition, current?.definition as unknown as CompiledDefinition | undefined].map((d) => appOf(d, apps)?.appId);
+    return [...new Set(found.filter((appId) => appId !== undefined))];
+  }
+
+  /** Before it is written: their save points, once it turns out that they are the Apps this has to itself. */
+  private async savePointsOf(userId: string, compiled: Compiled, current: PipelineVersion | null, held: readonly string[]): Promise<void> {
+    const appIds = await this.appsOf(userId, compiled, current);
+    if (appIds.some((appId) => !held.includes(appId))) {
+      throw new ConflictException("The pipeline's App changed meanwhile. Nothing was saved: try again");
+    }
+    for (const appId of appIds) await keepSavePoint(this.prisma, appId);
   }
 
   /**
@@ -166,14 +252,16 @@ export class PipelinesService {
    * it. Without a pipeline, creates one that has only this draft until it is saved. M37-T3: with `stopAfter`, the run
    * stops after that step (try up to here).
    */
-  async dryRun(userId: string, source: string, pipelineId?: string, stopAfter?: string): Promise<DryRunPipelineResponse> {
-    const compiled = await this.compileOrThrow(userId, source);
+  async dryRun(userId: string, source: string, pipelineId?: string, stopAfter?: string, bindings: ReferenceBindings = {}): Promise<DryRunPipelineResponse> {
+    const compiled = await this.compileHeld(userId, source, pipelineId ? await this.heldBy(userId, pipelineId) : undefined, bindings);
     if (stopAfter !== undefined && !compiled.definition.steps.some((s) => s.id === stopAfter)) {
       throw new BadRequestException(`The pipeline has no step "${stopAfter}"`);
     }
     await this.controls.assertNotPaused(userId);
     const draft = await this.guardConcurrentSave(() =>
-      this.prisma.client.$transaction(async (tx) => {
+      this.prisma.transaction(async () => {
+        const tx = this.prisma.client;
+        if (pipelineId) await holdPipeline(this.prisma, userId, pipelineId);
         const pipeline = pipelineId
           ? await tx.pipeline.findFirst({ where: { pipelineId, userId } })
           : await tx.pipeline.create({ data: { userId, name: compiled.definition.name } });
@@ -202,9 +290,11 @@ export class PipelinesService {
 
   /** Discards the draft and its dry runs; a pipeline that was never saved goes with it. */
   async discardDraft(userId: string, pipelineId: string): Promise<void> {
-    const pipeline = await this.prisma.client.pipeline.findFirst({ where: { pipelineId, userId } });
-    if (!pipeline) throw new NotFoundException();
-    await this.prisma.client.$transaction(async (tx) => {
+    await this.prisma.transaction(async () => {
+      const tx = this.prisma.client;
+      await holdPipeline(this.prisma, userId, pipelineId);
+      const pipeline = await tx.pipeline.findFirst({ where: { pipelineId, userId } });
+      if (!pipeline) throw new NotFoundException();
       const draft = await this.draftOf(tx, pipelineId);
       if (draft) await this.deleteDraft(tx, draft);
       if (!pipeline.currentVersionId) await tx.pipeline.delete({ where: { pipelineId } });
@@ -235,9 +325,13 @@ export class PipelinesService {
   /**
    * Uninstalls an App: its pipelines go (as `remove` takes each), then the App with its versions, entities and files.
    * Its own buttons and its pipelines starting each other don't hold it back; a run of one still going, or something
-   * outside the App starting one (another App's button, another pipeline), does.
+   * outside the App starting one (another App's button, another pipeline), does. All of it or none (M72-T7).
    */
-  async uninstallApp(userId: string, appId: string): Promise<void> {
+  uninstallApp(userId: string, appId: string): Promise<void> {
+    return savingApp(this.prisma, userId, appId, () => this.uninstallNow(userId, appId));
+  }
+
+  private async uninstallNow(userId: string, appId: string): Promise<void> {
     const app = await this.prisma.client.app.findFirst({ where: { appId, userId } });
     if (!app) throw new NotFoundException();
     const pipelines = (await pipelinesByApp(this.prisma.client, userId)).get(app.name) ?? [];
@@ -267,8 +361,8 @@ export class PipelinesService {
       this.prisma.client.example.deleteMany({ where: { userId, pipelineId } }),
       this.prisma.client.pipeline.deleteMany({ where: { userId, pipelineId } }),
     ]);
-    if (wereOn) await this.queue.requestScheduleSync();
-    if (wereOn) await this.commands.sync(userId);
+    if (wereOn) await this.prisma.afterCommit(() => this.queue.requestScheduleSync());
+    if (wereOn) await this.prisma.afterCommit(() => this.commands.sync(userId));
   }
 
   /** Enabling puts the pipeline on its schedule (the worker syncs pg-boss schedules); disabling takes it off. */
@@ -364,10 +458,78 @@ export class PipelinesService {
     return versionView(row);
   }
 
-  private async compileOrThrow(userId: string, source: string): Promise<Compiled> {
-    const result = await this.apps.compileSource(userId, source);
+  /**
+   * M72-T10 (references by id): the source compiled with what it refers to held by id, as `compileAsked` holds it;
+   * what that asks first refuses the save (409, a selector each), until it is answered in `bindings`.
+   */
+  private async compileHeld(
+    userId: string,
+    source: string,
+    held: CompiledDefinition | undefined,
+    bindings: ReferenceBindings = {},
+    keep = false,
+  ): Promise<Compiled & { kept: string[] }> {
+    const { result, asked, kept } = await this.compileAsked(userId, source, held, bindings, keep);
+    if (asked.length > 0) {
+      throw new ConflictException({
+        message: `${asked.map((q) => q.message).join("; ")}. Nothing was saved`,
+        questions: asked.map((q) => q.question),
+      } satisfies ReferenceConflictView);
+    }
     if (!result.ok) throw new BadRequestException({ message: "The pipeline doesn't compile", errors: result.errors });
-    return result;
+    return Object.assign(result, { kept });
+  }
+
+  /**
+   * M72-T10: the source compiled with its references held by id, and what a save of it would ask first (with `keep`, a
+   * save of several: the pipelines it names are kept as held instead, each said in `kept`). Its App: the
+   * one chosen (`bindings.app`), else the one it is in (`held`: its current version's, else its draft's), kept under the
+   * name that App has now; a text naming another App, or none, is asked (even when it doesn't compile: an App that isn't
+   * there any more is chosen in the selector too). With nothing held, the App its text names (decided 2026-12-03):
+   * writing it is the choice. The pipelines it names: as `resolvePipelineRefs` holds them.
+   */
+  private async compileAsked(
+    userId: string,
+    source: string,
+    held: CompiledDefinition | undefined,
+    { app, pipelines = {} }: ReferenceBindings = {},
+    keep = false,
+  ): Promise<{ result: CompileResult; asked: { message: string; question: ReferenceQuestionView }[]; kept: string[] }> {
+    const heldRefs = held ? { named: namedPipelines(held), refs: held.refs ? held.refs.pipelines : null } : null;
+    const chosen = app === undefined ? undefined : await this.appChosen(userId, app);
+    const result = await this.apps.compileSource(userId, source, chosen, heldRefs, pipelines);
+    const asked = result.ok ? [...(result.asked ?? [])] : [];
+    let kept: string[] = [];
+    if (keep && result.ok && result.definition.refs) {
+      const asHeld = keptAsHeld({ pipelines: result.definition.refs.pipelines, questions: asked.splice(0), unbound: [] });
+      result.definition.refs.pipelines = asHeld.pipelines;
+      kept = asHeld.kept;
+    }
+    if (app === undefined) {
+      const apps = await this.prisma.client.app.findMany({ where: { userId }, select: { appId: true, name: true } });
+      const question = appQuestion({ app: result.ok ? result.definition.app : appNamed(source) }, appOf(held, apps), apps);
+      if (question) asked.unshift(question);
+    }
+    return { result, asked, kept };
+  }
+
+  /** The App chosen in a selector (M72-T10), by id; null: none. */
+  private async appChosen(userId: string, appId: string | null): Promise<{ appId: string; name: string } | null> {
+    if (appId === null) return null;
+    const app = await this.prisma.client.app.findFirst({ where: { appId, userId }, select: { appId: true, name: true } });
+    if (!app) throw new NotFoundException("That App isn't there");
+    return app;
+  }
+
+  /** What a pipeline's App is held by: its current version, else its draft (one only dry-run). */
+  private async heldBy(userId: string, pipelineId: string): Promise<CompiledDefinition | undefined> {
+    const pipeline = await this.prisma.client.pipeline.findFirst({ where: { pipelineId, userId }, select: { currentVersionId: true } });
+    // Not the user's: nothing is held, and what it is for says it isn't there.
+    if (!pipeline) return undefined;
+    const version = pipeline.currentVersionId
+      ? await this.prisma.client.pipelineVersion.findUnique({ where: { pipelineVersionId: pipeline.currentVersionId } })
+      : await this.draftOf(this.prisma.client, pipelineId);
+    return version?.definition as unknown as CompiledDefinition | undefined;
   }
 
   /**
@@ -379,8 +541,7 @@ export class PipelinesService {
     const current = await this.currentVersion(userId, pipelineId);
     if (!current) throw new NotFoundException();
     const definition = current.definition as unknown as CompiledDefinition;
-    const own = definition.needs ?? {};
-    if (!Object.hasOwn(own, slot)) throw new NotFoundException(`"${slot}" isn't one of its own slots`);
+    if (!Object.hasOwn(definition.needs ?? {}, slot)) throw new NotFoundException(`"${slot}" isn't one of its own slots`);
     const appId =
       definition.refs?.appId ??
       (definition.app
@@ -388,6 +549,16 @@ export class PipelinesService {
             ?.appId
         : undefined);
     if (!appId) throw new BadRequestException("It isn't in an App");
+    // M72-T7: all of it or none, with the App to itself from before it is read.
+    return savingApp(this.prisma, userId, appId, () => this.moveSlotNow(userId, pipelineId, slot, appId));
+  }
+
+  private async moveSlotNow(userId: string, pipelineId: string, slot: string, appId: string): Promise<PipelineDetailView> {
+    const current = await this.currentVersion(userId, pipelineId);
+    if (!current) throw new NotFoundException();
+    const definition = current.definition as unknown as CompiledDefinition;
+    const own = definition.needs ?? {};
+    if (!Object.hasOwn(own, slot)) throw new NotFoundException(`"${slot}" isn't one of its own slots`);
     const app = await this.prisma.client.app.findFirst({ where: { appId, userId } });
     const appVersion = app?.currentVersionId
       ? await this.prisma.client.appVersion.findUnique({ where: { appVersionId: app.currentVersionId } })
@@ -416,7 +587,8 @@ export class PipelinesService {
     else if (mine) await this.prisma.client.binding.delete({ where: { bindingId: mine.bindingId } });
 
     const { [slot]: _moved, ...rest } = own;
-    return this.addVersion(userId, pipelineId, definitionToSource({ ...definition, needs: rest }));
+    // As it holds them, by id: its App and the pipelines it names, whatever they are called now.
+    return this.addVersion(userId, pipelineId, definitionToSource({ ...definition, needs: rest }), { app: appId, pipelines: definition.refs?.pipelines ?? {} });
   }
 
   /** Calendar steps while Google Calendar isn't connected (M14-T1): said on the review screen, before a run waits for it. */
@@ -455,11 +627,11 @@ export class PipelinesService {
    * M39-T1: a saved pipeline's name is its own (other pipelines, buttons and the builder name it). A draft that was
    * never saved may share one: it gets it only when saved.
    */
-  private async assertNameFree(userId: string, name: string, pipelineId?: string): Promise<void> {
+  private async nameTaken(userId: string, name: string, pipelineId?: string): Promise<string | null> {
     const taken = await this.prisma.client.pipeline.findFirst({
       where: { userId, name, currentVersionId: { not: null }, ...(pipelineId ? { pipelineId: { not: pipelineId } } : {}) },
     });
-    if (taken) throw new ConflictException(`There is already a pipeline named "${name}": give this one another name`);
+    return taken ? `There is already a pipeline named "${name}": give this one another name` : null;
   }
 
   private async guardConcurrentSave<T>(work: () => Promise<T>): Promise<T> {
@@ -467,7 +639,7 @@ export class PipelinesService {
       return await work();
     } catch (error) {
       if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2002") {
-        throw new ConflictException("Another version was saved at the same time; reload and try again");
+        throw new ConflictException(SAVED_MEANWHILE);
       }
       throw error;
     }
@@ -526,4 +698,39 @@ function versionView(v: PipelineVersion): PipelineVersionView {
     definition: v.definition as unknown as CompiledDefinition,
     policy: v.policy as unknown as CompiledPolicy,
   };
+}
+
+/**
+ * M72-T10: the question a save asks when its text names another App than the one the pipeline is in (`held`), or
+ * none; null when it names that App (under its name now), or when it is in none.
+ */
+export function appQuestion(
+  definition: Pick<CompiledDefinition, "app">,
+  held: { appId: string; name: string } | null,
+  apps: readonly { appId: string; name: string }[],
+): { message: string; question: ReferenceQuestionView } | null {
+  if (!held) return null;
+  const text = definition.app ?? null;
+  if (text === held.name) return null;
+  const match = text === null ? null : (apps.find((a) => a.name === text) ?? null);
+  const names = text === null ? "no App" : match ? `"${text}", another App of yours` : `"${text}", which isn't an App of yours`;
+  return {
+    message: `It is in "${held.name}", and the text names ${names}: choose its App`,
+    question: {
+      reference: "app",
+      text,
+      held: { id: held.appId, name: held.name },
+      match: match && { id: match.appId, name: match.name },
+    },
+  };
+}
+
+/** The App a source names, as written; undefined when it names none or can't be read. */
+function appNamed(source: string): string | undefined {
+  try {
+    const named = (parseYaml(source) as { app?: unknown } | null)?.app;
+    return typeof named === "string" ? named.trim() : undefined;
+  } catch {
+    return undefined;
+  }
 }

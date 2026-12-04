@@ -25,6 +25,7 @@ import { parse as parseYaml } from "yaml";
 import { appOf } from "../apps/app-pipelines";
 import { AppsService } from "../apps/apps.service";
 import { PrismaService } from "../database/prisma.service";
+import { SAVE_MS } from "../apps/app-lock";
 import { PipelinesService } from "../pipelines/pipelines.service";
 
 /**
@@ -47,7 +48,7 @@ export class BundlesService {
     return (await this.read(userId, text, mode)).view;
   }
 
-  async save(userId: string, text: string, mode?: BundleMode, example?: BundleRequest["example"]): Promise<BundleCheckView> {
+  async save(userId: string, { text, mode, example }: BundleRequest): Promise<BundleCheckView> {
     const { view, app, pipelines, setup } = await this.read(userId, text, mode);
     if (!view.ok) throw new BadRequestException({ message: "The file has problems: nothing was saved", ...view });
     if (!mode && view.items.some((i) => i.id !== null)) {
@@ -62,14 +63,25 @@ export class BundlesService {
           // M40-T2: installed from an example, or a file saying what to set up: kept with it, for its checklist.
           const checklist = example ?? (setup ? { id: fileName(setup.name), needs: setup.needs } : null);
           if (checklist) await this.prisma.client.app.update({ where: { appId: item.id }, data: { example: checklist } });
-        } else if (item.action === "update") await this.apps.save(userId, item.id!, app.source);
+        } else if (item.action === "update") {
+          // Its pipelines in the file were checked against it: their saved versions, replaced next, aren't.
+          await this.apps.save(userId, item.id!, app.source, { savedWith: pipelines.map((p) => p.name), keep: true });
+        }
       }
+      // M72-T10: those of the file's App go to it by its id.
+      const appId = view.items.find((i) => i.kind === "app")?.id;
       for (const pipeline of pipelines) {
         const item = view.items.find((i) => i.kind === "pipeline" && i.name === pipeline.name)!;
-        if (item.action === "create") item.id = (await this.pipelines.create(userId, pipeline.source)).pipelineId;
-        else if (item.action === "update") await this.pipelines.addVersion(userId, item.id!, pipeline.source);
+        // A save of several asks nothing: what it would ask is kept as held, and said in the version (decided 2026-12-04).
+        const options = { ...(pipeline.inApp && appId ? { app: appId } : {}), keep: true };
+        if (item.action === "create") item.id = (await this.pipelines.create(userId, pipeline.source, options)).pipelineId;
+        else if (item.action === "update") await this.pipelines.addVersion(userId, item.id!, pipeline.source, options);
       }
-    });
+      // What the file's App and pipelines name of each other, bound among themselves (M72-T10): the App is saved ahead of
+      // its pipelines, and a trigger may name one further down.
+      const saved = Object.fromEntries(view.items.flatMap((i) => (i.kind === "pipeline" && i.id ? [[i.name, i.id]] : [])));
+      await this.apps.bindWithin(appId ?? null, saved);
+    }, SAVE_MS);
     return view;
   }
 
@@ -149,13 +161,15 @@ export class BundlesService {
       const name = app?.name ?? appDocument.name ?? "App";
       const existing = app ? await this.apps.byName(userId, app.name) : null;
       const changes = existing && app ? diffApps(existing.definition, app) : [];
+      // M72-T7e: what the saved data doesn't allow: a copy of its own, or the App as it is.
+      const data = existing && app ? await this.apps.dataIssuesOf(existing.appId, existing.definition, app) : [];
       items.push({
         kind: "app",
         name,
         id: existing?.appId ?? null,
         action: !existing ? "create" : changes.length > 0 ? "update" : "same",
         changes,
-        errors: checked.errors.map((e) => at(appDocument, e)),
+        errors: [...checked.errors.map((e) => at(appDocument, e)), ...data],
       });
     }
 
@@ -205,7 +219,11 @@ export class BundlesService {
       view: { ok, errors, items, broken } satisfies BundleCheckView,
       setup,
       app: appDocument && app ? { source: appDocument.source } : null,
-      pipelines: pipelineDocuments.map((d, i) => ({ source: d.source, name: items.filter((x) => x.kind === "pipeline")[i].name })),
+      pipelines: pipelineDocuments.map((d, i) => ({
+        source: d.source,
+        name: items.filter((x) => x.kind === "pipeline")[i].name,
+        inApp: app !== null && (parseYaml(d.source) as { app?: unknown }).app === app.name,
+      })),
     };
   }
 }
