@@ -44,20 +44,34 @@ export function keyOf(question: ReferenceQuestionView): string {
 }
 
 /**
- * The answers as the api takes them (`bindings`), added to those given before for the same text: what is chosen in a
- * selector, by id.
+ * M72-T10: what the user chose in a selector (a 409's question, or a picker on the cards), by id: the App for what the
+ * text names as its App, each pipeline for the name in the text. A choice holds while the text names the same; it goes
+ * with each save, dry run and check.
  */
-export function bindingsOf(
-  questions: readonly ReferenceQuestionView[],
-  answers: Readonly<Record<string, string | null>>,
-  before: ReferenceBindings = {},
-): ReferenceBindings {
-  const bindings: ReferenceBindings = { ...before, ...(before.pipelines ? { pipelines: { ...before.pipelines } } : {}) };
+export interface Picked {
+  app?: { text: string | null; id: string | null };
+  pipelines: Record<string, string | null>;
+}
+
+export const NOTHING_PICKED: Picked = { pipelines: {} };
+
+/** The answers to a 409's questions, added to what was picked before. */
+export function withAnswers(picked: Picked, questions: readonly ReferenceQuestionView[], answers: Readonly<Record<string, string | null>>): Picked {
+  const next: Picked = { ...picked, pipelines: { ...picked.pipelines } };
   for (const question of questions) {
     const key = keyOf(question);
     if (!Object.hasOwn(answers, key)) continue;
-    if (question.reference === "app") bindings.app = answers[key];
-    else if (question.text !== null) bindings.pipelines = { ...bindings.pipelines, [question.text]: answers[key] };
+    if (question.reference === "app") next.app = { text: question.text, id: answers[key] };
+    else if (question.text !== null) next.pipelines[question.text] = answers[key];
   }
-  return bindings;
+  return next;
+}
+
+/** What was picked, as the api takes it (`bindings`), for a text naming `app` as its App (null: none); undefined: nothing. */
+export function bindingsFor(picked: Picked, app: string | null): ReferenceBindings | undefined {
+  const bindings: ReferenceBindings = {
+    ...(picked.app && picked.app.text === app ? { app: picked.app.id } : {}),
+    ...(Object.keys(picked.pipelines).length > 0 ? { pipelines: picked.pipelines } : {}),
+  };
+  return Object.keys(bindings).length > 0 ? bindings : undefined;
 }

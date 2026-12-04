@@ -31,6 +31,7 @@ import { useState, type ReactNode } from "react";
 import { HELP } from "../lib/help";
 import { issuePlace, loosePipeline, type LooseStep } from "../lib/step-cards";
 import { resolve } from "../lib/schema-form";
+import { PipelinePick, type PipelinePicks } from "./PipelinePick";
 import { SchemaField } from "./SchemaForm";
 import { TriggerCard } from "./TriggerCard";
 import { type TriggerTypes } from "../lib/step-cards";
@@ -41,6 +42,9 @@ import { Modal } from "./ui";
  * M36-T2/T3/T5: a pipeline as cards: its name and App, its trigger, then a card per step with its inputs as a form
  * from the catalog, its problems on it. Every change an edit of the YAML, which stays one tab away.
  */
+/** The App select's value while the text names an App that isn't one of the user's. */
+const NOT_AN_APP = "?";
+
 export function StepCards({
   source,
   onEdit,
@@ -48,6 +52,8 @@ export function StepCards({
   catalog,
   issues,
   apps,
+  appId,
+  onApp,
   types,
   pipelines,
   credentials,
@@ -61,11 +67,16 @@ export function StepCards({
   editable: boolean;
   catalog: StepTypeView[];
   issues: CompileIssue[];
-  /** The Apps' names, to belong to one. */
-  apps: string[];
+  /** The user's Apps, to belong to one: picked by id (M72-T10). */
+  apps: { id: string; name: string }[];
+  /** The App it is in now, by id (null: none). */
+  appId: string | null;
+  /** An App picked (null: none): its name written in the text, and bound by id. */
+  onApp: (app: { id: string; name: string } | null) => void;
   /** The App's types, for the trigger and data steps. */
   types: TriggerTypes;
-  pipelines: string[];
+  /** M72-T10: the pipelines a trigger or a flow.later may name, picked by id. */
+  pipelines: PipelinePicks;
   credentials: CredentialView[];
   /** M50-T4: a credential chosen for a step: its slot, filled with it (by id) when the pipeline is saved. */
   onCredential?: (slot: string, credentialId: string) => void;
@@ -101,18 +112,19 @@ export function StepCards({
         />
         <select
           className="form-select w-auto"
-          value={pipeline.app}
+          value={appId ?? (pipeline.app ? NOT_AN_APP : "")}
           disabled={!editable}
-          onChange={(e) => onEdit((s) => setPipelineProperty(s, "app", e.target.value))}
+          // The App it names that isn't one is listed only while it is the one chosen: it is never picked.
+          onChange={(e) => onApp(apps.find((a) => a.id === e.target.value) ?? null)}
           aria-label="Its App"
           title={HELP.pipelineApp}
           data-testid="pipeline-app"
         >
           <option value="">in no App</option>
-          {pipeline.app && !apps.includes(pipeline.app) && <option value={pipeline.app}>{pipeline.app}</option>}
+          {pipeline.app && appId === null && <option value={NOT_AN_APP}>in {pipeline.app}, which isn&apos;t an App of yours</option>}
           {apps.map((a) => (
-            <option key={a} value={a}>
-              in {a}
+            <option key={a.id} value={a.id}>
+              in {a.name}
             </option>
           ))}
         </select>
@@ -155,6 +167,7 @@ export function StepCards({
             onEdit={onEdit}
             editable={editable}
             credentials={credentials}
+            pipelines={pipelines}
             picker={picker}
             tryHere={tryHere}
             marked={marked?.has(step.id) ?? false}
@@ -273,6 +286,7 @@ function StepCard({
   editable,
   credentials,
   onCredential,
+  pipelines,
   picker,
   tryHere,
   marked,
@@ -287,6 +301,7 @@ function StepCard({
   editable: boolean;
   credentials: CredentialView[];
   onCredential?: (slot: string, credentialId: string) => void;
+  pipelines: PipelinePicks;
   picker?: (step: number, input: string, kind: "whole" | "insert", onPick: (reference: string) => void) => ReactNode;
   tryHere?: (step: LooseStep) => ReactNode;
   marked: boolean;
@@ -329,6 +344,16 @@ function StepCard({
                 picker?.(index, name, kind, (reference) =>
                   set(name, kind === "insert" && typeof step.with[name] === "string" ? `${step.with[name]}${reference}` : reference),
                 )}
+              {step.type === "flow.later" && name === "pipeline" && (
+                <PipelinePick
+                  name={typeof step.with.pipeline === "string" ? step.with.pipeline : ""}
+                  picks={pipelines}
+                  onName={(v) => set("pipeline", v)}
+                  disabled={!editable}
+                  label="Which pipeline it starts"
+                  testId="later-pipeline"
+                />
+              )}
               {editable && name === "account" && Object.hasOwn(ACCOUNT_STEPS, step.type) && (
                 <AccountChoice step={step} value={step.with.account} onChange={(v) => set("account", v)} />
               )}

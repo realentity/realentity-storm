@@ -51,7 +51,9 @@ pages:
   await page.goto(`/a/${appId}/Book`);
   await expect(page.getByTestId("entity-row")).toHaveCount(1);
   await page.goto(`/pipelines/${pipelineId}/edit`);
-  await expect(page.getByTestId("pipeline-app")).toHaveValue(library);
+  // M72-T10: the App it is in, by id, under its name now.
+  await expect(page.getByTestId("pipeline-app")).toHaveValue(appId);
+  await expect(page.getByTestId("pipeline-app").locator("option:checked")).toHaveText(`in ${library}`);
 
   // The pipeline renamed on its cards: the App's button follows, and starts it.
   const fetched = unique("Books fetched");

@@ -1,4 +1,5 @@
 import { defaultTimeZone, setTrigger, TRIGGER_EVENTS, type CompileIssue } from "@realentity/storm-shared";
+import { PipelinePick, type PipelinePicks } from "./PipelinePick";
 import { IconBolt } from "@tabler/icons-react";
 import { readCron, WEEKDAYS, writeCron } from "../lib/cron";
 import { type TriggerTypes } from "../lib/step-cards";
@@ -44,7 +45,8 @@ export function TriggerCard({
   editable: boolean;
   issues: CompileIssue[];
   types: TriggerTypes;
-  pipelines: string[];
+  /** M72-T10: the pipelines a run.finished trigger may name, picked by id. */
+  pipelines: PipelinePicks;
 }>) {
   const kind = kindOf(trigger);
   const value = (trigger && typeof trigger === "object" ? trigger : {}) as Record<string, unknown>;
@@ -59,7 +61,7 @@ export function TriggerCard({
     if (k === kind) return;
     if (k === "manual") set("manual");
     if (k === "schedule") set({ schedule: "0 8 * * *", tz: defaultTimeZone() });
-    if (k === "event") set({ on: "run.finished", pipeline: pipelines[0] ?? "" });
+    if (k === "event") set({ on: "run.finished", pipeline: pipelines.pipelines[0]?.name ?? "" });
     if (k === "webhook") set({ webhook: "token" });
   };
 
@@ -208,7 +210,7 @@ function Event({
   onChange: (key: string, v: unknown) => void;
   disabled: boolean;
   types: TriggerTypes;
-  pipelines: string[];
+  pipelines: PipelinePicks;
 }>) {
   const on = String(value.on);
   const typeNames = Object.keys(types);
@@ -259,7 +261,7 @@ function Event({
         onChange={(e) => {
           const next = e.target.value;
           if (next === "entity.changed") onSet({ on: next, type: typeNames[0] ?? "" });
-          else if (next === "run.finished") onSet({ on: next, pipeline: pipelines[0] ?? "" });
+          else if (next === "run.finished") onSet({ on: next, pipeline: pipelines.pipelines[0]?.name ?? "" });
           else onSet({ on: next });
         }}
         aria-label="Which event"
@@ -276,7 +278,14 @@ function Event({
       {on === "run.finished" && (
         <div className="d-flex gap-2 align-items-center flex-wrap">
           <span>of</span>
-          {select("pipeline", pipelines, "Which pipeline")}
+          <PipelinePick
+            name={typeof value.pipeline === "string" ? value.pipeline : ""}
+            picks={pipelines}
+            onName={(name) => onChange("pipeline", name)}
+            disabled={disabled}
+            label="Which pipeline"
+            testId="event-pipeline"
+          />
           <span>when it</span>
           {many("status", ["DONE", "FAILED"])}
           <span className="text-secondary">(none chosen: DONE)</span>

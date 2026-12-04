@@ -1,4 +1,5 @@
 import {
+  setPipelineProperty,
   type CompilePipelineResponse,
   type PipelineDetailView,
   type ReferenceBindings,
@@ -25,7 +26,7 @@ import { type DesignerEdit } from "../components/TypesDesigner";
 import { ErrorAlert, Loading, PageHeader, StatusBadge } from "../components/ui";
 import { useCatalog } from "../lib/catalog";
 import { api } from "../lib/endpoints";
-import { bindingsOf, referenceConflictOf } from "../lib/reference-conflict";
+import { bindingsFor, NOTHING_PICKED, referenceConflictOf, withAnswers, type Picked } from "../lib/reference-conflict";
 import { definitionToSource, NEW_PIPELINE_TEMPLATE } from "../lib/source";
 import { useAction, useLoad } from "../lib/use-load";
 
@@ -66,18 +67,21 @@ export function PipelineEditorPage() {
       return "";
     }
   })();
-  const appId = apps.data?.find((a) => a.name === appName)?.appId;
-  const app = useLoad(() => (appId ? api.apps.get(appId) : Promise.resolve(null)), [appId]);
-  const types = useTriggerTypes(app.data?.definition ?? null);
   const triggerData = useLoad(() => api.steps.triggers(), []);
   // M37-T3: the last "try up to here": its run, kept while editing, so the cards after it pick from what it gave.
   const [tried, setTried] = useState<{ runId: string; stopAfter: string } | null>(null);
   // M38-T5: what the user is on (sent to the builder), and what its proposal changed once used here.
   const [focus, setFocus] = useState<string | undefined>(undefined);
   const [marks, setMarks] = useState<BuilderMarks | null>(null);
-  // M72-T10: what a save or a dry run asked first (its App, the pipelines it names), and what was chosen, for this text.
-  const [asked, setAsked] = useState<{ source: string; conflict: ReferenceConflictView; action: string; redo: (bindings: ReferenceBindings) => void } | null>(null);
-  const [answered, setAnswered] = useState<{ source: string; bindings: ReferenceBindings } | null>(null);
+  // M72-T10: what a save or a dry run asked first (its App, the pipelines it names), for this text; and what was picked,
+  // in its selectors or on the cards, by id: it goes with each save, dry run and check while the text names the same.
+  const [asked, setAsked] = useState<{ source: string; conflict: ReferenceConflictView; action: string; redo: (bindings?: ReferenceBindings) => void } | null>(null);
+  const [picked, setPicked] = useState<Picked>(NOTHING_PICKED);
+  // What the text's references are bound to, by id: as the last check bound them, with what was picked since.
+  const refs = checked?.response.result.ok ? checked.response.result.definition.refs : undefined;
+  const appId = picked.app && picked.app.text === (appName || null) ? picked.app.id : (refs?.appId ?? null);
+  const app = useLoad(() => (appId ? api.apps.get(appId) : Promise.resolve(null)), [appId]);
+  const types = useTriggerTypes(app.data?.definition ?? null);
   const triedRun = useLoad(
     () => (tried ? api.runs.get(tried.runId) : Promise.resolve(null)),
     [tried?.runId],
@@ -91,12 +95,12 @@ export function PipelineEditorPage() {
     const ticket = ++latestCheck.current;
     const timer = setTimeout(() => {
       api.pipelines
-        .compile(source, pipelineId, answered?.source === source ? answered.bindings : undefined)
+        .compile(source, pipelineId, bindingsFor(picked, appName || null))
         .then((response) => ticket === latestCheck.current && setChecked({ source, response }))
         .catch(() => undefined);
     }, 500);
     return () => clearTimeout(timer);
-  }, [source, pipelineId, answered]);
+  }, [source, pipelineId, picked, appName]);
 
   // Editing: start from the draft if there is one, else the current version.
   useEffect(() => {
@@ -130,18 +134,18 @@ export function PipelineEditorPage() {
   const shownIssues = checked && !checked.response.result.ok ? checked.response.result.errors : [];
 
   /** M72-T10: what was chosen for this text, sent with each try of it. */
-  const bindings = answered?.source === text ? answered.bindings : undefined;
+  const bindings = bindingsFor(picked, appName || null);
   /** M72-T10: a save or a dry run that asks first shows its selectors; the answers go on with the same try. */
-  const asking = (what: string, redo: (bindings: ReferenceBindings) => void) => (error: unknown) => {
+  const asking = (what: string, redo: (bindings?: ReferenceBindings) => void) => (error: unknown) => {
     const conflict = referenceConflictOf(error);
     setAsked(conflict && { source: text, conflict, action: what, redo });
   };
   const answer = (answers: Record<string, string | null>) => {
     if (!asked) return;
-    const next = bindingsOf(asked.conflict.questions, answers, bindings);
-    setAnswered({ source: text, bindings: next });
+    const next = withAnswers(picked, asked.conflict.questions, answers);
+    setPicked(next);
     setAsked(null);
-    asked.redo(next);
+    asked.redo(bindingsFor(next, appName || null));
   };
 
   const check = async () => {
@@ -309,9 +313,20 @@ export function PipelineEditorPage() {
                   editable={editable}
                   catalog={catalog}
                   issues={shownIssues}
-                  apps={(apps.data ?? []).map((a) => a.name)}
+                  apps={(apps.data ?? []).map((a) => ({ id: a.appId, name: a.name }))}
+                  appId={appId}
+                  onApp={(chosen) => {
+                    edit((s) => setPipelineProperty(s, "app", chosen?.name ?? ""));
+                    setPicked((p) => ({ ...p, app: { text: chosen?.name ?? null, id: chosen?.id ?? null } }));
+                  }}
                   types={types}
-                  pipelines={(pipelines.data ?? []).map((p) => p.name).filter((n) => n !== pipeline?.name)}
+                  pipelines={{
+                    pipelines: (pipelines.data ?? [])
+                      .filter((p) => p.currentVersion !== null && p.pipelineId !== pipelineId)
+                      .map((p) => ({ id: p.pipelineId, name: p.name })),
+                    bound: { ...refs?.pipelines, ...picked.pipelines },
+                    onPick: (name, id) => setPicked((p) => ({ ...p, pipelines: { ...p.pipelines, [name]: id } })),
+                  }}
                   credentials={credentials.data ?? []}
                   onCredential={(slot, credentialId) => setChosen((c) => ({ ...c, [slot]: credentialId }))}
                   picker={(stepIndex, input, kind, onPick) => {
