@@ -11,6 +11,9 @@
     "./tsconfig/*": "./tsconfig/*",
     "./eslint/*": "./eslint/*"
   },
+  "scripts": {
+    "test": "node --test \"eslint/*.test.mjs\""
+  },
   "devDependencies": {
     "@eslint/js": "catalog:",
     "eslint": "catalog:",
