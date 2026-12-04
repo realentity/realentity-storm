@@ -782,6 +782,9 @@ importers:
       '@realentity/storm-crypto':
         specifier: workspace:*
         version: link:../crypto
+      '@realentity/storm-shared':
+        specifier: workspace:*
+        version: link:../shared
       dotenv:
         specifier: 'catalog:'
         version: 16.6.1

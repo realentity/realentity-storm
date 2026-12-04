@@ -24,6 +24,7 @@
     "@prisma/adapter-pg": "catalog:",
     "@prisma/client": "catalog:",
     "@realentity/storm-crypto": "workspace:*",
+    "@realentity/storm-shared": "workspace:*",
     "dotenv": "catalog:",
     "pg": "catalog:"
   },

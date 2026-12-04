@@ -8,3 +8,4 @@ export * from "./topic-memory";
 export * from "./topic-costs";
 export * from "./email-senders";
 export * from "./try-event";
+export * from "./resources/resolver";
