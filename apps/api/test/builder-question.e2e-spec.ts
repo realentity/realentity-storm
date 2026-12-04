@@ -46,7 +46,7 @@ describe("a question about runs", () => {
       callTools(
         { name: "list_runs", input: {} },
         { name: "state_plan", input: planFor(null, "News") },
-        { name: "create_part", input: { summary: "More news", kind: "pipeline", part: { ...NEWS, name: "More news" } } },
+        { name: "create_part", input: { summary: "More news", kind: "pipeline", changes: null, part: { ...NEWS, name: "More news" } } },
         { name: "edit_part", input: { summary: "Other news", part: "News", edits: [{ op: "set", at: "steps.tell.with.text", value: "Other news" }] } },
         { name: "build", input: { parts: ["News"] } },
       ),

@@ -82,6 +82,18 @@ test("a proposed App is a draft on the Apps page, gone on with in its chat; its 
   const feed = ((await (await page.request.get("/api/pipelines")).json()) as { pipelineId: string; name: string }[]).find((p) => p.name === `${name} · Read feeds`)!;
   await expect(again.getByTestId("app-proposal-part-changes")).toHaveText(`changes your "${name} · Read feeds"`);
   await expect(again.getByTestId("app-proposal-part-changes").getByRole("link")).toHaveAttribute("href", `/pipelines/${feed.pipelineId}`);
+
+  // M72-T10: written whole under another name, it is that App renamed: the card says so, and Save keeps it, by id.
+  await page.getByTestId("builder-input").fill(`Agreed: propose it as ${name} log.`);
+  await page.getByTestId("builder-send").click();
+  const renamed = page.getByTestId("app-proposal").last();
+  await expect(renamed.getByTestId("app-proposal-changes-what")).toHaveText(`Changes your App "${name}", renamed "${name} log"`);
+  await expect(renamed.getByTestId("app-proposal-changes-what").getByRole("link")).toHaveAttribute("href", `/apps/${saved.appId}`);
+  await expect(renamed.getByTestId("app-proposal-part-changes")).toHaveText(`changes your "${name} · Read feeds"`);
+  await renamed.getByTestId("save-app-proposal").click();
+  await expect(renamed).toContainText("Saved");
+  const apps = (await (await page.request.get("/api/apps")).json()) as { appId: string; name: string }[];
+  expect(apps.filter((a) => a.name.startsWith(name)).map((a) => ({ appId: a.appId, name: a.name }))).toEqual([{ appId: saved.appId, name: `${name} log` }]);
 });
 
 // M72-T4: Save all asks when another App's use would no longer fit. M72-T10: only a saved App's draft can (a new App's is

@@ -76,7 +76,7 @@ describe("a chat continued", () => {
       llm.answer(say(`Answer ${n}.`));
       await send(chatId, `Message ${n}.`);
     }
-    llm.answer(callTools({ name: "create_part", input: { summary: "The weekly news", kind: "pipeline", part: NEWS } }), say("Built."));
+    llm.answer(callTools({ name: "create_part", input: { summary: "The weekly news", kind: "pipeline", changes: null, part: NEWS } }), say("Built."));
     const built = await send(chatId, "Build it.");
     // Not refused as a new idea's, whose plan waits for an answer: the plan was stated, four messages before.
     expect(toolResults(llm.requests.at(-1)!)[0]).not.toMatchObject({ is_error: true });

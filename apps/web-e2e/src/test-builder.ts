@@ -102,7 +102,15 @@ function answer(request: SentRequest) {
     return Promise.resolve({ content: [{ type: "tool_use", id: "toolu_run_brief", name: "state_plan", input: brief }], stopReason: "tool_use", usage });
   }
   if (/\bagreed: propose it/i.test(texts.at(-1) ?? "") && idea) {
-    return Promise.resolve({ content: [{ type: "tool_use", id: "toolu_run_app", name: "propose_app", input: chatApp(named) }], stopReason: "tool_use", usage });
+    // M72-T10: proposed again, it writes the App of the first proposal again (`changes`: its name now); the first is new.
+    // "Agreed: propose it as <name>." renames it.
+    const agreed = texts.map((t) => /\bagreed: propose it(?: as ([^.]+))?/i.exec(t)).filter((m) => m !== null);
+    const nameNow = agreed.slice(0, -1).reduce((name, m) => m[1]?.trim() ?? name, named);
+    const to = agreed.at(-1)![1]?.trim() ?? nameNow;
+    // Its pipelines keep their names, in the App under its new one.
+    const pipelines = chatApp(nameNow).pipelines.map((p) => ({ ...(p as object), app: to }));
+    const input = { ...chatApp(to), pipelines, changes: agreed.length > 1 ? nameNow : null };
+    return Promise.resolve({ content: [{ type: "tool_use", id: "toolu_run_app", name: "propose_app", input }], stopReason: "tool_use", usage });
   }
   // M70-T2: a new idea is said back as a plan first; M72-T3: "weekly, not daily" changes it.
   const weekly = /weekly, not daily/i.test(texts.at(-1) ?? "");

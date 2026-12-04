@@ -74,9 +74,9 @@ export function callTools(...calls: { name: string; input: unknown }[]): Reply {
   });
 }
 
-/** M72-T4: a pipeline written whole (create_part), as a proposal of it. */
-export const propose = (pipeline: unknown, summary = "A pipeline"): Reply =>
-  callTools({ name: "create_part", input: { summary, kind: "pipeline", part: pipeline } });
+/** M72-T4: a pipeline written whole (create_part), as a proposal of it; M72-T10: `changes`, the one it writes again (null: new). */
+export const propose = (pipeline: unknown, summary = "A pipeline", changes: string | null = null): Reply =>
+  callTools({ name: "create_part", input: { summary, kind: "pipeline", changes, part: pipeline } });
 
 /** The model ends its turn with text. */
 export function say(text: string): Reply {

@@ -35,7 +35,10 @@ const COLLECT = {
     { id: "save", type: "data.save", with: { items: "{{feed.items}}", type: "Book" } },
   ],
 };
-const proposeApp = (app: unknown, pipelines: unknown[], summary = "A reading list") => callTools({ name: "propose_app", input: { summary, app, pipelines } });
+const proposeApp = (app: unknown, pipelines: unknown[], summary = "A reading list", changes: string | null = null) =>
+  callTools({ name: "propose_app", input: { summary, changes, app, pipelines } });
+/** M72-T10: the App "Reading list" written again (its name maybe changed). */
+const changeApp = (app: unknown, pipelines: unknown[], summary?: string) => proposeApp(app, pipelines, summary, "Reading list");
 
 // M72-T2: an App's draft, stored: one per App, every change a version, Save applies it whole
 describe("App drafts (M72-T2)", () => {
@@ -110,7 +113,7 @@ describe("App drafts (M72-T2)", () => {
     const limits = () => begun.mock.calls.splice(0).map(([, limit]) => limit)[0];
     try {
       for (const field of ["year", "isbn"]) {
-        llm.answer(proposeApp(withField(field, withField("year")), []), say("Added."));
+        llm.answer(changeApp(withField(field, withField("year")), []), say("Added."));
         const chat = await send((await newChat({ appId })).chatId, `Add ${field}.`);
         limits();
         if (field === "year") await saveApp(chat).expect(201);
@@ -130,7 +133,7 @@ describe("App drafts (M72-T2)", () => {
       expect.objectContaining({ name: "Reading list", appId: null, status: "open", version: 1, pipelines: ["Book feed"], chatIds: [chat.chatId] }),
     ]);
 
-    llm.answer(proposeApp(withField("year"), []), say("Added the year."));
+    llm.answer(changeApp(withField("year"), []), say("Added the year."));
     await send(chat.chatId, "Add the year.");
     const [summary] = await drafts();
     expect(summary).toMatchObject({ version: 2, pipelines: ["Book feed"] });
@@ -156,7 +159,7 @@ describe("App drafts (M72-T2)", () => {
     // A chat about the saved App: its draft starts from the App's version and the pipeline's.
     const app = await db.client.app.findUniqueOrThrow({ where: { appId } });
     const feed = await db.client.pipeline.findFirstOrThrow({ where: { userId, name: "Book feed" } });
-    llm.answer(proposeApp(withField("year"), [{ ...COLLECT, description: "New books from the feed" }], "The year"), say("Added."));
+    llm.answer(changeApp(withField("year"), [{ ...COLLECT, description: "New books from the feed" }], "The year"), say("Added."));
     await send((await newChat({ appId })).chatId, "Add the year, and describe the feed.");
     const [open] = await drafts();
     expect(open).toMatchObject({ appId, version: 1, pipelines: ["Book feed"] });
@@ -170,10 +173,10 @@ describe("App drafts (M72-T2)", () => {
   it("one draft per App: a second chat about it goes on with the same draft; an older proposal can't be saved over it", async () => {
     const appId = await savedApp();
     const first = await newChat({ appId });
-    llm.answer(proposeApp(withField("year"), [], "The year"), say("Added the year."));
+    llm.answer(changeApp(withField("year"), [], "The year"), say("Added the year."));
     const year = await send(first.chatId, "Add the year.");
     const second = await newChat({ appId });
-    llm.answer(proposeApp(withField("pages", withField("year")), [], "The pages"), say("Added the pages."));
+    llm.answer(changeApp(withField("pages", withField("year")), [], "The pages"), say("Added the pages."));
     const pages = await send(second.chatId, "Add the number of pages.");
     // The second chat's builder was given the draft as the first left it.
     expect(JSON.stringify(llm.requests.at(-1)!.messages)).toContain("Changed since the draft's last version");
@@ -192,7 +195,7 @@ describe("App drafts (M72-T2)", () => {
   it("an App changed since its draft began: Save says what changed there, and saves over it only when asked", async () => {
     const appId = await savedApp();
     const chat = await newChat({ appId });
-    llm.answer(proposeApp(withField("year"), [], "The year"), say("Added the year."));
+    llm.answer(changeApp(withField("year"), [], "The year"), say("Added the year."));
     const proposed = await send(chat.chatId, "Add the year.");
     // Meanwhile, in the designer.
     await agent.put(`/api/apps/${appId}`).send({ source: JSON.stringify(withField("isbn")) }).expect(200);
@@ -237,7 +240,7 @@ describe("App drafts (M72-T2)", () => {
     // The chat's proposal from before it can't be saved over it; the chat's next proposal builds on it.
     const older = await saveApp(proposedOne).expect(409);
     expect((older.body as { message: string }).message).toContain("changed since this proposal (in another chat, or in the designer)");
-    llm.answer(proposeApp(withField("year", withField("isbn")), [], "The year"), say("Added the year."));
+    llm.answer(changeApp(withField("year", withField("isbn")), [], "The year"), say("Added the year."));
     const next = await send(chat.chatId, "Add the year.");
     expect(JSON.stringify(llm.requests.at(-1)!.messages)).toMatch(/Changed since the draft's last version:\\n[^"]*year/);
     expect((await drafts())[0]).toMatchObject({ version: 3, pipelines: ["Book feed"] });
@@ -247,7 +250,7 @@ describe("App drafts (M72-T2)", () => {
   it("discarded: no longer open, kept, the App as it was; deleting an App discards its draft", async () => {
     const appId = await savedApp();
     const chat = await newChat({ appId });
-    llm.answer(proposeApp(withField("year"), [], "The year"), say("Added the year."));
+    llm.answer(changeApp(withField("year"), [], "The year"), say("Added the year."));
     const proposed = await send(chat.chatId, "Add the year.");
     const [open] = await drafts();
     await agent.post(`/api/app-drafts/${open.draftId}/discard`).expect(204);
@@ -259,7 +262,7 @@ describe("App drafts (M72-T2)", () => {
     expect(((await agent.get(`/api/apps/${appId}`).expect(200)).body as { source: string }).source).not.toContain("year");
 
     // A new draft of it, then the App deleted (its pipeline first): the draft is discarded with it, not left open.
-    llm.answer(proposeApp(withField("pages"), [], "The pages"), say("Added."));
+    llm.answer(changeApp(withField("pages"), [], "The pages"), say("Added."));
     await send(chat.chatId, "Add the pages.");
     expect(await drafts()).toHaveLength(1);
     const feed = await db.client.pipeline.findFirstOrThrow({ where: { userId, name: "Book feed" } });
@@ -278,7 +281,7 @@ describe("App drafts (M72-T2)", () => {
     const { author, ...fields } = BOOK.fields;
     const renamed = { ...READING, types: { Book: { ...BOOK, fields: { ...fields, writer: author } } } };
     llm.reset();
-    llm.answer(proposeApp(renamed, [{ ...list, steps: [{ ...list.steps[0], with: { type: "Book", sort: "writer" } }] }]), say("Renamed."));
+    llm.answer(changeApp(renamed, [{ ...list, steps: [{ ...list.steps[0], with: { type: "Book", sort: "writer" } }] }]), say("Renamed."));
     const changed = await send((await newChat({ appId })).chatId, "Call the author the writer.");
     expect(changed.messages.at(-1)!.appProposal).not.toBeNull();
     const saved = await saveApp(changed);
@@ -289,7 +292,7 @@ describe("App drafts (M72-T2)", () => {
   it("Save all or nothing: when one of its pipelines can't be saved, neither is the App, and the draft stays open", async () => {
     const appId = await savedApp();
     const before = (await db.client.app.findUniqueOrThrow({ where: { appId } })).currentVersionId;
-    llm.answer(proposeApp(withField("year"), [{ ...COLLECT, description: "New books" }]), say("Added."));
+    llm.answer(changeApp(withField("year"), [{ ...COLLECT, description: "New books" }]), say("Added."));
     const changed = await send((await newChat({ appId })).chatId, "Add the year.");
     const failing = jest.spyOn(api.app.get(PipelinesService), "addVersion").mockRejectedValueOnce(new ConflictException("Taken meanwhile"));
     try {
@@ -317,7 +320,7 @@ describe("App drafts (M72-T2)", () => {
 
     llm.reset();
     const back = staged([...moves, { from: "read", to: ["new"] }]);
-    llm.answer(proposeApp(back, []), say("It can go back."));
+    llm.answer(changeApp(back, []), say("It can go back."));
     const changed = await send((await newChat({ appId })).chatId, "Let me move a book back.");
     await saveApp(changed).expect(201);
     const version = await db.client.appVersion.findFirstOrThrow({ where: { appId }, orderBy: { version: "desc" } });
@@ -328,7 +331,7 @@ describe("App drafts (M72-T2)", () => {
     llm.reset();
     const feed = await db.client.pipeline.findFirstOrThrow({ where: { userId, name: "Book feed" } });
     await agent.delete(`/api/pipelines/${feed.pipelineId}`).expect(204);
-    llm.answer(proposeApp({ ...back, types: { Book: { ...back.types.Book, mine: true } } }, []), say("Only you add books."));
+    llm.answer(changeApp({ ...back, types: { Book: { ...back.types.Book, mine: true } } }, []), say("Only you add books."));
     const mine = await send((await newChat({ appId })).chatId, "Only I add books.");
     expect(mine.messages.at(-1)!.appProposal!.app.changes).toEqual(["Book mine: false → true"]);
     await agent.post("/api/pipelines").send({ source: JSON.stringify(COLLECT) }).expect(201);
@@ -350,7 +353,7 @@ describe("App drafts (M72-T2)", () => {
     it("is an error of its check, sent back to the builder; Save all refuses it the same, whatever is agreed to, and nothing changes", async () => {
       const appId = await savedApp();
       const saved = await book(appId);
-      llm.answer(proposeApp(noAuthor, []), say("Removed."), say("It has data: that has to go first."));
+      llm.answer(changeApp(noAuthor, []), say("Removed."), say("It has data: that has to go first."));
       const changed = await send((await newChat({ appId })).chatId, "Remove the author.");
       expect(JSON.stringify(llm.requests.at(-1)!.messages.at(-1))).toContain(`${issue.path}: ${issue.message}`);
       expect(changed.messages.at(-1)).toMatchObject({ text: "It has data: that has to go first.", appProposal: { check: { errors: [issue], warnings: [] } } });
@@ -370,7 +373,7 @@ describe("App drafts (M72-T2)", () => {
 
     it("what changed meanwhile is asked about first; data added since its check is refused", async () => {
       const appId = await savedApp();
-      llm.answer(proposeApp(noAuthor, []), say("Removed."));
+      llm.answer(changeApp(noAuthor, []), say("Removed."));
       const changed = await send((await newChat({ appId })).chatId, "Remove the author.");
       expect(changed.messages.at(-1)!.appProposal!.check).toEqual({ errors: [], warnings: [] });
       await book(appId);
@@ -382,7 +385,7 @@ describe("App drafts (M72-T2)", () => {
 
   it("Save pressed twice at once: saved once, the other refused", async () => {
     const appId = await savedApp();
-    llm.answer(proposeApp(withField("year"), [{ ...COLLECT, description: "New books" }]), say("Added."));
+    llm.answer(changeApp(withField("year"), [{ ...COLLECT, description: "New books" }]), say("Added."));
     const changed = await send((await newChat({ appId })).chatId, "Add the year.");
     const both = await Promise.all([saveApp(changed), saveApp(changed)]);
     expect(both.map((r) => r.status).sort()).toEqual([201, 409]);
@@ -393,7 +396,7 @@ describe("App drafts (M72-T2)", () => {
   // M72-T7
   it("Save waits for another save of the App, and asks about what it changed", async () => {
     const appId = await savedApp();
-    llm.answer(proposeApp(withField("year"), []), say("Added."));
+    llm.answer(changeApp(withField("year"), []), say("Added."));
     const changed = await send((await newChat({ appId })).chatId, "Add the year.");
     const other = await holding(db.client, async (tx) => {
       await lockAppAlone(tx, appId, 5_000);
@@ -429,7 +432,7 @@ describe("App drafts (M72-T2)", () => {
   it("a pipeline of the App outside the draft that it would break: refused, nothing saved", async () => {
     const appId = await savedApp();
     const { author, ...fields } = BOOK.fields;
-    llm.answer(proposeApp({ ...READING, types: { Book: { ...BOOK, fields: { ...fields, writer: author } } } }, [{ ...COLLECT, description: "New books" }]), say("Renamed."));
+    llm.answer(changeApp({ ...READING, types: { Book: { ...BOOK, fields: { ...fields, writer: author } } } }, [{ ...COLLECT, description: "New books" }]), say("Renamed."));
     const changed = await send((await newChat({ appId })).chatId, "Call the author the writer.");
     // Saved by hand since, and it uses the field.
     const list = { name: "By author", app: "Reading list", steps: [{ id: "books", type: "data.read", with: { type: "Book", sort: "author" } }] };
@@ -449,7 +452,7 @@ describe("App drafts (M72-T2)", () => {
 
     it("saved from its chat: the same App under its new name, without asking, its other changes saved", async () => {
       const appId = await savedApp();
-      llm.answer(proposeApp(withField("year"), [], "The year"), say("Added."));
+      llm.answer(changeApp(withField("year"), [], "The year"), say("Added."));
       const changed = await send((await newChat({ appId })).chatId, "Add the year.");
       await rename(appId);
       const [open] = await drafts();
@@ -465,7 +468,7 @@ describe("App drafts (M72-T2)", () => {
       const appId = await savedApp();
       const other = { ...COLLECT, name: "Book feed 2" };
       await agent.post("/api/pipelines").send({ source: JSON.stringify(other) }).expect(201);
-      llm.answer(proposeApp(withField("year"), [{ ...COLLECT, description: "New books" }, other]), say("Added."));
+      llm.answer(changeApp(withField("year"), [{ ...COLLECT, description: "New books" }, other]), say("Added."));
       await send((await newChat({ appId })).chatId, "Add the year.");
       await rename(appId);
       const [open] = await drafts();
@@ -480,7 +483,7 @@ describe("App drafts (M72-T2)", () => {
 
     it("changed besides its name: Save asks about that only, and saving over it keeps the new name", async () => {
       const appId = await savedApp();
-      llm.answer(proposeApp(withField("year"), [], "The year"), say("Added."));
+      llm.answer(changeApp(withField("year"), [], "The year"), say("Added."));
       const changed = await send((await newChat({ appId })).chatId, "Add the year.");
       await rename(appId, withField("isbn"));
       const refused = await saveApp(changed).expect(409);
@@ -491,9 +494,9 @@ describe("App drafts (M72-T2)", () => {
 
     it("an older proposal, from another chat, is refused and makes no App; the designer keeps the new name", async () => {
       const appId = await savedApp();
-      llm.answer(proposeApp(withField("year"), [], "The year"), say("Added."));
+      llm.answer(changeApp(withField("year"), [], "The year"), say("Added."));
       const older = await send((await newChat({ appId })).chatId, "Add the year.");
-      llm.answer(proposeApp(withField("pages", withField("year")), [], "The pages"), say("Added."));
+      llm.answer(changeApp(withField("pages", withField("year")), [], "The pages"), say("Added."));
       await send((await newChat({ appId })).chatId, "Add the pages.");
       await rename(appId);
       await saveApp(older).expect(409);
@@ -513,10 +516,10 @@ describe("App drafts (M72-T2)", () => {
     const app = await db.client.app.findUniqueOrThrow({ where: { appId } });
     // Two chats about the App, the second proposing later; and a new App's proposal in a third.
     const older = await newChat({ appId });
-    llm.answer(proposeApp(withField("year"), [], "The year"), say("Added."));
+    llm.answer(changeApp(withField("year"), [], "The year"), say("Added."));
     await send(older.chatId, "Add the year.");
     const later = await newChat({ appId });
-    llm.answer(proposeApp(withField("pages"), [{ ...COLLECT, description: "New books" }], "The pages"), say("Added."));
+    llm.answer(changeApp(withField("pages"), [{ ...COLLECT, description: "New books" }], "The pages"), say("Added."));
     await send(later.chatId, "Add the pages.");
     llm.answer(proposeApp({ ...READING, name: "Films", types: { Film: BOOK } }, [], "Films"), say("Here."));
     const films = await send((await briefedChat()).chatId, "And my films.");

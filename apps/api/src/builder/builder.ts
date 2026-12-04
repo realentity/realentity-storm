@@ -178,9 +178,18 @@ const ProposeAppInput = z.object({
 const PartInput = z
   .union([z.record(z.string(), z.unknown()), z.string()])
   .describe("The whole App or pipeline, as YAML text (comments kept) or as an object.");
+/** M72-T10: what a whole write changes, by the name it has now; null: a new part. The name written in it is only its name. */
+const Changes = z
+  .string()
+  .trim()
+  .min(1)
+  .nullable()
+  .describe("The part this writes again, by the name it has now (the part may get another name here: that renames it); null: a new part.");
+const ChangesInput = z.object({ changes: Changes });
 const CreatePartInput = z.object({
   summary: z.string().describe("One line: what it is for, or what this version changes."),
   kind: z.enum(["app", "pipeline"]),
+  changes: Changes,
   part: PartInput,
 });
 const PartName = z.string().describe("The App's name, or a pipeline's.");
@@ -253,7 +262,9 @@ export class Builder {
       name: "create_part",
       description:
         "A new part, written whole: an App (its types, pages, uses, needs) or a pipeline (with app: <the App's name> for " +
-        "one of an App). Also to write most of a part again. It is checked at once: you get the errors to fix, or what " +
+        "one of an App). Also to write most of a part again: say which in changes, by its name now (null: a new part). " +
+        "The name written in the part is only its name: a different one renames the part changed. A new App is made " +
+        "in a chat of its own, not in one about another App. It is checked at once: you get the errors to fix, or what " +
         "changed. The user reviews it and saves it.",
       input: CreatePartInput,
     },
@@ -643,7 +654,11 @@ export class Builder {
       `<build_part>\nBuild one part: ${what}. Only this part: the others are built on their own, before or after it` +
         `${parts.length > 1 ? ` (${quoted(parts.filter((p) => p !== part).map((p) => p.name))})` : ""}. ` +
         `Keep its name exactly${part.app ? ` and say "app": "${part.app}"` : ""}. ` +
-        `${now ? "It is there: change it with edit_part, only what is needed; write it whole with create_part when most of it changes." : "Write it whole with create_part."} ` +
+        `${
+          now || whole
+            ? `It is there: change it with edit_part, only what is needed; write it whole with create_part ("changes": "${part.name}") when most of it changes.`
+            : 'Write it whole with create_part ("changes": null).'
+        } ` +
         `Nobody answers questions here: take a sensible default and say it. When it compiles, end with one or two ` +
         `sentences: what it does or what changed, and what the user should check. They go to the chat.\n</build_part>`,
       `<needs>\n${part.needs}\n</needs>`,
@@ -654,7 +669,7 @@ export class Builder {
       if (source) blocks.push(`<part_app name="${part.app}">\n${source}\n</part_app>`);
     }
     if (now) blocks.push(`<part>\n${now.source}\n</part>`);
-    if (whole) blocks.push(`<part>\n${whole}\n</part>\nIt is saved, and this chat isn't about it: write the App whole with create_part, everything that stays as it is here (its pipelines aren't part of it).`);
+    if (whole) blocks.push(`<part>\n${whole}\n</part>\nIt is saved, and this chat isn't about it: write the App whole with create_part ("changes": "${part.name}"), everything that stays as it is here (its pipelines aren't part of it).`);
     const steps = now?.kind === "pipeline" ? stepTypes(now.source) : [];
     const described = steps.length > 0 ? describeSteps(this.catalog, steps).text : "";
     if (described) blocks.push(`<steps_used>\n${described}\n</steps_used>`);
@@ -690,19 +705,26 @@ export class Builder {
       }
       return outcome;
     };
-    const pipeline = (given: unknown, from?: string) => {
+    // M72-T10: `changes` is the pipeline it writes again, by its name now (null: a new one); edit_part's is the part it names.
+    const pipeline = (given: unknown, changes: string | null) => {
       // M70-T4: a pipeline of the App proposed (not saved) in this chat joins that proposal, changed in place. M72-T4: a
       // part tool's pipeline of the App this chat is about (saved) joins its draft too, so a turn that changes both keeps
       // both; on the App as it is now, its unsaved changes in the editor included.
       const open = workspace.open;
-      const joins = whole ? (open && intoDraft(given, open) ? { source: open.source, base: { draft: open, ids: open.ids } } : null) : joinedApp(given, request, workspace);
+      const draftJoined = open && intoDraft(given, open) ? { app: open.app.name, source: open.source, base: { draft: open, ids: open.ids } } : null;
+      const joins = whole ? draftJoined : joinedApp(given, request, workspace);
+      if (typeof joins === "string") return { ok: false, message: joins };
+      const parsed = ProposeInput.safeParse(given);
+      const to = parsed.success ? String(parsed.data.pipeline.name).trim() : "";
       if (joins !== null) {
-        const parsed = ProposeInput.safeParse(given);
-        const to = String(parsed.data!.pipeline.name).trim();
-        const joined = app({ summary: parsed.data?.summary ?? "", app: joins.source, pipelines: [parsed.data!.pipeline] }, joins.base, from ? { from, to } : undefined);
+        const wrong = pipelineInApp(changes, to, joins.app, joins.base);
+        if (wrong) return { ok: false, message: wrong };
+        const joined = app({ summary: parsed.data?.summary ?? "", app: joins.source, pipelines: [parsed.data!.pipeline] }, joins.base, changes ? { from: changes, to } : undefined);
         if (joined.ok) workspace.changed.add(to);
         return joined;
       }
+      const wrong = pipelineHere(changes, request, workspace);
+      if (wrong) return { ok: false, message: wrong };
       const outcome = this.propose(given, request.current, request.apps);
       if (outcome.ok) {
         workspace.proposal = { summary: outcome.summary, compiled: outcome.compiled };
@@ -717,16 +739,28 @@ export class Builder {
       return outcome;
     };
 
-    if (name === "propose_app") return app(input, appBase(nameOf((input as { app?: unknown } | null)?.app), request, workspace));
-    if (name === "propose_pipeline") return pipeline(input);
+    // M72-T10: a whole write says what it changes (`changes`), never found by the name written in it.
+    const target = ChangesInput.safeParse(input);
+    const NO_TARGET = 'say what it writes again in changes: the part\'s name now, or null for a new part (the name written in it is only its name)';
+    if (name === "propose_app" || name === "propose_pipeline") {
+      if (!target.success) return { ok: false, message: `${name} needs { summary, changes, ${name === "propose_app" ? "app, pipelines" : "pipeline"} }: ${NO_TARGET}` };
+      if (name === "propose_pipeline") return pipeline(input, target.data.changes);
+      const base = appTarget(target.data.changes, request, workspace);
+      return typeof base === "string" ? { ok: false, message: base } : app(input, base);
+    }
     if (name === "create_part") {
       const parsed = CreatePartInput.safeParse(input);
-      if (!parsed.success) return { ok: false, message: "create_part needs { summary, kind: app or pipeline, part }" };
-      const { summary, kind, part } = parsed.data;
-      if (kind === "app") return app({ summary, app: part, pipelines: [] }, appBase(nameOf(part), request, workspace));
+      if (!parsed.success) {
+        return { ok: false, message: `create_part needs { summary, kind: app or pipeline, changes, part }${target.success ? "" : `: ${NO_TARGET}`}` };
+      }
+      const { summary, kind, changes, part } = parsed.data;
+      if (kind === "app") {
+        const base = appTarget(changes, request, workspace);
+        return typeof base === "string" ? { ok: false, message: base } : app({ summary, app: part, pipelines: [] }, base);
+      }
       const definition = typeof part === "string" ? readYamlText(part) : part;
       if (typeof definition === "string") return { ok: false, message: definition };
-      return pipeline({ summary, pipeline: definition });
+      return pipeline({ summary, pipeline: definition }, changes);
     }
     if (name === "edit_part") {
       const parsed = EditPartInput.safeParse(input);
@@ -740,10 +774,11 @@ export class Builder {
       if (typeof definition === "string") return { ok: false, message: definition };
       // The part edited is the one changed, whatever the edits call it now.
       const wanted = parsed.data.part.trim();
-      const outcome =
-        found.kind === "app"
-          ? app({ summary: parsed.data.summary, app: edited.source, pipelines: [] }, appBase(wanted, request, workspace))
-          : pipeline({ summary: parsed.data.summary, pipeline: definition }, wanted);
+      const base = found.kind === "app" ? appTarget(wanted, request, workspace) : null;
+      if (typeof base === "string") return { ok: false, message: base };
+      const outcome = base
+        ? app({ summary: parsed.data.summary, app: edited.source, pipelines: [] }, base)
+        : pipeline({ summary: parsed.data.summary, pipeline: definition }, wanted);
       return { ok: outcome.ok, message: `${outcome.ok ? done : "Not changed: with these edits the part doesn't hold. Send them again, fixed (all of them: none was kept)."}\n${outcome.message}` };
     }
     if (name === "remove_part") {
@@ -1117,6 +1152,10 @@ How to work:
   changed with edit_part, edits at named places, so nothing else in it can change; read_part shows it as it is now. A
   part is written whole again (build, create_part) only when most of it changes. What you leave alone stays as it is,
   and each result says what changed.
+- Every change says which part it changes, by its name now: edit_part's part, create_part's changes (null: a new part).
+  The name written in a part is only its name: give it another and that part is renamed, never copied. When the user's
+  words could mean renaming a part or making another one beside it, ask them which before you change anything. A new
+  App is made in a chat of its own: in a chat about an App, tell them to start a new chat for it, and what to say there.
 - A message that starts with <build_part> is one part's build: do what it says. The plan is agreed: don't state it, ask
   or build anything else.
 - Build what was agreed, all of it and nothing more: every field the user named, on the type they named it for (theirs
@@ -1224,32 +1263,76 @@ function intoDraft(input: unknown, draft: DraftApp): boolean {
 }
 
 /**
- * M72-T10: what a change of the App the builder names is a version of, by id: this chat's draft, the App this chat is
- * about, another of the user's Apps, else a new App. Resolved once, from the name it gives: a rename then keeps it.
+ * M72-T10: what an App change is a version of, by id, from the part it says it changes (`changes`: its name now, as
+ * this chat has it), never from the name written in it: a different one renames it. This chat's draft or the App it is
+ * about; in a chat about neither, another of the user's Apps. Null: a new App, made only in a chat with no App (a chat
+ * holds one App draft). Else why not, with what there is.
  */
-function appBase(name: string | undefined, request: TurnRequest, workspace: Workspace): AppBase {
-  const wanted = name?.trim();
+function appTarget(changes: string | null, request: TurnRequest, workspace: Workspace): AppBase | string {
   const open = workspace.open;
-  // The App this chat is about: its saved pipelines by id, but those its draft has (under their names there).
-  const saved = (ids: Record<string, string>) => ({
-    ...Object.fromEntries(Object.entries(request.appPipelineIds ?? {}).filter(([, id]) => !Object.values(ids).includes(id))),
-    ...ids,
-  });
-  if (wanted === undefined) return { draft: null, ids: { appId: null, draftId: null, pipelines: {} } };
-  if (open && open.app.name === wanted) {
-    return { draft: open, ids: open.ids.appId !== null && open.ids.appId === request.appId ? { ...open.ids, pipelines: saved(open.ids.pipelines) } : open.ids };
+  const saved = request.appId && request.appSource ? readAppName(request.appSource) : undefined;
+  const editor = request.editor ? editorPart(request.editor) : null;
+  const editorApp = editor?.kind === "app" ? editor.name : undefined;
+  // The App this chat is about; or the one open in the editor beside it, new (not saved, no draft yet).
+  const here = open?.app.name ?? saved ?? editorApp;
+  const NEW: AppBase = { draft: null, ids: { appId: null, draftId: null, pipelines: {} } };
+  if (changes === null) {
+    if (here === undefined) return NEW;
+    return (
+      `This chat is about the App "${here}": a new App is made in a new chat of its own, not here. To change "${here}" ` +
+      `(its name too), say "changes": "${here}". If the user wants another App, tell them to start a new chat for it, ` +
+      "and what to say there."
+    );
   }
-  if (request.appId && request.appSource && readAppName(request.appSource) === wanted) {
-    return { draft: null, ids: { appId: request.appId, draftId: null, pipelines: saved({}) } };
+  const name = changes.trim();
+  // The chat's own App, under any name it has here: in its draft, as saved, in the editor.
+  const ours = [open?.app.name, saved, editorApp].includes(name) && here !== undefined;
+  if (ours && open && (open.app.name === name || open.ids.appId === request.appId)) {
+    // The App this chat is about: its saved pipelines by id, but those its draft has (under their names there).
+    const pipelines = { ...savedPipelineIds(request, open.ids.pipelines), ...open.ids.pipelines };
+    return { draft: open, ids: open.ids.appId !== null && open.ids.appId === request.appId ? { ...open.ids, pipelines } : open.ids };
   }
-  return { draft: null, ids: { appId: request.appIds?.[wanted] ?? null, draftId: null, pipelines: {} } };
+  if (ours && request.appId) return { draft: null, ids: { appId: request.appId, draftId: null, pipelines: savedPipelineIds(request, {}) } };
+  if (ours) return NEW;
+  const other = request.appIds?.[name];
+  if (here === undefined && other !== undefined) return { draft: null, ids: { appId: other, draftId: null, pipelines: {} } };
+  if (here !== undefined) return `No App "${name}" here: this chat is about the App "${here}". Another App is changed in a chat about it.`;
+  return `No App "${name}" here: none of the user's Apps has that name. null makes a new App.`;
 }
 
-/** The name an App or a pipeline is given (as YAML text, or an object); undefined: none. */
-function nameOf(part: unknown): string | undefined {
-  const value = typeof part === "string" ? readYamlText(part) : part;
-  const name = value && typeof value === "object" ? (value as { name?: unknown }).name : undefined;
-  return typeof name === "string" ? name.trim() : undefined;
+/** The saved pipelines of the App this chat is about, by id, but those its draft has (under their names there). */
+function savedPipelineIds(request: TurnRequest, drafted: Record<string, string>): Record<string, string> {
+  return Object.fromEntries(Object.entries(request.appPipelineIds ?? {}).filter(([, id]) => !Object.values(drafted).includes(id)));
+}
+
+/**
+ * M72-T10: why a pipeline written into an App can't be written so: `changes` names none of its pipelines, or null (a new
+ * one) is given a name one of them has. Null: it can.
+ */
+function pipelineInApp(changes: string | null, name: string, app: string, base: AppBase): string | null {
+  const there = new Set([...(base.draft?.pipelines.map((p) => p.name) ?? []), ...Object.keys(base.ids.pipelines)]);
+  if (changes === null) {
+    return there.has(name) ? `"${name}" is a pipeline of the App "${app}" already: to change it, say "changes": "${name}"; a new one gets another name.` : null;
+  }
+  if (there.has(changes.trim())) return null;
+  return `No pipeline "${changes.trim()}" in the App "${app}". ${there.size > 0 ? `Its pipelines: ${quoted(there)}.` : "It has none yet."} null makes a new one.`;
+}
+
+/**
+ * M72-T10: why a pipeline of no App (or of an App this chat isn't about) can't be written so: a chat holds one such
+ * pipeline (the one it is about, or proposed in it), changed by its name now; a new one is made in a chat of its own.
+ */
+function pipelineHere(changes: string | null, request: TurnRequest, workspace: Workspace): string | null {
+  const editor = request.editor ? editorPart(request.editor) : null;
+  const names = [workspace.pipeline?.name, request.current?.name, editor?.kind === "pipeline" ? editor.name : undefined].filter((n): n is string => !!n);
+  const here = names[0];
+  if (changes === null) {
+    return here === undefined
+      ? null
+      : `This chat is about the pipeline "${here}": a new pipeline is made in a new chat of its own. To change "${here}" (its name too), say "changes": "${here}".`;
+  }
+  if (names.includes(changes.trim())) return null;
+  return here === undefined ? `No pipeline "${changes.trim()}" here. null makes a new one.` : `No pipeline "${changes.trim()}" here: this chat is about "${here}".`;
 }
 
 /** M72-T4: the part tools, and the proposals of before them (chats and recordings from before still call those). */
@@ -1309,7 +1392,7 @@ function unbuildable(parts: BuildPart[], request: TurnRequest, workspace: Worksp
 }
 
 /** M72-T5: the part a part tool writes or changes, when its input says. */
-function partNamed(tool: string, input: unknown): { name: string; kind?: BuildPart["kind"]; app?: string } | null {
+function partNamed(tool: string, input: unknown): { name: string; kind?: BuildPart["kind"]; app?: string; changes?: string | null } | null {
   const text = (value: unknown) => (typeof value === "string" ? value.trim() : undefined);
   if (tool === "edit_part") {
     const parsed = EditPartInput.safeParse(input);
@@ -1320,7 +1403,7 @@ function partNamed(tool: string, input: unknown): { name: string; kind?: BuildPa
   if (!parsed.success) return null;
   const definition = typeof parsed.data.part === "string" ? readYamlText(parsed.data.part) : parsed.data.part;
   if (typeof definition === "string") return null;
-  return { name: text(definition.name) ?? "", kind: parsed.data.kind, app: text(definition.app) };
+  return { name: text(definition.name) ?? "", kind: parsed.data.kind, app: text(definition.app), changes: parsed.data.changes };
 }
 
 /** M72-T5: what a part's build may use. */
@@ -1348,6 +1431,8 @@ function notForPart(part: BuildPart, use: { name: string; input: unknown }): str
   if (use.name === "create_part" && part.kind === "pipeline" && named.app !== part.app) {
     return part.app ? `It is in the App "${part.app}": say "app": "${part.app}".` : `It is in no App: leave out "app".`;
   }
+  // M72-T10: it writes this part again, under its name, or makes it: a build renames nothing.
+  if (named.changes !== undefined && named.changes !== null && named.changes !== part.name) return `Only the ${part.kind} "${part.name}" is built here: "changes" is "${part.name}" or null.`;
   const moved = use.name === "edit_part" && EditPartInput.parse(use.input).edits.some((e) => ["name", "app"].includes(e.at.trim()));
   return moved ? "Its name and its App stay as they are." : null;
 }
@@ -1484,12 +1569,15 @@ function partOf(name: string, request: TurnRequest, workspace: Workspace): { kin
  * M72-T4: the App a pipeline joins, when the chat works on that App: its source as partOf gives it (the editor's, the
  * draft's, as saved) and (M72-T10) what the change is a version of. Null for a pipeline of no App, or of another one.
  */
-function joinedApp(given: unknown, request: TurnRequest, workspace: Workspace): { source: string; base: AppBase } | null {
+function joinedApp(given: unknown, request: TurnRequest, workspace: Workspace): { app: string; source: string; base: AppBase } | string | null {
   const parsed = ProposeInput.safeParse(given);
   const named = parsed.success ? parsed.data.pipeline.app : undefined;
   if (typeof named !== "string") return null;
   const found = partOf(named, request, workspace);
-  return typeof found !== "string" && found.kind === "app" ? { source: found.source, base: appBase(named, request, workspace) } : null;
+  if (typeof found === "string" || found.kind !== "app") return null;
+  // partOf found it in this chat, under a name appTarget takes: its refusal is a guard, not a case.
+  const base = appTarget(named.trim(), request, workspace);
+  return typeof base === "string" ? base : { app: named.trim(), source: found.source, base };
 }
 
 /** The editor's draft: an App (it has types) or a pipeline, by its name. */
