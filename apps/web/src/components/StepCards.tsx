@@ -167,6 +167,7 @@ export function StepCards({
             onEdit={onEdit}
             editable={editable}
             credentials={credentials}
+            onCredential={onCredential}
             pipelines={pipelines}
             picker={picker}
             tryHere={tryHere}
