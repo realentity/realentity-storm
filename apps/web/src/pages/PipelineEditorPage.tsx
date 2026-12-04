@@ -1,4 +1,10 @@
-import { type CompilePipelineResponse, type PipelineDetailView, type RunDetailView } from "@realentity/storm-shared";
+import {
+  type CompilePipelineResponse,
+  type PipelineDetailView,
+  type ReferenceBindings,
+  type ReferenceConflictView,
+  type RunDetailView,
+} from "@realentity/storm-shared";
 import { IconArrowBackUp, IconChecks, IconDeviceFloppy, IconEye, IconTrash, IconUpload } from "@tabler/icons-react";
 import { useEffect, useRef, useState, type ChangeEvent } from "react";
 import { parseDocument } from "yaml";
@@ -8,6 +14,7 @@ import { CompileErrors, DiffList, PlanView, StepGraphView } from "../components/
 import { StepCards } from "../components/StepCards";
 import { TryHere } from "../components/TryHere";
 import { BuilderMarksBanner, EditorChat } from "../components/EditorChat";
+import { ReferenceQuestions } from "../components/ReferenceQuestions";
 import { RenameNote } from "../components/RenameNote";
 import { focusOf } from "../lib/focus";
 import { pipelineMarks, type BuilderMarks } from "../lib/builder-marks";
@@ -18,6 +25,7 @@ import { type DesignerEdit } from "../components/TypesDesigner";
 import { ErrorAlert, Loading, PageHeader, StatusBadge } from "../components/ui";
 import { useCatalog } from "../lib/catalog";
 import { api } from "../lib/endpoints";
+import { bindingsOf, referenceConflictOf } from "../lib/reference-conflict";
 import { definitionToSource, NEW_PIPELINE_TEMPLATE } from "../lib/source";
 import { useAction, useLoad } from "../lib/use-load";
 
@@ -67,6 +75,9 @@ export function PipelineEditorPage() {
   // M38-T5: what the user is on (sent to the builder), and what its proposal changed once used here.
   const [focus, setFocus] = useState<string | undefined>(undefined);
   const [marks, setMarks] = useState<BuilderMarks | null>(null);
+  // M72-T10: what a save or a dry run asked first (its App, the pipelines it names), and what was chosen, for this text.
+  const [asked, setAsked] = useState<{ source: string; conflict: ReferenceConflictView; action: string; redo: (bindings: ReferenceBindings) => void } | null>(null);
+  const [answered, setAnswered] = useState<{ source: string; bindings: ReferenceBindings } | null>(null);
   const triedRun = useLoad(
     () => (tried ? api.runs.get(tried.runId) : Promise.resolve(null)),
     [tried?.runId],
@@ -80,12 +91,12 @@ export function PipelineEditorPage() {
     const ticket = ++latestCheck.current;
     const timer = setTimeout(() => {
       api.pipelines
-        .compile(source, pipelineId)
+        .compile(source, pipelineId, answered?.source === source ? answered.bindings : undefined)
         .then((response) => ticket === latestCheck.current && setChecked({ source, response }))
         .catch(() => undefined);
     }, 500);
     return () => clearTimeout(timer);
-  }, [source, pipelineId]);
+  }, [source, pipelineId, answered]);
 
   // Editing: start from the draft if there is one, else the current version.
   useEffect(() => {
@@ -118,21 +129,44 @@ export function PipelineEditorPage() {
   // The last check's problems, while the next one comes.
   const shownIssues = checked && !checked.response.result.ok ? checked.response.result.errors : [];
 
+  /** M72-T10: what was chosen for this text, sent with each try of it. */
+  const bindings = answered?.source === text ? answered.bindings : undefined;
+  /** M72-T10: a save or a dry run that asks first shows its selectors; the answers go on with the same try. */
+  const asking = (what: string, redo: (bindings: ReferenceBindings) => void) => (error: unknown) => {
+    const conflict = referenceConflictOf(error);
+    setAsked(conflict && { source: text, conflict, action: what, redo });
+  };
+  const answer = (answers: Record<string, string | null>) => {
+    if (!asked) return;
+    const next = bindingsOf(asked.conflict.questions, answers, bindings);
+    setAnswered({ source: text, bindings: next });
+    setAsked(null);
+    asked.redo(next);
+  };
+
   const check = async () => {
-    const response = await action.run(() => api.pipelines.compile(text, pipelineId));
+    const response = await action.run(() => api.pipelines.compile(text, pipelineId, bindings));
     if (response) setChecked({ source: text, response });
   };
 
-  const dryRun = async () => {
-    const response = await action.run(() => api.pipelines.dryRun(text, pipelineId));
+  const dryRun = async (chosen = bindings) => {
+    setAsked(null);
+    const response = await action.run(
+      () => api.pipelines.dryRun(text, pipelineId, undefined, chosen),
+      asking("Dry run", (b) => void dryRun(b)),
+    );
     if (!response) return;
     setPipelineId(response.pipeline.pipelineId);
     setPipeline(response.pipeline);
     setDryRunId(response.run.runId);
   };
 
-  const tryUpTo = async (stopAfter: string) => {
-    const response = await action.run(() => api.pipelines.dryRun(text, pipelineId, stopAfter));
+  const tryUpTo = async (stopAfter: string, chosen = bindings) => {
+    setAsked(null);
+    const response = await action.run(
+      () => api.pipelines.dryRun(text, pipelineId, stopAfter, chosen),
+      asking("Try", (b) => void tryUpTo(stopAfter, b)),
+    );
     if (!response) return;
     setPipelineId(response.pipeline.pipelineId);
     setPipeline(response.pipeline);
@@ -140,12 +174,16 @@ export function PipelineEditorPage() {
     setTried({ runId: response.run.runId, stopAfter });
   };
 
-  const save = async () => {
-    const saved = await action.run(async () => {
-      const pipeline = pipelineId ? await api.pipelines.addVersion(pipelineId, text) : await api.pipelines.create(text);
-      await fillChosen(pipeline.pipelineId);
-      return pipeline;
-    });
+  const save = async (chosen = bindings) => {
+    setAsked(null);
+    const saved = await action.run(
+      async () => {
+        const pipeline = pipelineId ? await api.pipelines.addVersion(pipelineId, text, chosen) : await api.pipelines.create(text, chosen);
+        await fillChosen(pipeline.pipelineId);
+        return pipeline;
+      },
+      asking("Save", (b) => void save(b)),
+    );
     if (!saved) return;
     toast.success(`Saved as v${saved.currentVersion}`);
     void navigate(`/pipelines/${saved.pipelineId}`);
@@ -355,7 +393,15 @@ export function PipelineEditorPage() {
             }}
             placeholder='What to change, e.g. "Also skip LinkedIn emails", or about the card you are on: "Why is this one empty?"'
           />
-          <ErrorAlert error={action.error} />
+          {asked?.source === text ? (
+            <ReferenceQuestions conflict={asked.conflict} busy={action.busy} action={asked.action} onAnswer={answer} onCancel={() => {
+                setAsked(null);
+                action.clearError();
+              }}
+            />
+          ) : (
+            <ErrorAlert error={action.error} />
+          )}
           {!checked && <div className="text-secondary">Check the definition to see its plan, what it may do and what changed.</div>}
           {checked && !upToDate && <div className="alert alert-warning">The definition changed since the last check. Check it again.</div>}
           {dryRunId && <DryRunStatus runId={dryRunId} />}

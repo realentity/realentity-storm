@@ -1,4 +1,14 @@
-import { checkAppSource, tabOf, type AppCheckView, type AppDesignerTab, type AppDraftConflictView, type AppIssue, type AppUsedByView } from "@realentity/storm-shared";
+import {
+  checkAppSource,
+  tabOf,
+  type AppCheckView,
+  type AppDesignerTab,
+  type AppDraftConflictView,
+  type AppIssue,
+  type AppUsedByView,
+  type ReferenceBindings,
+  type ReferenceConflictView,
+} from "@realentity/storm-shared";
 import { IconAlertTriangle, IconArrowBackUp, IconCircleCheck, IconDeviceFloppy, IconFile, IconLoader2 } from "@tabler/icons-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
@@ -10,6 +20,7 @@ import { DraftConflict } from "../components/DraftConflict";
 import { DraftTypeCard } from "../components/DraftTypeCard";
 import { BuilderMarksBanner, EditorChat } from "../components/EditorChat";
 import { PagesDesigner } from "../components/PagesDesigner";
+import { ReferenceQuestions } from "../components/ReferenceQuestions";
 import { RenameNote } from "../components/RenameNote";
 import { appMarks, type BuilderMarks } from "../lib/builder-marks";
 import { focusOf } from "../lib/focus";
@@ -20,6 +31,7 @@ import { UsedByList } from "../components/UsedByList";
 import { APP_TEMPLATES, EMPTY_APP } from "../lib/apps";
 import { agreedTo, conflictOf, type SaveAnswers } from "../lib/draft-conflict";
 import { api } from "../lib/endpoints";
+import { bindingsOf, referenceConflictOf } from "../lib/reference-conflict";
 import { asObject, loose, text } from "../lib/loose-app";
 import { useAction, useLoad } from "../lib/use-load";
 
@@ -61,6 +73,9 @@ export function AppEditorPage() {
   const action = useAction();
   // M66-T4: a save that other Apps' uses would no longer fit asks first.
   const [asking, setAsking] = useState<{ usedBy: AppUsedByView[]; answers: SaveAnswers } | null>(null);
+  // M72-T10: what a save asked first (the pipelines its buttons run), and what was chosen, for this YAML.
+  const [askedRefs, setAskedRefs] = useState<{ source: string; conflict: ReferenceConflictView; answers: SaveAnswers } | null>(null);
+  const [answered, setAnswered] = useState<{ source: string; bindings: ReferenceBindings } | null>(null);
 
   useEffect(() => {
     if (source !== null) return;
@@ -102,15 +117,23 @@ export function AppEditorPage() {
   };
   const entities = Object.fromEntries((existing.data?.types ?? []).map((t) => [t.name, t.entities]));
 
-  const save = async (answers: SaveAnswers = {}) => {
+  const chosen = answered?.source === source ? answered.bindings : undefined;
+  const save = async (answers: SaveAnswers = {}, bindings = chosen) => {
     setAsking(null);
+    setAskedRefs(null);
     if (appId) {
       // Checked again now: the check here may be behind. What can't be saved is refused below, without asking.
       const now = await action.run(() => api.apps.check(source, appId));
       if (!now) return;
       if (now.ok && !answers.breakUses && now.usedBy.length > 0) return setAsking({ usedBy: now.usedBy, answers });
     }
-    const saved = await action.run(() => (appId ? api.apps.save(appId, source) : api.apps.create(source)));
+    const saved = await action.run(
+      () => (appId ? api.apps.save(appId, source, bindings?.pipelines) : api.apps.create(source, bindings?.pipelines)),
+      (error) => {
+        const conflict = referenceConflictOf(error);
+        setAskedRefs(conflict && { source, conflict, answers });
+      },
+    );
     if (!saved) return;
     toast.success(`Saved as v${saved.version}`);
     void navigate(`/apps/${saved.appId}`);
@@ -226,6 +249,23 @@ export function AppEditorPage() {
                 onKeep={() => setAsked(null)}
                 testId="draft-conflict"
                 saveTestId="save-draft-over-changes"
+              />
+            </div>
+          ) : askedRefs?.source === source ? (
+            <div className="mb-3">
+              <ReferenceQuestions
+                conflict={askedRefs.conflict}
+                busy={action.busy}
+                action="Save"
+                onAnswer={(choices) => {
+                  const bindings = bindingsOf(askedRefs.conflict.questions, choices, chosen);
+                  setAnswered({ source, bindings });
+                  void save(askedRefs.answers, bindings);
+                }}
+                onCancel={() => {
+                  setAskedRefs(null);
+                  action.clearError();
+                }}
               />
             </div>
           ) : (

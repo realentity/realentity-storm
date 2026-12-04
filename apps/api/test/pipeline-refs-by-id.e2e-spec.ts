@@ -38,6 +38,8 @@ describe("references to pipelines, by id", () => {
     db = createPrismaConnection();
   });
   afterEach(async () => {
+    // A Restore draft outlives its App (its appId set to null): left, it would be another spec's.
+    await db.client.appDraft.deleteMany();
     await db.client.run.deleteMany();
     await db.client.pipeline.deleteMany();
     await db.client.app.deleteMany();
