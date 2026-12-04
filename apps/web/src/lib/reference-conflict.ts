@@ -1,0 +1,63 @@
+import type { ReferenceBindings, ReferenceConflictView, ReferenceQuestionView } from "@realentity/storm-shared";
+import { ApiError } from "./api";
+
+/**
+ * M72-T10 (references by id): what a save or a dry run asks first (409), a selector each: the App a pipeline is in,
+ * the pipelines a text names. Null: any other error.
+ */
+export function referenceConflictOf(error: unknown): ReferenceConflictView | null {
+  if (!(error instanceof ApiError) || error.status !== 409) return null;
+  const body = error.body as Partial<ReferenceConflictView> | null;
+  if (!Array.isArray(body?.questions) || body.questions.length === 0) return null;
+  return { message: error.message, questions: body.questions };
+}
+
+/** One answer: an App's or a pipeline's id, or null for none. */
+export interface ReferenceChoice {
+  value: string | null;
+  label: string;
+}
+
+/** What a question can be answered with: the one held, the one the text names now, or none. */
+export function choicesOf(question: ReferenceQuestionView): ReferenceChoice[] {
+  const what = question.reference === "app" ? "App" : "pipeline";
+  const choices: ReferenceChoice[] = [];
+  if (question.held) {
+    choices.push({ value: question.held.id, label: question.reference === "app" ? `"${question.held.name}", the App it is in` : `"${question.held.name}", the one it was` });
+  }
+  if (question.match && question.match.id !== question.held?.id) {
+    choices.push({ value: question.match.id, label: `"${question.match.name}", the ${what} of that name` });
+  }
+  choices.push({ value: null, label: question.reference === "app" ? "No App" : "No pipeline: it starts none until one is chosen" });
+  return choices;
+}
+
+/** What a question asks about, for its label. */
+export function askedAbout(question: ReferenceQuestionView): string {
+  if (question.reference === "app") return question.text === null ? "Its App (the text names none)" : `Its App (the text names "${question.text}")`;
+  return `"${question.text}"`;
+}
+
+/** A question's key among the answers: the App's, or the name in the text. */
+export function keyOf(question: ReferenceQuestionView): string {
+  return question.reference === "app" ? "app" : `pipeline:${question.text ?? ""}`;
+}
+
+/**
+ * The answers as the api takes them (`bindings`), added to those given before for the same text: what is chosen in a
+ * selector, by id.
+ */
+export function bindingsOf(
+  questions: readonly ReferenceQuestionView[],
+  answers: Readonly<Record<string, string | null>>,
+  before: ReferenceBindings = {},
+): ReferenceBindings {
+  const bindings: ReferenceBindings = { ...before, ...(before.pipelines ? { pipelines: { ...before.pipelines } } : {}) };
+  for (const question of questions) {
+    const key = keyOf(question);
+    if (!Object.hasOwn(answers, key)) continue;
+    if (question.reference === "app") bindings.app = answers[key];
+    else if (question.text !== null) bindings.pipelines = { ...bindings.pipelines, [question.text]: answers[key] };
+  }
+  return bindings;
+}

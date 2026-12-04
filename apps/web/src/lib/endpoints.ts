@@ -4,6 +4,7 @@ import {
   type RestoreListView,
   type RestorePreviewView,
   type RestoreRequest,
+  type ReferenceBindings,
   type IntegrationCreate,
   type IntegrationTestView,
   type IntegrationUpdate,
@@ -140,13 +141,20 @@ export const api = {
     moveSlotToApp: (pipelineId: string, slot: string) =>
       request<PipelineDetailView>("POST", `/pipelines/${pipelineId}/needs/${encodeURIComponent(slot)}/app`),
     version: (pipelineId: string, version: number) => request<PipelineVersionView>("GET", `/pipelines/${pipelineId}/versions/${version}`),
-    compile: (source: string, pipelineId?: string) =>
-      request<CompilePipelineResponse>("POST", "/pipelines/compile", { source, pipelineId }),
-    dryRun: (source: string, pipelineId?: string, stopAfter?: string) =>
-      request<DryRunPipelineResponse>("POST", "/pipelines/dry-run", { source, pipelineId, ...(stopAfter ? { stopAfter } : {}) }),
-    create: (source: string) => request<PipelineDetailView>("POST", "/pipelines", { source }),
-    addVersion: (pipelineId: string, source: string) =>
-      request<PipelineDetailView>("POST", `/pipelines/${pipelineId}/versions`, { source }),
+    /** M72-T10: `bindings`, what was chosen in the selectors a save asked (409), by id. */
+    compile: (source: string, pipelineId?: string, bindings?: ReferenceBindings) =>
+      request<CompilePipelineResponse>("POST", "/pipelines/compile", { source, pipelineId, ...(bindings ? { bindings } : {}) }),
+    dryRun: (source: string, pipelineId?: string, stopAfter?: string, bindings?: ReferenceBindings) =>
+      request<DryRunPipelineResponse>("POST", "/pipelines/dry-run", {
+        source,
+        pipelineId,
+        ...(stopAfter ? { stopAfter } : {}),
+        ...(bindings ? { bindings } : {}),
+      }),
+    create: (source: string, bindings?: ReferenceBindings) =>
+      request<PipelineDetailView>("POST", "/pipelines", { source, ...(bindings ? { bindings } : {}) }),
+    addVersion: (pipelineId: string, source: string, bindings?: ReferenceBindings) =>
+      request<PipelineDetailView>("POST", `/pipelines/${pipelineId}/versions`, { source, ...(bindings ? { bindings } : {}) }),
     discardDraft: (pipelineId: string) => request<void>("DELETE", `/pipelines/${pipelineId}/draft`),
     update: (pipelineId: string, body: UpdatePipelineRequest) => request<PipelineDetailView>("PATCH", `/pipelines/${pipelineId}`, body),
     run: (pipelineId: string, dryRun: boolean) => request<RunDetailView>("POST", `/pipelines/${pipelineId}/runs`, { dryRun }),
@@ -287,8 +295,11 @@ export const api = {
   apps: {
     list: () => request<AppSummaryView[]>("GET", "/apps"),
     get: (appId: string) => request<AppDetailView>("GET", `/apps/${appId}`),
-    create: (source: string) => request<AppDetailView>("POST", "/apps", { source }),
-    save: (appId: string, source: string) => request<AppDetailView>("PUT", `/apps/${appId}`, { source }),
+    /** M72-T10: `pipelines`, those its buttons run as chosen in the selectors a save asked (409), by id. */
+    create: (source: string, pipelines?: ReferenceBindings["pipelines"]) =>
+      request<AppDetailView>("POST", "/apps", { source, ...(pipelines ? { bindings: { pipelines } } : {}) }),
+    save: (appId: string, source: string, pipelines?: ReferenceBindings["pipelines"]) =>
+      request<AppDetailView>("PUT", `/apps/${appId}`, { source, ...(pipelines ? { bindings: { pipelines } } : {}) }),
     /** M72-T7: the saves it can be restored to, what one would change, and one opened as its draft. */
     restorePoints: (appId: string, { offset, limit }: { offset: number; limit: number }) =>
       request<RestoreListView>("GET", `/apps/${appId}/restore?offset=${offset}&limit=${limit}`),
