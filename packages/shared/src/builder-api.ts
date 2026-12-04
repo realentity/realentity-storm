@@ -179,8 +179,12 @@ export interface BuilderProposalView {
 export interface AppProposalView {
   status: BuilderProposalStatus;
   summary: string;
-  app: { name: string; source: string; isNew: boolean; changes: string[] };
-  pipelines: { name: string; source: string; isNew: boolean; changes: string[] }[];
+  /**
+   * M72-T10 (references by id): `appId`/`pipelineId`, the saved one it changes (null: a new one), with its name now
+   * (`nameNow`), which the proposal may change.
+   */
+  app: { name: string; source: string; isNew: boolean; changes: string[]; appId: string | null; nameNow: string | null };
+  pipelines: { name: string; source: string; isNew: boolean; changes: string[]; pipelineId: string | null; nameNow: string | null }[];
   /** M70-T4: what changed since the draft's last version (changed in place; M72-T2: from any chat about the App); null: the first one. */
   changedSince: string[] | null;
   /** M67-T7: what its pipelines need set up before they run (an email account, Telegram, a recipe), as said. */

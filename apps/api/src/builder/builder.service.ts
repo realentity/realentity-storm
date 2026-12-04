@@ -778,20 +778,31 @@ function plansOf(messages: BuilderMessage[]): Map<string, StatedPlan> {
 function appProposalView(stored: StoredAppProposal, apps: SavedApp[], pipelines: SavedPipeline[]): AppProposalView {
   // M72-T10: compared with what it is a version of, by id (as Save saves it); a proposal from before by its names.
   const { ids } = stored;
-  const current = (ids ? apps.find((a) => a.appId === ids.appId) : apps.find((a) => a.definition.name === stored.appName))?.definition;
+  const saved = ids ? apps.find((a) => a.appId === ids.appId) : apps.find((a) => a.definition.name === stored.appName);
+  const current = saved?.definition;
   const open = stored.status === "open";
   return {
     status: stored.status,
     summary: stored.summary,
-    app: { name: stored.appName, source: stored.appSource, isNew: !current, changes: open && current ? diffApps(current, readAppSource(stored.appSource)) : [] },
+    app: {
+      name: stored.appName,
+      source: stored.appSource,
+      isNew: !current,
+      changes: open && current ? diffApps(current, readAppSource(stored.appSource)) : [],
+      appId: saved?.appId ?? null,
+      nameNow: current?.name ?? null,
+    },
     pipelines: stored.pipelines.map((definition) => {
       const id = ids?.pipelines[definition.name];
-      const before = (ids ? pipelines.find((p) => p.pipelineId === id) : pipelines.find((p) => p.definition.name === definition.name))?.definition;
+      const was = ids ? pipelines.find((p) => p.pipelineId === id) : pipelines.find((p) => p.definition.name === definition.name);
+      const before = was?.definition;
       return {
         name: definition.name,
         source: definitionToSource(definition),
         isNew: !before,
         changes: open && before ? diffDefinitions(before, definition).summary.split("\n").filter(Boolean) : [],
+        pipelineId: was?.pipelineId ?? null,
+        nameNow: before?.name ?? null,
       };
     }),
     changedSince: stored.changedSince ?? null,
