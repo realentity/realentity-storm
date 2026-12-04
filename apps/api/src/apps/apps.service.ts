@@ -143,8 +143,11 @@ export class AppsService {
     return versions.map((v) => readAppSource(v.source));
   }
 
-  /** M34: an App's id, name, current YAML and its pipelines' current definitions, for a chat about it. */
-  async forBuilder(userId: string, appId: string): Promise<{ name: string; source: string; pipelines: CompiledDefinition[] }> {
+  /**
+   * M34: an App's id, name, current YAML and its pipelines' current definitions, for a chat about it; M72-T10: with their
+   * ids by their names.
+   */
+  async forBuilder(userId: string, appId: string): Promise<{ name: string; source: string; pipelines: CompiledDefinition[]; pipelineIds: Record<string, string> }> {
     const app = await this.prisma.client.app.findFirst({ where: { appId, userId } });
     const version = app?.currentVersionId
       ? await this.prisma.client.appVersion.findUnique({ where: { appVersionId: app.currentVersionId } })
@@ -155,11 +158,16 @@ export class AppsService {
       where: { pipelineVersionId: { in: pipelines.map((p) => p.currentVersionId!) } },
     });
     const names = await this.currentNames(userId);
-    const definitions = versions
+    const own = versions
       .map((v) => ({ v, definition: v.definition as unknown as CompiledDefinition }))
       .filter(({ definition }) => belongsTo(definition, app.appId, app.name))
-      .map(({ v, definition }) => withCurrentNames(definition, names, pipelines.find((p) => p.pipelineId === v.pipelineId)?.name));
-    return { name: app.name, source: withCurrentRuns(version.source, version.refs as AppRefs | null, names), pipelines: definitions };
+      .map(({ v, definition }) => ({ pipelineId: v.pipelineId, definition: withCurrentNames(definition, names, pipelines.find((p) => p.pipelineId === v.pipelineId)?.name) }));
+    return {
+      name: app.name,
+      source: withCurrentRuns(version.source, version.refs as AppRefs | null, names),
+      pipelines: own.map((p) => p.definition),
+      pipelineIds: Object.fromEntries(own.map((p) => [p.definition.name, p.pipelineId])),
+    };
   }
 
   /**
@@ -190,6 +198,14 @@ export class AppsService {
   /** M34: the App of that name, with its id and current version's definition; null when there is none. */
   async byName(userId: string, name: string): Promise<{ appId: string; definition: AppDefinition } | null> {
     const app = await this.prisma.client.app.findUnique({ where: { userId_name: { userId, name } } });
+    if (!app?.currentVersionId) return null;
+    const version = await this.prisma.client.appVersion.findUnique({ where: { appVersionId: app.currentVersionId } });
+    return version ? { appId: app.appId, definition: readAppSource(version.source) } : null;
+  }
+
+  /** M72-T10: the user's App of that id, with its current version's definition; null when there is none. */
+  async byId(userId: string, appId: string): Promise<{ appId: string; definition: AppDefinition } | null> {
+    const app = await this.prisma.client.app.findFirst({ where: { appId, userId } });
     if (!app?.currentVersionId) return null;
     const version = await this.prisma.client.appVersion.findUnique({ where: { appVersionId: app.currentVersionId } });
     return version ? { appId: app.appId, definition: readAppSource(version.source) } : null;

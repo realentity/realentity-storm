@@ -3,15 +3,32 @@ import { type AppUsedByView } from "./app";
 import type { CompiledDefinition } from "./pipeline";
 
 /**
- * M72-T2: an App's draft, what was changed and not saved yet: one open draft per App (a saved App's, or a new App's by
- * its name), every change a version of it. Save applies its latest version whole; saved or discarded, it is kept.
+ * M72-T2: an App's draft, what was changed and not saved yet: one open draft per saved App, a new App's its chat's,
+ * every change a version of it. Save applies its latest version whole; saved or discarded, it is kept.
  */
 export type AppDraftStatus = "open" | "saved" | "discarded";
 
-/** A pipeline of the draft, whole: new (no base), or a change of the saved version it started from. */
+/**
+ * A pipeline of the draft, whole: new (no base), or a change of the saved version it started from. M72-T10: the saved
+ * pipeline it changes by its id, whatever it is called in the draft (missing before: that of its base version).
+ */
 export interface DraftPipeline {
   definition: CompiledDefinition;
   baseVersionId: string | null;
+  pipelineId?: string | null;
+}
+
+/**
+ * M72-T10: what a change of an App is a version of, by id, never by its name: a rename keeps it, and another App's
+ * name is never taken for it.
+ */
+export interface AppDraftIds {
+  /** The saved App it changes; null: a new App. */
+  appId: string | null;
+  /** The open draft it is the next version of; null: a draft begins. */
+  draftId: string | null;
+  /** Its pipelines that change saved ones: their names in it, to the saved pipelines' ids. */
+  pipelines: Record<string, string>;
 }
 
 export interface AppDraftSummaryView {

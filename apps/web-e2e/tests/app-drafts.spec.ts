@@ -27,7 +27,7 @@ async function draftOf(page: Page, name: string): Promise<AppDraftSummaryView> {
   return draft!;
 }
 
-test("a proposed App is a draft on the Apps page, gone on with in its chat; saved over what changed meanwhile only when asked", async ({ page }) => {
+test("a proposed App is a draft on the Apps page, gone on with in its chat; its name taken meanwhile is refused, saved once free", async ({ page }) => {
   const name = unique("Draft releases");
   const chatUrl = await proposed(page, name);
 
@@ -49,16 +49,18 @@ test("a proposed App is a draft on the Apps page, gone on with in its chat; save
   await expect(beside.getByTestId("plan-estimate")).toHaveCount(0);
   await expect(beside.getByTestId("plan-part")).toHaveText([new RegExp(`App\\s*${name}\\s*built`), /Pipeline\s*Read feeds\s*built/]);
 
-  // Meanwhile an App of that name is saved (as an import would): Save all says so and saves only when told.
+  // Meanwhile an App of that name is saved (as an import would): it is another App (M72-T10), so Save all is refused,
+  // and saves once the name is free again.
   const draft = (await (await page.request.get(`/api/app-drafts/${(await draftOf(page, name)).draftId}`)).json()) as AppDraftView;
-  expect((await page.request.post("/api/apps", { data: { source: draft.source } })).ok()).toBe(true);
+  const other = await page.request.post("/api/apps", { data: { source: draft.source } });
+  expect(other.ok()).toBe(true);
   await proposal.getByTestId("save-app-proposal").click();
-  const conflict = proposal.getByTestId("app-proposal-conflict");
-  await expect(conflict).toContainText(`"${name}" changed since this draft began`);
-  await expect(conflict).toContainText(`an App named "${name}" was saved meanwhile`);
-  await conflict.getByTestId("save-app-over-changes").click();
+  await expect(proposal.getByRole("alert")).toContainText(`"${name}" is another App of yours: give this one another name`);
+  await expect(proposal.getByTestId("app-proposal-conflict")).toHaveCount(0);
+  const { appId } = (await other.json()) as { appId: string };
+  expect((await page.request.post(`/api/apps/${appId}/uninstall`)).ok()).toBe(true);
+  await proposal.getByTestId("save-app-proposal").click();
   await expect(proposal).toContainText("Saved");
-  await expect(conflict).toHaveCount(0);
   await expect(beside.getByTestId("plan-part")).toHaveText([new RegExp(`App\\s*${name}\\s*saved`), /Pipeline\s*Read feeds\s*saved/]);
 
   await page.goto("/apps");
@@ -66,19 +68,30 @@ test("a proposed App is a draft on the Apps page, gone on with in its chat; save
   await expect(page.getByTestId("app-card").filter({ hasText: name })).toHaveCount(1);
 });
 
-// M72-T4: Save all asks, as the designer does, when another App's use would no longer fit
-test("Save all asks about the other Apps that read what it changes, together with what changed meanwhile", async ({ page }) => {
+// M72-T4: Save all asks when another App's use would no longer fit. M72-T10: only a saved App's draft can (a new App's is
+// never another saved App, whatever its name): Restore's, saved from the designer.
+test("a saved App's draft asks on Save about the other Apps that read what it changes, together with what changed meanwhile", async ({ page }) => {
   const name = unique("Read releases");
-  await proposed(page, name);
-  const draft = (await (await page.request.get(`/api/app-drafts/${(await draftOf(page, name)).draftId}`)).json()) as AppDraftView;
-  const create = async (source: string) => {
-    const created = await page.request.post("/api/apps", { data: { source } });
-    expect(created.status(), await created.text()).toBe(201);
+  const v1 = `name: ${name}
+types:
+  Release:
+    key: title
+    fields:
+      title: { type: text, required: true }
+`;
+  const created = await page.request.post("/api/apps", { data: { source: v1 } });
+  expect(created.status(), await created.text()).toBe(201);
+  const { appId } = (await created.json()) as { appId: string };
+  const saveApp = async (source: string) => {
+    const saved = await page.request.put(`/api/apps/${appId}`, { data: { source } });
+    expect(saved.status(), await saved.text()).toBe(200);
   };
-  // Meanwhile: an App of that name, with a field the draft doesn't have, and another App that reads it.
-  await create(draft.source.replace("    fields:\n", "    fields:\n      size: { type: text }\n"));
+  await saveApp(`${v1}      size: { type: text }
+`);
   const report = unique("Release report");
-  await create(`name: ${report}
+  const reader = await page.request.post("/api/apps", {
+    data: {
+      source: `name: ${report}
 types:
   Line:
     key: id
@@ -87,19 +100,31 @@ uses:
   Release:
     from: { app: ${name}, type: Release }
     fields: [title, size]
+`,
+    },
+  });
+  expect(reader.status(), await reader.text()).toBe(201);
+  // Back to the first version, as a draft; meanwhile the App is saved again.
+  const points = (await (await page.request.get(`/api/apps/${appId}/restore`)).json()) as { points: { savePointId: string }[] };
+  const restored = await page.request.post(`/api/apps/${appId}/restore`, { data: { savePointId: points.points.at(-1)!.savePointId } });
+  expect(restored.status(), await restored.text()).toBe(201);
+  const { draftId } = (await restored.json()) as { draftId: string };
+  await saveApp(`${v1}      size: { type: text }
+      notes: { type: text }
 `);
 
-  const proposal = page.getByTestId("app-proposal");
-  await proposal.getByTestId("save-app-proposal").click();
-  const conflict = proposal.getByTestId("app-proposal-conflict");
-  await expect(conflict).toContainText(`an App named "${name}" was saved meanwhile`);
+  await page.goto(`/apps/${appId}/edit?draft=${draftId}`);
+  await page.getByTestId("save-draft").click();
+  const conflict = page.getByTestId("draft-conflict");
+  await expect(conflict).toContainText("changed since this draft began");
   await expect(conflict.getByTestId("used-by-list")).toHaveText(`${report} reads its Release (title, size): it has no field "size"`);
   await conflict.getByRole("button", { name: "Keep them, don't save" }).click();
   await expect(conflict).toHaveCount(0);
-  await proposal.getByTestId("save-app-proposal").click();
-  await conflict.getByTestId("save-app-over-changes").click();
-  await expect(proposal).toContainText("Saved");
-  await expect(proposal.getByTestId("proposal-check")).toHaveCount(0);
+  await page.getByTestId("save-draft").click();
+  await conflict.getByTestId("save-draft-over-changes").click();
+  await page.waitForURL(new RegExp(`/apps/${appId}$`));
+  const app = (await (await page.request.get(`/api/apps/${appId}`)).json()) as { definition: { types: { Release: { fields: object } } } };
+  expect(Object.keys(app.definition.types.Release.fields)).toEqual(["title"]);
 });
 
 test("a draft opened in the designer: a change made there kept as its version, then saved with its pipelines", async ({ page }) => {

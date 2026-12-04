@@ -12,6 +12,7 @@ import { callTools, planFor, say, ScriptedChat, statePlan } from "./support/scri
 import { createTestApp, type TestApp } from "./support/test-app";
 
 const MIGRATION = join(__dirname, "../../../packages/db/prisma/migrations/20270607000000_app_drafts/migration.sql");
+const BY_ID = join(__dirname, "../../../packages/db/prisma/migrations/20270613000000_app_drafts_by_id/migration.sql");
 
 const BOOK = {
   key: "url",
@@ -524,10 +525,11 @@ describe("App drafts (M72-T2)", () => {
     await db.client.builderChat.updateMany({ data: { appDraftId: null } });
     await db.client.appDraft.deleteMany();
     await db.client.$executeRawUnsafe(`DROP INDEX "AppDrafts_appId_open_key"`);
-    await db.client.$executeRawUnsafe(`DROP INDEX "AppDrafts_userId_name_new_open_key"`);
     const sql = readFileSync(MIGRATION, "utf8").replace(/^--.*$/gm, "");
     const from = sql.indexOf('CREATE UNIQUE INDEX "AppDrafts_appId_open_key"');
     for (const statement of sql.slice(from).split(/;\s*\n/).filter((s) => s.trim())) await db.client.$executeRawUnsafe(statement);
+    // And M72-T10's after it, as a database migrated now has them.
+    await db.client.$executeRawUnsafe(readFileSync(BY_ID, "utf8").replace(/^--.*$/gm, "").trim());
 
     const rows = await db.client.appDraft.findMany({ where: { userId }, include: { versions: true, chats: true }, orderBy: { name: "asc" } });
     expect(rows.map((d) => [d.name, d.appId, d.baseVersionId, d.status, d.versions.length])).toEqual([
