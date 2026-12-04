@@ -28,7 +28,7 @@ const COLLECT = {
 };
 const { app: _, ...FEED } = { ...COLLECT, name: "Release feed", steps: COLLECT.steps.slice(0, 1) };
 
-const create = (kind: "app" | "pipeline", part: unknown) => callTools({ name: "create_part", input: { summary: "A part", kind, part } });
+const create = (kind: "app" | "pipeline", part: unknown, changes: string | null = null) => callTools({ name: "create_part", input: { summary: "A part", kind, changes, part } });
 const read = () => callTools({ name: "list_runs", input: {} });
 /** An answer that costs this much. */
 const costing =
@@ -192,7 +192,7 @@ describe("the builder's budget", () => {
 
     llm.requests.length = 0;
     const cheap = costing(0.001, read());
-    llm.answer(costing(0.001, create("pipeline", { ...COLLECT, description: "New books" })), ...Array.from({ length: MAX_CALLS_PER_TURN }, () => cheap));
+    llm.answer(costing(0.001, create("pipeline", { ...COLLECT, description: "New books" }, "Book feed")), ...Array.from({ length: MAX_CALLS_PER_TURN }, () => cheap));
     const stopped = await send(chat.chatId, "Describe the feed.");
     expect(llm.requests).toHaveLength(MAX_CALLS_PER_TURN);
     expect(answer(stopped)).toMatchObject({

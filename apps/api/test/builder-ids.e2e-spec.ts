@@ -28,7 +28,7 @@ const FEED = {
 };
 const edit = (part: string, at: string, value: unknown) =>
   callTools({ name: "edit_part", input: { summary: "Renamed", part, edits: [{ op: "set", at, value }] } });
-const proposeApp = (app: unknown, pipelines: unknown[]) => callTools({ name: "propose_app", input: { summary: "Books", app, pipelines } });
+const proposeApp = (app: unknown, pipelines: unknown[], changes: string | null = null) => callTools({ name: "propose_app", input: { summary: "Books", changes, app, pipelines } });
 
 // M72-T10: what a chat's change is a version of, it is by id, never by a name: a rename keeps it, and another App's or
 // pipeline's name is refused, never taken for it.
@@ -102,10 +102,14 @@ describe("the builder's Apps and pipelines, by id (M72-T10)", () => {
     const app = await newApp(READING);
     await newApp(FILMS);
     const films = { ...FILMS, types: { ...FILMS.types, Series: FILMS.types.Film } };
-    llm.answer(callTools({ name: "create_part", input: { summary: "Series too", kind: "app", part: films } }), say("Not here."));
+    llm.answer(callTools({ name: "create_part", input: { summary: "Series too", kind: "app", changes: "Films", part: films } }), say("Not here."));
     const chat = await aboutApp(app.appId);
     await send(chat.chatId, "Add series to Films.");
-    expect(toolResults(llm.requests[1])[0]).toMatchObject({ is_error: true, content: expect.stringContaining('"Films" is another App of yours: it is changed in a chat about it, not here') as unknown });
+    expect(toolResults(llm.requests[1])[0]).toMatchObject({
+      is_error: true,
+      content: 'No App "Films" here: this chat is about the App "Reading list". Another App is changed in a chat about it.',
+    });
+    expect((await appOf(app.appId)).version).toBe(1);
   });
 
   it("a pipeline renamed in its App's chat is that pipeline, under its new name", async () => {
@@ -148,7 +152,7 @@ describe("the builder's Apps and pipelines, by id (M72-T10)", () => {
   });
 
   const edits = (part: string, list: unknown[]) => callTools({ name: "edit_part", input: { summary: "Changed", part, edits: list } });
-  const createApp = (part: unknown) => callTools({ name: "create_part", input: { summary: "Another App", kind: "app", part } });
+  const createApp = (part: unknown, changes: string | null = null) => callTools({ name: "create_part", input: { summary: "Another App", kind: "app", changes, part } });
   /** Every tool result the builder was sent in this test. */
   const results = () => llm.requests.flatMap((r) => toolResults(r));
   const lastMessage = (chat: BuilderChatView) => chat.messages.at(-1)!;
@@ -205,18 +209,22 @@ describe("the builder's Apps and pipelines, by id (M72-T10)", () => {
       expect(lastMessage(answered).appProposal!.pipelines).toMatchObject([{ name: "New books", isNew: false }]);
     });
 
-    it("a new App made in a chat about another isn't checked against that App's pipelines, nor told what changed in its draft", async () => {
+    it("a new App isn't made in a chat about another: it gets a chat of its own, and the draft stays as it was", async () => {
       const { app } = await savedWithFeed();
       llm.answer(edits("Reading list", [{ op: "add", at: "types.Book.fields.year", value: { type: "number" } }]), say("A year."));
       const chat = await aboutApp(app.appId);
-      await send(chat.chatId, "Add the year.");
+      const year = lastMessage(await send(chat.chatId, "Add the year.")).appProposal!;
       llm.reset();
-      llm.answer(createApp(FILMS), say("Films too."), say("Films too."));
+      llm.answer(createApp(FILMS), say("Start a new chat for films."));
       const answered = await send(chat.chatId, "And an App for films.");
-      expect(results()[0].is_error).toBeFalsy();
-      expect(results()[0].content).toContain('A new App "Films".');
-      expect(results()[0].content).not.toContain("Changed since the draft's last version");
-      expect(lastMessage(answered).appProposal!.app).toMatchObject({ name: "Films", isNew: true });
+      expect(results()[0]).toMatchObject({ is_error: true, content: expect.stringContaining('This chat is about the App "Reading list": a new App is made in a new chat of its own') as unknown });
+      expect(lastMessage(answered).appProposal).toBeNull();
+      expect(await apps()).toEqual([{ appId: app.appId, name: "Reading list" }]);
+      // The draft is the change made before.
+      const draft = await db.client.appDraft.findFirstOrThrow({ where: { appId: app.appId, status: "open" }, include: { versions: true } });
+      expect(draft.versions).toHaveLength(1);
+      expect(draft.versions[0].source).toContain("year");
+      expect(year.app.name).toBe("Reading list");
     });
 
     it("a new pipeline given a saved one's old name in the chat is new, not the renamed one", async () => {
@@ -225,7 +233,7 @@ describe("the builder's Apps and pipelines, by id (M72-T10)", () => {
       llm.answer(edits("Book feed", [{ op: "set", at: "name", value: "New books" }]), say("Renamed."));
       await send(chat.chatId, "Call it New books.");
       const another = { ...FEED, description: "Another feed" };
-      llm.answer(callTools({ name: "create_part", input: { summary: "Another", kind: "pipeline", part: another } }), say("Added."), say("Added."));
+      llm.answer(callTools({ name: "create_part", input: { summary: "Another", kind: "pipeline", changes: null, part: another } }), say("Added."), say("Added."));
       const answered = await send(chat.chatId, "Add another Book feed.");
       const proposed = lastMessage(answered).appProposal!.pipelines;
       expect(proposed.find((p) => p.name === "New books")).toMatchObject({ isNew: false });
@@ -237,7 +245,7 @@ describe("the builder's Apps and pipelines, by id (M72-T10)", () => {
       const chat = await aboutApp(app.appId);
       llm.answer(edits("Reading list", [{ op: "add", at: "types.Book.fields.year", value: { type: "number" } }]), say("A year."));
       await send(chat.chatId, "Add the year.");
-      llm.answer(callTools({ name: "propose_pipeline", input: { summary: "Other books", pipeline: { ...FEED, name: "Other books" } } }), say("Here."), say("Here."));
+      llm.answer(callTools({ name: "propose_pipeline", input: { summary: "Other books", changes: null, pipeline: { ...FEED, name: "Other books" } } }), say("Here."), say("Here."));
       const answered = await send(chat.chatId, "And other books.");
       expect(lastMessage(answered).proposal).not.toBeNull();
       expect(lastMessage(answered).appProposal).toBeNull();
@@ -272,6 +280,125 @@ describe("the builder's Apps and pipelines, by id (M72-T10)", () => {
     const version = await db.client.pipelineVersion.findUniqueOrThrow({ where: { pipelineVersionId: pipeline.currentVersionId! } });
     expect((version.definition as unknown as CompiledDefinition).refs?.pipelines).toEqual({});
     expect(version.changeSummary).toContain('"Book feed" left with no pipeline, as it was: choose it in the editor');
+  });
+
+  // M72-T10: a whole write says what it changes (`changes`: its name now; null: new), never found by the name in it.
+  describe("a whole write names what it changes", () => {
+    const createPipeline = (part: unknown, changes: string | null) =>
+      callTools({ name: "create_part", input: { summary: "The feed", kind: "pipeline", changes, part } });
+    const refusal = () => results().find((r) => r.is_error === true)?.content;
+
+    it("an App written whole under another name in its chat is that App, renamed: no second App", async () => {
+      const { app, feed } = await savedWithFeed();
+      llm.answer(createApp({ ...READING, name: "Reading log" }, "Reading list"), say("Renamed."), say("Renamed."));
+      const answered = await send((await aboutApp(app.appId)).chatId, "Call it Reading log.");
+      expect(refusal()).toBeUndefined();
+      expect(lastMessage(answered).appProposal!.app).toMatchObject({ name: "Reading log", isNew: false, appId: app.appId, nameNow: "Reading list" });
+      await save(answered).expect(201);
+      expect(await apps()).toEqual([{ appId: app.appId, name: "Reading log" }]);
+      expect((await appOf(app.appId)).pipelines).toMatchObject([{ pipelineId: feed.pipelineId }]);
+    });
+
+    it("a pipeline written whole under another name in its App's chat is that pipeline, renamed", async () => {
+      const { app, feed } = await savedWithFeed();
+      llm.answer(createPipeline({ ...FEED, name: "New books" }, "Book feed"), say("Renamed."), say("Renamed."));
+      const answered = await send((await aboutApp(app.appId)).chatId, "Call the feed New books.");
+      expect(refusal()).toBeUndefined();
+      expect(lastMessage(answered).appProposal!.pipelines).toMatchObject([{ name: "New books", isNew: false, pipelineId: feed.pipelineId, nameNow: "Book feed" }]);
+      await save(answered).expect(201);
+      expect(await pipelines()).toEqual([{ pipelineId: feed.pipelineId, name: "New books" }]);
+    });
+
+    it("the chat's App by any name it has here: its draft's, as saved, the editor's", async () => {
+      const { app } = await savedWithFeed();
+      const chat = await aboutApp(app.appId);
+      llm.answer(edit("Reading list", "name", "Reading log"), say("Renamed."), say("Renamed."));
+      await send(chat.chatId, "Call it Reading log.");
+      // As saved, though its draft calls it otherwise now: still the draft, gone on with.
+      llm.reset();
+      const year = { ...READING, name: "Reading log", types: { Book: { ...READING.types.Book, fields: { ...READING.types.Book.fields, year: { type: "number" } } } } };
+      llm.answer(createApp(year, "Reading list"), say("A year."), say("A year."));
+      const asSaved = await send(chat.chatId, "Add the year.");
+      expect(results()[0]).toMatchObject({ content: expect.stringContaining("Changed since the draft's last version") as unknown });
+      expect(lastMessage(asSaved).appProposal!.app).toMatchObject({ name: "Reading log", appId: app.appId });
+
+      // Renamed in the designer, not saved: the editor's name is this chat's App too.
+      const other = await aboutApp((await newApp({ ...FILMS, name: "Series" })).appId);
+      llm.reset();
+      llm.answer(edits("My series", [{ op: "add", at: "types.Film.fields.year", value: { type: "number" } }]), say("A year."), say("A year."));
+      const editor = JSON.stringify({ ...FILMS, name: "My series" });
+      const inEditor = (await agent.post(`/api/builder/chats/${other.chatId}/messages`).send({ text: "Add the year.", editor: { source: editor } }).expect(200)).body as BuilderChatView;
+      expect(results()[0].is_error).toBeFalsy();
+      expect(lastMessage(inEditor).appProposal!.app).toMatchObject({ name: "My series", isNew: false, nameNow: "Series" });
+    });
+
+    it("a new App open in the designer, not saved: its chat's App, by the editor's name; a new one besides is refused", async () => {
+      const chat = (await agent.post("/api/builder/chats").send({}).expect(201)).body as BuilderChatView;
+      const editor = { source: JSON.stringify({ ...FILMS, name: "Notes" }) };
+      llm.answer(
+        createApp(READING),
+        edits("Notes", [{ op: "add", at: "types.Film.fields.year", value: { type: "number" } }]),
+        say("A year."),
+        say("A year."),
+      );
+      const answered = (await agent.post(`/api/builder/chats/${chat.chatId}/messages`).send({ text: "Add the year.", editor }).expect(200)).body as BuilderChatView;
+      expect(results().map((r) => r.is_error === true)).toEqual([true, false]);
+      expect(results()[0].content).toContain('This chat is about the App "Notes": a new App is made in a new chat of its own');
+      expect(lastMessage(answered).appProposal!.app).toMatchObject({ name: "Notes", isNew: true, appId: null });
+    });
+
+    it("one that doesn't say what it changes, or names nothing here, is refused, saying what there is", async () => {
+      const { app } = await savedWithFeed();
+      llm.answer(
+        callTools({ name: "create_part", input: { summary: "The App", kind: "app", part: READING } }),
+        createApp(READING, "Reading log"),
+        createPipeline(FEED, "Old feed"),
+        createPipeline(FEED, null),
+        callTools({ name: "propose_app", input: { summary: "Books", app: READING, pipelines: [] } }),
+        callTools({ name: "propose_pipeline", input: { summary: "The feed", pipeline: FEED } }),
+        say("Nothing."),
+      );
+      const answered = await send((await aboutApp(app.appId)).chatId, "Tidy it.");
+      expect(results().map((r) => [r.is_error, r.content])).toEqual([
+        [
+          true,
+          "create_part needs { summary, kind: app or pipeline, changes, part }: say what it writes again in changes: the part's name now, or null for a new part (the name written in it is only its name)",
+        ],
+        [true, 'No App "Reading log" here: this chat is about the App "Reading list". Another App is changed in a chat about it.'],
+        [true, 'No pipeline "Old feed" in the App "Reading list". Its pipelines: "Book feed". null makes a new one.'],
+        [true, '"Book feed" is a pipeline of the App "Reading list" already: to change it, say "changes": "Book feed"; a new one gets another name.'],
+        [true, "propose_app needs { summary, changes, app, pipelines }: say what it writes again in changes: the part's name now, or null for a new part (the name written in it is only its name)"],
+        [true, "propose_pipeline needs { summary, changes, pipeline }: say what it writes again in changes: the part's name now, or null for a new part (the name written in it is only its name)"],
+      ]);
+      expect(lastMessage(answered).appProposal).toBeNull();
+    });
+
+    it("a new App's chat: written again, it says so, a rename too; a second new App gets a chat of its own", async () => {
+      const chat = await plannedChat();
+      llm.answer(createApp(READING), createApp({ ...READING, name: "Reading log" }, "Reading list"), createApp(FILMS), say("Books."), say("Books."));
+      const answered = await send(chat.chatId, "Agreed.");
+      // After the plan stated when the chat began.
+      const made = results().slice(1);
+      expect(made.map((r) => r.is_error === true)).toEqual([false, false, true]);
+      expect(made[2].content).toContain('This chat is about the App "Reading log": a new App is made in a new chat of its own');
+      expect(lastMessage(answered).appProposal!.app).toMatchObject({ name: "Reading log", isNew: true, appId: null });
+      await save(answered).expect(201);
+      expect((await apps()).map((a) => a.name)).toEqual(["Reading log"]);
+    });
+
+    it("a pipeline's chat: it is written again by its name, renamed so; a new pipeline gets a chat of its own", async () => {
+      const alone = await newPipeline({ name: "Book page", policy: { allowedDomains: ["books.example.org"] }, steps: [{ id: "page", type: "http.fetch", with: { url: "https://books.example.org/" } }] });
+      const chat = (await agent.post("/api/builder/chats").send({ pipelineId: alone.pipelineId }).expect(201)).body as BuilderChatView;
+      const renamed = { name: "Books page", policy: { allowedDomains: ["books.example.org"] }, steps: [{ id: "page", type: "http.fetch", with: { url: "https://books.example.org/new" } }] };
+      llm.answer(createPipeline(renamed, null), createPipeline(renamed, "Book list"), createPipeline(renamed, "Book page"), say("Renamed."), say("Renamed."));
+      const answered = await send(chat.chatId, "The new page, and call it Books page.");
+      expect(results().map((r) => r.is_error === true)).toEqual([true, true, false]);
+      expect(results()[0].content).toBe('This chat is about the pipeline "Book page": a new pipeline is made in a new chat of its own. To change "Book page" (its name too), say "changes": "Book page".');
+      expect(results()[1].content).toBe('No pipeline "Book list" here: this chat is about "Book page".');
+      const proposal = lastMessage(answered);
+      await agent.post(`/api/builder/chats/${chat.chatId}/messages/${proposal.messageId}/save`).expect(200);
+      expect(await pipelines()).toEqual([{ pipelineId: alone.pipelineId, name: "Books page" }]);
+    });
   });
 
   describe("drafts, by id", () => {

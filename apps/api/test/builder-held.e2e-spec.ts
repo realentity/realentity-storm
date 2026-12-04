@@ -50,7 +50,7 @@ const UNLABEL = { op: "remove", at: "types.Book.fields.author.label" };
 const YEAR = "types.Book.fields.year";
 const LABELLED = '"Reading list": types.Book.fields.author.label added';
 
-const create = (kind: "app" | "pipeline", part: unknown) => callTools({ name: "create_part", input: { summary: "A part", kind, part } });
+const create = (kind: "app" | "pipeline", part: unknown, changes: string | null = null) => callTools({ name: "create_part", input: { summary: "A part", kind, changes, part } });
 const editing = (part: string, ...edits: unknown[]) => ({ name: "edit_part", input: { summary: "A change", part, edits } });
 /** A plan of a change: what it may touch; undefined: not said. */
 const changing = (touches: { part: string; at: string[] }[] | undefined, more: object = {}) => ({
@@ -197,7 +197,7 @@ describe("the builder held to its plan", () => {
     expect(saved.current?.definition.steps.some((step) => step.autoInserted)).toBe(true);
     const { chatId } = await newChat({ pipelineId: saved.pipelineId });
     const planned = (at: string) => changing([{ part: "Replies", at: [at] }]);
-    const written = (part: object) => ({ name: "create_part", input: { summary: "Another mailbox", kind: "pipeline", part } });
+    const written = (part: object) => ({ name: "create_part", input: { summary: "Another mailbox", kind: "pipeline", changes: "Replies", part } });
     llm.answer(callTools(planned("steps.fetch.with.mailbox"), written(replies("Work"))), say("Work."));
     expect(checkOf(await send(chatId, "Read Work."))).toEqual(CLEAN);
 

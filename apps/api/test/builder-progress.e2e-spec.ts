@@ -81,7 +81,7 @@ describe("a turn as it goes", () => {
         ],
       },
     });
-    const create = (kind: string, made: unknown) => callTools({ name: "create_part", input: { summary: "A part", kind, part: made } });
+    const create = (kind: string, made: unknown) => callTools({ name: "create_part", input: { summary: "A part", kind, changes: null, part: made } });
     llm.answer(...[build, create("app", READING), say("Books."), create("pipeline", NEW_BOOKS), say("New ones."), say("Both built.")].map((reply) => looking(id, reply)));
     const answered = await send(chatId, "Agreed.");
 

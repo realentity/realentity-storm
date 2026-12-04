@@ -44,7 +44,7 @@ const OLD = { kind: "pipeline", name: "Old books", app: "Reading list", needs: "
 const FEED = { kind: "pipeline", name: "Release feed", needs: "The releases." };
 
 const build = (...parts: object[]) => callTools({ name: "build", input: { summary: "The reading list", parts } });
-const create = (kind: "app" | "pipeline", part: unknown) => callTools({ name: "create_part", input: { summary: "A part", kind, part } });
+const create = (kind: "app" | "pipeline", part: unknown, changes: string | null = null) => callTools({ name: "create_part", input: { summary: "A part", kind, changes, part } });
 const edit = (part: string, edits: unknown[]) => callTools({ name: "edit_part", input: { summary: "A change", part, edits } });
 const costing =
   (costUsd: number, reply: Reply): Reply =>
@@ -185,16 +185,19 @@ describe("the builder's build", () => {
       create("app", READING.replace("title: title", "title: url")),
       create("pipeline", pipeline("Old books")),
       create("pipeline", { ...ALONE, name: "New books" }),
+      // M72-T10: it writes another part again under this one's name: a build renames nothing.
+      create("pipeline", pipeline("New books"), "Old books"),
       edit("Reading list", [{ op: "remove", at: "types.Book.title" }]),
       callTools({ name: "state_plan", input: PLAN }, { name: "build", input: { summary: "x", parts: [OLD] } }, { name: "remove_part", input: { summary: "x", part: "Reading list" } }),
     ];
     llm.answer(build(APP, NEW), create("app", READING), say("Books."), ...tries, create("pipeline", pipeline("New books")), say("The new ones."), say("Done."));
     const done = await send(chat.chatId, "Agreed.");
-    const results = [4, 5, 6, 7, 8].flatMap((i) => toolResults(llm.requests[i]));
+    const results = [4, 5, 6, 7, 8, 9].flatMap((i) => toolResults(llm.requests[i]));
     expect(results.map((r) => [r.is_error, r.content])).toEqual([
       [true, 'Only the pipeline "New books" is built here, under exactly that name.'],
       [true, 'Only the pipeline "New books" is built here, under exactly that name.'],
       [true, 'It is in the App "Reading list": say "app": "Reading list".'],
+      [true, 'Only the pipeline "New books" is built here: "changes" is "New books" or null.'],
       [true, 'Only the pipeline "New books" is built here, under exactly that name.'],
       ...["state_plan", "build", "remove_part"].map((tool) => [true, expect.stringMatching(new RegExp(`^${tool} isn't for here`)) as unknown]),
     ]);
@@ -207,7 +210,7 @@ describe("the builder's build", () => {
     expect(toolResults(llm.requests[2])[0]).toMatchObject({ is_error: true, content: "Its name and its App stay as they are." });
     expect(names(described)).toEqual(["New books"]);
     // A part that is there: as it is now, with the steps it uses whole.
-    expect(told(1)).toMatch(/It is there: change it with edit_part[\s\S]*<part>\nname: New books\n[\s\S]*<\/part>[\s\S]*<steps_used>\n## http\.fetch\n[\s\S]*## data\.save\n/);
+    expect(told(1)).toMatch(/It is there: change it with edit_part, only what is needed; write it whole with create_part \("changes": "New books"\) when most of it changes\.[\s\S]*<part>\nname: New books\n[\s\S]*<\/part>[\s\S]*<steps_used>\n## http\.fetch\n[\s\S]*## data\.save\n/);
   });
 
   it("at a limit between parts: those built are kept, what is left is said, and go on builds it", async () => {
@@ -303,16 +306,17 @@ describe("the builder's build", () => {
     llm.answer(build(FEED), create("pipeline", ALONE), say("It reads the feed."), say("There it is."));
     const done = await send(chat.chatId, "Just the feed.");
     expect(told(1)).toContain('the pipeline "Release feed", of no App');
+    expect(told(1)).toContain('Write it whole with create_part ("changes": null).');
     expect(answer(done)).toMatchObject({ appProposal: null, proposal: { summary: "The reading list", definition: { name: "Release feed" }, check: { errors: [] } } });
   });
 
   it("an App of the user's that the chat isn't about is shown whole to its part", async () => {
     await agent.post("/api/apps").send({ source: READING }).expect(201);
     const chat = await plannedChat();
-    llm.answer(build(APP), create("app", `${READING}      year: { type: number }\n`), say("With the year."), say("Done."));
+    llm.answer(build(APP), create("app", `${READING}      year: { type: number }\n`, "Reading list"), say("With the year."), say("Done."));
     const done = await send(chat.chatId, "Add the year.");
     expect(told(1)).toContain(`<part>\n${READING}`);
-    expect(told(1)).toContain("everything that stays as it is here");
+    expect(told(1)).toContain('write the App whole with create_part ("changes": "Reading list"), everything that stays as it is here');
     expect(answer(done).appProposal?.app).toMatchObject({ isNew: false, changes: [expect.stringContaining("year") as unknown] });
   });
 });

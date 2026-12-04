@@ -35,7 +35,8 @@ const FEED = {
   steps: [{ id: "feed", type: "http.fetch", with: { url: "https://releases.example.org/feed.atom" } }],
 };
 
-const create = (kind: "app" | "pipeline", part: unknown, summary = "A part") => callTools({ name: "create_part", input: { summary, kind, part } });
+const create = (kind: "app" | "pipeline", part: unknown, summary = "A part", changes: string | null = null) =>
+  callTools({ name: "create_part", input: { summary, kind, changes, part } });
 const edit = (part: string, edits: unknown[], summary = "A change") => callTools({ name: "edit_part", input: { summary, part, edits } });
 
 describe("the builder's part tools", () => {

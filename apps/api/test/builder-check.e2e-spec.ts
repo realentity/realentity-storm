@@ -43,7 +43,7 @@ uses:
 `;
 const TAKEN = '"Book feed" is another pipeline, in "Other list": give this App\'s another name';
 
-const create = (kind: "app" | "pipeline", part: unknown) => callTools({ name: "create_part", input: { summary: "A part", kind, part } });
+const create = (kind: "app" | "pipeline", part: unknown, changes: string | null = null) => callTools({ name: "create_part", input: { summary: "A part", kind, changes, part } });
 const edit = (part: string, edits: unknown[]) => callTools({ name: "edit_part", input: { summary: "A change", part, edits } });
 const removeAuthor = () => edit("Reading list", [{ op: "remove", at: "types.Book.fields.author" }]);
 const check = () => callTools({ name: "check", input: {} });
@@ -118,7 +118,7 @@ describe("the builder's check", () => {
       create("app", READING),
       create("pipeline", COLLECT),
       say("The App and its feed."),
-      callTools({ name: "remove_part", input: { summary: "Taken", part: "Book feed" } }, { name: "create_part", input: { summary: "The feed", kind: "pipeline", part: { ...COLLECT, name: "Reading feed" } } }),
+      callTools({ name: "remove_part", input: { summary: "Taken", part: "Book feed" } }, { name: "create_part", input: { summary: "The feed", kind: "pipeline", changes: null, part: { ...COLLECT, name: "Reading feed" } } }),
       say("The App and its Reading feed."),
     );
     const built = await send(chat.chatId, "Agreed.");
@@ -197,7 +197,7 @@ describe("the builder's check", () => {
     await install(READING);
     await pipeline(BY_AUTHOR);
     const chat = await plannedChat();
-    llm.answer(create("app", WITHOUT_AUTHOR), say("No author."), say("By author needs it."));
+    llm.answer(create("app", WITHOUT_AUTHOR, "Reading list"), say("No author."), say("By author needs it."));
     const changed = await send(chat.chatId, "Drop the author from my reading list.");
     expect(answer(changed).appProposal?.check?.errors).toEqual([{ path: expect.stringMatching(/^By author: steps/) as unknown, message: expect.stringContaining("author") as unknown }]);
     const refused = await saveApp(changed).expect(409);
