@@ -590,17 +590,21 @@ export class AppsService {
    * M35-T1: a draft checked while it is edited, nothing saved: its problems with their lines; of an App's draft, also its
    * pipelines compiled against it (what Save would refuse) and what it changes.
    */
-  async check(userId: string, { source, appId }: AppCheckRequest): Promise<AppCheckView> {
+  async check(userId: string, { source, appId, bindings }: AppCheckRequest): Promise<AppCheckView> {
     const app = appId ? await this.prisma.client.app.findFirst({ where: { appId, userId } }) : null;
     if (appId && !app) throw new NotFoundException();
     const { definition, errors } = checkAppSource(source);
-    if (!definition) return { ok: false, errors, pipelines: [], changes: [], usedBy: [], data: [] };
+    if (!definition) return { ok: false, errors, pipelines: [], changes: [], usedBy: [], data: [], buttons: {}, asked: [] };
     const current = app?.currentVersionId
       ? await this.prisma.client.appVersion.findUnique({ where: { appVersionId: app.currentVersionId } })
       : null;
     const pipelines = await this.brokenPipelines(userId, app?.appId ?? null, app?.name ?? definition.name, definition);
     const before = current && readAppSource(current.source);
-    const changes = before ? diffApps(before, definition) : [];
+    // M72-T10: its buttons' pipelines, as a save would bind them (with what was picked), and what it would ask.
+    const heldRefs = (current?.refs as AppRefs | null | undefined)?.pipelines ?? null;
+    const resolved = await this.appRefsOf(userId, definition, before ? { named: buttonRuns(before), refs: heldRefs } : null, bindings?.pipelines);
+    const names = (await this.currentNames(userId)).pipelines;
+    const changes = before ? [...diffApps(before, definition), ...boundChanges(heldRefs, resolved.refs.pipelines, names)] : [];
     // M39-T5: a rename says what follows it.
     const renamed =
       app && definition.name !== app.name
@@ -610,7 +614,17 @@ export class AppsService {
     const usedBy = app ? await this.usesBrokenBy(userId, app.appId, definition) : [];
     // M72-T7e: what its data doesn't allow: Save refuses it.
     const data = app && before ? await this.dataIssuesOf(app.appId, before, definition) : [];
-    return { ok: pipelines.length === 0 && data.length === 0, errors: [], pipelines, changes, ...(renamed ? { renamed } : {}), usedBy, data };
+    return {
+      ok: pipelines.length === 0 && data.length === 0,
+      errors: [],
+      pipelines,
+      changes,
+      ...(renamed ? { renamed } : {}),
+      usedBy,
+      data,
+      buttons: resolved.refs.pipelines,
+      asked: resolved.questions.map((q) => q.message),
+    };
   }
 
   async entities(userId: string, appId: string, typeName: string, query: EntityQuery): Promise<EntityListView> {

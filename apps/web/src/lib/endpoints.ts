@@ -317,7 +317,9 @@ export const api = {
     removeApp: (appId: string) => request<void>("DELETE", `/apps/${appId}`),
     /** The App with its pipelines. */
     uninstall: (appId: string) => request<void>("POST", `/apps/${appId}/uninstall`),
-    check: (source: string, appId?: string) => request<AppCheckView>("POST", "/apps/check", appId ? { source, appId } : { source }),
+    /** M72-T10: `pipelines`, those its buttons run as picked in the designer, by id. */
+    check: (source: string, appId?: string, pipelines?: ReferenceBindings["pipelines"]) =>
+      request<AppCheckView>("POST", "/apps/check", { source, ...(appId ? { appId } : {}), ...(pipelines ? { bindings: { pipelines } } : {}) }),
     preview: (source: string, type: string, appId?: string) =>
       request<AppPreviewView>("POST", "/apps/preview", appId ? { source, type, appId } : { source, type }),
     entities: (appId: string, type: string, q: Partial<EntityQuery> = {}) =>
