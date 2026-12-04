@@ -80,7 +80,8 @@ describe("the builder's Apps and pipelines, by id (M72-T10)", () => {
     llm.answer(edit("Reading list", "name", "Reading log"), say("Renamed."));
     const chat = await aboutApp(app.appId);
     const answered = await send(chat.chatId, "Call it Reading log.");
-    expect(answered.messages.at(-1)!.appProposal!.app).toMatchObject({ name: "Reading log", isNew: false });
+    // The card says by id what it changes: that App, under its name now.
+    expect(answered.messages.at(-1)!.appProposal!.app).toMatchObject({ name: "Reading log", isNew: false, appId: app.appId, nameNow: "Reading list" });
 
     await save(answered).expect(201);
     expect(await apps()).toEqual([{ appId: app.appId, name: "Reading log" }]);
@@ -113,7 +114,8 @@ describe("the builder's Apps and pipelines, by id (M72-T10)", () => {
     llm.answer(edit("Book feed", "name", "New books"), say("Renamed."));
     const chat = await aboutApp(app.appId);
     const answered = await send(chat.chatId, "Call the feed New books.");
-    expect(answered.messages.at(-1)!.appProposal!.pipelines).toMatchObject([{ name: "New books", isNew: false }]);
+    expect(answered.messages.at(-1)!.appProposal!.pipelines).toMatchObject([{ name: "New books", isNew: false, pipelineId: feed.pipelineId, nameNow: "Book feed" }]);
+    expect(answered.messages.at(-1)!.appProposal!.app).toMatchObject({ appId: app.appId, nameNow: "Reading list" });
 
     await save(answered).expect(201);
     expect(await pipelines()).toEqual([{ pipelineId: feed.pipelineId, name: "New books" }]);
@@ -133,7 +135,10 @@ describe("the builder's Apps and pipelines, by id (M72-T10)", () => {
     const chat = await plannedChat();
     llm.answer(proposeApp(READING, [FEED]), say("Books."), say("Books, still."));
     const answered = await send(chat.chatId, "Agreed.");
-    expect(answered.messages.at(-1)!.appProposal!.pipelines).toMatchObject([{ name: "Book feed", isNew: true }]);
+    // A new App: its pipeline is new too, though a saved one has its name.
+    expect(answered.messages.at(-1)!.appProposal!.pipelines).toMatchObject([{ name: "Book feed", isNew: true, pipelineId: null, nameNow: null }]);
+    expect(answered.messages.at(-1)!.appProposal!.app).toMatchObject({ isNew: true, appId: null, nameNow: null });
+    expect(standalone.pipelineId).toBeTruthy();
     expect(JSON.stringify(llm.requests.at(-1)!.messages.at(-1))).toContain('\\"Book feed\\" is another pipeline of yours: give this one another name');
 
     const refused = await save(answered).expect(409);

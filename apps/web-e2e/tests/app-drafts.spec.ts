@@ -52,8 +52,12 @@ test("a proposed App is a draft on the Apps page, gone on with in its chat; its 
   // Meanwhile an App of that name is saved (as an import would): it is another App (M72-T10), so Save all is refused,
   // and saves once the name is free again.
   const draft = (await (await page.request.get(`/api/app-drafts/${(await draftOf(page, name)).draftId}`)).json()) as AppDraftView;
+  await expect(proposal.getByTestId("app-proposal-changes-what")).toHaveText(`Makes a new App "${name}"`);
   const other = await page.request.post("/api/apps", { data: { source: draft.source } });
   expect(other.ok()).toBe(true);
+  // M72-T10: the card says by id what it changes: still a new App, not the one that has its name now.
+  await page.reload();
+  await expect(proposal.getByTestId("app-proposal-changes-what")).toHaveText(`Makes a new App "${name}"`);
   await proposal.getByTestId("save-app-proposal").click();
   await expect(proposal.getByRole("alert")).toContainText(`"${name}" is another App of yours: give this one another name`);
   await expect(proposal.getByTestId("app-proposal-conflict")).toHaveCount(0);
@@ -66,6 +70,18 @@ test("a proposed App is a draft on the Apps page, gone on with in its chat; its 
   await page.goto("/apps");
   await expect(page.getByTestId("app-draft-card").filter({ hasText: `Draft: ${name}` })).toHaveCount(0);
   await expect(page.getByTestId("app-card").filter({ hasText: name })).toHaveCount(1);
+
+  // Proposed again in its chat: it changes the App it saved, by id, linked under its name.
+  const saved = ((await (await page.request.get("/api/apps")).json()) as { appId: string; name: string }[]).find((a) => a.name === name)!;
+  await page.goto(chatUrl);
+  await page.getByTestId("builder-input").fill("Agreed: propose it.");
+  await page.getByTestId("builder-send").click();
+  const again = page.getByTestId("app-proposal").last();
+  await expect(again.getByTestId("app-proposal-changes-what")).toHaveText(`Changes your App "${name}"`);
+  await expect(again.getByTestId("app-proposal-changes-what").getByRole("link")).toHaveAttribute("href", `/apps/${saved.appId}`);
+  const feed = ((await (await page.request.get("/api/pipelines")).json()) as { pipelineId: string; name: string }[]).find((p) => p.name === `${name} · Read feeds`)!;
+  await expect(again.getByTestId("app-proposal-part-changes")).toHaveText(`changes your "${name} · Read feeds"`);
+  await expect(again.getByTestId("app-proposal-part-changes").getByRole("link")).toHaveAttribute("href", `/pipelines/${feed.pipelineId}`);
 });
 
 // M72-T4: Save all asks when another App's use would no longer fit. M72-T10: only a saved App's draft can (a new App's is

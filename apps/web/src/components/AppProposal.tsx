@@ -1,4 +1,4 @@
-import { type AppDraftConflictView, type BuilderChatView, type BuilderMessageView } from "@realentity/storm-shared";
+import { type AppDraftConflictView, type AppProposalView, type BuilderChatView, type BuilderMessageView } from "@realentity/storm-shared";
 import { AppChecklist } from "./AppChecklist";
 import { DraftConflict } from "./DraftConflict";
 import { NeedsCard } from "./NeedsCard";
@@ -9,6 +9,7 @@ import { Link } from "react-router-dom";
 import { toast } from "react-toastify";
 import { agreedTo, conflictOf, type SaveAnswers } from "../lib/draft-conflict";
 import { api } from "../lib/endpoints";
+import { changeOf, type PartChange } from "../lib/proposal";
 import { useAction } from "../lib/use-load";
 import { ErrorAlert } from "./ui";
 
@@ -59,6 +60,7 @@ export function AppProposal({
                 ? "Replaced by a later proposal"
                 : "An App with its pipelines, saved together"}
           </div>
+          {open && <ChangesWhat app={proposal.app} />}
         </div>
         <div className="card-actions btn-list">
           {open && onUse && (
@@ -136,19 +138,65 @@ export function AppProposal({
         )}
         <Part title={`App: ${proposal.app.name}`} isNew={proposal.app.isNew} changes={proposal.app.changes} source={proposal.app.source} />
         {proposal.pipelines.map((p) => (
-          <Part key={p.name} title={`Pipeline: ${p.name}`} isNew={p.isNew} changes={p.changes} source={p.source} />
+          <Part
+            key={p.name}
+            title={`Pipeline: ${p.name}`}
+            isNew={p.isNew}
+            changes={p.changes}
+            source={p.source}
+            changing={open ? changeOf(p.pipelineId, p.nameNow, p.name) : null}
+          />
         ))}
       </div>
     </div>
   );
 }
 
-function Part({ title, isNew, changes, source }: { title: string; isNew: boolean; changes: string[]; source: string }) {
+/**
+ * M72-T10 (references by id): what Save all changes, by id: the user's App (by its name now, linked; a rename said),
+ * or a new App.
+ */
+function ChangesWhat({ app }: Readonly<{ app: AppProposalView["app"] }>) {
+  const change = changeOf(app.appId, app.nameNow, app.name);
+  return (
+    <div className="small" data-testid="app-proposal-changes-what">
+      {change ? (
+        <>
+          Changes your App <Link to={`/apps/${change.id}`}>&quot;{change.nameNow}&quot;</Link>
+          {change.renamed && <>, renamed &quot;{app.name}&quot;</>}
+        </>
+      ) : (
+        <>Makes a new App &quot;{app.name}&quot;</>
+      )}
+    </div>
+  );
+}
+
+function Part({
+  title,
+  isNew,
+  changes,
+  source,
+  changing = null,
+}: {
+  title: string;
+  isNew: boolean;
+  changes: string[];
+  source: string;
+  /** M72-T10: the saved pipeline it changes, by id: linked under its name now; a rename said. */
+  changing?: PartChange | null;
+}) {
   return (
     <details data-testid="app-proposal-part">
       <summary>
         <strong>{title}</strong>{" "}
         <span className={`badge ${isNew ? "bg-green-lt" : "bg-blue-lt"} ms-1`}>{isNew ? "new" : `${changes.length} change(s)`}</span>
+        {changing && (
+          <span className="small text-secondary ms-2" data-testid="app-proposal-part-changes">
+            changes your <Link to={`/pipelines/${changing.id}`}>&quot;{changing.nameNow}&quot;</Link>
+            {changing.renamed && ", renamed"}
+          </span>
+        )}
       </summary>
       {!isNew && changes.length > 0 && (
         <ul className="small mt-2 mb-2">
