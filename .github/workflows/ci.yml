@@ -2,7 +2,7 @@ name: CI
 
 on:
   push:
-    branches: [main]
+    branches: [main, dev]
   pull_request:
 
 concurrency:
@@ -92,9 +92,9 @@ jobs:
 
   browser:
     name: Browser tests (Playwright, composed stack)
-    # docs/design.md test strategy: end-to-end web tests run on PRs to main, and to a milestone's integration branch
-    # (feat/m72-…, CLAUDE.md).
-    if: github.event_name == 'pull_request' && (github.base_ref == 'main' || startsWith(github.base_ref, 'feat/m'))
+    # docs/design.md test strategy: end-to-end web tests run on PRs to main, to dev, and to a milestone's integration
+    # branch (feat/m74-…, CLAUDE.md).
+    if: github.event_name == 'pull_request' && (github.base_ref == 'main' || github.base_ref == 'dev' || startsWith(github.base_ref, 'feat/m'))
     runs-on: ubuntu-latest
     timeout-minutes: 30
     env:
