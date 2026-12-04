@@ -1,6 +1,6 @@
 import { exampleYaml } from "@realentity/storm-shared/example-files";
 import { KeyRing, seal } from "@realentity/storm-crypto";
-import { readAppSource } from "@realentity/storm-shared";
+import { acronymFromTitle, readAppSource } from "@realentity/storm-shared";
 import { createPrismaConnection, type PrismaConnection } from "@realentity/storm-db";
 import { defaultCatalog, PipelineCompiler } from "@realentity/storm-steps";
 import { TestEnvironment } from "@realentity/storm-testing";
@@ -136,7 +136,7 @@ describe("M29: db.query", () => {
   it("M29-I3: examples/apps/tables.yaml: told when a table grows 3 times faster than usual, and when it is back", async () => {
     // M33: in the Tables App.
     const tables = exampleYaml("apps/tables.yaml");
-    const app = await db.client.app.create({ data: { userId, name: "Tables" } });
+    const app = await db.client.app.create({ data: { userId, name: "Tables", acronym: acronymFromTitle("Tables")! } });
     const appVersion = await db.client.appVersion.create({ data: { appId: app.appId, version: 1, definition: {}, source: tables } });
     await db.client.app.update({ where: { appId: app.appId }, data: { currentVersionId: appVersion.appVersionId } });
     const versionId = await createVersion(db.client, userId, exampleYaml("table-growth.yaml"), new PipelineCompiler(defaultCatalog()), {

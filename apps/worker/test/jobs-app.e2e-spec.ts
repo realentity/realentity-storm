@@ -1,7 +1,7 @@
 import { exampleYaml } from "@realentity/storm-shared/example-files";
 import { createPrismaConnection, type PrismaConnection } from "@realentity/storm-db";
 import { emptyUsage, ModelRouter, type LlmClient, type LlmUsage, type StructuredRequest } from "@realentity/storm-llm";
-import { readAppSource } from "@realentity/storm-shared";
+import { acronymFromTitle, readAppSource } from "@realentity/storm-shared";
 import { defaultCatalog, PipelineCompiler, type EmailMessage } from "@realentity/storm-steps";
 import { TestEnvironment } from "@realentity/storm-testing";
 import { type z } from "zod";
@@ -83,7 +83,7 @@ describe("examples/apps/job-search.yaml", () => {
   });
 
   beforeEach(async () => {
-    const created = await db.client.app.create({ data: { userId, name: "Job Search" } });
+    const created = await db.client.app.create({ data: { userId, name: "Job Search", acronym: acronymFromTitle("Job Search")! } });
     const version = await db.client.appVersion.create({ data: { appId: created.appId, version: 1, definition: {}, source: JOB_SEARCH } });
     await db.client.app.update({ where: { appId: created.appId }, data: { currentVersionId: version.appVersionId } });
     appId = created.appId;

@@ -1,6 +1,6 @@
 import { payloadHash } from "@realentity/storm-crypto";
 import { createPrismaConnection, type Prisma, type PrismaConnection } from "@realentity/storm-db";
-import { readAppSource } from "@realentity/storm-shared";
+import { acronymFromTitle, readAppSource } from "@realentity/storm-shared";
 import { TestEnvironment } from "@realentity/storm-testing";
 import { defaultCatalog, PipelineCompiler } from "@realentity/storm-steps";
 import { PipelineRunner } from "../src/runner/pipeline-runner";
@@ -58,7 +58,7 @@ describe("data.read through a use (M66)", () => {
 
   /** An App of the user's with its current version. */
   const app = async (source: string, owner = userId) => {
-    const row = await db.client.app.create({ data: { userId: owner, name: readAppSource(source).name } });
+    const row = await db.client.app.create({ data: { userId: owner, name: readAppSource(source).name, acronym: acronymFromTitle(readAppSource(source).name)! } });
     const version = await db.client.appVersion.create({ data: { appId: row.appId, version: 1, definition: {}, source } });
     await db.client.app.update({ where: { appId: row.appId }, data: { currentVersionId: version.appVersionId } });
     return row.appId;

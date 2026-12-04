@@ -1,6 +1,6 @@
 import { payloadHash } from "@realentity/storm-crypto";
 import { createPrismaConnection, type Prisma, type PrismaConnection } from "@realentity/storm-db";
-import { entityItem, readAppSource } from "@realentity/storm-shared";
+import { acronymFromTitle, entityItem, readAppSource } from "@realentity/storm-shared";
 import { exampleYaml } from "@realentity/storm-shared/example-files";
 import { defaultCatalog, PipelineCompiler } from "@realentity/storm-steps";
 import { TestEnvironment } from "@realentity/storm-testing";
@@ -53,7 +53,7 @@ describe("examples/apps/meetings.yaml", () => {
   });
 
   beforeEach(async () => {
-    const app = await db.client.app.create({ data: { userId, name: "Meetings" } });
+    const app = await db.client.app.create({ data: { userId, name: "Meetings", acronym: acronymFromTitle("Meetings")! } });
     const version = await db.client.appVersion.create({ data: { appId: app.appId, version: 1, definition: {}, source: appSource } });
     await db.client.app.update({ where: { appId: app.appId }, data: { currentVersionId: version.appVersionId } });
     appId = app.appId;

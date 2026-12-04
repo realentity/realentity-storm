@@ -1,6 +1,6 @@
 import { KeyRing, open } from "@realentity/storm-crypto";
 import { createPrismaConnection, type PrismaConnection } from "@realentity/storm-db";
-import { GOOGLE_AUTH_URL, GOOGLE_TOKEN_URL, type BindingView, type GoogleStatusView } from "@realentity/storm-shared";
+import { acronymFromTitle, GOOGLE_AUTH_URL, GOOGLE_TOKEN_URL, type BindingView, type GoogleStatusView } from "@realentity/storm-shared";
 import { TestEnvironment } from "@realentity/storm-testing";
 import { createHash } from "node:crypto";
 import request from "supertest";
@@ -104,7 +104,7 @@ describe("Google Calendar connection", () => {
 
   it("the code becomes a sealed refresh token; waiting runs go on; the user comes back where they started", async () => {
     // A run waiting for the reconnect (what the worker's calendar step opens).
-    const pipeline = await db.client.pipeline.create({ data: { userId, name: "Interview invites" } });
+    const pipeline = await db.client.pipeline.create({ data: { userId, name: "Interview invites", acronym: acronymFromTitle("Interview invites")! } });
     const version = await db.client.pipelineVersion.create({
       data: { pipelineId: pipeline.pipelineId, version: 1, definition: {}, policy: {} },
     });
@@ -229,7 +229,7 @@ describe("Google Calendar connection", () => {
   });
 
   it("lists a pipeline's scheduled starts and cancels a pending one (M14-T3)", async () => {
-    const pipeline = await db.client.pipeline.create({ data: { userId, name: "Follow-up reminder" } });
+    const pipeline = await db.client.pipeline.create({ data: { userId, name: "Follow-up reminder", acronym: acronymFromTitle("Follow-up reminder")! } });
     const at = new Date(Date.now() + 86_400_000);
     const pending = await db.client.scheduledStart.create({
       data: { userId, pipelineId: pipeline.pipelineId, key: "follow-up:1", data: { job: "x" }, fireAt: at },

@@ -1,7 +1,7 @@
 import { KeyRing } from "@realentity/storm-crypto";
 import { AppPausedError, createPrismaConnection, type PrismaConnection } from "@realentity/storm-db";
 import { JobQueue, QUEUES, type EventJob } from "@realentity/storm-queue";
-import { AppDefinitionSchema } from "@realentity/storm-shared";
+import { acronymFromTitle, AppDefinitionSchema } from "@realentity/storm-shared";
 import { defaultCatalog } from "@realentity/storm-steps";
 import { TestEnvironment } from "@realentity/storm-testing";
 import { createHash, randomBytes, randomUUID } from "node:crypto";
@@ -53,7 +53,7 @@ describe("a paused App in the worker", () => {
     later = new LaterStarts(db.client, queue);
     triggers = new Triggers(db.client, runner, queue, keys, later);
     handlers = new JobHandlers(db.client, runner, queue, undefined, undefined, undefined, undefined, { triggers });
-    const app = await db.client.app.create({ data: { userId, name: "Shelf" } });
+    const app = await db.client.app.create({ data: { userId, name: "Shelf", acronym: acronymFromTitle("Shelf")! } });
     const version = await db.client.appVersion.create({ data: { appId: app.appId, version: 1, definition: {}, source: SHELF } });
     await db.client.app.update({ where: { appId: app.appId }, data: { currentVersionId: version.appVersionId } });
     appId = app.appId;

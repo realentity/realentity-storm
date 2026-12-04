@@ -1,4 +1,4 @@
-import { Prisma, unfinishedRuns } from "@realentity/storm-db";
+import { apps as appResources, Prisma, unfinishedRuns } from "@realentity/storm-db";
 import {
   appMap,
   withCurrentNames,
@@ -482,7 +482,9 @@ export class AppsService {
     const refs = toJson((await this.appRefsOf(userId, definition, null, pipelines)).refs);
     const appId = await this.unique(() =>
       this.prisma.client.$transaction(async (tx) => {
-        const app = await tx.app.create({ data: { userId, name: definition.name } });
+        // M74: its acronym made from its name, free among the user's Apps; never changed after.
+        const acronym = await appResources.freeAcronym(tx, { userId }, definition.name);
+        const app = await tx.app.create({ data: { userId, name: definition.name, acronym } });
         const version = await tx.appVersion.create({ data: { appId: app.appId, version: 1, definition: toJson(definition), source, refs } });
         await tx.app.update({ where: { appId: app.appId }, data: { currentVersionId: version.appVersionId } });
         return app.appId;

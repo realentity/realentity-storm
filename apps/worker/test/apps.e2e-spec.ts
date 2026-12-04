@@ -1,6 +1,6 @@
 import { createPrismaConnection, type PrismaConnection } from "@realentity/storm-db";
 import { JobQueue, QUEUES, type EventJob } from "@realentity/storm-queue";
-import { AppDefinitionSchema, type AppDefinition } from "@realentity/storm-shared";
+import { acronymFromTitle, AppDefinitionSchema, type AppDefinition } from "@realentity/storm-shared";
 import { TestEnvironment } from "@realentity/storm-testing";
 import { KeyRing } from "@realentity/storm-crypto";
 import { PipelineRunner } from "../src/runner/pipeline-runner";
@@ -59,7 +59,7 @@ describe("M30: entities", () => {
 
   beforeEach(async () => {
     emitted = [];
-    const app = await db.client.app.create({ data: { userId, name: JOB_SEARCH.name } });
+    const app = await db.client.app.create({ data: { userId, name: JOB_SEARCH.name, acronym: acronymFromTitle(JOB_SEARCH.name)! } });
     const version = await db.client.appVersion.create({
       data: { appId: app.appId, version: 1, definition: JOB_SEARCH as never, source: JSON.stringify(JOB_SEARCH) },
     });

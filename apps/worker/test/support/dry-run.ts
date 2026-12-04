@@ -1,6 +1,6 @@
 import { createPrismaConnection, realEvent, type Prisma, type PrismaConnection } from "@realentity/storm-db";
 import { emptyUsage, ModelRouter, type LlmClient, type LlmUsage, type StructuredRequest } from "@realentity/storm-llm";
-import { readAppSource, type AppDefinition, type CompiledDefinition, type EntityField } from "@realentity/storm-shared";
+import { acronymFromTitle, readAppSource, type AppDefinition, type CompiledDefinition, type EntityField } from "@realentity/storm-shared";
 import { defaultCatalog, exampleTriggerData, PipelineCompiler, tryEventWanted } from "@realentity/storm-steps";
 import { TestEnvironment } from "@realentity/storm-testing";
 import { z } from "zod";
@@ -203,7 +203,7 @@ export class DryRuns {
   /** An App from its source, with one item of each of its types, as a used App has. */
   async installApp(source: string): Promise<AppDefinition> {
     const app = readAppSource(source);
-    const created = await this.db.client.app.create({ data: { userId: this.userId, name: app.name } });
+    const created = await this.db.client.app.create({ data: { userId: this.userId, name: app.name, acronym: acronymFromTitle(app.name)! } });
     const version = await this.db.client.appVersion.create({ data: { appId: created.appId, version: 1, definition: {}, source } });
     await this.db.client.app.update({ where: { appId: created.appId }, data: { currentVersionId: version.appVersionId } });
     await addItems(this.db, created.appId, app);

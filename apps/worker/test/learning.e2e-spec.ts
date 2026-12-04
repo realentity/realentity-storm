@@ -1,3 +1,4 @@
+import { acronymFromTitle } from "@realentity/storm-shared";
 import { exampleYaml } from "@realentity/storm-shared/example-files";
 import { applyProposal, createPrismaConnection, type Prisma, type PrismaConnection } from "@realentity/storm-db";
 import {
@@ -229,8 +230,8 @@ describe("learning from the user's decisions (M6)", () => {
 
   // M6-I3
   it("only ACTIVE rules are injected; a step type's and global ones; pipeline-scoped ones only into that pipeline", async () => {
-    const mine = (await db.client.pipeline.create({ data: { userId, name: "Mine" } })).pipelineId;
-    const other = (await db.client.pipeline.create({ data: { userId, name: "Other" } })).pipelineId;
+    const mine = (await db.client.pipeline.create({ data: { userId, name: "Mine", acronym: acronymFromTitle("Mine")! } })).pipelineId;
+    const other = (await db.client.pipeline.create({ data: { userId, name: "Other", acronym: acronymFromTitle("Other")! } })).pipelineId;
     const rule = (text: string, data: Partial<Prisma.RuleUncheckedCreateInput>) =>
       db.client.rule.create({ data: { userId, text, status: "ACTIVE", stepType: "email.draftReply", ...data } });
     await rule("global", { stepType: null });

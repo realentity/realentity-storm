@@ -1,13 +1,5 @@
 import { createPrismaConnection, type PrismaConnection } from "@realentity/storm-db";
-import {
-  type CompilePipelineResponse,
-  type DryRunPipelineResponse,
-  type PipelineDetailView,
-  type PipelineSummaryView,
-  type PipelineVersionView,
-  type RunSummaryView,
-  type StepTypeView,
-} from "@realentity/storm-shared";
+import { acronymFromTitle, type CompilePipelineResponse, type DryRunPipelineResponse, type PipelineDetailView, type PipelineSummaryView, type PipelineVersionView, type RunSummaryView, type StepTypeView } from "@realentity/storm-shared";
 import { randomUUID } from "node:crypto";
 import type request from "supertest";
 import { createTestApp, type TestApp } from "./support/test-app";
@@ -289,7 +281,7 @@ steps:
 
   it("does not show or change another user's pipeline", async () => {
     const other = await db.client.user.create({ data: { email: `other-${randomUUID()}@storm.test` } });
-    const theirs = await db.client.pipeline.create({ data: { userId: other.userId, name: "Theirs" } });
+    const theirs = await db.client.pipeline.create({ data: { userId: other.userId, name: "Theirs", acronym: acronymFromTitle("Theirs")! } });
     await agent.get(`/api/pipelines/${theirs.pipelineId}`).expect(404);
     await agent.post(`/api/pipelines/${theirs.pipelineId}/versions`).send({ source: V1 }).expect(404);
     await agent.post("/api/pipelines/dry-run").send({ source: V1, pipelineId: theirs.pipelineId }).expect(404);

@@ -1,6 +1,6 @@
 import { createPrismaConnection, type PrismaConnection } from "@realentity/storm-db";
 import { QUEUES } from "@realentity/storm-queue";
-import { type LearningView, type RuleView } from "@realentity/storm-shared";
+import { acronymFromTitle, type LearningView, type RuleView } from "@realentity/storm-shared";
 import { TestEnvironment } from "@realentity/storm-testing";
 import type request from "supertest";
 import { createTestApp, type TestApp } from "./support/test-app";
@@ -21,7 +21,7 @@ describe("rules, suggestions and reflection", () => {
   });
 
   beforeEach(async () => {
-    pipelineId = (await db.client.pipeline.create({ data: { userId, name: "Recruiter replies" } })).pipelineId;
+    pipelineId = (await db.client.pipeline.create({ data: { userId, name: "Recruiter replies", acronym: acronymFromTitle("Recruiter replies")! } })).pipelineId;
   });
 
   afterEach(async () => {

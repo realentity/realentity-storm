@@ -1,6 +1,6 @@
 import { KeyRing, openField, sealField } from "@realentity/storm-crypto";
 import { createPrismaConnection, lockItems, type Prisma, type PrismaConnection } from "@realentity/storm-db";
-import { isSealed, sealedAt, type SealedValue } from "@realentity/storm-shared";
+import { acronymFromTitle, isSealed, sealedAt, type SealedValue } from "@realentity/storm-shared";
 import { defaultCatalog } from "@realentity/storm-steps";
 import { TestEnvironment } from "@realentity/storm-testing";
 import { randomBytes, randomUUID } from "node:crypto";
@@ -45,7 +45,7 @@ describe("encrypted fields in pipelines", () => {
   });
 
   beforeEach(async () => {
-    const app = await db.client.app.create({ data: { userId, name: "Secrets" } });
+    const app = await db.client.app.create({ data: { userId, name: "Secrets", acronym: acronymFromTitle("Secrets")! } });
     const version = await db.client.appVersion.create({ data: { appId: app.appId, version: 1, definition: {}, source: SECRETS } });
     await db.client.app.update({ where: { appId: app.appId }, data: { currentVersionId: version.appVersionId } });
     appId = app.appId;
