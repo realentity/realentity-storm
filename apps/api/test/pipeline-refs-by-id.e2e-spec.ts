@@ -1,5 +1,6 @@
 import { createPrismaConnection, type PrismaConnection } from "@realentity/storm-db";
 import {
+  type AppCheckView,
   type AppDetailView,
   type CompilePipelineResponse,
   type CompiledDefinition,
@@ -232,5 +233,47 @@ policy: { allowedDomains: [status.example.org] }
       .send({ source: follower("Jobs", "Second"), pipelineId: watcher.pipelineId, bindings: { pipelines: { Jobs: jobs.pipelineId } } })
       .expect(200)).body as CompilePipelineResponse;
     expect(chosen.result.ok && chosen.result.definition.refs?.pipelines).toEqual({ Jobs: jobs.pipelineId });
+  });
+
+  // M72-T10: the designer's check says what each button's pipeline is bound to, by id, and what a save would ask
+  describe("the App check", () => {
+    const check = async (body: object) => (await agent.post("/api/apps/check").send(body).expect(201)).body as AppCheckView;
+
+    it("a button bound to none, though one has its name now: none, and what a save asks; one picked: bound, and a change", async () => {
+      const app = (await agent.post("/api/apps").send({ source: appSource("Weekly digest") }).expect(201)).body as AppDetailView;
+      const digest = await newPipeline(pipelineSource("Weekly digest"));
+      expect(await check({ source: appSource("Weekly digest"), appId: app.appId })).toMatchObject({
+        buttons: {},
+        asked: ['"Weekly digest" named no pipeline when this was saved, and names one now: choose whether it is the one'],
+        changes: [],
+      });
+      const picked = await check({ source: appSource("Weekly digest"), appId: app.appId, bindings: { pipelines: { "Weekly digest": digest.pipelineId } } });
+      expect(picked).toMatchObject({ buttons: { "Weekly digest": digest.pipelineId }, asked: [], changes: ['"Weekly digest" is the pipeline "Weekly digest"'] });
+    });
+
+    it("one held: bound under its name now; another picked, or none, is a change", async () => {
+      const digest = await newPipeline(pipelineSource("Weekly digest"));
+      const other = await newPipeline(pipelineSource("Other"));
+      const app = (await agent.post("/api/apps").send({ source: appSource("Weekly digest") }).expect(201)).body as AppDetailView;
+      expect(await check({ source: appSource("Weekly digest"), appId: app.appId })).toMatchObject({ buttons: { "Weekly digest": digest.pipelineId }, asked: [] });
+      const moved = await check({ source: appSource("Other"), appId: app.appId, bindings: { pipelines: { Other: other.pipelineId } } });
+      expect(moved).toMatchObject({ buttons: { Other: other.pipelineId }, asked: [] });
+      expect(moved.changes).toContain('"Other" is the pipeline "Other"');
+      const none = await check({ source: appSource("Weekly digest"), appId: app.appId, bindings: { pipelines: { "Weekly digest": null } } });
+      expect(none).toMatchObject({ buttons: {}, asked: [], changes: ['"Weekly digest" is no pipeline'] });
+    });
+
+    it("a new App's: the pipeline of that name, nothing asked; one picked that isn't there is refused", async () => {
+      const digest = await newPipeline(pipelineSource("Weekly digest"));
+      expect(await check({ source: appSource("Weekly digest") })).toMatchObject({ buttons: { "Weekly digest": digest.pipelineId }, asked: [], changes: [] });
+      await agent
+        .post("/api/apps/check")
+        .send({ source: appSource("Weekly digest"), bindings: { pipelines: { "Weekly digest": "00000000-0000-4000-8000-000000000000" } } })
+        .expect(404);
+    });
+
+    it("an App that doesn't read: no buttons, nothing asked", async () => {
+      expect(await check({ source: "name: [" })).toMatchObject({ ok: false, buttons: {}, asked: [] });
+    });
   });
 });

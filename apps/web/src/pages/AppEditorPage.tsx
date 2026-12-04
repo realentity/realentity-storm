@@ -1,12 +1,13 @@
 import {
   checkAppSource,
+  setButtonRuns,
   tabOf,
   type AppCheckView,
   type AppDesignerTab,
   type AppDraftConflictView,
   type AppIssue,
   type AppUsedByView,
-  type ReferenceBindings,
+  type AppDefinition,
   type ReferenceConflictView,
 } from "@realentity/storm-shared";
 import { IconAlertTriangle, IconArrowBackUp, IconCircleCheck, IconDeviceFloppy, IconFile, IconLoader2 } from "@tabler/icons-react";
@@ -21,6 +22,7 @@ import { DraftTypeCard } from "../components/DraftTypeCard";
 import { BuilderMarksBanner, EditorChat } from "../components/EditorChat";
 import { PagesDesigner } from "../components/PagesDesigner";
 import { ReferenceQuestions } from "../components/ReferenceQuestions";
+import { PipelinePick, type PipelinePicks } from "../components/PipelinePick";
 import { RenameNote } from "../components/RenameNote";
 import { appMarks, type BuilderMarks } from "../lib/builder-marks";
 import { focusOf } from "../lib/focus";
@@ -31,7 +33,7 @@ import { UsedByList } from "../components/UsedByList";
 import { APP_TEMPLATES, EMPTY_APP } from "../lib/apps";
 import { agreedTo, conflictOf, type SaveAnswers } from "../lib/draft-conflict";
 import { api } from "../lib/endpoints";
-import { bindingsFor, NOTHING_PICKED, referenceConflictOf, withAnswers } from "../lib/reference-conflict";
+import { bindingsFor, NOTHING_PICKED, referenceConflictOf, withAnswers, type Picked } from "../lib/reference-conflict";
 import { asObject, loose, text } from "../lib/loose-app";
 import { useAction, useLoad } from "../lib/use-load";
 
@@ -66,15 +68,18 @@ export function AppEditorPage() {
   const [line, setLine] = useState<number | null>(null);
   /** What the YAML was before each of the designer's edits, for Undo (typing on the YAML tab is its own). */
   const [undo, setUndo] = useState<string[]>([]);
-  const check = useCheck(source, appId);
+  const [picked, setPicked] = useState<Picked>(NOTHING_PICKED);
+  const check = useCheck(source, appId, bindingsFor(picked, null)?.pipelines);
   // M38-T5: what the user is on (sent to the builder), and what its proposal changed once used here.
   const [focus, setFocus] = useState<string | undefined>(undefined);
   const [marks, setMarks] = useState<BuilderMarks | null>(null);
   const action = useAction();
   // M66-T4: a save that other Apps' uses would no longer fit asks first.
   const [asking, setAsking] = useState<{ usedBy: AppUsedByView[]; answers: SaveAnswers } | null>(null);
-  // M72-T10: what a save asked first (the pipelines its buttons run), for this YAML; answered by id, with the same save.
+  // M72-T10: what a save asked first (the pipelines its buttons run), for this YAML; and what was picked or answered, by
+  // id: it goes with each check and save while the YAML names the same.
   const [askedRefs, setAskedRefs] = useState<{ source: string; conflict: ReferenceConflictView; answers: SaveAnswers } | null>(null);
+  const pipelines = useLoad(() => api.pipelines.list(), []);
 
   useEffect(() => {
     if (source !== null) return;
@@ -116,7 +121,7 @@ export function AppEditorPage() {
   };
   const entities = Object.fromEntries((existing.data?.types ?? []).map((t) => [t.name, t.entities]));
 
-  const save = async (answers: SaveAnswers = {}, bindings?: ReferenceBindings) => {
+  const save = async (answers: SaveAnswers = {}, bindings = bindingsFor(picked, null)) => {
     setAsking(null);
     setAskedRefs(null);
     if (appId) {
@@ -256,7 +261,7 @@ export function AppEditorPage() {
                 busy={action.busy}
                 action="Save"
                 onAnswer={(choices) => {
-                  void save(askedRefs.answers, bindingsFor(withAnswers(NOTHING_PICKED, askedRefs.conflict.questions, choices), null));
+                  void save(askedRefs.answers, bindingsFor(withAnswers(picked, askedRefs.conflict.questions, choices), null));
                 }}
                 onCancel={() => {
                   setAskedRefs(null);
@@ -338,6 +343,19 @@ export function AppEditorPage() {
         </div>
         <div className={`${wide ? "col-12" : "col-xl-4"} d-flex flex-column gap-3`}>
           <CheckCard check={check} isNew={!appId} />
+          {/* M72-T10: what its buttons start, picked by id; Save all of a draft keeps them as held (it takes no picks). */}
+          {!draftId && (
+            <ButtonsCard
+              runs={buttonRunsOf(source)}
+              picks={{
+                pipelines: (pipelines.data ?? []).filter((p) => p.currentVersion !== null).map((p) => ({ id: p.pipelineId, name: p.name })),
+                bound: { ...check.result?.buttons, ...picked.pipelines },
+                onPick: (name, id) => setPicked((p) => ({ ...p, pipelines: { ...p.pipelines, [name]: id } })),
+              }}
+              onName={(from, to) => edit((s) => setButtonRuns(s, from, to))}
+              editable={editable}
+            />
+          )}
           {asking && (
             <AskModal
               usedBy={asking.usedBy}
@@ -371,7 +389,7 @@ export function AppEditorPage() {
 }
 
 /** The draft checked a moment after typing stops; the last answer kept while the next one comes. */
-function useCheck(source: string | null, appId: string | undefined) {
+function useCheck(source: string | null, appId: string | undefined, pipelines?: Record<string, string | null>) {
   const [result, setResult] = useState<{ source: string; view: AppCheckView } | null>(null);
   const [error, setError] = useState<unknown>(null);
   const latest = useRef(0);
@@ -380,7 +398,7 @@ function useCheck(source: string | null, appId: string | undefined) {
     const ticket = ++latest.current;
     const timer = setTimeout(() => {
       api.apps
-        .check(source, appId)
+        .check(source, appId, pipelines)
         .then((view) => {
           if (ticket !== latest.current) return;
           setResult({ source, view });
@@ -389,7 +407,9 @@ function useCheck(source: string | null, appId: string | undefined) {
         .catch((e: unknown) => ticket === latest.current && setError(e));
     }, 400);
     return () => clearTimeout(timer);
-  }, [source, appId]);
+    // The picks by what they are, not by the object made each render.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [source, appId, JSON.stringify(pipelines ?? null)]);
   return { result: result?.view ?? null, checking: result?.source !== source && !error, error };
 }
 
@@ -504,6 +524,16 @@ function CheckCard({ check, isNew }: { check: ReturnType<typeof useCheck>; isNew
           </div>
         )}
         {view && <DataIssues issues={view.data} testId="app-data-issues" />}
+        {view && view.asked.length > 0 && (
+          <div data-testid="app-asked">
+            <div className="fw-bold mb-1">Save will ask</div>
+            <ul className="small mb-0 ps-3">
+              {view.asked.map((a) => (
+                <li key={a}>{a}</li>
+              ))}
+            </ul>
+          </div>
+        )}
         {!isNew && view && view.errors.length === 0 && (
           <div data-testid="app-changes">
             <div className="fw-bold mb-1">What changes</div>
@@ -598,5 +628,39 @@ function AskModal({ usedBy, onClose, onSave }: Readonly<{ usedBy: AppUsedByView[
       <p>After this save, each of these will need its data chosen again (or its App changed):</p>
       <UsedByList usedBy={usedBy} />
     </Modal>
+  );
+}
+
+/** The pipelines its buttons' `run` names, as written (the YAML read as it is). */
+function buttonRunsOf(source: string): string[] {
+  const definition: AppDefinition | null = checkAppSource(source).definition;
+  return [...new Set((definition?.pages ?? []).flatMap((p) => ("actions" in p ? p.actions.map((a) => a.run) : [])))];
+}
+
+/**
+ * M72-T10 (references by id): what each of its buttons starts, picked from the user's pipelines: shown as it is bound,
+ * by id, or bound to none; a pick writes the pipeline's name in each button that names it, and binds it by id.
+ */
+function ButtonsCard({
+  runs,
+  picks,
+  onName,
+  editable,
+}: Readonly<{ runs: string[]; picks: PipelinePicks; onName: (from: string, to: string) => void; editable: boolean }>) {
+  if (runs.length === 0) return null;
+  return (
+    <div className="card" data-testid="app-buttons">
+      <div className="card-header">
+        <h3 className="card-title">What its buttons start</h3>
+      </div>
+      <div className="card-body d-flex flex-column gap-2">
+        {runs.map((run) => (
+          <div key={run} className="d-flex align-items-center gap-2 small" data-testid="app-button-run" data-run={run}>
+            <span className="text-secondary">Buttons running &quot;{run}&quot;:</span>
+            <PipelinePick name={run} picks={picks} onName={(to) => onName(run, to)} disabled={!editable} label={`The pipeline "${run}" names`} testId="button-pipeline" />
+          </div>
+        ))}
+      </div>
+    </div>
   );
 }

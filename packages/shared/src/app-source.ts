@@ -189,6 +189,8 @@ export const AppCheckRequestSchema = z
     source: z.string().max(200_000),
     /** The App it is a draft of: its pipelines are compiled against the draft, and what changes is listed. */
     appId: z.uuid().optional(),
+    /** M72-T10: the pipelines its buttons run, as picked in the designer, by the name in the text (null: none). */
+    bindings: z.object({ pipelines: z.record(z.string().min(1).max(200), z.uuid().nullable()).optional() }).strict().optional(),
   })
   .strict();
 export type AppCheckRequest = z.infer<typeof AppCheckRequestSchema>;
@@ -206,6 +208,10 @@ export interface AppCheckView {
   usedBy: AppUsedByView[];
   /** M72-T7e: what the saved data doesn't allow: Save refuses it. */
   data: AppIssue[];
+  /** M72-T10: the pipeline each of its buttons' `run` names is bound to, by id (one bound to none: absent). */
+  buttons: Record<string, string>;
+  /** M72-T10: what a Save would ask first of the pipelines its buttons run, for a selector each. */
+  asked: string[];
 }
 
 /** A replaced node keeps the comment on its line. */
