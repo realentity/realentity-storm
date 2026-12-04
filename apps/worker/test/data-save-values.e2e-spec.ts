@@ -1,7 +1,7 @@
 import { KeyRing, openField } from "@realentity/storm-crypto";
 import { createPrismaConnection, type PrismaConnection } from "@realentity/storm-db";
 import { recordFile, storeFile } from "@realentity/storm-files";
-import { isSealed, type SealedValue } from "@realentity/storm-shared";
+import { acronymFromTitle, isSealed, type SealedValue } from "@realentity/storm-shared";
 import { defaultCatalog } from "@realentity/storm-steps";
 import { TestEnvironment } from "@realentity/storm-testing";
 import { randomBytes, randomUUID } from "node:crypto";
@@ -49,7 +49,7 @@ describe("data.save over what pipelines wrote before", () => {
   });
 
   beforeEach(async () => {
-    const app = await db.client.app.create({ data: { userId, name: "Cases" } });
+    const app = await db.client.app.create({ data: { userId, name: "Cases", acronym: acronymFromTitle("Cases")! } });
     const version = await db.client.appVersion.create({ data: { appId: app.appId, version: 1, definition: {}, source: CASES } });
     await db.client.app.update({ where: { appId: app.appId }, data: { currentVersionId: version.appVersionId } });
     appId = app.appId;

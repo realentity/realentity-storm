@@ -1,3 +1,4 @@
+import { acronymFromTitle } from "@realentity/storm-shared";
 import { exampleYaml } from "@realentity/storm-shared/example-files";
 import { createPrismaConnection, type PrismaConnection } from "@realentity/storm-db";
 import { defaultCatalog, PipelineCompiler } from "@realentity/storm-steps";
@@ -85,7 +86,7 @@ describe("M29: data.map and data.alert", () => {
   describe("M29-I1: data.alert", () => {
     let pipelineId: string;
     beforeEach(async () => {
-      pipelineId = (await db.client.pipeline.create({ data: { userId, name: "Alerts" } })).pipelineId;
+      pipelineId = (await db.client.pipeline.create({ data: { userId, name: "Alerts", acronym: acronymFromTitle("Alerts")! } })).pipelineId;
     });
 
     const context = (dryRun = false, stepKey = "cold"): StepContext => ({

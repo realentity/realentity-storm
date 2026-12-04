@@ -1,5 +1,5 @@
 import { createPrismaConnection, type PrismaConnection } from "@realentity/storm-db";
-import { type TelegramMessage } from "@realentity/storm-shared";
+import { acronymFromTitle, type TelegramMessage } from "@realentity/storm-shared";
 import { TestEnvironment } from "@realentity/storm-testing";
 import { MorningBrief, type BriefEvent } from "../src/jobs/morning-brief";
 import { createVersion } from "./support/test-steps";
@@ -66,7 +66,7 @@ describe("morning brief", () => {
     await run(jobs, "FAILED", 3, "a dry run", true);
 
     // M71: a Bills App's unpaid bills are its own pipeline's message (Bills due soon), not the brief's.
-    const { appId } = await db.client.app.create({ data: { userId, name: "Bills" } });
+    const { appId } = await db.client.app.create({ data: { userId, name: "Bills", acronym: acronymFromTitle("Bills")! } });
     const bill = (issuer: string, amount: number, dueDate: string, paid = false) =>
       db.client.dataEntity.create({
         data: {

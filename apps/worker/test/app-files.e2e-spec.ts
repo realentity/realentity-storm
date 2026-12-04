@@ -1,3 +1,4 @@
+import { acronymFromTitle } from "@realentity/storm-shared";
 import { createPrismaConnection, type PrismaConnection } from "@realentity/storm-db";
 import { emptyUsage, ModelRouter, type LlmClient, type LlmFile, type LlmUsage, type StructuredRequest } from "@realentity/storm-llm";
 import { type EmailMessage } from "@realentity/storm-steps";
@@ -70,7 +71,7 @@ describe("an App's files in pipelines", () => {
   });
 
   beforeEach(async () => {
-    const app = await db.client.app.create({ data: { userId, name: "Papers" } });
+    const app = await db.client.app.create({ data: { userId, name: "Papers", acronym: acronymFromTitle("Papers")! } });
     const version = await db.client.appVersion.create({ data: { appId: app.appId, version: 1, definition: {}, source: PAPERS } });
     await db.client.app.update({ where: { appId: app.appId }, data: { currentVersionId: version.appVersionId } });
     appId = app.appId;
@@ -196,7 +197,7 @@ describe("an App's files in pipelines", () => {
     expect(document).toMatchObject({ name: "invoice.pdf", mime: "application/pdf" });
 
     // Another App's pipeline can't read them; nor can a made-up id.
-    const other = await db.client.app.create({ data: { userId, name: "Other" } });
+    const other = await db.client.app.create({ data: { userId, name: "Other", acronym: acronymFromTitle("Other")! } });
     await expect(extract.execute({ files: [item.scan], fields: { merchant: "the shop" }, timeZone: "Europe/Sofia" }, { ...context(false, "Other"), appId: other.appId })).rejects.toThrow(
       /No file .* in this pipeline's App/,
     );

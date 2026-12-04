@@ -1,7 +1,7 @@
 import { exampleYaml } from "@realentity/storm-shared/example-files";
 import { KeyRing, seal } from "@realentity/storm-crypto";
 import { createPrismaConnection, type Prisma, type PrismaConnection } from "@realentity/storm-db";
-import { readAppSource, sealedAt } from "@realentity/storm-shared";
+import { acronymFromTitle, readAppSource, sealedAt } from "@realentity/storm-shared";
 import { defaultCatalog, PipelineCompiler } from "@realentity/storm-steps";
 import { TestEnvironment } from "@realentity/storm-testing";
 import sodium from "libsodium-wrappers";
@@ -111,7 +111,7 @@ describe("Lockbox sync", () => {
   /** Lockbox with its entries, a GitHub owner holding a token credential (allowed on `hosts`), and Sync saved. */
   async function lockbox(hosts = ["api.github.com"], kind = "user") {
     const appSource = exampleYaml("apps/lockbox.yaml");
-    const app = await db.client.app.create({ data: { userId, name: "Lockbox" } });
+    const app = await db.client.app.create({ data: { userId, name: "Lockbox", acronym: acronymFromTitle("Lockbox")! } });
     const version = await db.client.appVersion.create({ data: { appId: app.appId, version: 1, definition: {}, source: appSource } });
     await db.client.app.update({ where: { appId: app.appId }, data: { currentVersionId: version.appVersionId } });
     const vault = new CredentialVault(db.client, keys);

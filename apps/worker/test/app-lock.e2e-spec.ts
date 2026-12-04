@@ -1,3 +1,4 @@
+import { acronymFromTitle } from "@realentity/storm-shared";
 import { createPrismaConnection, lockAppAlone, lockAppShared, lockItems, type Prisma, type PrismaConnection } from "@realentity/storm-db";
 import { recordFile, storeFile } from "@realentity/storm-files";
 import { defaultCatalog } from "@realentity/storm-steps";
@@ -50,7 +51,7 @@ describe("data.save while its App or its items change", () => {
   beforeEach(async () => {
     root = await mkdtemp(join(tmpdir(), "storm-worker-app-lock-"));
     told = [];
-    const app = await db.client.app.create({ data: { userId, name: "Papers" } });
+    const app = await db.client.app.create({ data: { userId, name: "Papers", acronym: acronymFromTitle("Papers")! } });
     appId = app.appId;
     const version = await db.client.appVersion.create({ data: { appId, version: 1, definition: {}, source: PAPERS } });
     await db.client.app.update({ where: { appId }, data: { currentVersionId: version.appVersionId } });

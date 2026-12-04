@@ -2,7 +2,7 @@ import { exampleYaml } from "@realentity/storm-shared/example-files";
 import { KeyRing, payloadHash } from "@realentity/storm-crypto";
 import { createPrismaConnection, type Prisma, type PrismaConnection } from "@realentity/storm-db";
 import { emptyUsage, ModelRouter, type LlmClient, type LlmUsage, type StructuredRequest } from "@realentity/storm-llm";
-import { readAppSource } from "@realentity/storm-shared";
+import { acronymFromTitle, readAppSource } from "@realentity/storm-shared";
 import { defaultCatalog, PipelineCompiler } from "@realentity/storm-steps";
 import { TestEnvironment } from "@realentity/storm-testing";
 import { type z } from "zod";
@@ -72,7 +72,7 @@ describe("examples/apps/bills.yaml", () => {
   }, 120_000);
 
   beforeEach(async () => {
-    const created = await db.client.app.create({ data: { userId, name: "Bills" } });
+    const created = await db.client.app.create({ data: { userId, name: "Bills", acronym: acronymFromTitle("Bills")! } });
     const version = await db.client.appVersion.create({ data: { appId: created.appId, version: 1, definition: {}, source } });
     await db.client.app.update({ where: { appId: created.appId }, data: { currentVersionId: version.appVersionId } });
     appId = created.appId;

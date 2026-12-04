@@ -215,7 +215,14 @@ model Pipeline {
   userId           String   @db.Uuid
   user             User     @relation(fields: [userId], references: [userId], onDelete: Cascade)
   /// Unique per user among saved pipelines (M39-T1): a partial unique index in its migration, which Prisma can't express.
+  /// M74: what people read (its title).
   name             String
+  /// M74 (everything by id): the text's key, never changed: unique in its App, or among the user's pipelines of no App
+  /// (a partial unique index in its migration).
+  acronym          String
+  /// M74: the App its current version is in (its `refs.appId`), kept by every save; null: none.
+  appId            String?  @db.Uuid
+  app              App?     @relation(fields: [appId], references: [appId], onDelete: SetNull)
   enabled          Boolean  @default(false) // runs on its schedule
   /// Keeps running when the monthly LLM budget is exhausted (docs/design.md §5).
   essential        Boolean  @default(false)
@@ -236,6 +243,7 @@ model Pipeline {
   alertStates  AlertState[]
 
   @@index([userId])
+  @@unique([appId, acronym])
   @@map("Pipelines")
 }
 
@@ -794,7 +802,10 @@ model App {
   appId            String   @id @default(uuid()) @db.Uuid
   userId           String   @db.Uuid
   user             User     @relation(fields: [userId], references: [userId], onDelete: Cascade)
+  /// M74: what people read (its title).
   name             String
+  /// M74 (everything by id): the text's key, unique among the user's Apps, never changed.
+  acronym          String
   currentVersionId String?  @db.Uuid
   /// M40: { id, needs }: the example it was installed from; its App page shows a checklist of what is left (M40-T3).
   example          Json?
@@ -819,8 +830,11 @@ model App {
   uses         AppUse[] @relation("AppUses")
   /// M66: the uses its types fill in other Apps.
   usedBy       AppUse[] @relation("AppUsedBy")
+  /// M74: the pipelines its current versions are in.
+  pipelines    Pipeline[]
 
   @@unique([userId, name])
+  @@unique([userId, acronym])
   @@map("Apps")
 }
 

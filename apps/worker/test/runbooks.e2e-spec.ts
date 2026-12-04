@@ -1,6 +1,6 @@
 import { KeyRing, payloadHash } from "@realentity/storm-crypto";
 import { createPrismaConnection, type Prisma, type PrismaConnection, type Proposal } from "@realentity/storm-db";
-import { entityItem, readAppSource, sealedAt } from "@realentity/storm-shared";
+import { acronymFromTitle, entityItem, readAppSource, sealedAt } from "@realentity/storm-shared";
 import { exampleYaml } from "@realentity/storm-shared/example-files";
 import { defaultCatalog, PipelineCompiler } from "@realentity/storm-steps";
 import { TestEnvironment } from "@realentity/storm-testing";
@@ -62,7 +62,7 @@ describe("examples/apps/server-ops.yaml: runbooks", () => {
 
   beforeEach(async () => {
     hooks.received = [];
-    const app = await db.client.app.create({ data: { userId, name: "Server ops" } });
+    const app = await db.client.app.create({ data: { userId, name: "Server ops", acronym: acronymFromTitle("Server ops")! } });
     const version = await db.client.appVersion.create({ data: { appId: app.appId, version: 1, definition: {}, source } });
     await db.client.app.update({ where: { appId: app.appId }, data: { currentVersionId: version.appVersionId } });
     appId = app.appId;

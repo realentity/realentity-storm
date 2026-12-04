@@ -1,7 +1,7 @@
 import { exampleYaml } from "@realentity/storm-shared/example-files";
 import { createPrismaConnection, type PrismaConnection } from "@realentity/storm-db";
 import { ModelRouter, type LlmClient } from "@realentity/storm-llm";
-import { readAppSource } from "@realentity/storm-shared";
+import { acronymFromTitle, readAppSource } from "@realentity/storm-shared";
 import { defaultCatalog, PipelineCompiler } from "@realentity/storm-steps";
 import { TestEnvironment } from "@realentity/storm-testing";
 import { createServer, type Server } from "node:http";
@@ -86,7 +86,7 @@ describe("examples/apps/prices.yaml", () => {
   beforeEach(async () => {
     shops.pages.clear();
     shops.requested.length = 0;
-    const created = await db.client.app.create({ data: { userId, name: "Prices" } });
+    const created = await db.client.app.create({ data: { userId, name: "Prices", acronym: acronymFromTitle("Prices")! } });
     const version = await db.client.appVersion.create({ data: { appId: created.appId, version: 1, definition: {}, source } });
     await db.client.app.update({ where: { appId: created.appId }, data: { currentVersionId: version.appVersionId } });
     appId = created.appId;

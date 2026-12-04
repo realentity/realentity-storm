@@ -9,3 +9,5 @@ export * from "./topic-costs";
 export * from "./email-senders";
 export * from "./try-event";
 export * from "./resources/resolver";
+export * from "./resources/apps";
+export * from "./resources/pipelines";

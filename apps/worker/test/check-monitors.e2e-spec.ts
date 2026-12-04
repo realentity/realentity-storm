@@ -1,6 +1,6 @@
 import { exampleYaml } from "@realentity/storm-shared/example-files";
 import { createPrismaConnection, type Prisma, type PrismaConnection } from "@realentity/storm-db";
-import { readAppSource } from "@realentity/storm-shared";
+import { acronymFromTitle, readAppSource } from "@realentity/storm-shared";
 import { defaultCatalog, PipelineCompiler } from "@realentity/storm-steps";
 import { TestEnvironment } from "@realentity/storm-testing";
 import { execFileSync } from "node:child_process";
@@ -75,7 +75,7 @@ describe("checks and monitors", () => {
 
   beforeEach(async () => {
     healthy = true;
-    const app = await db.client.app.create({ data: { userId, name: "Server ops" } });
+    const app = await db.client.app.create({ data: { userId, name: "Server ops", acronym: acronymFromTitle("Server ops")! } });
     const version = await db.client.appVersion.create({ data: { appId: app.appId, version: 1, definition: {}, source: SERVER_OPS } });
     await db.client.app.update({ where: { appId: app.appId }, data: { currentVersionId: version.appVersionId } });
     appId = app.appId;

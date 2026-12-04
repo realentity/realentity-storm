@@ -1,5 +1,5 @@
 import { createPrismaConnection, type PrismaConnection } from "@realentity/storm-db";
-import { type AppDetailView, type AppEntityView, type AppListView, type AppUseChoiceView, type AppUseView } from "@realentity/storm-shared";
+import { acronymFromTitle, type AppDetailView, type AppEntityView, type AppListView, type AppUseChoiceView, type AppUseView } from "@realentity/storm-shared";
 import type request from "supertest";
 import { createTestApp, type TestApp } from "./support/test-app";
 
@@ -190,7 +190,7 @@ describe("pages through a use (M66)", () => {
 
   it("another user's App chosen for it reads nothing", async () => {
     const other = await db.client.user.create({ data: { email: `other-${Date.now()}@storm.test` } });
-    const theirs = await db.client.app.create({ data: { userId: other.userId, name: "Bills" } });
+    const theirs = await db.client.app.create({ data: { userId: other.userId, name: "Bills", acronym: acronymFromTitle("Bills")! } });
     const version = await db.client.appVersion.create({ data: { appId: theirs.appId, version: 1, definition: {}, source: BILLS() } });
     await db.client.app.update({ where: { appId: theirs.appId }, data: { currentVersionId: version.appVersionId } });
     await bill(theirs.appId, "theirs-11", { issuer: "Their Co" });

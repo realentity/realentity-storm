@@ -1,5 +1,5 @@
 import { pipelineCost } from "../runs/run-costs";
-import { Prisma, type PipelineVersion } from "@realentity/storm-db";
+import { pipelines as pipelineResources, Prisma, type PipelineVersion } from "@realentity/storm-db";
 import { JobQueue } from "@realentity/storm-queue";
 import {
   emptySlots,
@@ -111,7 +111,7 @@ export class PipelinesService {
     if (taken) throw new ConflictException(taken);
     await this.savePointsOf(userId, compiled, null, appIds);
     const pipeline = await this.prisma.client.$transaction(async (tx) => {
-      const created = await tx.pipeline.create({ data: { userId, name: compiled.definition.name } });
+      const created = await tx.pipeline.create({ data: await this.newPipeline(tx, userId, compiled) });
       const version = await tx.pipelineVersion.create({
         data: {
           pipelineId: created.pipelineId,
@@ -216,7 +216,8 @@ export class PipelinesService {
         }
         await tx.pipeline.update({
           where: { pipelineId },
-          data: { currentVersionId: saved.pipelineVersionId, name: compiled.definition.name },
+          // M74: the App it is in is its current version's.
+          data: { currentVersionId: saved.pipelineVersionId, name: compiled.definition.name, appId: compiled.definition.refs?.appId ?? null },
         });
       }),
     );
@@ -229,6 +230,15 @@ export class PipelinesService {
     );
     await this.bindings.fillWhereOneFits(userId, { pipelineId }, compiled.definition.needs ?? {});
     if (pipeline.enabled) await this.prisma.afterCommit(() => this.commands.sync(userId));
+  }
+
+  /**
+   * M74: a new pipeline's row: its name, its acronym made from it (free among all the user's pipelines; never changed
+   * after) and the App its first version is in.
+   */
+  private async newPipeline(tx: Prisma.TransactionClient, userId: string, { definition }: Compiled): Promise<Prisma.PipelineUncheckedCreateInput> {
+    const acronym = await pipelineResources.freeAcronym(tx, { userId }, definition.name);
+    return { userId, name: definition.name, acronym, appId: definition.refs?.appId ?? null };
   }
 
   /** The Apps a save of this is in: the one it goes to, and the one its version now is in. */
@@ -264,7 +274,7 @@ export class PipelinesService {
         if (pipelineId) await holdPipeline(this.prisma, userId, pipelineId);
         const pipeline = pipelineId
           ? await tx.pipeline.findFirst({ where: { pipelineId, userId } })
-          : await tx.pipeline.create({ data: { userId, name: compiled.definition.name } });
+          : await tx.pipeline.create({ data: await this.newPipeline(tx, userId, compiled) });
         if (!pipeline) throw new NotFoundException();
         const current = pipeline.currentVersionId
           ? await tx.pipelineVersion.findUniqueOrThrow({ where: { pipelineVersionId: pipeline.currentVersionId } })

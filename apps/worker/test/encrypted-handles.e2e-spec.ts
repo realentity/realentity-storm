@@ -1,6 +1,6 @@
 import { KeyRing, payloadHash } from "@realentity/storm-crypto";
 import { createPrismaConnection, type Prisma, type PrismaConnection } from "@realentity/storm-db";
-import { readAppSource, sealedAt, sealedToken } from "@realentity/storm-shared";
+import { acronymFromTitle, readAppSource, sealedAt, sealedToken } from "@realentity/storm-shared";
 import { TestEnvironment } from "@realentity/storm-testing";
 import { createServer, type Server } from "node:http";
 import { type AddressInfo, BlockList } from "node:net";
@@ -97,7 +97,7 @@ describe("encrypted fields sent by http.request", () => {
   });
 
   it("opens it only as the approved request is sent: the gate, the LLM step, the run and the answer hold ***", async () => {
-    const app = await db.client.app.create({ data: { userId, name: "Deploy secrets" } });
+    const app = await db.client.app.create({ data: { userId, name: "Deploy secrets", acronym: acronymFromTitle("Deploy secrets")! } });
     const version = await db.client.appVersion.create({ data: { appId: app.appId, version: 1, definition: {}, source: APP } });
     await db.client.app.update({ where: { appId: app.appId }, data: { currentVersionId: version.appVersionId } });
     const vault = new CredentialVault(db.client, keys);
@@ -159,7 +159,7 @@ describe("encrypted fields sent by http.request", () => {
     await transformsReady();
     const pair = sodium.crypto_box_keypair();
     const publicKey = sodium.to_base64(pair.publicKey, sodium.base64_variants.ORIGINAL);
-    const app = await db.client.app.create({ data: { userId, name: "Deploy secrets" } });
+    const app = await db.client.app.create({ data: { userId, name: "Deploy secrets", acronym: acronymFromTitle("Deploy secrets")! } });
     const version = await db.client.appVersion.create({ data: { appId: app.appId, version: 1, definition: {}, source: APP } });
     await db.client.app.update({ where: { appId: app.appId }, data: { currentVersionId: version.appVersionId } });
     const vault = new CredentialVault(db.client, keys);

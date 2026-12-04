@@ -1,5 +1,5 @@
 import { createPrismaConnection, type PrismaConnection } from "@realentity/storm-db";
-import { type AppCheckView, type AppDetailView, type AppMapView, type AppUseView, type ChecklistView } from "@realentity/storm-shared";
+import { acronymFromTitle, type AppCheckView, type AppDetailView, type AppMapView, type AppUseView, type ChecklistView } from "@realentity/storm-shared";
 import type request from "supertest";
 import { createTestApp, type TestApp } from "./support/test-app";
 
@@ -99,7 +99,7 @@ describe("an App's uses of other Apps' types (M66)", () => {
   // M66-S1 (this branch's half): another user's App's uses are neither read nor set
   it("another user's App: its uses not found, nor set", async () => {
     const other = await db.client.user.create({ data: { email: `other-${Date.now()}@storm.test` } });
-    const theirs = await db.client.app.create({ data: { userId: other.userId, name: "Theirs" } });
+    const theirs = await db.client.app.create({ data: { userId: other.userId, name: "Theirs", acronym: acronymFromTitle("Theirs")! } });
     const version = await db.client.appVersion.create({ data: { appId: theirs.appId, version: 1, definition: {}, source: REPORT("Theirs") } });
     await db.client.app.update({ where: { appId: theirs.appId }, data: { currentVersionId: version.appVersionId } });
     const bills = await install(BILLS("Bills"));
@@ -152,7 +152,7 @@ describe("an App's uses of other Apps' types (M66)", () => {
 
     // Another user's App: not found, as if it weren't there.
     const other = await db.client.user.create({ data: { email: `other-${Date.now()}@storm.test` } });
-    const theirs = await db.client.app.create({ data: { userId: other.userId, name: "Bills" } });
+    const theirs = await db.client.app.create({ data: { userId: other.userId, name: "Bills", acronym: acronymFromTitle("Bills")! } });
     expect(await refused(report, { Bill: { appId: theirs.appId, type: "Bill" } })).toEqual([{ path: "Bill", message: "no such App" }]);
     await db.client.user.delete({ where: { userId: other.userId } });
   });

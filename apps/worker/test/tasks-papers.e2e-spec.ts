@@ -2,7 +2,7 @@ import { payloadHash } from "@realentity/storm-crypto";
 import { exampleYaml } from "@realentity/storm-shared/example-files";
 import { createPrismaConnection, type Prisma, type PrismaConnection, type Proposal } from "@realentity/storm-db";
 import { emptyUsage, ModelRouter, type LlmClient, type LlmFile, type LlmUsage, type StructuredRequest } from "@realentity/storm-llm";
-import { entityItem, readAppSource } from "@realentity/storm-shared";
+import { acronymFromTitle, entityItem, readAppSource } from "@realentity/storm-shared";
 import { defaultCatalog, PipelineCompiler } from "@realentity/storm-steps";
 import { TestEnvironment } from "@realentity/storm-testing";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
@@ -96,7 +96,7 @@ describe("Tasks and Papers", () => {
 
   const install = async (file: string) => {
     const source = read(file);
-    const app = await db.client.app.create({ data: { userId, name: readAppSource(source).name } });
+    const app = await db.client.app.create({ data: { userId, name: readAppSource(source).name, acronym: acronymFromTitle(readAppSource(source).name)! } });
     const version = await db.client.appVersion.create({ data: { appId: app.appId, version: 1, definition: {}, source } });
     await db.client.app.update({ where: { appId: app.appId }, data: { currentVersionId: version.appVersionId } });
     return { appId: app.appId, definition: readAppSource(source) };
@@ -385,7 +385,7 @@ describe("Tasks and Papers", () => {
       expect(sent[0].attachments).toEqual([{ filename: "receipt.pdf", contentType: "application/pdf", content }]);
 
       // Another App's file named instead (an edit at the gate): not found in this App, nothing sent.
-      const other = await db.client.app.create({ data: { userId, name: "Elsewhere" } });
+      const other = await db.client.app.create({ data: { userId, name: "Elsewhere", acronym: acronymFromTitle("Elsewhere")! } });
       const foreign = await recordFile(db.client, other.appId, "Paper", "document", await storeFile(root, pdf("not yours"), "other.pdf", "file"));
       await db.client.appFile.update({ where: { appFileId: foreign.id }, data: { key: "x1" } });
       expect(await claim((p) => ({ ...p, attachments: [foreign] }))).toEqual({ status: "FAILED", error: expect.stringContaining(`No file ${foreign.id} in this pipeline's App`) as unknown });

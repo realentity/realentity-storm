@@ -1,3 +1,4 @@
+import { acronymFromTitle } from "@realentity/storm-shared";
 import { type Prisma, type PrismaClient } from "@realentity/storm-db";
 import { defaultCatalog, PipelineCompiler, type CompileContext, type StepDefinition } from "@realentity/storm-steps";
 import { z } from "zod";
@@ -76,7 +77,7 @@ export async function createVersion(prisma: PrismaClient, userId: string, source
   for (let n = 2; await prisma.pipeline.findFirst({ where: { userId, name, currentVersionId: { not: null } } }); n++) {
     name = `${result.definition.name} (${n})`;
   }
-  const pipeline = await prisma.pipeline.create({ data: { userId, name } });
+  const pipeline = await prisma.pipeline.create({ data: { userId, name: name, acronym: acronymFromTitle(name)! } });
   const v = await prisma.pipelineVersion.create({
     data: {
       pipelineId: pipeline.pipelineId,
