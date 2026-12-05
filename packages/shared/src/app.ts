@@ -25,6 +25,36 @@ export const AcronymSchema = z
   .max(ACRONYM_MAX)
   .regex(ACRONYM, "snake_case: lowercase letters and digits in words joined by _, starting with a letter (e.g. reading_list)");
 
+/**
+ * M74-T2c2: a pipeline named in a text (a button's `run:`, run.finished's and flow.later's `pipeline`): by its acronym,
+ * its own App's (else one of no App); `app/pipeline`, another App's.
+ */
+export interface PipelineRef {
+  /** The App's acronym when written `app/pipeline`; null: bare. */
+  app: string | null;
+  acronym: string;
+}
+
+/** An acronym as a type name would start: bills_due → BillsDue. */
+function pascal(acronym: string): string {
+  return acronym
+    .split("_")
+    .map((word) => word.charAt(0).toUpperCase() + word.slice(1))
+    .join("");
+}
+
+/** M74-T2c2: what a pipeline reference names; null: it isn't one. */
+export function readPipelineRef(text: string): PipelineRef | null {
+  const parts = text.trim().split("/");
+  if (parts.length > 2 || !parts.every((part) => part.length <= ACRONYM_MAX && ACRONYM.test(part))) return null;
+  return parts.length === 2 ? { app: parts[0], acronym: parts[1] } : { app: null, acronym: parts[0] };
+}
+
+export const PipelineRefSchema = z
+  .string()
+  .trim()
+  .refine((text) => readPipelineRef(text) !== null, 'a pipeline\'s acronym (e.g. "send_reminder"), or another App\'s as app/pipeline');
+
 /** M74-T2c1: a title, what people read: any text on one line. */
 export function titleSchema(max: number) {
   return z
@@ -451,14 +481,14 @@ const PageMenu = z.object({ label: z.string().trim().min(1).max(30), icon: z.enu
 const PageAction = z
   .object({
     label: z.string().trim().min(1).max(30),
-    run: z.string().trim().min(1).max(100).describe("the pipeline it starts, by name"),
+    run: PipelineRefSchema.describe("the pipeline it starts, by acronym (another App's: app/pipeline)"),
     confirm: z.string().trim().min(1).max(200).optional().describe("asked first"),
   })
   .strict();
 
 // An entity's button (M32).
 const EntityAction = PageAction.extend({
-  run: PageAction.shape.run.describe("the pipeline it starts, by name, triggered by { on: entity.action } with the entity"),
+  run: PageAction.shape.run.describe("the pipeline it starts, by acronym, triggered by { on: entity.action } with the entity"),
   when: Conditions.optional().describe("only while its fields have these values (one, or one of a list): { status: favorite }"),
 }).strict();
 export type EntityActionDef = z.output<typeof EntityAction>;
@@ -777,7 +807,7 @@ export const AppUseSchema = z
   .object({
     from: z
       .object({
-        app: z.string().trim().regex(APP_NAME, "an App's name"),
+        app: AcronymSchema.describe("the App's acronym"),
         type: z.string().regex(TYPE_NAME, 'a type name, e.g. "Bill"'),
       })
       .strict(),
@@ -906,7 +936,7 @@ const AppObjectSchema = z
     const issue = (path: (string | number)[], message: string) => ctx.addIssue({ code: "custom", path, message });
     // M66: a use's name is how the App's pipelines and pages call it: never one of its own types.
     for (const name of Object.keys(app.uses ?? {})) {
-      if (Object.hasOwn(app.types, name)) issue(["uses", name], `"${name}" is a type of this App: give the use another name (e.g. ${app.uses![name].from.app.replace(/[^A-Za-z0-9]/g, "")}${name})`);
+      if (Object.hasOwn(app.types, name)) issue(["uses", name], `"${name}" is a type of this App: give the use another name (e.g. ${pascal(app.uses![name].from.app)}${name})`);
     }
     checkPages(app, issue);
   });

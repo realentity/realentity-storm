@@ -262,7 +262,7 @@ describe("Tasks and Papers", () => {
         await finish(runId);
       };
       await changed({ id: "c1", title: "Home internet", kind: "contract", endsOn: day(90), noticeDays: 30 });
-      expect(later.calls).toEqual([expect.objectContaining({ pipeline: "Papers · Contract reminder", at: `${day(90 - 30 - 14)}T09:00`, key: "contract:c1" })]);
+      expect(later.calls).toEqual([expect.objectContaining({ pipeline: "contract_reminder", at: `${day(90 - 30 - 14)}T09:00`, key: "contract:c1" })]);
       expect(cancel.calls).toEqual([]);
       await changed({ id: "c1", title: "Home internet", kind: "other", endsOn: day(90) });
       expect(later.calls).toHaveLength(1);

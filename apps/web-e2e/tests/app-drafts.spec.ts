@@ -128,7 +128,7 @@ types:
     fields: { id: { type: text } }
 uses:
   Release:
-    from: { app: ${name}, type: Release }
+    from: { app: ${acronymOf(name)}, type: Release }
     fields: [title, size]
 `,
     },

@@ -26,7 +26,7 @@ export function choicesOf(question: ReferenceQuestionView): ReferenceChoice[] {
     choices.push({ value: question.held.id, label: question.reference === "app" ? `"${question.held.name}", the App it is in` : `"${question.held.name}", the one it was` });
   }
   if (question.match && question.match.id !== question.held?.id) {
-    choices.push({ value: question.match.id, label: `"${question.match.name}", the ${what} of that name` });
+    choices.push({ value: question.match.id, label: `"${question.match.name}", the ${what} it names` });
   }
   choices.push({ value: null, label: question.reference === "app" ? "No App" : "No pipeline: it starts none until one is chosen" });
   return choices;

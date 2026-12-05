@@ -149,7 +149,7 @@ steps:
   - id: later
     type: flow.later
     with:
-      pipeline: Follow-up reminder
+      pipeline: follow_up_reminder
       after: 7d
       cancelOn: { event: email.classified, match: { "message.threadId": "{{trigger.message.threadId}}" } }
 `;

@@ -12,11 +12,11 @@ import { parseDocument } from "yaml";
 import { Link, useLocation, useNavigate, useParams } from "react-router-dom";
 import { toast } from "react-toastify";
 import { CompileErrors, DiffList, PlanView, StepGraphView } from "../components/PlanView";
+import { pipelineChoice } from "../lib/pipeline-choice";
 import { StepCards } from "../components/StepCards";
 import { TryHere } from "../components/TryHere";
 import { BuilderMarksBanner, EditorChat } from "../components/EditorChat";
 import { ReferenceQuestions } from "../components/ReferenceQuestions";
-import { RenameNote } from "../components/RenameNote";
 import { focusOf } from "../lib/focus";
 import { pipelineMarks, type BuilderMarks } from "../lib/builder-marks";
 import { DataPicker } from "../components/DataPicker";
@@ -301,11 +301,6 @@ export function PipelineEditorPage() {
             )}
             {tab === "cards" ? (
               <div onFocusCapture={(e) => setFocus(focusOf(e.target))}>
-                {checked?.source === text && checked.response.renamed && (
-                  <div className="card-body pb-0">
-                    <RenameNote renamed={checked.response.renamed} what="reference" />
-                  </div>
-                )}
                 <StepCards
                   marked={marks?.marked}
                   source={text}
@@ -324,7 +319,7 @@ export function PipelineEditorPage() {
                   pipelines={{
                     pipelines: (pipelines.data ?? [])
                       .filter((p) => p.currentVersion !== null && p.pipelineId !== pipelineId)
-                      .map((p) => ({ id: p.pipelineId, name: p.name })),
+                      .map((p) => pipelineChoice(p, appId ?? null)),
                     bound: { ...refs?.pipelines, ...picked.pipelines },
                     onPick: (name, id) => setPicked((p) => ({ ...p, pipelines: { ...p.pipelines, [name]: id } })),
                   }}

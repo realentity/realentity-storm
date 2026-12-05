@@ -31,6 +31,8 @@ export interface ChosenUse {
 interface InstalledApp {
   appId: string;
   name: string;
+  /** M74-T2c2: what a use's `from.app` names it by. */
+  acronym: string;
   definition: AppDefinition;
 }
 
@@ -111,11 +113,10 @@ export class AppUsesService {
   /**
    * After an App is installed (`before` null) or saved: a use is filled by the App and type its `from` names only when
    * that has just become possible, so a choice the user cleared stays cleared:
-   * - the App's own uses that are new (all of them at install), by the one App of that name whose type fits;
-   * - other Apps' uses not filled, when this App is the one they name and it fits now but didn't before (installed,
-   *   renamed to that name, or given the fields).
-   * Never another App by a guess: two Apps of that name, or one named otherwise, wait for the user's choice. Its uses
-   * gone from its YAML are let go.
+   * - the App's own uses that are new (all of them at install), by the App of that acronym (M74-T2c2) when its type fits;
+   * - other Apps' uses not filled, when this App is the one they name and it fits now but didn't before (installed, or
+   *   given the fields).
+   * Never another App by a guess: one named otherwise waits for the user's choice. Its uses gone from its YAML are let go.
    */
   async fillWhereNamed(userId: string, appId: string, before: AppDefinition | null): Promise<void> {
     const apps = await this.installed(userId);
@@ -128,7 +129,7 @@ export class AppUsesService {
 
     const fill = async (consumer: InstalledApp, name: string, use: AppUse) => {
       if (rows.some((r) => r.appId === consumer.appId && r.name === name)) return;
-      const named = fitting(use, apps, consumer.appId, identifiedUses(consumer.definition).has(name)).filter((f) => f.app === use.from.app && f.type === use.from.type);
+      const named = fitting(use, apps, consumer.appId, identifiedUses(consumer.definition).has(name)).filter((f) => isNamed(f, use, apps));
       if (named.length === 1)
         await this.prisma.client.appUse.create({ data: { appId: consumer.appId, name, sourceAppId: named[0].appId, sourceType: named[0].type } });
     };
@@ -137,10 +138,10 @@ export class AppUsesService {
       if (other.appId === appId) continue;
       const identified = identifiedUses(other.definition);
       for (const [name, use] of Object.entries(other.definition.uses ?? {})) {
-        if (use.from.app !== app.name || !Object.hasOwn(app.definition.types, use.from.type)) continue;
+        if (use.from.app !== app.acronym || !Object.hasOwn(app.definition.types, use.from.type)) continue;
         if (useProblems(use, app.definition.types[use.from.type], identified.has(name)).length > 0) continue;
         const fitBefore =
-          before?.title === use.from.app &&
+          before !== null &&
           Object.hasOwn(before.types, use.from.type) &&
           useProblems(use, before.types[use.from.type], identified.has(name)).length === 0;
         if (!fitBefore) await fill(other, name, use);
@@ -182,9 +183,9 @@ export class AppUsesService {
   private async installed(userId: string, ids?: string[]): Promise<InstalledApp[]> {
     const saved = await appResources.listCurrent(this.prisma.client, { userId }, {
       ...(ids ? { where: { appId: { in: ids } } } : {}),
-      select: { appId: true, name: true },
+      select: { appId: true, name: true, acronym: true },
     });
-    return saved.map(({ app, version }) => ({ appId: app.appId, name: app.name, definition: readAppSource(version.source) }));
+    return saved.map(({ app, version }) => ({ appId: app.appId, name: app.name, acronym: app.acronym, definition: readAppSource(version.source) }));
   }
 }
 
@@ -197,8 +198,13 @@ function fitting(use: AppUse, apps: InstalledApp[], appId: string, identified: b
         .filter(([, type]) => useProblems(use, type, identified).length === 0)
         .map(([type]) => ({ appId: a.appId, app: a.name, type })),
     );
-  const named = (f: AppUseSourceView) => (f.app === use.from.app && f.type === use.from.type ? 0 : 1);
+  const named = (f: AppUseSourceView) => (isNamed(f, use, apps) ? 0 : 1);
   return fits.sort((a, b) => named(a) - named(b) || a.app.localeCompare(b.app) || a.type.localeCompare(b.type));
+}
+
+/** M74-T2c2: whether this is the App (by its acronym) and type a use's `from` names. */
+function isNamed(source: AppUseSourceView, use: AppUse, apps: InstalledApp[]): boolean {
+  return source.type === use.from.type && apps.find((a) => a.appId === source.appId)?.acronym === use.from.app;
 }
 
 /** Why a choice can't fill a use. */

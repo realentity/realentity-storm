@@ -2,7 +2,7 @@ import { readAppPackage } from "./app-package";
 import { splitBundle } from "./bundle";
 import { checkAppSource } from "./app-source";
 import { exampleFiles } from "./example-files";
-import { freeNames, readExamples } from "./examples";
+import { freeNames, freePipelineAcronyms, readExamples } from "./examples";
 
 // M40-T1: the examples are the files in examples/apps, each saying what it needs
 describe("the examples (M40-T1)", () => {
@@ -18,7 +18,7 @@ describe("the examples (M40-T1)", () => {
     }
   });
 
-  it("gives a second install free names, and what refers to them follows", () => {
+  it("gives a second install free names, and what refers to it as app/pipeline follows", () => {
     const text = `name: Shelf
 types:
   Book:
@@ -28,7 +28,8 @@ types:
 pages:
   - list: Book
     actions:
-      - { label: Fetch, run: Books in }   # hourly
+      - { label: Fetch, run: books_in }   # hourly
+      - { label: Also, run: shelf/books_in }
 ---
 name: Books in
 app: shelf
@@ -36,14 +37,15 @@ acronym: books_in
 steps:
   - id: later
     type: flow.later
-    with: { pipeline: Books in, after: 1d }
+    with: { pipeline: books_in, after: 1d }
 ---
 name: After
-trigger: { on: run.finished, pipeline: Books in }
+acronym: after
+trigger: { on: run.finished, pipeline: shelf/books_in }
 steps:
   - id: note
     type: llm.generate
-    with: { instruction: "Books in" }
+    with: { instruction: "shelf/books_in" }
 `;
     const documents = splitBundle(text);
     expect(freeNames(documents, { apps: [], pipelines: [] })).toEqual(documents.map((d) => d.source));
@@ -51,13 +53,55 @@ steps:
     const [app, books, after] = freeNames(documents, { apps: ["Shelf"], pipelines: ["Books in", "Books in (2)"], appAcronyms: ["shelf"] });
     // M74-T2c1: the App's title and acronym free ones, written in; its pipelines' `app:` with it; `name:` now `title:`.
     expect(app).toContain("title: Shelf 2\nacronym: shelf_2\n");
-    expect(app).toContain("run: Books in (3) } # hourly");
-    expect(books).toContain("title: Books in (3)\napp: shelf_2\n");
-    expect(books).toContain("pipeline: Books in (3)");
-    expect(books).not.toContain("acronym:");
-    expect(after).toContain("title: After\n");
-    expect(after).toContain("pipeline: Books in (3) }");
-    // Text that only says the name is left as it is.
-    expect(after).toContain('instruction: "Books in"');
+    // M74-T2c2: its pipelines keep their acronyms (the copy's): a bare reference stays; app/pipeline names the copy.
+    expect(app).toContain("run: books_in }   # hourly");
+    expect(app).toContain("run: shelf_2/books_in }");
+    expect(books).toContain("title: Books in (3)\napp: shelf_2\nacronym: books_in\n");
+    expect(books).toContain("pipeline: books_in,");
+    // Its acronyms as written: freePipelineAcronyms makes them free.
+    expect(after).toContain("title: After\nacronym: after\n");
+    expect(after).toContain("pipeline: shelf_2/books_in }");
+    // Text that only says it is left as it is.
+    expect(after).toContain('instruction: "shelf/books_in"');
+  });
+
+  // M74-T2c2: a pipeline's acronym is free among all of the user's pipelines, and what names it follows
+  it("gives a file's pipelines free acronyms, what names them following; one it replaces keeps its own", () => {
+    const text = `title: Shelf
+acronym: shelf
+types:
+  Book:
+    key: isbn
+    fields:
+      isbn: { type: text, required: true }
+pages:
+  - list: Book
+    actions:
+      - { label: Fetch, run: fetch }
+---
+title: Fetch
+app: shelf
+acronym: fetch
+steps: []
+---
+title: Tell me
+acronym: tell
+trigger: { on: run.finished, pipeline: shelf/fetch }
+steps:
+  - { id: later, type: flow.later, with: { pipeline: tell, after: 1d } }
+`;
+    const documents = splitBundle(text);
+    expect(freePipelineAcronyms(documents, ["other"])).toEqual(documents.map((d) => d.source));
+
+    const [app, fetch, tell] = freePipelineAcronyms(documents, ["fetch", "tell"]);
+    expect(app).toContain("run: fetch_2 }");
+    expect(fetch).toContain("acronym: fetch_2\n");
+    expect(tell).toContain("acronym: tell_2\n");
+    expect(tell).toContain("pipeline: shelf/fetch_2 }");
+    expect(tell).toContain("pipeline: tell_2,");
+
+    // Replacing the user's "Fetch", it keeps that one's acronym, taken by it.
+    const [, kept] = freePipelineAcronyms(documents, ["fetch"], { Fetch: "fetch" });
+    expect(kept).toBe(documents[1].source);
   });
 });

@@ -33,6 +33,8 @@ export interface AppMapView {
 export interface AppMapPipeline {
   pipelineId: string;
   name: string;
+  /** M74-T2c2: what the App's buttons name it by. */
+  acronym: string;
   enabled: boolean;
   definition: Pick<CompiledDefinition, "trigger" | "steps">;
 }
@@ -73,7 +75,7 @@ export function appMap(
     if (!edges.some((e) => e.from === from && e.to === to && e.kind === kind)) edges.push({ from, to, kind, ...(label ? { label } : {}) });
   };
   const triggers: AppMapNode[] = [];
-  const byName = new Map(pipelines.map((p) => [p.name, p]));
+  const byAcronym = new Map(pipelines.map((p) => [p.acronym, p]));
 
   for (const pipeline of pipelines) {
     const id = `pipeline:${pipeline.pipelineId}`;
@@ -96,17 +98,18 @@ export function appMap(
     }
   }
 
-  // The pages' buttons: a list's start its pipeline by name; an entity's start one triggered by entity.action.
+  // The pages' buttons (M74-T2c2: by the acronym of one of its pipelines): a list's start its pipeline; an entity's start
+  // one triggered by entity.action.
   for (const page of app.pages) {
     if ("list" in page && types.includes(page.list)) {
       for (const action of (page).actions) {
-        const pipeline = byName.get(action.run);
+        const pipeline = byAcronym.get(action.run);
         if (pipeline) edge(`list:${page.list}`, `pipeline:${pipeline.pipelineId}`, "starts", action.label);
       }
     }
     if ("view" in page && types.includes(page.view)) {
       for (const action of (page).actions) {
-        const pipeline = byName.get(action.run);
+        const pipeline = byAcronym.get(action.run);
         if (pipeline) edge(`view:${page.view}`, `pipeline:${pipeline.pipelineId}`, "starts", action.label);
       }
     }

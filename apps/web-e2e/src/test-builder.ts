@@ -9,8 +9,10 @@ import { parse } from "yaml";
  */
 export const CHAT_APP = "Chat releases";
 function chatApp(name = CHAT_APP, first = name): { summary: string; app: string; pipelines: unknown[] } {
-  const renamed = (source: string) =>
-    source.replaceAll("Releases to read", name).replace("acronym: releases_to_read\n", `acronym: ${acronymFromTitle(first)}\n`);
+  // The App's acronym is its first name's. M74-T2c2: so is its pipeline's (the example's, from its key, has the same
+  // words), which its button names: a new pipeline's acronym is free among all the user's, and each test's is its own.
+  const acronym = acronymFromTitle(first)!;
+  const renamed = (source: string) => source.replaceAll("Releases to read", name).replaceAll("releases_to_read", acronym);
   const [app, ...pipelines] = readAppPackage(exampleFiles()["releases-to-read"]).documents;
   return { summary: "New releases of the projects you follow, to read", app: renamed(app.source), pipelines: pipelines.map((p) => parse(renamed(p.source)) as unknown) };
 }

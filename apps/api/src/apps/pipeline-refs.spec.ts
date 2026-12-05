@@ -1,90 +1,104 @@
 import { NotFoundException } from "@nestjs/common";
-import { boundChanges, keptAsHeld, resolvePipelineRefs } from "./pipeline-refs";
+import { boundChanges, keptAsHeld, pipelineNamed, resolvePipelineRefs } from "./pipeline-refs";
+
+// M74-T2c2: a reference is a pipeline's acronym: its own App's, else one of no App's; app/pipeline, another App's
+describe("pipelineNamed", () => {
+  const ownJobs = { pipelineId: "p-own", name: "Jobs", acronym: "jobs", appId: "a-own" };
+  const looseJobs = { pipelineId: "p-loose", name: "Jobs", acronym: "jobs", appId: null };
+  const otherJobs = { pipelineId: "p-other", name: "Jobs", acronym: "jobs", appId: "a-other" };
+  const digest = { pipelineId: "p-digest", name: "Digest", acronym: "digest", appId: null };
+  const all = [ownJobs, looseJobs, otherJobs, digest];
+  const apps = new Map([
+    ["own", "a-own"],
+    ["other", "a-other"],
+  ]);
+
+  it("bare: its App's, which wins over one of no App's; else one of no App's", () => {
+    expect(pipelineNamed("jobs", { appId: "a-own", apps }, all)).toBe(ownJobs);
+    expect(pipelineNamed("jobs", { appId: "a-own", apps }, [looseJobs, otherJobs])).toBe(looseJobs);
+    expect(pipelineNamed("digest", { appId: "a-own", apps }, all)).toBe(digest);
+    expect(pipelineNamed("jobs", { appId: null, apps }, all)).toBe(looseJobs);
+  });
+
+  it("never another App's, unless written app/pipeline", () => {
+    expect(pipelineNamed("jobs", { appId: "a-third", apps }, [ownJobs, otherJobs])).toBeNull();
+    expect(pipelineNamed("other/jobs", { appId: "a-own", apps }, all)).toBe(otherJobs);
+    expect(pipelineNamed("own/jobs", { appId: null, apps }, all)).toBe(ownJobs);
+    expect(pipelineNamed("nowhere/jobs", { appId: null, apps }, all)).toBeNull();
+  });
+
+  it("a title is no reference", () => {
+    expect(pipelineNamed("Jobs", { appId: null, apps }, all)).toBeNull();
+    expect(pipelineNamed("a/b/c", { appId: null, apps }, all)).toBeNull();
+  });
+});
 
 // M72-T10 (references by id): the pipelines a version's text names, bound by id
 describe("resolvePipelineRefs", () => {
-  const jobs = { pipelineId: "p-jobs", name: "Jobs" };
-  const digest = { pipelineId: "p-digest", name: "Weekly digest" };
-  const renamed = { pipelineId: "p-old", name: "Jobs daily" };
+  const jobs = { pipelineId: "p-jobs", name: "Jobs", acronym: "jobs", appId: null };
+  const digest = { pipelineId: "p-digest", name: "Weekly digest", acronym: "weekly_digest", appId: null };
+  const scope = { appId: null, apps: new Map<string, string>() };
 
-  it("a name new in the text is the pipeline of that name, or none", () => {
-    expect(resolvePipelineRefs(["Jobs", "Later"], null, [jobs])).toEqual({ pipelines: { Jobs: "p-jobs" }, questions: [], unbound: ["Later"] });
+  it("a reference new in the text is the pipeline it names, or none", () => {
+    expect(resolvePipelineRefs(["jobs", "later"], null, [jobs], scope)).toEqual({ pipelines: { jobs: "p-jobs" }, questions: [], unbound: ["later"] });
   });
 
-  it("keeps the one held, under its name now, though another has the name it had", () => {
-    const held = { named: ["Jobs"], refs: { Jobs: "p-old" } };
-    expect(resolvePipelineRefs(["Jobs daily"], held, [jobs, renamed])).toEqual({ pipelines: { "Jobs daily": "p-old" }, questions: [], unbound: [] });
+  it("keeps the one held, by id", () => {
+    const held = { named: ["jobs"], refs: { jobs: "p-digest" } };
+    expect(resolvePipelineRefs(["jobs"], held, [jobs, digest], scope)).toEqual({ pipelines: { jobs: "p-digest" }, questions: [], unbound: [] });
   });
 
-  it("asks when the text gives the name the held one had, with what has that name now", () => {
-    const held = { named: ["Jobs"], refs: { Jobs: "p-old" } };
-    const { pipelines, questions } = resolvePipelineRefs(["Jobs"], held, [jobs, renamed]);
-    expect(pipelines).toEqual({});
-    expect(questions).toEqual([
+  it("asks when one bound to none when it was saved names a pipeline now (A2, A3)", () => {
+    const held = { named: ["weekly_digest"], refs: {} };
+    expect(resolvePipelineRefs(["weekly_digest"], held, [digest], scope).questions).toEqual([
       {
-        message: '"Jobs" is "Jobs daily" now, and "Jobs" another pipeline: choose which it is',
-        question: { reference: "pipeline", text: "Jobs", held: { id: "p-old", name: "Jobs daily" }, match: { id: "p-jobs", name: "Jobs" } },
+        message: '"weekly_digest" named no pipeline when this was saved, and names one now: choose whether it is the one',
+        question: { reference: "pipeline", text: "weekly_digest", held: null, match: { id: "p-digest", name: "Weekly digest" } },
       },
     ]);
-    expect(resolvePipelineRefs(["Jobs"], held, [renamed]).questions[0].message).toBe('"Jobs" is "Jobs daily" now: choose which it is');
-  });
-
-  it("asks when a name bound to none when it was saved names a pipeline now (A2, A3)", () => {
-    const held = { named: ["Weekly digest"], refs: {} };
-    expect(resolvePipelineRefs(["Weekly digest"], held, [digest]).questions).toEqual([
-      {
-        message: '"Weekly digest" named no pipeline when this was saved, and names one now: choose whether it is the one',
-        question: { reference: "pipeline", text: "Weekly digest", held: null, match: { id: "p-digest", name: "Weekly digest" } },
-      },
-    ]);
-    expect(resolvePipelineRefs(["Weekly digest"], held, [])).toEqual({ pipelines: {}, questions: [], unbound: ["Weekly digest"] });
-  });
-
-  it("a version from before M39 held its names: found by them", () => {
-    expect(resolvePipelineRefs(["Jobs"], { named: ["Jobs"], refs: null }, [jobs]).pipelines).toEqual({ Jobs: "p-jobs" });
+    expect(resolvePipelineRefs(["weekly_digest"], held, [], scope)).toEqual({ pipelines: {}, questions: [], unbound: ["weekly_digest"] });
   });
 
   it("one held that is gone is held no more", () => {
-    expect(resolvePipelineRefs(["Jobs"], { named: ["Jobs"], refs: { Jobs: "p-gone" } }, [jobs]).questions).toHaveLength(1);
-    expect(resolvePipelineRefs(["Later"], { named: [], refs: { Later: "p-gone" } }, [])).toEqual({ pipelines: {}, questions: [], unbound: ["Later"] });
+    expect(resolvePipelineRefs(["jobs"], { named: ["jobs"], refs: { jobs: "p-gone" } }, [jobs], scope).questions).toHaveLength(1);
+    expect(resolvePipelineRefs(["later"], { named: [], refs: { later: "p-gone" } }, [], scope)).toEqual({ pipelines: {}, questions: [], unbound: ["later"] });
   });
 
   it("what is chosen wins: a pipeline of the user's, or none; another is refused", () => {
-    const held = { named: ["Jobs"], refs: { Jobs: "p-old" } };
-    expect(resolvePipelineRefs(["Jobs"], held, [jobs, renamed], { Jobs: "p-jobs" })).toEqual({ pipelines: { Jobs: "p-jobs" }, questions: [], unbound: [] });
-    expect(resolvePipelineRefs(["Jobs"], held, [jobs, renamed], { Jobs: null })).toEqual({ pipelines: {}, questions: [], unbound: ["Jobs"] });
-    expect(() => resolvePipelineRefs(["Jobs"], held, [jobs], { Jobs: "p-theirs" })).toThrow(NotFoundException);
+    const held = { named: ["jobs"], refs: { jobs: "p-jobs" } };
+    expect(resolvePipelineRefs(["jobs"], held, [jobs, digest], scope, { jobs: "p-digest" })).toEqual({ pipelines: { jobs: "p-digest" }, questions: [], unbound: [] });
+    expect(resolvePipelineRefs(["jobs"], held, [jobs, digest], scope, { jobs: null })).toEqual({ pipelines: {}, questions: [], unbound: ["jobs"] });
+    expect(() => resolvePipelineRefs(["jobs"], held, [jobs], scope, { jobs: "p-theirs" })).toThrow(NotFoundException);
   });
 });
 
 describe("boundChanges", () => {
-  it("one line for each name bound otherwise", () => {
+  it("one line for each reference bound otherwise", () => {
     const names = { "p-jobs": "Jobs", "p-old": "Jobs daily" };
-    expect(boundChanges({ Jobs: "p-old", Same: "p-jobs" }, { Jobs: "p-jobs", Same: "p-jobs", Later: "p-old" }, names)).toEqual([
-      '"Jobs" is the pipeline "Jobs"',
-      '"Later" is the pipeline "Jobs daily"',
+    expect(boundChanges({ jobs: "p-old", same: "p-jobs" }, { jobs: "p-jobs", same: "p-jobs", later: "p-old" }, names)).toEqual([
+      '"jobs" is the pipeline "Jobs"',
+      '"later" is the pipeline "Jobs daily"',
     ]);
-    expect(boundChanges({ Jobs: "p-jobs" }, {}, names)).toEqual(['"Jobs" is no pipeline']);
+    expect(boundChanges({ jobs: "p-jobs" }, {}, names)).toEqual(['"jobs" is no pipeline']);
     expect(boundChanges(undefined, {}, names)).toEqual([]);
   });
 });
 
 // M72-T10 (decided 2026-12-04): a save of several asks nothing, it keeps what would be asked as it is held
 describe("keptAsHeld", () => {
-  it("binds the one held, leaves a name bound to none so, and says each", () => {
+  it("keeps the one held, leaves one bound to none so, and says it", () => {
     const pipelines = [
-      { pipelineId: "p-jobs", name: "Jobs" },
-      { pipelineId: "p-old", name: "Jobs daily" },
-      { pipelineId: "p-digest", name: "Weekly digest" },
+      { pipelineId: "p-jobs", name: "Jobs", acronym: "jobs", appId: null },
+      { pipelineId: "p-digest", name: "Weekly digest", acronym: "weekly_digest", appId: null },
     ];
-    const held = { named: ["Jobs", "Weekly digest", "Later"], refs: { Jobs: "p-old" } };
-    const resolved = resolvePipelineRefs(["Jobs", "Weekly digest", "Later"], held, pipelines);
-    expect(resolved.questions).toHaveLength(2);
+    const held = { named: ["jobs", "weekly_digest", "later"], refs: { jobs: "p-jobs" } };
+    const resolved = resolvePipelineRefs(["jobs", "weekly_digest", "later"], held, pipelines, { appId: null, apps: new Map() });
+    expect(resolved.questions).toHaveLength(1);
     expect(keptAsHeld(resolved)).toEqual({
-      pipelines: { Jobs: "p-old" },
+      pipelines: { jobs: "p-jobs" },
       questions: [],
-      unbound: ["Later", "Weekly digest"],
-      kept: ['"Jobs" kept as the pipeline it was, "Jobs daily"', '"Weekly digest" left with no pipeline, as it was: choose it in the editor'],
+      unbound: ["later", "weekly_digest"],
+      kept: ['"weekly_digest" left with no pipeline, as it was: choose it in the editor'],
     });
   });
 });

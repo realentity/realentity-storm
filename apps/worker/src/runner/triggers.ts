@@ -37,8 +37,8 @@ export class Triggers {
     }
     if (await this.paused(job.userId)) return [];
     const started: string[] = [];
-    for (const { pipelineId, name, versionId, trigger, app, refs } of await this.enabled(job.userId)) {
-      if (!isEventTrigger(trigger) || !matches(trigger, job, app, refs)) continue;
+    for (const { pipelineId, name, versionId, trigger, refs } of await this.enabled(job.userId)) {
+      if (!isEventTrigger(trigger) || !matches(trigger, job, refs)) continue;
       if (pipelineId === job.source.pipelineId) {
         this.logger.warn(`"${name}" is triggered by its own ${job.event}: not started`);
         continue;
@@ -133,29 +133,24 @@ export class Triggers {
   private async enabled(userId: string) {
     const saved = await pipelines.listCurrent(this.prisma, { userId }, { where: { enabled: true } });
     return saved.map(({ pipeline: p, version }) => {
-      const { trigger, app, refs } = version.definition as unknown as CompiledDefinition;
-      return { pipelineId: p.pipelineId, name: p.name, versionId: version.pipelineVersionId, trigger, app, refs };
+      const { trigger, refs } = version.definition as unknown as CompiledDefinition;
+      return { pipelineId: p.pipelineId, name: p.name, versionId: version.pipelineVersionId, trigger, refs };
     });
   }
 }
 
 /**
- * M39-T3: what an event is about is matched by id where both sides have one (the finished pipeline, the changed
- * entity's App), so a rename breaks nothing; by name for a version saved before M39. M72-T10: a pipeline it names that
- * is bound to none matches none, until it is chosen (references by id: nothing binds itself later).
+ * M39-T3: what an event is about is matched by id (the finished pipeline, the changed entity's App). M72-T10: a pipeline
+ * it names that is bound to none matches none, until it is chosen (references by id: nothing binds itself later).
  */
-function matches(trigger: EventTrigger, job: EventJob, app: string | undefined, refs: DefinitionRefs | undefined): boolean {
+function matches(trigger: EventTrigger, job: EventJob, refs: DefinitionRefs | undefined): boolean {
   if (trigger.on !== job.event) return false;
   const data = job.data;
   switch (trigger.on) {
     case "run.finished": {
-      if (refs) {
-        const target = refs.pipelines[trigger.pipeline];
-        if (!target || !job.source.pipelineId || target !== job.source.pipelineId) return false;
-        return (trigger.status ?? ["DONE"]).includes(data.status as "DONE");
-      }
-      const same = data.pipeline === trigger.pipeline;
-      return same && (trigger.status ?? ["DONE"]).includes(data.status as "DONE");
+      const target = refs?.pipelines[trigger.pipeline];
+      if (!target || !job.source.pipelineId || target !== job.source.pipelineId) return false;
+      return (trigger.status ?? ["DONE"]).includes(data.status as "DONE");
     }
     case "recipe.broken":
       return !trigger.site || data.site === trigger.site;
@@ -167,7 +162,8 @@ function matches(trigger: EventTrigger, job: EventJob, app: string | undefined, 
     case "entity.changed":
       // Only a pipeline of the same App watches its types (M30).
       return (
-        (refs?.appId && typeof data.appId === "string" ? refs.appId === data.appId : app === data.app) &&
+        // The compiler refuses entity.changed in a pipeline of no App: its version holds the App's id.
+        refs?.appId === data.appId &&
         data.type === trigger.type &&
         (!trigger.field || (Array.isArray(data.changed) && data.changed.includes(trigger.field))) &&
         (!trigger.stage || (data.stage as { to?: string } | null)?.to === trigger.stage)

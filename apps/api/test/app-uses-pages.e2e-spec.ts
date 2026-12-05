@@ -31,7 +31,7 @@ types:
       bill: { type: ref, to: Bill }
 uses:
   Bill:
-    from: { app: Bills, type: Bill }
+    from: { app: bills, type: Bill }
     fields: ${fields}
 pages:
   - list: Expense

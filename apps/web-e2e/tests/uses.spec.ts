@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { unique } from "./support";
+import { acronymOf, unique } from "./support";
 
 // M66-E1 (the choosing half): an App's use of another App's type, filled by the App it names, changed on its page
 test("an App's use of another App's type: filled by the App it names, another chosen or cleared on its page", async ({ page }) => {
@@ -28,14 +28,14 @@ types:
     fields: { id: { type: text } }
 uses:
   Bill:
-    from: { app: ${bills}, type: Bill }
+    from: { app: ${acronymOf(bills)}, type: Bill }
     fields: [issuer, amount]
     help: Your bills, for the monthly expense report
 `);
 
   await page.goto(`/apps/${report}`);
   const card = page.getByTestId("uses-card");
-  await expect(card.getByTestId("use-Bill")).toContainText(`as ${bills} › Bill: issuer, amount`);
+  await expect(card.getByTestId("use-Bill")).toContainText(`as ${acronymOf(bills)} › Bill: issuer, amount`);
   await expect(card.getByTestId("use-Bill")).toContainText("Your bills, for the monthly expense report");
   const source = card.getByTestId("use-source-Bill");
   // Filled by the App it names, at install.
@@ -71,7 +71,7 @@ types:
     fields: { id: { type: text } }
 uses:
   Bill:
-    from: { app: ${unique("No such Bills")}, type: Bill }
+    from: { app: ${acronymOf(unique("No such Bills"))}, type: Bill }
     fields: [issuer]
     optional: true
     mine: [issuer]
@@ -118,7 +118,7 @@ types:
       bill: { type: ref, to: Bill }
 uses:
   Bill:
-    from: { app: ${bills}, type: Bill }
+    from: { app: ${acronymOf(bills)}, type: Bill }
     fields: [billKey, issuer]
 `,
   });
@@ -169,7 +169,7 @@ types:
     fields: { id: { type: text } }
 uses:
   Bill:
-    from: { app: ${bills}, type: Bill }
+    from: { app: ${acronymOf(bills)}, type: Bill }
     fields: [issuer, amount]
 `);
 

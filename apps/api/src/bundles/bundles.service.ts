@@ -3,6 +3,7 @@ import {
   definitionToSource,
   freeName,
   freeNames,
+  freePipelineAcronyms,
   isAppPackage,
   readAppPackage,
   splitBundle,
@@ -17,7 +18,6 @@ import {
   type BundleItemView,
   type CompiledDefinition,
   type ExampleNeed,
-  withCurrentNames,
   acronymFromTitle,
   appAcronym,
 } from "@realentity/storm-shared";
@@ -82,7 +82,7 @@ export class BundlesService {
       }
       // What the file's App and pipelines name of each other, bound among themselves (M72-T10): the App is saved ahead of
       // its pipelines, and a trigger may name one further down.
-      const saved = Object.fromEntries(view.items.flatMap((i) => (i.kind === "pipeline" && i.id ? [[i.name, i.id]] : [])));
+      const saved = view.items.flatMap((i) => (i.kind === "pipeline" && i.id ? [i.id] : []));
       await this.apps.bindWithin(userId, appId ?? null, saved);
     }, SAVE_MS);
     return view;
@@ -100,8 +100,7 @@ export class BundlesService {
   async exportPipeline(userId: string, pipelineId: string): Promise<BundleExportView> {
     const { pipeline, version } = (await pipelineResources.tryCurrent(this.prisma.client, { userId }, { kind: "pipeline", id: pipelineId })) ?? {};
     if (!pipeline || !version) throw new NotFoundException();
-    // M39-T4: with the names things have now.
-    const definition = withCurrentNames(version.definition as unknown as CompiledDefinition, await this.apps.currentNames(userId), pipeline.name);
+    const definition = version.definition as unknown as CompiledDefinition;
     return { filename: `${fileName(pipeline.name)}.yaml`, text: definitionToSource(definition) };
   }
 
@@ -114,8 +113,23 @@ export class BundlesService {
     return { apps: apps.map((a) => a.name), pipelines: pipelines.map((p) => p.name), appAcronyms: apps.map((a) => a.acronym) };
   }
 
-  /** The file's documents; as a copy, under names not taken yet, with what refers to them renamed with them. */
+  /**
+   * The file's documents; as a copy, under names not taken yet, with what refers to them renamed with them. M74-T2c2:
+   * each pipeline's acronym as it is saved (free among the user's, or the one of the pipeline it replaces), and what
+   * the file names it by with it.
+   */
   private async documentsOf(userId: string, text: string, mode?: BundleMode) {
+    const read = await this.writtenDocumentsOf(userId, text, mode);
+    const saved = await pipelineResources.list(this.prisma.client, { userId }, { select: { name: true, acronym: true } });
+    const kept = mode === "copy" ? {} : Object.fromEntries(saved.map((p) => [p.name, p.acronym]));
+    const sources = freePipelineAcronyms(read.documents, saved.map((p) => p.acronym), kept);
+    const documents = read.documents.map((document, i) =>
+      sources[i] === document.source ? document : { ...document, ...splitBundle(sources[i])[0], line: document.line, ...(document.lineOf ? { lineOf: document.lineOf } : {}) },
+    );
+    return { ...read, documents };
+  }
+
+  private async writtenDocumentsOf(userId: string, text: string, mode?: BundleMode) {
     const copied = (documents: BundleDocument[], taken: { apps: string[]; pipelines: string[]; appAcronyms: string[] }) =>
       freeNames(documents, taken).map((source, i) => ({ ...documents[i], ...splitBundle(source)[0], line: documents[i].line }));
     if (!isAppPackage(text)) {

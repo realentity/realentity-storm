@@ -333,7 +333,7 @@ types:
     fields: { id: { type: text }, total: { type: money } }
 uses:
   Bill:
-    from: { app: Bills, type: Bill }
+    from: { app: bills, type: Bill }
     fields: [issuer, amount, dueDate, contact.email]
 `),
     );
@@ -366,11 +366,11 @@ uses:
         expect.stringMatching(/^steps\[1\]\.with\.from: \{\{item\.note\}\}: .*has no field "note"/),
       ]);
       expect(errorsOf(compiler.compile(pipeline([{ id: "save", type: "data.save", with: { type: "Bill", items: [] } }]), { app: report }))).toEqual([
-        "steps[0].with.type: Bill is Bills's Bill (uses:): this App only reads it, with data.read",
+        "steps[0].with.type: Bill is bills › Bill (uses:): this App only reads it, with data.read",
       ]);
       expect(
         errorsOf(compiler.compile(pipeline([{ id: "d", type: "data.dedupe", with: { from: [], key: "issuer", againstType: "Bill" } }]), { app: report })),
-      ).toEqual(["steps[0].with.againstType: Bill is Bills's Bill (uses:): this App only reads it, with data.read"]);
+      ).toEqual(["steps[0].with.againstType: Bill is bills › Bill (uses:): this App only reads it, with data.read"]);
       expect(errorsOf(compiler.compile(pipeline([read({ type: "Bills" })]), { app: report }))).toEqual([
         'steps[0].with.type: "Report" has no type "Bills" (types: Expense; uses: Bill)',
       ]);
@@ -388,7 +388,7 @@ uses:
     it("an App's changes name a use added, changed or removed", () => {
       const without = AppDefinitionSchema.parse({ ...report, uses: undefined });
       const changed = AppDefinitionSchema.parse({ ...report, uses: { Bill: { ...report.uses!.Bill, fields: ["issuer"] } } });
-      expect(diffApps(without, report)).toEqual(["use Bill added (Bills › Bill)"]);
+      expect(diffApps(without, report)).toEqual(["use Bill added (bills › Bill)"]);
       expect(diffApps(report, changed)).toEqual(["use Bill changed"]);
       expect(diffApps(report, without)).toEqual(["use Bill removed"]);
     });

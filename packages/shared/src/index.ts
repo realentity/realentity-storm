@@ -35,7 +35,6 @@ export * from "./pipeline";
 export * from "./pipeline-api";
 export * from "./pipeline-designer";
 export * from "./pipeline-source";
-export * from "./refs";
 export * from "./storm-signature";
 
 export * from "./runs-api";

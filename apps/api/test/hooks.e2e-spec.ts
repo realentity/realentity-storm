@@ -206,6 +206,23 @@ describe("M12: the Storm bot and webhooks", () => {
       expect(sent()[1].body.text).toBe('No pipeline "nothing". Pipelines: Replies');
     });
 
+    // M74-T2c2: as a text names it: by its acronym, `app/pipeline` for one in an App
+    it("/run starts a pipeline by its acronym too, and one in an App as app/pipeline", async () => {
+      await agent.post("/api/apps").send({ source: "title: Mail\ntypes:\n  Note:\n    key: id\n    fields:\n      id: { type: text }\n" }).expect(201);
+      const pipeline = await createPipeline(REPLY.replace("name: Replies", "name: Answers\nacronym: answer_mail\napp: mail"));
+      expect(pipeline.acronym).toBe("answer_mail");
+      await telegram(message("/run answer_mail")).expect(200);
+      expect(sent()[0].body.text).toBe("Started Answers.");
+      await telegram(message("/run mail/answer_mail")).expect(200);
+      expect(sent()[1].body.text).toBe("Started Answers.");
+      expect(await db.client.run.count({ where: { pipelineVersion: { pipelineId: pipeline.pipelineId } } })).toBe(2);
+      await telegram(message("/run other/answer_mail")).expect(200);
+      expect(sent()[2].body.text).toMatch(/^No pipeline "other\/answer_mail"\./);
+      await db.client.run.deleteMany();
+      await db.client.pipeline.deleteMany();
+      await db.client.app.deleteMany();
+    });
+
     it("/inbox shows a proposal; Approve approves it, the run goes on, the message says so", async () => {
       const proposalId = await waiting();
       const data = await approveButton();

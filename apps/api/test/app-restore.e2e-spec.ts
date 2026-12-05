@@ -136,24 +136,25 @@ describe("Restore", () => {
     expect((await db.client.dataEntity.findFirstOrThrow({ where: { appId } })).value).toEqual({ title: "One" });
   });
 
-  it("keeps the names things have now, in the App's buttons and in what starts a pipeline too", async () => {
+  // M74-T2c2: what refers to a pipeline names it by its acronym, which a new title doesn't change
+  it("keeps the titles things have now; the App's buttons and what starts a pipeline name them by acronym", async () => {
     const feed = await newPipeline(pipelineSource("Feed", "Books"));
-    const after = await newPipeline(pipelineSource("After", "Books", "First", "trigger: { on: run.finished, pipeline: Feed }\n"));
-    await saveApp(appSource("Books", "", "Feed"));
+    const after = await newPipeline(pipelineSource("After", "Books", "First", "trigger: { on: run.finished, pipeline: feed }\n"));
+    await saveApp(appSource("Books", "", "feed"));
     const then = await point(4);
     await addVersion(feed, pipelineSource("News", "Books", "Second"));
-    await addVersion(after, pipelineSource("Later", "Books", "Second", "trigger: { on: run.finished, pipeline: News }\n"));
-    await saveApp(appSource("Library", YEAR, "News"));
+    await addVersion(after, pipelineSource("Later", "Books", "Second", "trigger: { on: run.finished, pipeline: feed }\n"));
+    await saveApp(appSource("Library", YEAR, "feed"));
 
     const shown = await preview(then);
     expect(shown.app).toEqual(["Book.year removed"]);
     expect(shown.pipelines.map((p) => p.name)).toEqual(["News", "Later"].sort());
     const draft = await restore(then);
     expect([draft.name, [...draft.pipelines].sort()]).toEqual(["Library", ["Later", "News"]]);
-    expect(draft.source).toContain("run: News");
+    expect(draft.source).toContain("run: feed");
     await saveAll(draft.draftId).expect(201);
     expect([(await pipeline(feed)).name, await textOf(feed)]).toEqual(["News", "First"]);
-    expect((await pipeline(after)).current!.definition).toMatchObject({ title: "Later", app: "books", trigger: { pipeline: "News" }, refs: { pipelines: { News: feed } } });
+    expect((await pipeline(after)).current!.definition).toMatchObject({ title: "Later", app: "books", trigger: { pipeline: "feed" }, refs: { pipelines: { feed } } });
     expect(await db.client.pipeline.count()).toBe(2);
   });
 
@@ -207,19 +208,19 @@ describe("Restore", () => {
     expect(((await agent.get(`/api/app-drafts/${draft.draftId}`)).body as AppDraftView).status).toBe("open");
   });
 
-  it("says when what it starts was deleted and another pipeline has that name now", async () => {
+  it("says when what it starts was deleted and another pipeline has that acronym now", async () => {
     const feed = await newPipeline(pipelineSource("Feed", "Books"));
-    const after = await newPipeline(pipelineSource("After", "Books", "First", "trigger: { on: run.finished, pipeline: Feed }\n"));
-    await saveApp(appSource("Books", "", "Feed"));
+    const after = await newPipeline(pipelineSource("After", "Books", "First", "trigger: { on: run.finished, pipeline: feed }\n"));
+    await saveApp(appSource("Books", "", "feed"));
     const then = await point(4);
     await addVersion(after, pipelineSource("After", "Books", "Second"));
-    await saveApp(appSource("Books", "", "After"));
+    await saveApp(appSource("Books", "", "after"));
     await agent.delete(`/api/pipelines/${feed}`).expect(204);
     expect((await preview(then)).others).toEqual([]);
     await newPipeline(pipelineSource("Feed", null));
 
     const others = ["A button of the App", '"After"'].map(
-      (who) => `${who} refers to "Feed", which was deleted: another pipeline has that name now, and would be used instead`,
+      (who) => `${who} refers to "feed", which was deleted: another pipeline has that acronym now, and would be used instead`,
     );
     expect((await preview(then)).others).toEqual(others);
     expect((await restore(then)).restored).toContain(others[1]);

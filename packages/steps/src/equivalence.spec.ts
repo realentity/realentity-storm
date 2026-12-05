@@ -182,8 +182,8 @@ describe("the builder's eval: equivalent to an example (M67)", () => {
     expect(appDifferences(tables, fewer2, catalog)).toEqual(['credential slots: expected ["credential:database"], got []']);
     // An email or Google account slot is the default account otherwise: either is fine.
     expect(appDifferences(bills, app((raw) => (raw.needs = { ...(raw.needs as object), mail: { kind: "email" }, google: { kind: "google" } })), catalog)).toEqual([]);
-    expect(appDifferences(bills, app((raw) => (raw.uses = { Card: { from: { app: "Cards", type: "Card" }, fields: ["number"] } })), catalog)).toEqual([
-      'uses: expected [], got ["Card ← Cards › Card"]',
+    expect(appDifferences(bills, app((raw) => (raw.uses = { Card: { from: { app: "cards", type: "Card" }, fields: ["number"] } })), catalog)).toEqual([
+      'uses: expected [], got ["Card ← cards › Card"]',
     ]);
 
     // A pipeline left out; one that differs, named by the example's.
@@ -234,10 +234,14 @@ describe("the builder's eval: equivalent to an example (M67)", () => {
     const releases = exampleApp("releases");
     const onRun = releases.pipelines.find((p) => typeof p.trigger === "object" && "on" in p.trigger && p.trigger.on === "run.finished")!;
     const trigger = onRun.trigger as { on: "run.finished"; pipeline: string };
-    expect(trigger.pipeline).toContain(" · ");
-    const short = { ...onRun, trigger: { ...trigger, pipeline: trigger.pipeline.split(" · ")[1] } };
-    expect(pipelineDifferences(onRun, short, catalog)).toEqual([]);
-    expect(pipelineDifferences(onRun, { ...onRun, trigger: { ...trigger, pipeline: "Another" } }, catalog)).toEqual([expect.stringMatching(/^trigger: /)]);
+    // M74-T2c2: named by its acronym (the example's from its key), compared by the title of the pipeline that has it.
+    expect(trigger.pipeline).toBe("release_watch");
+    const watch = releases.pipelines.find((p) => p.acronym === "release_watch")!;
+    const titles = { expectedTitles: { release_watch: watch.title }, actualTitles: { watch: watch.title.split(" · ")[1] } };
+    const byItsTitle = { ...onRun, trigger: { ...trigger, pipeline: "watch" } };
+    expect(pipelineDifferences(onRun, byItsTitle, catalog, titles)).toEqual([]);
+    expect(pipelineDifferences(onRun, byItsTitle, catalog)).toEqual([expect.stringMatching(/^trigger: /)]);
+    expect(pipelineDifferences(onRun, { ...onRun, trigger: { ...trigger, pipeline: "another" } }, catalog, titles)).toEqual([expect.stringMatching(/^trigger: /)]);
   });
 });
 

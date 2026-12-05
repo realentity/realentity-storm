@@ -21,13 +21,15 @@ import { acronymFromTitle } from "./storm-signature";
  *     sync: { title: Sync, trigger: ..., steps: [...] }   # saved as "Lockbox · Sync"
  *
  * M74-T2c1: the App's acronym is written into its document (the file's, else made from its title) and each pipeline's
- * `app:` is it. `name:` and `fullName:` are read as `title:` and `fullTitle:` until T2d.
+ * `app:` is it. `name:` and `fullName:` are read as `title:` and `fullTitle:` until T2d. M74-T2c2: a pipeline's key is
+ * its acronym (`compare-favorites` read as `compare_favorites`), and what the file names a pipeline by (a button's
+ * `run:`, run.finished's and flow.later's `pipeline`) is its key.
  */
 
 const JOIN = " · ";
 /** What moves under `app:`; the rest of an App's YAML stays at the top of the file. */
 const APP_KEYS = new Set(["name", "title", "acronym", "description", "icon", "needs"]);
-const PIPELINE_KEY = /^[a-z][A-Za-z0-9_-]{0,39}$/;
+const PIPELINE_KEY = /^[a-z][A-Za-z0-9_-]{0,63}$/;
 const PIPELINE_TITLE = z.string().trim().min(1).max(100);
 
 /** M74-T2c1: `name:`/`fullName:` read as `title:`/`fullTitle:`. */
@@ -116,6 +118,8 @@ export function readAppPackage(text: string, appName?: string, appAcronym?: stri
   const acronym = appAcronym ?? (appName === undefined ? checked.data.app.acronym : undefined) ?? acronymFromTitle(name) ?? "app";
   const pipelines = Object.entries(checked.data.pipelines ?? {});
   const names = new Map(pipelines.map(([key, p]) => [key, p.fullTitle ?? `${name}${JOIN}${p.title}`]));
+  // M74-T2c2: each pipeline's acronym, as written, else made from its key: what the file's references to it become.
+  const acronyms = new Map(pipelines.map(([key, p]) => [key, typeof p.acronym === "string" ? p.acronym : (acronymFromTitle(key) ?? "pipeline")]));
 
   const flat = parseDocument(text);
   const root = flat.contents as YAMLMap;
@@ -129,7 +133,7 @@ export function readAppPackage(text: string, appName?: string, appAcronym?: stri
   head.delete("summary");
   keepFirstComment(root.items[0], head.items[0]);
   root.items = [...head.items, ...root.items.filter((pair) => !["app", "pipelines"].includes(keyOfPair(pair)))];
-  renameButtons(root, names);
+  renameButtons(root, acronyms);
 
   const documents: BundleDocument[] = [
     {
@@ -146,11 +150,11 @@ export function readAppPackage(text: string, appName?: string, appAcronym?: stri
   for (const pair of isMap(written) ? written.items : []) {
     const key = keyOfPair(pair);
     const node = pair.value as YAMLMap;
-    for (const old of ["name", "fullName", "title", "fullTitle"]) node.delete(old);
+    for (const old of ["name", "fullName", "title", "fullTitle", "acronym"]) node.delete(old);
     const document = new Document();
     document.contents = node;
-    node.items.unshift(document.createPair("title", names.get(key)), document.createPair("app", acronym));
-    renameReferences(node, names);
+    node.items.unshift(document.createPair("title", names.get(key)), document.createPair("acronym", acronyms.get(key)), document.createPair("app", acronym));
+    renameReferences(node, acronyms);
     const line = lineAt(original, lines, ["pipelines", key]) ?? 1;
     documents.push({ kind: "pipeline", key, name: names.get(key), source: document.toString({ lineWidth: 0 }), line, lineOf: () => line });
   }
@@ -170,9 +174,13 @@ export function toAppPackage(appSource: string, pipelineSources: string[], setup
     renameKey(node, "name", "title");
     const fullName = String(node.get("title"));
     const short = fullName.startsWith(prefix) ? fullName.slice(prefix.length) : null;
-    return { node, fullName, short, key: pipelineKey(short ?? fullName, used) };
+    // M74-T2c2: keyed by its acronym, what the App's references name it by.
+    const acronym = node.get("acronym");
+    const key = typeof acronym === "string" && !used.has(acronym) ? acronym : pipelineKey(short ?? fullName, used);
+    used.add(key);
+    return { node, fullName, short, acronym: typeof acronym === "string" ? acronym : null, key };
   });
-  const keys = new Map(parsed.map((p) => [p.fullName, p.key]));
+  const keys = new Map(parsed.flatMap((p) => (p.acronym ? [[p.acronym, p.key] as const] : [])));
 
   const app = document.createNode({}) as YAMLMap;
   app.items = root.items.filter((pair) => APP_KEYS.has(keyOfPair(pair)));
@@ -181,9 +189,10 @@ export function toAppPackage(appSource: string, pipelineSources: string[], setup
   renameButtons(root, keys);
 
   const pipelines = document.createNode({}) as YAMLMap;
-  for (const { node, fullName, short, key } of parsed) {
+  for (const { node, fullName, short, acronym, key } of parsed) {
     node.delete("title");
     node.delete("app");
+    if (key === acronym) node.delete("acronym");
     node.items.unshift(short ? document.createPair("title", short) : document.createPair("fullTitle", fullName));
     renameReferences(node, keys);
     pipelines.items.push(document.createPair(key, node));

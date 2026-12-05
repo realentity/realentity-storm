@@ -1,12 +1,8 @@
-/** A pipeline of the user's, as a picker lists it. */
-export interface PipelineChoice {
-  id: string;
-  name: string;
-}
+import { type PipelineChoice } from "../lib/pipeline-choice";
 
 /**
- * M72-T10 (references by id): the pipelines a card may name, what each name in the text is bound to now (by id; none:
- * absent or null), and a pick, recorded by id.
+ * M72-T10 (references by id): the pipelines a card may name, what each reference in the text is bound to now (by id;
+ * none: absent or null), and a pick, recorded by id.
  */
 export interface PipelinePicks {
   pipelines: PipelineChoice[];
@@ -15,8 +11,8 @@ export interface PipelinePicks {
 }
 
 /**
- * The pipeline a card names, picked from the user's pipelines: it shows the one the name is bound to, by id, or that
- * it is bound to none; a pick writes the pipeline's name in the text and binds it by id.
+ * The pipeline a card names, picked from the user's pipelines: it shows the one the reference is bound to, by id, or
+ * that it is bound to none; a pick writes the pipeline's acronym in the text (M74-T2c2) and binds it by id.
  */
 export function PipelinePick({
   name,
@@ -26,10 +22,10 @@ export function PipelinePick({
   label,
   testId,
 }: Readonly<{
-  /** The name in the text; empty: none yet. */
+  /** The reference in the text; empty: none yet. */
   name: string;
   picks: PipelinePicks;
-  /** Writes a name in the text. */
+  /** Writes a reference in the text. */
   onName: (name: string) => void;
   disabled: boolean;
   label: string;
@@ -47,8 +43,8 @@ export function PipelinePick({
           if (name) picks.onPick(name, null);
           return;
         }
-        if (chosen.name !== name) onName(chosen.name);
-        picks.onPick(chosen.name, chosen.id);
+        if (chosen.ref !== name) onName(chosen.ref);
+        picks.onPick(chosen.ref, chosen.id);
       }}
       aria-label={label}
       data-testid={testId}

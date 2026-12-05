@@ -5,11 +5,8 @@ import {
   namedPipelines,
   readAppSource,
   type AppDefinition,
-  withCurrentNames,
-  withCurrentRuns,
   type AppRefs,
   type CompiledDefinition,
-  type CurrentNames,
   type DraftPipeline,
   type RestoreListQuery,
   type RestoreListView,
@@ -23,6 +20,7 @@ import { holdingApp } from "../apps/app-lock";
 import { appOf } from "../apps/app-pipelines";
 import { AppsService } from "../apps/apps.service";
 import { type SavePointPipeline } from "../apps/save-points";
+import { pipelineNamed, type PipelineRow, type RefScope } from "../apps/pipeline-refs";
 import { PrismaService } from "../database/prisma.service";
 import { BuilderService } from "./builder.service";
 
@@ -149,8 +147,7 @@ export class AppRestoreService {
     const app = await this.find(userId, appId);
     const point = await this.pointOf(userId, appId, request);
     const current = await appResources.versions.get(this.prisma.client, { userId }, app.currentVersionId!);
-    const names = await this.apps.currentNames(userId);
-    const apps = await appResources.list(this.prisma.client, { userId }, { select: { appId: true, name: true } });
+    const apps = await appResources.list(this.prisma.client, { userId }, { select: { appId: true, name: true, acronym: true } });
     const saved = await pipelineResources.list(this.prisma.client, { userId }, { where: { currentVersionId: { not: null } }, orderBy: { name: "asc" } });
     const then = point.pipelines ?? [];
     const versions = await pipelineResources.versions.list(this.prisma.client, { userId }, {
@@ -159,10 +156,10 @@ export class AppRestoreService {
     const definitions = new Map(versions.map((v) => [v.pipelineVersionId, definitionOf(v)]));
     const appNow = (versionId: string | null) => appOf(definitions.get(versionId ?? ""), apps);
 
-    // A name then is that pipeline's, whatever it is called now, even where the version didn't hold it by id yet.
-    const idsThen = Object.fromEntries(then.map((p) => [p.name, p.pipelineId]));
-    const source = appSource(point.appVersion, app.name, idsThen, names);
-    const now = appSource(current, app.name, {}, names);
+    // M74-T2c2: what a reference named then, by acronym, in this App.
+    const scope = { appId, apps: new Map(apps.map((a) => [a.acronym, a.appId])) };
+    const source = appSource(point.appVersion, app.name);
+    const now = appSource(current, app.name);
 
     const pipelines: DraftPipeline[] = [];
     const view: RestorePreviewView = {
@@ -183,8 +180,8 @@ export class AppRestoreService {
     if (view.app.length > 0) {
       const { pages } = readAppSource(point.appVersion.source);
       const runs = pages.flatMap((page) => ("actions" in page ? page.actions.map((action) => action.run) : []));
-      const ids = { ...idsThen, ...(point.appVersion.refs as AppRefs | null)?.pipelines };
-      view.others.push(...othersNow(runs, ids, names).map((run) => otherNow("A button of the App", run)));
+      const ids = (point.appVersion.refs as AppRefs | null)?.pipelines ?? {};
+      view.others.push(...othersNow(runs, ids, saved, scope).map((run) => otherNow("A button of the App", run)));
     }
     for (const { pipelineId, pipelineVersionId, name } of then) {
       const pipeline = saved.find((p) => p.pipelineId === pipelineId);
@@ -199,11 +196,10 @@ export class AppRestoreService {
         view.moved.push({ name: pipeline.name, app: owner?.name ?? null });
         continue;
       }
-      const definition = named(was, pipeline.name, app.acronym, idsThen, names);
-      const { changes, summary } = diffDefinitions(named(is, pipeline.name, app.acronym, {}, names), definition);
+      const definition = named(was, pipeline.name, app.acronym);
+      const { changes, summary } = diffDefinitions(named(is, pipeline.name, app.acronym), definition);
       if (changes.length === 0) continue;
-      const ids = { ...idsThen, ...was.refs?.pipelines };
-      view.others.push(...othersNow(namedPipelines(was), ids, names).map((other) => otherNow(`"${pipeline.name}"`, other)));
+      view.others.push(...othersNow(namedPipelines(was), was.refs?.pipelines ?? {}, saved, scope).map((other) => otherNow(`"${pipeline.name}"`, other)));
       view.pipelines.push({ name: pipeline.name, changes: summary.split("\n").filter(Boolean) });
       // Changed from the version saved now: Save all says what is saved meanwhile.
       pipelines.push({ definition, baseVersionId: pipeline.currentVersionId, pipelineId: pipeline.pipelineId });
@@ -251,32 +247,30 @@ function savedPipelines(before: SavePointPipeline[], after: SavePointPipeline[],
   ];
 }
 
-/** A version's YAML under the App's title now (M74-T2c1: `title:`), its buttons' pipelines under their names now. */
-function appSource(version: AppVersion, name: string, ids: Record<string, string>, names: CurrentNames): string {
+/** A version's YAML under the App's title now (M74-T2c1: `title:`). */
+function appSource(version: AppVersion, name: string): string {
   const { definition } = checkAppSource(version.source);
   if (!definition) throw new ConflictException(`Version ${version.version} of the App can't be restored: this version of Storm no longer reads it`);
-  const refs = { pipelines: { ...ids, ...(version.refs as AppRefs | null)?.pipelines } };
-  const source = withCurrentRuns(version.source, refs, names);
-  return definition.title === name ? source : setAppProperty(source, "title", name);
+  return definition.title === name ? version.source : setAppProperty(version.source, "title", name);
+}
+
+/** A pipeline's version under its title now, in its App (by its acronym, M74-T2c1). */
+function named(definition: CompiledDefinition, name: string, app: string): CompiledDefinition {
+  return { ...definition, title: name, app };
 }
 
 /**
- * A pipeline's version under its name now, in its App (by its acronym, M74-T2c1), with the pipelines it names under
- * theirs.
+ * The pipelines a version names (M74-T2c2: by acronym) that were deleted, where another pipeline has that acronym now:
+ * the version holds the one deleted, by id.
  */
-function named(definition: CompiledDefinition, name: string, app: string, ids: Record<string, string>, names: CurrentNames): CompiledDefinition {
-  const refs = { ...definition.refs, pipelines: { ...ids, ...definition.refs?.pipelines } };
-  return { ...withCurrentNames({ ...definition, refs }, names, name), app };
-}
-
-/** Of the names of pipelines written in a version, those of one that was deleted which another pipeline has now. */
-function othersNow(written: string[], ids: Record<string, string>, names: CurrentNames): string[] {
-  const taken = new Set(Object.values(names.pipelines));
-  return [...new Set(written)].filter((name) => Object.hasOwn(ids, name) && !Object.hasOwn(names.pipelines, ids[name]) && taken.has(name));
+function othersNow(written: string[], ids: Readonly<Record<string, string>>, pipelines: readonly PipelineRow[], scope: RefScope): string[] {
+  return [...new Set(written)].filter(
+    (name) => Object.hasOwn(ids, name) && !pipelines.some((p) => p.pipelineId === ids[name]) && pipelineNamed(name, scope, pipelines) !== null,
+  );
 }
 
 function otherNow(who: string, name: string): string {
-  return `${who} refers to "${name}", which was deleted: another pipeline has that name now, and would be used instead`;
+  return `${who} refers to "${name}", which was deleted: another pipeline has that acronym now, and would be used instead`;
 }
 
 /** Said with the draft until it is saved. */

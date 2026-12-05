@@ -441,8 +441,7 @@ test("the App's map: what starts its pipelines, what they write, its pages' butt
   const appName = unique("Tables");
   const pipelineName = unique("Table growth");
   const app = exampleYaml("apps/tables.yaml")
-    .replace("title: Tables\nacronym: tables\n", `title: ${appName}\nacronym: ${acronymOf(appName)}\n`)
-    .replace("run: Tables · Growth", `run: ${pipelineName}`);
+    .replace("title: Tables\nacronym: tables\n", `title: ${appName}\nacronym: ${acronymOf(appName)}\n`);
   const pipeline = exampleYaml("table-growth.yaml")
     .replace("title: Tables · Growth", `title: ${pipelineName}`)
     .replace("app: tables", `app: ${acronymOf(appName)}`);

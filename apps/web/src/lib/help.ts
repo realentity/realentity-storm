@@ -70,7 +70,7 @@ export const HELP = {
   pageAdd: "New on the list adds one by hand (its key and its form's fields), and its page deletes it. Pipelines still add and update them.",
 
   // Pipelines and their steps.
-  pipelineName: "The pipeline's title: in the menu, on its runs, and how other pipelines and buttons start it.",
+  pipelineName: "The pipeline's title: in the menu and on its runs. Other pipelines and buttons start it by its acronym, which a new title doesn't change.",
   pipelineApp: "The App whose types its steps save and read. Without one, it keeps nothing of an App.",
   allowedSites:
     "The sites its steps may read from (its policy's allowedDomains). A step reading another site asks to allow it on its card.",

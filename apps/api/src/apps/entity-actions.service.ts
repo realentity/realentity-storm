@@ -223,17 +223,12 @@ export class EntityActionsService {
     const { app, type, refs } = await this.app(userId, appId, typeName);
     const action = key === undefined ? listPageOf(app, typeName).actions[index] : viewPageOf(app, typeName).actions[index];
     if (!action) throw new NotFoundException();
-    // M39-T3: the pipeline the App's version was saved with, by id (renamed since, it is still the one). M72-T10: one
-    // bound to none starts none, until it is chosen; by its name only in a version from before M39, which held names.
+    // M39-T3: the pipeline the App's version was saved with, by id. M72-T10: one bound to none starts none, until it is
+    // chosen.
     const id = refs?.pipelines[action.run];
-    if (refs && !id) throw new NotFoundException(`No pipeline is chosen for "${action.run}": choose it in the App`);
-    const named = id ? [] : await pipelineResources.listCurrent(this.prisma.client, { userId }, { where: { name: action.run } });
-    const found = id
-      ? await pipelineResources.tryCurrent(this.prisma.client, { userId }, { kind: "pipeline", id })
-      : named.length === 1
-        ? named[0]
-        : null;
-    if (!found?.version) throw new NotFoundException(`No saved pipeline is called "${action.run}"`);
+    if (!id) throw new NotFoundException(`No pipeline is chosen for "${action.run}": choose it in the App`);
+    const found = await pipelineResources.tryCurrent(this.prisma.client, { userId }, { kind: "pipeline", id });
+    if (!found?.version) throw new NotFoundException(`The pipeline "${action.run}" isn't saved any more`);
     const { pipeline: target, version } = found;
     const definition = version.definition as unknown as CompiledDefinition;
     const trigger = definition.trigger;

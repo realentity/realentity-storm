@@ -1,4 +1,4 @@
-import { CONDITION_OPS, defaultTimeZone, isTimeZone, TYPE_NAME, type TargetKind } from "@realentity/storm-shared";
+import { CONDITION_OPS, defaultTimeZone, isTimeZone, PipelineRefSchema, TYPE_NAME, type TargetKind } from "@realentity/storm-shared";
 import jsonata from "jsonata";
 import { z } from "zod";
 import { RecipeNameSchema } from "./recipe";
@@ -1383,7 +1383,7 @@ export const CORE_STEPS: StepDefinition[] = [
   {
     type: "flow.later",
     description:
-      "Starts another pipeline (by name; its trigger must be { on: flow.later }) `after` a while (30m, 36h, 7d) or " +
+      "Starts another pipeline (by acronym; its trigger must be { on: flow.later }) `after` a while (30m, 36h, 7d) or " +
       "`at` a time, with `data` as its {{trigger.data}}. Once, unless cancelled first: by flow.cancel with its `key`, " +
       "or by an event matching `cancelOn` (e.g. { event: entity.changed, match: { key: …, by: pipeline } }). " +
       "Another flow.later with the same key replaces it. A dry run schedules nothing. For \"later\", \"remind me in N " +
@@ -1391,7 +1391,7 @@ export const CORE_STEPS: StepDefinition[] = [
     sideEffect: false,
     saasSafe: true,
     input: z.object({
-      pipeline: z.string().trim().min(1).max(100),
+      pipeline: PipelineRefSchema.describe("by acronym (another App's: app/pipeline)"),
       after: z
         .string()
         .regex(/^\d{1,4}[mhd]$/, "a number and m, h or d, e.g. 7d")

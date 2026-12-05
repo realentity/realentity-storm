@@ -1,6 +1,6 @@
 import { defaultTimeZone, isTimeZone } from "./time-zone";
 import { z } from "zod";
-import { AcronymSchema, ENTITY_FIELD, titleFromName, titleSchema, TYPE_NAME } from "./app";
+import { AcronymSchema, ENTITY_FIELD, PipelineRefSchema, titleFromName, titleSchema, TYPE_NAME } from "./app";
 import { HOST_PATTERN } from "./credentials";
 import { NeedsSchema } from "./needs";
 
@@ -99,7 +99,7 @@ export const EventTriggerSchema = z.discriminatedUnion("on", [
   z
     .object({
       on: z.literal("run.finished"),
-      pipeline: z.string().trim().min(1).max(100).describe("the pipeline whose runs start this one, by name"),
+      pipeline: PipelineRefSchema.describe("the pipeline whose runs start this one, by acronym (another App's: app/pipeline)"),
       status: list(z.enum(["DONE", "FAILED"])).describe("default: only runs that finished DONE"),
     })
     .strict()

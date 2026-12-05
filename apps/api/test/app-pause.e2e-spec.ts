@@ -30,7 +30,7 @@ pages:
     fields: [comments, cv]
   - view: Job
     actions:
-      - { label: Apply, run: Job submit }
+      - { label: Apply, run: job_submit }
 `;
 
 const SUBMIT = `
@@ -93,7 +93,7 @@ describe("pausing an App", () => {
     const submit = (await agent.post("/api/pipelines").send({ source: SUBMIT }).expect(201)).body as PipelineDetailView;
     const plain = (await agent.post("/api/pipelines").send({ source: PLAIN }).expect(201)).body as PipelineDetailView;
     // M72-T10: saved after the App, it is chosen for its button.
-    await agent.put(`/api/apps/${appId}`).send({ source: APP, bindings: { pipelines: { "Job submit": submit.pipelineId } } }).expect(200);
+    await agent.put(`/api/apps/${appId}`).send({ source: APP, bindings: { pipelines: { job_submit: submit.pipelineId } } }).expect(200);
     const before = (await agent.post(`/api/pipelines/${submit.pipelineId}/runs`).send({}).expect(202)).body as RunDetailView;
     expect((await agent.get(`/api/apps/${appId}`).expect(200)).body).toMatchObject({ paused: null });
 

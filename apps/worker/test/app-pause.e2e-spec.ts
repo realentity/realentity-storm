@@ -75,14 +75,13 @@ describe("a paused App in the worker", () => {
   const searchId = randomUUID();
   /**
    * Saved and on; the App and the pipeline it follows by id as the api saves them (M39; M72-T10: one bound to none
-   * follows none), or only by their names, as before.
+   * follows none; M74-T2c2: never by name).
    */
-  async function enabled(source: string, byId = true): Promise<{ versionId: string; pipelineId: string }> {
-    const versionId = await createVersion(db.client, userId, source, undefined, source.includes("app: shelf") ? { app: shelf } : {});
-    if (byId && source.includes("app: shelf")) {
-      await db.client
-        .$executeRaw`UPDATE "PipelineVersions" SET definition = definition || ${JSON.stringify({ refs: { appId, pipelines: { Search: searchId } } })}::jsonb WHERE "pipelineVersionId" = ${versionId}::uuid`;
-    }
+  async function enabled(source: string): Promise<{ versionId: string; pipelineId: string }> {
+    const inApp = source.includes("app: shelf");
+    const versionId = await createVersion(db.client, userId, source, undefined, inApp ? { app: shelf } : {});
+    const refs = { ...(inApp ? { appId } : {}), pipelines: { search: searchId } };
+    await db.client.$executeRaw`UPDATE "PipelineVersions" SET definition = definition || ${JSON.stringify({ refs })}::jsonb WHERE "pipelineVersionId" = ${versionId}::uuid`;
     const { pipelineId } = await db.client.pipelineVersion.findUniqueOrThrow({ where: { pipelineVersionId: versionId } });
     await db.client.pipeline.update({ where: { pipelineId }, data: { enabled: true } });
     return { versionId, pipelineId };
@@ -95,10 +94,9 @@ describe("a paused App in the worker", () => {
     source: { runId: randomUUID(), pipelineId: searchId, depth: 0 },
   });
 
-  it("none of its pipelines starts by an event, a webhook, a schedule or flow.later, by id or by name; others do", async () => {
-    const watcher = await enabled(pipeline("After search", "{ on: run.finished, pipeline: Search }"));
-    await enabled(pipeline("Old after search", "{ on: run.finished, pipeline: Search }"), false);
-    const outside = await enabled(pipeline("Plain after search", "{ on: run.finished, pipeline: Search }", ""));
+  it("none of its pipelines starts by an event, a webhook, a schedule or flow.later; others do", async () => {
+    const watcher = await enabled(pipeline("After search", "{ on: run.finished, pipeline: search }"));
+    const outside = await enabled(pipeline("Plain after search", "{ on: run.finished, pipeline: search }", ""));
     const scheduled = await enabled(pipeline("Nightly", '{ schedule: "0 3 * * *" }'));
     const hooked = await enabled(pipeline("Hook", "{ webhook: token }"));
     const webhookId = randomBytes(32).toString("base64url");
@@ -124,14 +122,14 @@ describe("a paused App in the worker", () => {
     expect(await runner.start(watcher.versionId, { trigger: "dry-run", dryRun: true })).toEqual(expect.any(String));
 
     await paused(null);
-    expect(await triggers.fire(finished())).toHaveLength(3);
+    expect(await triggers.fire(finished())).toHaveLength(2);
     expect(await handlers.trigger(scheduled.pipelineId)).toEqual(expect.any(String));
     expect(await triggers.webhook(call)).toEqual(expect.any(String));
     expect(await triggers.fireLater({ scheduledStartId: (await due()).scheduledStartId })).toEqual(expect.any(String));
   });
 
   it("its data changes only by a run that started before it was paused", async () => {
-    const { versionId } = await enabled(pipeline("Books", "{ on: run.finished, pipeline: Search }"));
+    const { versionId } = await enabled(pipeline("Books", "{ on: run.finished, pipeline: search }"));
     const run = (startedAt: Date) => db.client.run.create({ data: { userId, pipelineVersionId: versionId, trigger: "manual", startedAt } });
     const before = await run(new Date(Date.now() - 60_000));
     await paused(new Date(Date.now() - 30_000));
