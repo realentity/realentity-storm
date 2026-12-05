@@ -82,7 +82,7 @@ export function ExamplesGallery({ apps, onInstalled }: Readonly<{ apps: AppSumma
 
 /** An App already installed from it, or of its App's name (made from the same template): installing it again copies it. */
 function installedAs(example: ExampleEntry, apps: AppSummaryView[]): AppSummaryView | undefined {
-  return apps.find((a) => a.example === example.id) ?? apps.find((a) => a.name === example.app?.name);
+  return apps.find((a) => a.example === example.id) ?? apps.find((a) => a.name === example.app?.title);
 }
 
 /** What Install adds and what is left to do after, in the dialog that asks first. */
@@ -103,7 +103,7 @@ function InstallSummary({ example, setup, installed }: Readonly<{ example: Examp
       <div className="fw-bold mb-1">It adds</div>
       <ul className="mb-3">
         <li>
-          the App {example.app?.name ?? example.name}
+          the App {example.app?.title ?? example.name}
           {types.length > 0 && `, keeping ${types.join(", ")}`}
         </li>
         <li>

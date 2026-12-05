@@ -8,7 +8,7 @@ import { canonicalJson, pageKind, type AppDefinition, type DataType, type Entity
 export function diffApps(before: AppDefinition, after: AppDefinition): string[] {
   const changes: string[] = [];
   const say = (line: string) => changes.push(line);
-  for (const field of ["name", "description", "icon"] as const) {
+  for (const field of ["title", "acronym", "description", "icon"] as const) {
     if (before[field] !== after[field]) say(`${field}: ${before[field] ?? "none"} → ${after[field] ?? "none"}`);
   }
   for (const name of Object.keys(before.types)) if (!(name in after.types)) say(`type ${name} removed`);

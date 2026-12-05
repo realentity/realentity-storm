@@ -833,7 +833,6 @@ model App {
   /// M74: the pipelines its current versions are in.
   pipelines    Pipeline[]
 
-  @@unique([userId, name])
   @@unique([userId, acronym])
   @@map("Apps")
 }

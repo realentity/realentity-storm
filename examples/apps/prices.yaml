@@ -2,7 +2,7 @@
 # want); every morning each shop's page is read (shop.product), kept as an Offer with its price history, and you are
 # told only what is new. M71: generic steps only, each in the pipeline below.
 app:
-  name: Prices
+  title: Prices
   description: Products you watch, and what each shop asks for them
   icon: tag
   summary: >-
@@ -68,7 +68,7 @@ pipelines:
     # M24: every morning, the watched products at each of their shops; a message only when something is new: a shop at or
     # under its target (once), the lowest in 90 days, back in stock, with the cheapest shop named. A shop whose page
     # can't be read keeps its last price, with the problem, and is said in its own message.
-    name: Check prices
+    title: Check prices
     description: The watched products, told only when a price is worth knowing.
     trigger: { schedule: "0 9 * * *" }
     steps:

@@ -42,7 +42,7 @@ export class AppImportsService {
     if (!row || !version) throw new NotFoundException();
     const app = readAppSource(version.source);
     if (!(await this.available(userId, app)).some((i) => i.collection === collection)) {
-      throw new ConflictException(`"${app.name}" can't take the "${collection}" collection: it needs a type pipelines write`);
+      throw new ConflictException(`"${app.title}" can't take the "${collection}" collection: it needs a type pipelines write`);
     }
     return this.moveCollection(userId, appId, app, collection, type);
   }
@@ -54,7 +54,7 @@ export class AppImportsService {
    */
   private async moveCollection(userId: string, appId: string, app: AppDefinition, collection: string, typeName: string): Promise<AppImportResult> {
     const type = Object.hasOwn(app.types, typeName) ? app.types[typeName] : undefined;
-    if (!type || type.mine) throw new ConflictException(`"${app.name}" has no type ${typeName} pipelines write`);
+    if (!type || type.mine) throw new ConflictException(`"${app.title}" has no type ${typeName} pipelines write`);
     const records = await this.prisma.client.dataRecord.findMany({ where: { userId, collection }, orderBy: { firstSeenAt: "asc" } });
     const here = new Set((await this.prisma.client.dataEntity.findMany({ where: { appId, type: typeName }, select: { key: true } })).map((e) => e.key));
     const data: Prisma.DataEntityCreateManyInput[] = [];

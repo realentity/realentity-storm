@@ -1,7 +1,7 @@
 # M48: the Memos App: notes to keep, each with a photo if you like, added on its list, newest first and searchable.
 # A memo's key is made by Storm, so its title can change. No pipeline: you write them (and, later, from Telegram).
 app:
-  name: Memos
+  title: Memos
   description: Notes to keep, with a photo if you like, newest first
   icon: bookmark
   summary: >-
@@ -44,7 +44,7 @@ pipelines:
     # /memo on the Storm bot keeps a memo in the Memos App: the text after it,
     # its first line as the title; a photo sent with /memo as its caption is kept with it. Switch it on to have /memo in
     # the bot's menu. No LLM.
-    name: From Telegram
+    title: From Telegram
     description: /memo on Telegram keeps a memo, with a photo sent with it.
     trigger: { on: telegram.command, command: memo, description: "Keep a note: /memo text #tag, or a photo with /memo as its caption" }
     steps:

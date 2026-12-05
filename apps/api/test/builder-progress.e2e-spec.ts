@@ -20,7 +20,7 @@ types:
 `;
 const NEW_BOOKS = {
   name: "New books",
-  app: "Reading list",
+  app: "reading_list",
   policy: { allowedDomains: ["books.example.org"] },
   steps: [
     { id: "feed", type: "http.fetch", with: { url: "https://books.example.org/new.atom" } },

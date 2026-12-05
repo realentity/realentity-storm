@@ -14,7 +14,8 @@ types:
       title: { type: text }
 `;
 
-const SAVER = (name = "Books in", app = "Shelf") => `name: ${name}
+/** `app`: the App's acronym (M74-T2c1). */
+const SAVER = (name = "Books in", app = "shelf") => `name: ${name}
 app: ${app}
 steps:
   - id: save
@@ -33,7 +34,6 @@ steps:
 `;
 
 const BACKFILL = join(__dirname, "../../../packages/db/prisma/migrations/20270508000000_refs_backfill/migration.sql");
-const MIGRATION = join(__dirname, "../../../packages/db/prisma/migrations/20270506000000_pipeline_names_unique/migration.sql");
 
 // M39: references that survive a rename
 describe("references", () => {
@@ -60,69 +60,14 @@ describe("references", () => {
 
   const create = async (source: string) => (await agent.post("/api/pipelines").send({ source }).expect(201)).body as PipelineDetailView;
 
-  // M39-I3
-  it("a saved pipeline's name is its own: taken on create or rename is refused, a dry run of a new one is not", async () => {
+  // M39-I3, M74-T2c1: a title may repeat now; its acronym is the pipeline's own.
+  it("a saved pipeline's title may repeat: each has its own acronym", async () => {
     const first = await create(PLAIN("Morning"));
-    const refused = await agent
-      .post("/api/pipelines")
-      .send({ source: PLAIN("Morning") })
-      .expect(409);
-    expect((refused.body as { message: string }).message).toBe('There is already a pipeline named "Morning": give this one another name');
-
+    const second = await create(PLAIN("Morning"));
+    expect([first.current!.definition.acronym, second.current!.definition.acronym]).toEqual(["morning", "morning_2"]);
     const other = await create(PLAIN("Evening"));
-    await agent
-      .post(`/api/pipelines/${other.pipelineId}/versions`)
-      .send({ source: PLAIN("Morning") })
-      .expect(409);
-    // Its own name, unchanged, is no conflict.
-    await agent
-      .post(`/api/pipelines/${first.pipelineId}/versions`)
-      .send({ source: PLAIN("Morning").replace("Say hi", "Say hello") })
-      .expect(201);
-
-    // A draft of a new one may share it until it is saved.
-    const draft = (
-      await agent
-        .post("/api/pipelines/dry-run")
-        .send({ source: PLAIN("Morning") })
-        .expect(202)
-    ).body as { pipeline: PipelineDetailView };
-    await agent
-      .post(`/api/pipelines/${draft.pipeline.pipelineId}/versions`)
-      .send({ source: PLAIN("Morning") })
-      .expect(409);
-    await agent
-      .post(`/api/pipelines/${draft.pipeline.pipelineId}/versions`)
-      .send({ source: PLAIN("Morning 2") })
-      .expect(201);
-  });
-
-  // M39-U1
-  it("the migration: the duplicates there are get (2), (3), the oldest keeping the name, a name not taken", async () => {
-    const pipelines = [];
-    for (const name of ["Dup", "Dup b", "Dup c", "Dup (2)"]) pipelines.push(await create(PLAIN(name)));
-    const [oldest, second, third, taken] = pipelines;
-    await db.client.$executeRawUnsafe(`DROP INDEX "Pipelines_userId_name_saved_key"`);
-    const day = (n: number) => new Date(Date.UTC(2026, 0, n));
-    await db.client.pipeline.update({ where: { pipelineId: oldest.pipelineId }, data: { dateCreated: day(1) } });
-    await db.client.pipeline.update({ where: { pipelineId: second.pipelineId }, data: { name: "Dup", dateCreated: day(2) } });
-    await db.client.pipeline.update({ where: { pipelineId: third.pipelineId }, data: { name: "Dup", dateCreated: day(3) } });
-
-    // The migration as it is written: its block, then its index.
-    const sql = readFileSync(MIGRATION, "utf8");
-    const block = sql.slice(sql.indexOf("DO $$"), sql.indexOf("END $$;") + "END $$;".length);
-    const index = sql.slice(sql.indexOf("CREATE UNIQUE INDEX"));
-    await db.client.$executeRawUnsafe(block);
-    await db.client.$executeRawUnsafe(index);
-
-    const name = async (p: PipelineDetailView) =>
-      (await db.client.pipeline.findUniqueOrThrow({ where: { pipelineId: p.pipelineId } })).name;
-    expect(await name(oldest)).toBe("Dup");
-    expect(await name(taken)).toBe("Dup (2)");
-    expect(await name(second)).toBe("Dup (3)");
-    expect(await name(third)).toBe("Dup (4)");
-    // The index holds from now on.
-    await expect(db.client.pipeline.update({ where: { pipelineId: third.pipelineId }, data: { name: "Dup" } })).rejects.toThrow();
+    await agent.post(`/api/pipelines/${other.pipelineId}/versions`).send({ source: PLAIN("Morning") }).expect(201);
+    expect((await db.client.pipeline.findUniqueOrThrow({ where: { pipelineId: other.pipelineId } })).acronym).toBe("evening");
   });
 
   // M39-T2
@@ -133,7 +78,7 @@ describe("references", () => {
       `name: Later\ntrigger: { on: flow.later }\nsteps:\n  - id: note\n    type: llm.generate\n    with: { instruction: "Say hi" }\n`,
     );
     const after = await create(`name: After
-app: Shelf
+app: shelf
 trigger: { on: run.finished, pipeline: Books in }
 steps:
   - id: soon
@@ -215,7 +160,7 @@ steps:
     const app = (await agent.post("/api/apps").send({ source: APP() }).expect(201)).body as { appId: string };
     const saver = await create(SAVER());
     const after = await create(
-      `name: After\napp: Shelf\ntrigger: { on: run.finished, pipeline: Books in }\nsteps:\n  - id: note\n    type: llm.generate\n    with: { instruction: "Say hi" }\n`,
+      `name: After\napp: shelf\ntrigger: { on: run.finished, pipeline: Books in }\nsteps:\n  - id: note\n    type: llm.generate\n    with: { instruction: "Say hi" }\n`,
     );
     const withButton = APP().replace(
       "      title: { type: text }\n",
@@ -228,13 +173,14 @@ steps:
       .expect(200);
     await agent
       .post(`/api/pipelines/${saver.pipelineId}/versions`)
-      .send({ source: SAVER("Books fetched", "Library") })
+      .send({ source: SAVER("Books fetched") })
       .expect(201);
 
     const shown = (await agent.get(`/api/pipelines/${after.pipelineId}`).expect(200)).body as PipelineDetailView;
-    expect(shown.current!.definition).toMatchObject({ app: "Library", trigger: { on: "run.finished", pipeline: "Books fetched" } });
+    // M74-T2c1: the App by its acronym, which its rename didn't change.
+    expect(shown.current!.definition).toMatchObject({ app: "shelf", trigger: { on: "run.finished", pipeline: "Books fetched" } });
     const exported = (await agent.get(`/api/bundles/pipelines/${after.pipelineId}`).expect(200)).body as { text: string };
-    expect(exported.text).toContain("app: Library\n");
+    expect(exported.text).toContain("app: shelf\n");
     expect(exported.text).toContain("pipeline: Books fetched");
     const appShown = (await agent.get(`/api/apps/${app.appId}`).expect(200)).body as { source: string };
     expect(appShown.source).toContain("run: Books fetched");
@@ -249,7 +195,7 @@ steps:
     const app = (await agent.post("/api/apps").send({ source: APP() }).expect(201)).body as { appId: string };
     const saver = await create(SAVER());
     await create(
-      `name: After\napp: Shelf\ntrigger: { on: run.finished, pipeline: Books in }\nsteps:\n  - id: note\n    type: llm.generate\n    with: { instruction: "Say hi" }\n`,
+      `name: After\napp: shelf\ntrigger: { on: run.finished, pipeline: Books in }\nsteps:\n  - id: note\n    type: llm.generate\n    with: { instruction: "Say hi" }\n`,
     );
     const withButton = APP().replace(
       "      title: { type: text }\n",
@@ -279,7 +225,8 @@ steps:
         .send({ source: withButton.replace("name: Shelf", "name: Library"), appId: app.appId })
         .expect(201)
     ).body as { renamed?: unknown };
-    expect(checked.renamed).toEqual({ from: "Shelf", to: "Library", followers: ["After", "Books in"] });
+    // M74-T2c1: an App's rename changes its title only: nothing that names it (by its acronym) follows.
+    expect(checked.renamed).toBeUndefined();
   });
 
   // M39-T3: what was saved before M39 gets its refs from the backfill
@@ -287,15 +234,16 @@ steps:
     const app = (await agent.post("/api/apps").send({ source: APP() }).expect(201)).body as { appId: string };
     const saver = await create(SAVER());
     const after = await create(
-      `name: After\napp: Shelf\ntrigger: { on: run.finished, pipeline: Books in }\nsteps:\n  - id: note\n    type: llm.generate\n    with: { instruction: "Say hi" }\n`,
+      `name: After\napp: shelf\ntrigger: { on: run.finished, pipeline: Books in }\nsteps:\n  - id: note\n    type: llm.generate\n    with: { instruction: "Say hi" }\n`,
     );
     const withButton = APP().replace(
       "      title: { type: text }\n",
       "      title: { type: text }\npages:\n  - list: Book\n    actions:\n      - { label: Fetch now, run: Books in }\n",
     );
     await agent.put(`/api/apps/${app.appId}`).send({ source: withButton }).expect(200);
-    // As they were before M39.
+    // As they were before M39: without refs, naming their App by its name (M74-T2c1: by its acronym since).
     await db.client.$executeRawUnsafe(`UPDATE "PipelineVersions" SET definition = definition - 'refs'`);
+    await db.client.$executeRawUnsafe(`UPDATE "PipelineVersions" SET definition = jsonb_set(definition, '{app}', '"Shelf"') WHERE definition ? 'app'`);
     await db.client.$executeRawUnsafe(`UPDATE "AppVersions" SET refs = NULL`);
 
     const sql = readFileSync(BACKFILL, "utf8").replace(/^--.*$/gm, "");

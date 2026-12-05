@@ -4,7 +4,7 @@
 # M71: generic steps only: data.read gives the Jobs and when each reached its stages, llm.score and llm.extract read
 # them, data.save moves a Job as its stages allow.
 app:
-  name: Job Search
+  title: Job Search
   description: Jobs you find, and where you are with each
   icon: briefcase
   summary: >-
@@ -83,7 +83,7 @@ pipelines:
     # set aside as skipped, the rest scored against what you look for (edit `against`; `examples` are your last
     # applications and what came of them: an interview, a rejection, an answer, or none in three weeks) and kept as
     # Jobs. You're told about the ones scored 70 or more. Nothing is sent.
-    name: Job board
+    title: Job board
     description: New postings from a job board, scored and kept as Jobs; the best told on Telegram.
     trigger: { schedule: "0 8 * * 1-5" }
     policy:
@@ -162,7 +162,7 @@ pipelines:
     # M16; M71 on generic steps: every 15 minutes, emails about your open applications move their Jobs on (responded,
     # interview, rejected), and a message tells you. Only forward, as the Job's stages allow: what you set by hand
     # stays unless an email moves it further. No open application, no email read.
-    name: Application replies
+    title: Application replies
     description: Replies about your applications move their Jobs on, and tell you.
     trigger: { schedule: "*/15 * * * *" }
     steps:

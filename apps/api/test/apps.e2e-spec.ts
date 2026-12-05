@@ -31,7 +31,7 @@ types:
 
 const DISCOVERY = `
 name: Job discovery
-app: Job Search
+app: job_search
 policy: { allowedDomains: [jobs.example.com] }
 steps:
   - id: feed
@@ -80,7 +80,8 @@ describe("apps", () => {
   it("keeps an App's versions, says what changed, and lists its types and pipelines", async () => {
     const app = await createApp();
     expect(app).toMatchObject({ name: "Job Search", icon: "briefcase", version: 1, types: [{ name: "Job", entities: 0 }], pipelines: [] });
-    expect(app.source).toBe(APP);
+    // M74-T2c1: with the acronym it was given, written in after its title.
+    expect(app.source).toBe(APP.replace("name: Job Search\n", "name: Job Search\nacronym: job_search\n"));
 
     await agent.post("/api/pipelines").send({ source: DISCOVERY }).expect(201);
     const next = (
@@ -100,7 +101,11 @@ describe("apps", () => {
       .put(`/api/apps/${app.appId}`)
       .send({ source: APP.replace("company: { type: text }", "company: { type: text }\n      remote: { type: yesno }") })
       .expect(422);
-    await agent.post("/api/apps").send({ source: APP }).expect(409);
+    // M74-T2c1: a title may repeat (another acronym is made); an acronym taken may not.
+    const twin = (await agent.post("/api/apps").send({ source: APP }).expect(201)).body as AppDetailView;
+    expect(twin.acronym).toBe("job_search_2");
+    await agent.post("/api/apps").send({ source: APP.replace("name: Job Search\n", "name: Job Search\nacronym: job_search\n") }).expect(409);
+    await agent.delete(`/api/apps/${twin.appId}`).expect(204);
     const invalid = await agent
       .post("/api/apps")
       .send({ source: "name: Bad\ntypes:\n  Job: { key: id, fields: { url: { type: url } } }" })
@@ -154,7 +159,7 @@ describe("apps", () => {
       .expect(400);
     expect((wrong.body as { errors: { message: string }[] }).errors[0]?.message).toContain('the item has no field "salery"');
     const created = (await agent.post("/api/pipelines").send({ source: DISCOVERY }).expect(201)).body as PipelineDetailView;
-    expect(created.current?.definition.app).toBe("Job Search");
+    expect(created.current?.definition.app).toBe("job_search");
   });
 
   // M30-I2

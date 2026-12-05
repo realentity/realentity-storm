@@ -1,6 +1,6 @@
 import { defaultTimeZone, isTimeZone } from "./time-zone";
 import { z } from "zod";
-import { APP_NAME, ENTITY_FIELD, TYPE_NAME } from "./app";
+import { AcronymSchema, ENTITY_FIELD, titleFromName, titleSchema, TYPE_NAME } from "./app";
 import { HOST_PATTERN } from "./credentials";
 import { NeedsSchema } from "./needs";
 
@@ -238,12 +238,13 @@ export const PipelinePolicySchema = z
   .strict();
 export type PipelinePolicy = z.infer<typeof PipelinePolicySchema>;
 
-export const PipelineDefinitionSchema = z
+const PipelineObjectSchema = z
   .object({
-    name: z.string().trim().min(1).max(100),
+    title: titleSchema(100).describe("what people read; changed freely"),
+    acronym: AcronymSchema.optional().describe("its key: how other pipelines and buttons name it; never changed; proposed from the title when left out"),
     description: z.string().max(2000).optional().describe("one sentence"),
-    // M30
-    app: z.string().trim().regex(APP_NAME).optional().describe("the App it belongs to, by name: its steps write, read and watch that App's types"),
+    // M30, M74-T2c1: by the App's acronym.
+    app: AcronymSchema.optional().describe("the App it belongs to, by its acronym: its steps write, read and watch that App's types"),
     trigger: TriggerSchema.default("manual"),
     steps: z.array(PipelineStepSchema).min(1).max(50).describe("in order"),
     limits: z
@@ -255,7 +256,8 @@ export const PipelineDefinitionSchema = z
     needs: NeedsSchema.optional().describe("the credentials and settings it needs, by slot ({{cred:github}}, {{setting.repository}}); the user chooses which fill them"),
   })
   .strict();
-export type PipelineDefinition = z.infer<typeof PipelineDefinitionSchema>;
+export const PipelineDefinitionSchema = z.preprocess(titleFromName, PipelineObjectSchema);
+export type PipelineDefinition = z.infer<typeof PipelineObjectSchema>;
 
 /** A step after compilation: defaults applied, and marked when the compiler inserted it (gates). */
 export interface CompiledStep extends PipelineStep {

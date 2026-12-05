@@ -1,6 +1,6 @@
 import { exampleYaml } from "@realentity/storm-shared/example-files";
 import { expect, test } from "@playwright/test";
-import { createPipeline, startRun, unique, openAppPage } from "./support";
+import { acronymOf, createPipeline, startRun, unique, openAppPage } from "./support";
 
 // M33-E1 (Bills): what the Bills page did, on the Bills App's list: months with their totals and what is unpaid,
 // a badge on what is due soon, Mark paid on the row
@@ -8,7 +8,7 @@ test("the Bills App's list: months, totals, unpaid, due badges and paid on the r
   const name = unique("Bills");
   const label = `Bills ${name.split(" ")[1]}`;
   const source = exampleYaml("apps/bills.yaml")
-    .replace("name: Bills", `name: ${name}`)
+    .replace("title: Bills\nacronym: bills\n", `title: ${name}\nacronym: ${acronymOf(name)}\n`)
     .replace("menu: { label: Bills, icon: receipt }", `menu: { label: "${label}", icon: receipt }`);
   const created = await page.request.post("/api/apps", { data: { source } });
   expect(created.status(), await created.text()).toBe(201);
@@ -24,7 +24,7 @@ test("the Bills App's list: months, totals, unpaid, due badges and paid on the r
   const reader = await createPipeline(
     page,
     `name: ${unique("Bill reader")}
-app: ${name}
+app: ${acronymOf(name)}
 steps:
   - id: save
     type: data.save

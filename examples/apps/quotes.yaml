@@ -3,7 +3,7 @@
 # side on the request's page. Accept the best one: the acceptance to its supplier and a thank-you to the others wait
 # for your approval too. Emails go only to the addresses you wrote on your Suppliers.
 app:
-  name: Quotes
+  title: Quotes
   description: Quotes asked from your suppliers, compared side by side, one accepted
   icon: tag
   summary: >-
@@ -94,7 +94,7 @@ pipelines:
   quote-ask:
     # From a Request's button (Ask for quotes) in the Quotes App: the request emailed to each of its Suppliers, all
     # waiting at the gate as one batch; each one sent is a Quote waiting for their answer (asked).
-    name: Ask for quotes
+    title: Ask for quotes
     description: A request emailed to its suppliers, approved as one batch.
     trigger: { on: entity.action, type: Request }
     limits:
@@ -139,7 +139,7 @@ pipelines:
   quote-read:
     # Every 30 minutes, the Quotes App's new emails: an answer in a request's thread is read into its Quote (price,
     # currency, delivery date, terms), which is quoted; you're told on Telegram. Nothing is sent.
-    name: Read quotes
+    title: Read quotes
     description: Suppliers' answers read into their quotes.
     trigger: { schedule: "*/30 * * * *" }
     steps:
@@ -201,7 +201,7 @@ pipelines:
     # From a quoted Quote's button (Accept) in the Quotes App: its supplier told the quote is accepted, and the other
     # suppliers of the request thanked, each email after you approve it; then the Quote is accepted and the others
     # declined.
-    name: Accept quote
+    title: Accept quote
     description: The accepted supplier told, the others thanked, after you approve.
     trigger: { on: entity.action, type: Quote }
     limits:

@@ -19,7 +19,7 @@ types:
 `;
 const COLLECT = {
   name: "Book feed",
-  app: "Reading list",
+  app: "reading_list",
   policy: { allowedDomains: ["books.example.org"] },
   steps: [
     { id: "feed", type: "http.fetch", with: { url: "https://books.example.org/new.atom" } },

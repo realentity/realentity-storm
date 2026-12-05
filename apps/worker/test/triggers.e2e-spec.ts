@@ -225,7 +225,7 @@ describe("M12: event and webhook triggers", () => {
     const watcher = await createVersion(
       db.client,
       userId,
-      `name: Watch books\napp: Shelf\ntrigger: { on: entity.changed, type: Book }\nsteps:\n  - id: note\n    type: test.note\n    with: { text: "{{trigger.key}}" }\n`,
+      `name: Watch books\napp: shelf\ntrigger: { on: entity.changed, type: Book }\nsteps:\n  - id: note\n    type: test.note\n    with: { text: "{{trigger.key}}" }\n`,
       undefined,
       { app: shelf },
     );

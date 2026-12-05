@@ -11,7 +11,7 @@ import {
   type LlmUsage,
   type ModelChoice,
 } from "@realentity/storm-llm";
-import { AppDefinitionSchema, BuilderPlanSchema, definitionToSource, NeedsSchema, PipelineDefinitionSchema, plainIssues, type AppDefinition, type AppDraftIds, type BuilderCheckView, type BuilderPlan, type BuilderTurnView, type CompiledDefinition, type CompileIssue, type CompileResult } from "@realentity/storm-shared";
+import { acronymFromTitle, AppDefinitionSchema, appAcronym, BuilderPlanSchema, definitionToSource, NeedsSchema, PipelineDefinitionSchema, plainIssues, type AppDefinition, type AppDraftIds, type BuilderCheckView, type BuilderPlan, type BuilderTurnView, type CompiledDefinition, type CompileIssue, type CompileResult, sameTitle } from "@realentity/storm-shared";
 import { applyEdits, beyondPlaces, describeFormat, describeIndex, describeSteps, diffApps, diffDefinitions, type PipelineCompiler, type StepCatalog } from "@realentity/storm-steps";
 import { Logger } from "@nestjs/common";
 import { parse, stringify } from "yaml";
@@ -173,7 +173,7 @@ const ProposeAppInput = z.object({
   pipelines: z
     .array(z.record(z.string(), z.unknown()))
     .max(10)
-    .describe("Its pipelines to add or change, each whole and with app: <the App's name>; leave out the ones that stay as they are (saved, or proposed earlier in this chat)."),
+    .describe("Its pipelines to add or change, each whole and with app: <the App's acronym>; leave out the ones that stay as they are (saved, or proposed earlier in this chat)."),
 });
 const PartInput = z
   .union([z.record(z.string(), z.unknown()), z.string()])
@@ -621,7 +621,7 @@ export class Builder {
       }
       const results = [];
       for (const use of uses) {
-        const refused = notForPart(part, use);
+        const refused = notForPart(part, use, part.app ? appAcronymFor(part.app, request, workspace) : undefined);
         if (refused) {
           results.push(toolResult(use.id, refused, true));
         } else if (PROPOSING.has(use.name)) {
@@ -646,14 +646,14 @@ export class Builder {
       return typeof found !== "string" && found.kind === kind ? found : null;
     };
     // An App of the user's that this chat isn't about, as read_app gives it.
-    const saved = async (name: string) => (request.apps.some((a) => a.name === name) ? ((await request.lookups?.app(name)) ?? null) : null);
+    const saved = async (name: string) => (request.apps.some((a) => a.title === name) ? ((await request.lookups?.app(name)) ?? null) : null);
     const what = part.kind === "app" ? `the App "${part.name}"` : `the pipeline "${part.name}"${part.app ? ` of the App "${part.app}"` : ", of no App"}`;
     const now = here(part.name, part.kind);
     const whole = !now && part.kind === "app" ? await saved(part.name) : null;
     const blocks = [
       `<build_part>\nBuild one part: ${what}. Only this part: the others are built on their own, before or after it` +
         `${parts.length > 1 ? ` (${quoted(parts.filter((p) => p !== part).map((p) => p.name))})` : ""}. ` +
-        `Keep its name exactly${part.app ? ` and say "app": "${part.app}"` : ""}. ` +
+        `Keep its name exactly${part.app ? ` and say "app": "${appAcronymFor(part.app, request, workspace)}"` : ""}. ` +
         `${
           now || whole
             ? `It is there: change it with edit_part, only what is needed; write it whole with create_part ("changes": "${part.name}") when most of it changes.`
@@ -688,7 +688,7 @@ export class Builder {
     const app = (given: unknown, base: AppBase, renamed?: Renamed) => {
       const outcome = asPart(this.proposeApp(given, request, base, renamed), name);
       if (outcome.ok) {
-        workspace.changed.add(outcome.proposal.app.name);
+        workspace.changed.add(outcome.proposal.app.title);
         workspace.appProposal = outcome.proposal;
         workspace.open = {
           app: outcome.proposal.app,
@@ -711,11 +711,11 @@ export class Builder {
       // part tool's pipeline of the App this chat is about (saved) joins its draft too, so a turn that changes both keeps
       // both; on the App as it is now, its unsaved changes in the editor included.
       const open = workspace.open;
-      const draftJoined = open && intoDraft(given, open) ? { app: open.app.name, source: open.source, base: { draft: open, ids: open.ids } } : null;
+      const draftJoined = open && intoDraft(given, open) ? { app: open.app.title, source: open.source, base: { draft: open, ids: open.ids } } : null;
       const joins = whole ? draftJoined : joinedApp(given, request, workspace);
       if (typeof joins === "string") return { ok: false, message: joins };
       const parsed = ProposeInput.safeParse(given);
-      const to = parsed.success ? String(parsed.data.pipeline.name).trim() : "";
+      const to = parsed.success ? String(parsed.data.pipeline.title ?? parsed.data.pipeline.name).trim() : "";
       if (joins !== null) {
         const wrong = pipelineInApp(changes, to, joins.app, joins.base);
         if (wrong) return { ok: false, message: wrong };
@@ -729,7 +729,7 @@ export class Builder {
       if (outcome.ok) {
         workspace.proposal = { summary: outcome.summary, compiled: outcome.compiled };
         workspace.pipeline = outcome.compiled.definition;
-        workspace.changed.add(outcome.compiled.definition.name);
+        workspace.changed.add(outcome.compiled.definition.title);
         workspace.appProposal = null;
         workspace.compileErrors = null;
       } else {
@@ -767,7 +767,10 @@ export class Builder {
       if (!parsed.success) return { ok: false, message: "edit_part needs { summary, part, edits: [{ op: set, add or remove, at, value? }] }" };
       const found = partOf(parsed.data.part, request, workspace);
       if (typeof found === "string") return { ok: false, message: found };
-      const edited = applyEdits(found.source, parsed.data.edits);
+      // M74-T2c1: a part's "name" is its title (the model says name until T2d).
+      const titled = typeof readYamlText(found.source) !== "string" && /^title:/m.test(found.source) && !/^name:/m.test(found.source);
+      const edits = titled ? parsed.data.edits.map((e) => (e.at.trim() === "name" ? { ...e, at: "title" } : e)) : parsed.data.edits;
+      const edited = applyEdits(found.source, edits);
       if (!edited.ok) return { ok: false, message: `No edit applied:\n${edited.errors.map((e) => `- ${e.at || "(part)"}: ${e.message}`).join("\n")}` };
       const done = `Applied: ${edited.applied.map((a) => `${a.kind} ${a.at}`).join("; ")}.`;
       const definition = found.kind === "app" ? null : readYamlText(edited.source);
@@ -786,7 +789,7 @@ export class Builder {
       if (!parsed.success) return { ok: false, message: "remove_part needs { summary, part }" };
       const open = workspace.open;
       const named = parsed.data.part.trim();
-      const added = open?.pipelines.find((p) => p.name === named);
+      const added = open?.pipelines.find((p) => p.title === named);
       if (!open || !added) return { ok: false, message: `"${named}" isn't a pipeline added in this chat's draft: only those can be removed here; a saved pipeline is deleted on its page.` };
       if (open.ids.pipelines[named] !== undefined) return { ok: false, message: `"${named}" is saved: it is deleted on its page, not here.` };
       return app({ summary: parsed.data.summary, app: open.source, pipelines: [] }, { draft: { ...open, pipelines: open.pipelines.filter((p) => p !== added) }, ids: open.ids });
@@ -810,8 +813,9 @@ export class Builder {
       return { ok: false, errors, message: errors[0].message };
     }
     const named = parsed.data.pipeline.app;
-    const app = typeof named === "string" ? apps.find((a) => a.name === named.trim()) : undefined;
-    const result = this.compiler.compile(parsed.data.pipeline, app ? { app } : {});
+    const app = typeof named === "string" ? appNamedIn(named, apps) : undefined;
+    // M74-T2c1: by its acronym, whichever way the pipeline named it.
+    const result = this.compiler.compile(app ? { ...parsed.data.pipeline, app: appAcronym(app) } : parsed.data.pipeline, app ? { app } : {});
     if (!result.ok) {
       return {
         ok: false,
@@ -819,6 +823,8 @@ export class Builder {
         message: `It doesn't compile:\n${result.errors.map((e) => `- ${e.path || "(pipeline)"}: ${e.message}`).join("\n")}`,
       };
     }
+    // M74-T2c1: a text that leaves out the acronym keeps the pipeline's (its save would).
+    if (current?.acronym !== undefined && result.definition.acronym === undefined) result.definition.acronym = current.acronym;
     const diff = current ? diffDefinitions(current, result.definition) : null;
     if (diff?.changes.length === 0) {
       const errors = [{ path: "", message: "it is the same as the current version" }];
@@ -856,13 +862,16 @@ export class Builder {
     if (!appResult.success) {
       return refuse(plainIssues(appResult.error.issues, ["app"]).map(({ path, message }) => ({ path: path.join("."), message })));
     }
-    const app = appResult.data;
+    // M74-T2c1: its acronym: a saved App's as saved (its text may leave it out), else as its text has it or its title proposes.
+    const savedApp = base.ids.appId === null ? undefined : request.apps.find((a) => request.appIds?.[a.title] === base.ids.appId);
+    const app = { ...appResult.data, acronym: savedApp?.acronym ?? appAcronym(appResult.data) };
+    const acronym = app.acronym;
     // A chat about an App changes that one, or makes new ones: another saved App is changed in a chat about it.
     if (request.appId && base.ids.appId !== null && base.ids.appId !== request.appId) {
-      return refuse([{ path: "app.name", message: `"${app.name}" is another App of yours: it is changed in a chat about it, not here` }]);
+      return refuse([{ path: "app.name", message: `"${app.title}" is another App of yours: it is changed in a chat about it, not here` }]);
     }
-    const holder = request.appIds?.[app.name];
-    if (holder !== undefined && holder !== base.ids.appId) return refuse([{ path: "app.name", message: `"${app.name}" is another App of yours: give this one another name` }]);
+    const holder = request.appIds?.[app.title];
+    if (holder !== undefined && holder !== base.ids.appId) return refuse([{ path: "app.name", message: `"${app.title}" is another App of yours: give this one another name` }]);
     // The one open now (its pipelines stay), and the draft's last version (what changed since is told against that one, M72-T2).
     const kept = base.draft;
     // A base with a draft is the chat's own draft (a new App's has none yet).
@@ -870,7 +879,7 @@ export class Builder {
     // Its pipelines that change saved ones, by id: a renamed one under its new name.
     const ids = { ...base.ids.pipelines };
     if (renamed && renamed.to !== renamed.from) {
-      if (ids[renamed.to] !== undefined || kept?.pipelines.some((p) => p.name === renamed.to)) {
+      if (ids[renamed.to] !== undefined || kept?.pipelines.some((p) => p.title === renamed.to)) {
         return refuse([{ path: "name", message: `"${renamed.to}" is another pipeline of this App: give this one another name` }]);
       }
       if (ids[renamed.from] !== undefined) ids[renamed.to] = ids[renamed.from];
@@ -879,36 +888,36 @@ export class Builder {
     const errors: CompileIssue[] = [];
     const pipelines: Compiled[] = [];
     parsed.data.pipelines.forEach((pipeline, i) => {
-      if (pipeline.app !== app.name) {
-        errors.push({ path: `pipelines[${i}].app`, message: `must be "${app.name}"` });
+      if (!namesApp(pipeline.app, app)) {
+        errors.push({ path: `pipelines[${i}].app`, message: `must be "${acronym}"` });
         return;
       }
-      const result = this.compiler.compile(pipeline, { app });
+      const result = this.compiler.compile({ ...pipeline, app: acronym }, { app });
       if (result.ok) pipelines.push(result);
       else errors.push(...result.errors.map((e) => ({ path: `pipelines[${i}].${e.path}`, message: e.message })));
     });
-    const proposed = new Set(pipelines.map((p) => p.definition.name));
+    const proposed = new Set(pipelines.map((p) => p.definition.title));
     // M70-T4: the pipelines proposed earlier in this chat and left out this time stay, checked against the App as it is
     // now (renamed, under its name). The one renamed is there under its new name.
     for (const earlier of kept?.pipelines ?? []) {
-      if (proposed.has(earlier.name) || earlier.name === renamed?.from) continue;
-      const again = this.compiler.compile({ ...definitionAsAuthored(earlier), app: app.name }, { app });
+      if (proposed.has(earlier.title) || earlier.title === renamed?.from) continue;
+      const again = this.compiler.compile({ ...definitionAsAuthored(earlier), app: acronym }, { app });
       if (again.ok) {
         pipelines.push(again);
-        proposed.add(earlier.name);
-      } else errors.push(...again.errors.map((e) => ({ path: `"${earlier.name}" (proposed before).${e.path}`, message: e.message })));
+        proposed.add(earlier.title);
+      } else errors.push(...again.errors.map((e) => ({ path: `"${earlier.title}" (proposed before).${e.path}`, message: e.message })));
     }
     // The saved pipelines of the App it changes, left as they are.
-    const savedNow = (name: string) => (base.ids.appId !== null && base.ids.appId === request.appId ? request.appPipelines?.find((e) => e.name === name) : undefined);
-    const changing = new Set(pipelines.flatMap((p) => (ids[p.definition.name] === undefined ? [] : [ids[p.definition.name]])));
+    const savedNow = (name: string) => (base.ids.appId !== null && base.ids.appId === request.appId ? request.appPipelines?.find((e) => e.title === name) : undefined);
+    const changing = new Set(pipelines.flatMap((p) => (ids[p.definition.title] === undefined ? [] : [ids[p.definition.title]])));
     for (const existing of base.ids.appId !== null && base.ids.appId === request.appId ? (request.appPipelines ?? []) : []) {
-      const id = request.appPipelineIds?.[existing.name];
-      if (proposed.has(existing.name) || (id !== undefined && changing.has(id))) continue;
-      const again = this.compiler.compile({ ...definitionAsAuthored(existing), app: app.name }, { app });
-      if (!again.ok) errors.push(...again.errors.map((e) => ({ path: `"${existing.name}" (as it is).${e.path}`, message: e.message })));
+      const id = request.appPipelineIds?.[existing.title];
+      if (proposed.has(existing.title) || (id !== undefined && changing.has(id))) continue;
+      const again = this.compiler.compile({ ...definitionAsAuthored(existing), app: acronym }, { app });
+      if (!again.ok) errors.push(...again.errors.map((e) => ({ path: `"${existing.title}" (as it is).${e.path}`, message: e.message })));
     }
     if (errors.length > 0) return refuse(errors);
-    const current = base.ids.appId === null ? undefined : request.apps.find((a) => request.appIds?.[a.name] === base.ids.appId);
+    const current = base.ids.appId === null ? undefined : request.apps.find((a) => request.appIds?.[a.title] === base.ids.appId);
     const was = (name: string) => {
       const id = ids[name];
       const savedName = id === undefined ? undefined : Object.keys(request.appPipelineIds ?? {}).find((n) => request.appPipelineIds?.[n] === id);
@@ -916,10 +925,10 @@ export class Builder {
     };
     const lines = [
       "Compiled. The user sees the App and its pipelines as one proposal with Save all.",
-      current ? `Changes to "${current.name}":\n${diffApps(current, app).join("\n") || "none"}` : `A new App "${app.name}".`,
+      current ? `Changes to "${current.title}":\n${diffApps(current, app).join("\n") || "none"}` : `A new App "${app.title}".`,
       ...pipelines.map((p) => {
-        const before = was(p.definition.name);
-        return before ? `"${p.definition.name}":\n${diffDefinitions(before, p.definition).summary || "no changes"}` : `"${p.definition.name}": new.`;
+        const before = was(p.definition.title);
+        return before ? `"${p.definition.title}":\n${diffDefinitions(before, p.definition).summary || "no changes"}` : `"${p.definition.title}": new.`;
       }),
     ];
     // The App as written: the draft's own YAML when it was given as that (its comments kept).
@@ -928,7 +937,7 @@ export class Builder {
     // M70-T4: what changed since the draft's last version (M72-T2: from any chat about the App), for the builder and on the proposal's card.
     const changedSince = draft ? changesSince(draft, app, pipelines.map((p) => p.definition)) : null;
     if (changedSince) lines.push(`Changed since the draft's last version:\n${changedSince.join("\n") || "nothing"}`);
-    const pipelineIds = Object.fromEntries(pipelines.flatMap((p) => (ids[p.definition.name] === undefined ? [] : [[p.definition.name, ids[p.definition.name]]])));
+    const pipelineIds = Object.fromEntries(pipelines.flatMap((p) => (ids[p.definition.title] === undefined ? [] : [[p.definition.title, ids[p.definition.title]]])));
     return {
       ok: true,
       proposal: { summary: parsed.data.summary.trim().slice(0, 300), app, source, pipelines, changedSince, ids: { appId: base.ids.appId, draftId: base.ids.draftId, pipelines: pipelineIds } },
@@ -1068,10 +1077,10 @@ function beyondPlan(plan: BuilderPlan | null, request: TurnRequest, workspace: W
   const before = (kind: "app" | "pipeline", name: string): { name: string; part: unknown } | null => {
     const found = partOf(name, request, began);
     if (typeof found !== "string" && found.kind === kind) return { name, part: { source: found.source } };
-    const app = kind === "app" ? request.apps.find((a) => a.name === name) : undefined;
+    const app = kind === "app" ? request.apps.find((a) => a.title === name) : undefined;
     if (app) return { name, part: app };
     const renamed = kind === "pipeline" && workspace.proposal ? (request.proposed ?? request.current) : null;
-    return renamed ? { name: renamed.name, part: { source: definitionToSource(renamed) } } : null;
+    return renamed ? { name: renamed.title, part: { source: definitionToSource(renamed) } } : null;
   };
   const beyond = (kind: "app" | "pipeline", name: string, after: unknown): string[] => {
     const was = before(kind, name);
@@ -1085,19 +1094,26 @@ function beyondPlan(plan: BuilderPlan | null, request: TurnRequest, workspace: W
     const [from, to] = [asWritten(kind, was.part), asWritten(kind, after)];
     // What the editor had that doesn't hold can't be compared.
     if (!from || !to) return [];
-    const allowed = touches.filter((t) => sameName(t.part, name) || sameName(t.part, was.name)).flatMap((t) => t.at);
+    // M74-T2c1: an acronym that one side's text leaves out (a save keeps it) is no change.
+    const [a, b] = [from as { acronym?: unknown }, to as { acronym?: unknown }];
+    if (a.acronym === undefined || b.acronym === undefined) [a, b].forEach((part) => delete part.acronym);
+    // M74-T2c1: a plan's "name" is the part's title (the model says name until T2d).
+    const allowed = touches
+      .filter((t) => sameName(t.part, name) || sameName(t.part, was.name))
+      .flatMap((t) => t.at)
+      .flatMap((at) => (at.trim() === "name" ? [at, "title"] : [at]));
     return beyondPlaces(from, to, allowed).map((c) => `"${name}": ${c.at} ${{ add: "added", change: "changed", remove: "removed" }[c.kind]}`);
   };
 
   if (workspace.proposal) {
     const { definition } = workspace.proposal.compiled;
-    return beyond("pipeline", definition.name, { source: definitionToSource(definition) });
+    return beyond("pipeline", definition.title, { source: definitionToSource(definition) });
   }
   const made = workspace.appProposal ?? workspace.lastProposed;
   if (!made) return [];
   return [
-    ...beyond("app", made.app.name, made.app),
-    ...made.pipelines.flatMap(({ definition }) => beyond("pipeline", definition.name, { source: definitionToSource(definition) })),
+    ...beyond("app", made.app.title, made.app),
+    ...made.pipelines.flatMap(({ definition }) => beyond("pipeline", definition.title, { source: definitionToSource(definition) })),
   ];
 }
 
@@ -1238,7 +1254,8 @@ and only the pipelines that change. An App definition (its needs as a pipeline's
 ${app}
 
 How an App and its pipelines work together:
-- Its pipelines say "app": "<its name>", write with data.save { "type": "<Type>", "items", "stage"? }, read with
+- Its pipelines say "app": "<its acronym>" (the App's "acronym"; a new App's is its name in snake_case: "Job Search" is
+  job_search), write with data.save { "type": "<Type>", "items", "stage"? }, read with
   data.read, start on entity.changed or an entity's button (entity.action). An entity a pipeline wrote is never a
   target; one of a "mine" type may be.
 - A credential or a setting two or more of its pipelines use goes in the App's needs, filled once per install, not in
@@ -1259,7 +1276,7 @@ ${index}`;
 /** M70-T4: a pipeline proposed for the App this chat proposed (not saved yet): it joins that proposal. */
 function intoDraft(input: unknown, draft: DraftApp): boolean {
   const named = ProposeInput.safeParse(input);
-  return named.success && named.data.pipeline.app === draft.app.name && draft.ids.appId === null;
+  return named.success && namesApp(named.data.pipeline.app, draft.app) && draft.ids.appId === null;
 }
 
 /**
@@ -1274,7 +1291,7 @@ function appTarget(changes: string | null, request: TurnRequest, workspace: Work
   const editor = request.editor ? editorPart(request.editor) : null;
   const editorApp = editor?.kind === "app" ? editor.name : undefined;
   // The App this chat is about; or the one open in the editor beside it, new (not saved, no draft yet).
-  const here = open?.app.name ?? saved ?? editorApp;
+  const here = open?.app.title ?? saved ?? editorApp;
   const NEW: AppBase = { draft: null, ids: { appId: null, draftId: null, pipelines: {} } };
   if (changes === null) {
     if (here === undefined) return NEW;
@@ -1286,8 +1303,8 @@ function appTarget(changes: string | null, request: TurnRequest, workspace: Work
   }
   const name = changes.trim();
   // The chat's own App, under any name it has here: in its draft, as saved, in the editor.
-  const ours = [open?.app.name, saved, editorApp].includes(name) && here !== undefined;
-  if (ours && open && (open.app.name === name || open.ids.appId === request.appId)) {
+  const ours = [open?.app.title, saved, editorApp].includes(name) && here !== undefined;
+  if (ours && open && (open.app.title === name || open.ids.appId === request.appId)) {
     // The App this chat is about: its saved pipelines by id, but those its draft has (under their names there).
     const pipelines = { ...savedPipelineIds(request, open.ids.pipelines), ...open.ids.pipelines };
     return { draft: open, ids: open.ids.appId !== null && open.ids.appId === request.appId ? { ...open.ids, pipelines } : open.ids };
@@ -1310,7 +1327,7 @@ function savedPipelineIds(request: TurnRequest, drafted: Record<string, string>)
  * one) is given a name one of them has. Null: it can.
  */
 function pipelineInApp(changes: string | null, name: string, app: string, base: AppBase): string | null {
-  const there = new Set([...(base.draft?.pipelines.map((p) => p.name) ?? []), ...Object.keys(base.ids.pipelines)]);
+  const there = new Set([...(base.draft?.pipelines.map((p) => p.title) ?? []), ...Object.keys(base.ids.pipelines)]);
   if (changes === null) {
     return there.has(name) ? `"${name}" is a pipeline of the App "${app}" already: to change it, say "changes": "${name}"; a new one gets another name.` : null;
   }
@@ -1324,7 +1341,7 @@ function pipelineInApp(changes: string | null, name: string, app: string, base: 
  */
 function pipelineHere(changes: string | null, request: TurnRequest, workspace: Workspace): string | null {
   const editor = request.editor ? editorPart(request.editor) : null;
-  const names = [workspace.pipeline?.name, request.current?.name, editor?.kind === "pipeline" ? editor.name : undefined].filter((n): n is string => !!n);
+  const names = [workspace.pipeline?.title, request.current?.title, editor?.kind === "pipeline" ? editor.name : undefined].filter((n): n is string => !!n);
   const here = names[0];
   if (changes === null) {
     return here === undefined
@@ -1375,7 +1392,7 @@ function unbuildable(parts: BuildPart[], request: TurnRequest, workspace: Worksp
   if (apps.size > 1) return "all the parts must be one App's, and a pipeline of no App is built alone. Build the rest in the next message.";
   const [app] = [...apps];
   const made = parts.some((p) => p.kind === "app");
-  if (app !== null && !made && !request.apps.some((a) => a.name === app)) {
+  if (app !== null && !made && !request.apps.some((a) => a.title === app)) {
     const found = partOf(app, request, workspace);
     if (typeof found === "string" || found.kind !== "app") return `there is no App "${app}": give it as a part too, or correct its name.`;
   }
@@ -1386,8 +1403,8 @@ function unbuildable(parts: BuildPart[], request: TurnRequest, workspace: Worksp
       ? "a pipeline of no App is built alone. Build the rest in the next message."
       : `this chat isn't about the App "${app}", so its pipelines are proposed one at a time. Build the rest in the next message.`;
   }
-  const other = joins ? workspace.proposal !== null || (workspace.appProposal !== null && workspace.appProposal.app.name !== app) : workspace.appProposal !== null;
-  const replaced = !joins && workspace.proposal !== null && workspace.proposal.compiled.definition.name !== names[0];
+  const other = joins ? workspace.proposal !== null || (workspace.appProposal !== null && workspace.appProposal.app.title !== app) : workspace.appProposal !== null;
+  const replaced = !joins && workspace.proposal !== null && workspace.proposal.compiled.definition.title !== names[0];
   return other || replaced ? "this message already has another proposal, which this would replace. Build it in the next message." : null;
 }
 
@@ -1403,7 +1420,7 @@ function partNamed(tool: string, input: unknown): { name: string; kind?: BuildPa
   if (!parsed.success) return null;
   const definition = typeof parsed.data.part === "string" ? readYamlText(parsed.data.part) : parsed.data.part;
   if (typeof definition === "string") return null;
-  return { name: text(definition.name) ?? "", kind: parsed.data.kind, app: text(definition.app), changes: parsed.data.changes };
+  return { name: text(definition.title ?? definition.name) ?? "", kind: parsed.data.kind, app: text(definition.app), changes: parsed.data.changes };
 }
 
 /** M72-T5: what a part's build may use. */
@@ -1420,20 +1437,24 @@ const PART_TOOLS: ReadonlySet<string> = new Set([
   "read_run",
 ]);
 
-/** M72-T5: why a part's build can't use this: it changes that part only, and neither its name nor its App. */
-function notForPart(part: BuildPart, use: { name: string; input: unknown }): string | null {
+/**
+ * M72-T5: why a part's build can't use this: it changes that part only, and neither its name nor its App (M74-T2c1: named
+ * by its acronym, `acronym`; or, until T2d, by its title).
+ */
+function notForPart(part: BuildPart, use: { name: string; input: unknown }, acronym?: string): string | null {
   if (!PART_TOOLS.has(use.name)) return `${use.name} isn't for here: build this part (create_part, edit_part), then say in a sentence or two what you made.`;
   if (!PROPOSING.has(use.name)) return null;
   const named = partNamed(use.name, use.input);
   // Its input doesn't hold: the tool says what is wrong with it.
   if (!named) return null;
   if (named.name !== part.name || (named.kind && named.kind !== part.kind)) return `Only the ${part.kind} "${part.name}" is built here, under exactly that name.`;
-  if (use.name === "create_part" && part.kind === "pipeline" && named.app !== part.app) {
-    return part.app ? `It is in the App "${part.app}": say "app": "${part.app}".` : `It is in no App: leave out "app".`;
+  const inPartApp = part.app ? named.app !== undefined && (named.app === acronym || sameTitle(named.app, part.app)) : named.app === undefined;
+  if (use.name === "create_part" && part.kind === "pipeline" && !inPartApp) {
+    return part.app ? `It is in the App "${part.app}": say "app": "${acronym ?? part.app}".` : `It is in no App: leave out "app".`;
   }
   // M72-T10: it writes this part again, under its name, or makes it: a build renames nothing.
   if (named.changes !== undefined && named.changes !== null && named.changes !== part.name) return `Only the ${part.kind} "${part.name}" is built here: "changes" is "${part.name}" or null.`;
-  const moved = use.name === "edit_part" && EditPartInput.parse(use.input).edits.some((e) => ["name", "app"].includes(e.at.trim()));
+  const moved = use.name === "edit_part" && EditPartInput.parse(use.input).edits.some((e) => ["name", "title", "acronym", "app"].includes(e.at.trim()));
   return moved ? "Its name and its App stay as they are." : null;
 }
 
@@ -1545,21 +1566,21 @@ function partOf(name: string, request: TurnRequest, workspace: Workspace): { kin
   const editor = request.editor ? editorPart(request.editor) : null;
   if (editor && editor.name === wanted && !workspace.changed.has(wanted)) return { kind: editor.kind, source: request.editor!, where: `"${wanted}" as it is in the editor (not saved)` };
   const open = workspace.open;
-  if (open && open.app.name === wanted) return { kind: "app", source: open.source, where: `"${wanted}" as it is in this chat's draft` };
-  const drafted = open?.pipelines.find((p) => p.name === wanted);
+  if (open && open.app.title === wanted) return { kind: "app", source: open.source, where: `"${wanted}" as it is in this chat's draft` };
+  const drafted = open?.pipelines.find((p) => p.title === wanted);
   if (drafted) return { kind: "pipeline", source: definitionToSource(drafted), where: `"${wanted}" as it is in this chat's draft` };
-  if (workspace.pipeline?.name === wanted) return { kind: "pipeline", source: definitionToSource(workspace.pipeline), where: `"${wanted}" as proposed in this chat` };
+  if (workspace.pipeline?.title === wanted) return { kind: "pipeline", source: definitionToSource(workspace.pipeline), where: `"${wanted}" as proposed in this chat` };
   if (request.appSource && readAppName(request.appSource) === wanted) return { kind: "app", source: request.appSource, where: `"${wanted}" as saved` };
-  const saved = request.current?.name === wanted ? request.current : request.appPipelines?.find((p) => p.name === wanted);
+  const saved = request.current?.title === wanted ? request.current : request.appPipelines?.find((p) => p.title === wanted);
   if (saved) return { kind: "pipeline", source: definitionToSource(saved), where: `"${wanted}" as saved` };
   const names = [
     editor?.name,
-    open?.app.name,
-    ...(open?.pipelines.map((p) => p.name) ?? []),
-    workspace.pipeline?.name,
+    open?.app.title,
+    ...(open?.pipelines.map((p) => p.title) ?? []),
+    workspace.pipeline?.title,
     request.appSource ? readAppName(request.appSource) : undefined,
-    request.current?.name,
-    ...(request.appPipelines?.map((p) => p.name) ?? []),
+    request.current?.title,
+    ...(request.appPipelines?.map((p) => p.title) ?? []),
   ].filter((n): n is string => !!n);
   const unique = [...new Set(names)];
   return `No part "${wanted}" here. ${unique.length ? `The parts: ${unique.map((n) => `"${n}"`).join(", ")}.` : "There are none yet: create_part makes one."}`;
@@ -1571,25 +1592,68 @@ function partOf(name: string, request: TurnRequest, workspace: Workspace): { kin
  */
 function joinedApp(given: unknown, request: TurnRequest, workspace: Workspace): { app: string; source: string; base: AppBase } | string | null {
   const parsed = ProposeInput.safeParse(given);
-  const named = parsed.success ? parsed.data.pipeline.app : undefined;
-  if (typeof named !== "string") return null;
+  const written = parsed.success ? parsed.data.pipeline.app : undefined;
+  if (typeof written !== "string") return null;
+  // M74-T2c1: by its acronym (or, until T2d, its title): the part is found by its title.
+  const named = appNamedIn(written, chatApps(request, workspace))?.title ?? written.trim();
   const found = partOf(named, request, workspace);
   if (typeof found === "string" || found.kind !== "app") return null;
   // partOf found it in this chat, under a name appTarget takes: its refusal is a guard, not a case.
-  const base = appTarget(named.trim(), request, workspace);
-  return typeof base === "string" ? base : { app: named.trim(), source: found.source, base };
+  const base = appTarget(named, request, workspace);
+  return typeof base === "string" ? base : { app: named, source: found.source, base };
 }
 
 /** The editor's draft: an App (it has types) or a pipeline, by its name. */
 function editorPart(source: string): { kind: "app" | "pipeline"; name: string } | null {
   const value = readYamlText(source);
-  if (typeof value === "string" || typeof value.name !== "string") return null;
-  return { kind: "types" in value ? "app" : "pipeline", name: value.name.trim() };
+  const title = typeof value === "string" ? undefined : titleIn(value);
+  return title === undefined || typeof value === "string" ? null : { kind: "types" in value ? "app" : "pipeline", name: title };
 }
 
 function readAppName(source: string): string | undefined {
   const value = readYamlText(source);
-  return typeof value === "string" || typeof value.name !== "string" ? undefined : value.name.trim();
+  return typeof value === "string" ? undefined : titleIn(value);
+}
+
+/** M74-T2c1: a part's title as written (`title:`, or `name:` until T2d). */
+function titleIn(value: Record<string, unknown>): string | undefined {
+  const title = value.title ?? value.name;
+  return typeof title === "string" ? title.trim() : undefined;
+}
+
+/**
+ * M74-T2c1: whether a pipeline's `app:` names this App: by its acronym, or (as the model and the recordings still write
+ * it, until T2d) by its title.
+ */
+function namesApp(named: unknown, app: AppDefinition): boolean {
+  return typeof named === "string" && (named.trim() === appAcronym(app) || sameTitle(named, app.title));
+}
+
+/** M74-T2c1: the App a pipeline's `app:` names among these: by its acronym, else by a title exactly one has. */
+function appNamedIn(named: string, apps: readonly AppDefinition[]): AppDefinition | undefined {
+  const wanted = named.trim();
+  const byAcronym = apps.find((a) => appAcronym(a) === wanted);
+  if (byAcronym) return byAcronym;
+  const byTitle = apps.filter((a) => sameTitle(a.title, wanted));
+  return byTitle.length === 1 ? byTitle[0] : undefined;
+}
+
+/** M74-T2c1: the Apps a chat has: its draft's, the editor's, the one it is about (as saved), the user's. */
+function chatApps(request: TurnRequest, workspace: Workspace): AppDefinition[] {
+  const read = (source: string | undefined) => {
+    const value = source ? readYamlText(source) : undefined;
+    return value && typeof value !== "string" && "types" in value ? AppDefinitionSchema.safeParse(value).data : undefined;
+  };
+  const saved = request.appSource ? read(request.appSource) : undefined;
+  // The App this chat is about with its acronym as saved (its text may be from before it had one).
+  const savedNow = saved && request.apps.find((a) => request.appIds?.[a.title] === request.appId);
+  return [workspace.open?.app, read(request.editor ?? undefined), savedNow ?? saved, ...request.apps].filter((a): a is AppDefinition => a !== undefined);
+}
+
+/** M74-T2c1: the acronym of the App with this title in the chat; a new App's, the one its title proposes. */
+function appAcronymFor(title: string, request: TurnRequest, workspace: Workspace): string {
+  const app = appNamedIn(title, chatApps(request, workspace));
+  return app ? appAcronym(app) : (acronymFromTitle(title) ?? title);
 }
 
 /** YAML text as an object, or what is wrong with it. */
@@ -1604,13 +1668,14 @@ function readYamlText(text: string): Record<string, unknown> | string {
 
 /** M70-T4: what a proposal changes against the chat's last one: the App's changes, then each pipeline's. */
 function changesSince(draft: DraftApp, app: AppDefinition, pipelines: CompiledDefinition[]): string[] {
-  const lines = diffApps(draft.app, app);
+  // M74-T2c1: a draft from before it had an acronym has the App's: no change for that.
+  const lines = diffApps({ ...draft.app, acronym: draft.app.acronym ?? app.acronym }, app);
   for (const p of pipelines) {
-    const before = draft.pipelines.find((d) => d.name === p.name);
-    if (!before) lines.push(`pipeline "${p.name}" added`);
-    else lines.push(...diffDefinitions(before, p).summary.split("\n").filter(Boolean).map((l) => `"${p.name}": ${l}`));
+    const before = draft.pipelines.find((d) => d.title === p.title);
+    if (!before) lines.push(`pipeline "${p.title}" added`);
+    else lines.push(...diffDefinitions(before, p).summary.split("\n").filter(Boolean).map((l) => `"${p.title}": ${l}`));
   }
-  for (const d of draft.pipelines) if (!pipelines.some((p) => p.name === d.name)) lines.push(`pipeline "${d.name}" removed`);
+  for (const d of draft.pipelines) if (!pipelines.some((p) => p.title === d.title)) lines.push(`pipeline "${d.title}" removed`);
   return lines;
 }
 

@@ -46,12 +46,13 @@ const HOSTS = ["api.example.com", "mail.example.com"];
 /** The types of each example App, as its file has them; without its pages and pipelines, which have no data. */
 export function exampleTypes(): AppSpec[] {
   return Object.values(exampleFiles()).flatMap((text) => {
-    const { app, types } = parse(text) as { app: { name: string }; types?: AppSpec["types"] };
+    const { app, types } = parse(text) as { app: { title?: string; name?: string }; types?: AppSpec["types"] };
     if (!types || Object.keys(types).length === 0) return [];
     // Only a list that adds items by hand may need one of mine, and the pages are left out; it changes no data.
     for (const type of Object.values(types)) for (const field of Object.values(type.fields)) if (field.mine) delete field.required;
-    AppDefinitionSchema.parse({ name: app.name, types, pages: [] });
-    return [{ name: app.name, types }];
+    const title = app.title ?? app.name ?? "";
+    AppDefinitionSchema.parse({ title, types, pages: [] });
+    return [{ name: title, types }];
   });
 }
 

@@ -1,5 +1,5 @@
 import { exampleApps, examplePipelineFiles, exampleYaml } from "@realentity/storm-shared/example-files";
-import { readAppSource, type CompileResult, type CompiledDefinition } from "@realentity/storm-shared";
+import { appAcronym, readAppSource, type CompileResult, type CompiledDefinition } from "@realentity/storm-shared";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { z } from "zod";
@@ -495,7 +495,7 @@ steps:
     const apps = exampleApps().map((source) => readAppSource(source));
     it.each(examplePipelineFiles())("the example %s compiles", (file) => {
       const text = exampleYaml(file);
-      const app = apps.find((a) => /^app: (.+)$/m.exec(text)?.[1]?.trim() === a.name);
+      const app = apps.find((a) => /^app: (.+)$/m.exec(text)?.[1]?.trim() === appAcronym(a));
       const result = ok(compiler.compileText(text, app ? { app } : {}));
       // M44: both reply pipelines sort by topic first, and gate the send.
       if (file === "recruiter-replies.yaml" || file === "topic-replies.yaml") {

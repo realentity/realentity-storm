@@ -1,6 +1,6 @@
 import { expect, test } from "@playwright/test";
 import type { AppDetailView, PipelineDetailView } from "@realentity/storm-shared";
-import { createPipeline, unique } from "./support";
+import { acronymOf, createPipeline, unique } from "./support";
 
 // M72-T7: an App and its pipeline restored to an earlier save: what it would change is shown first, then it is a draft,
 // saved with Save all.
@@ -15,7 +15,7 @@ types:
       title: { type: text, required: true }
 ${fields}`;
   const pipelineSource = (pipeline: string, text: string) =>
-    `name: ${pipeline}\napp: ${name}\nsteps:\n  - id: tell\n    type: notify.telegram\n    with: { text: "${text}" }\n`;
+    `name: ${pipeline}\napp: ${acronymOf(name)}\nsteps:\n  - id: tell\n    type: notify.telegram\n    with: { text: "${text}" }\n`;
   const created = await page.request.post("/api/apps", { data: { source: source("") } });
   expect(created.status(), await created.text()).toBe(201);
   const { appId } = (await created.json()) as AppDetailView;

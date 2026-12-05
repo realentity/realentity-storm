@@ -5,6 +5,7 @@ import { HOST_PATTERN } from "./credentials";
 import { CONDITION_OPS } from "./conditions";
 import { holdsSealed, isSealed } from "./sealed";
 import { safeLink, VIEW_ICONS } from "./view";
+import { ACRONYM, ACRONYM_MAX, acronymFromTitle } from "./storm-signature";
 
 /**
  * An App (M30): what belongs together (Job Search, Bills), with its data types. Its pipelines say `app: <name>` and
@@ -13,6 +14,36 @@ import { safeLink, VIEW_ICONS } from "./view";
 
 /** "Job Search": how pipelines refer to it. */
 export const APP_NAME = /^[A-Za-z0-9][A-Za-z0-9 ._-]{0,59}$/;
+
+/**
+ * M74-T2c1: an App's or pipeline's acronym in its text: its key, `snake_case`, never changed (storm-signature.ts).
+ * Optional when it is made: Storm proposes one from the title and writes it into the saved text.
+ */
+export const AcronymSchema = z
+  .string()
+  .trim()
+  .max(ACRONYM_MAX)
+  .regex(ACRONYM, "snake_case: lowercase letters and digits in words joined by _, starting with a letter (e.g. reading_list)");
+
+/** M74-T2c1: a title, what people read: any text on one line. */
+export function titleSchema(max: number) {
+  return z
+    .string()
+    .trim()
+    .min(1)
+    .max(max)
+    .regex(/^[^\n\r\t]*$/, "one line");
+}
+
+/**
+ * M74-T2c1: `name:` is read as `title:` until the builder writes `title:` (T2d removes it). Both at once are refused (an
+ * unknown key).
+ */
+export function titleFromName(value: unknown): unknown {
+  if (typeof value !== "object" || value === null || Array.isArray(value) || !("name" in value) || "title" in value) return value;
+  const { name, ...rest } = value as Record<string, unknown>;
+  return { title: name, ...rest };
+}
 /** "Job": a type's name, by which pipelines write and read it. */
 export const TYPE_NAME = /^[A-Z][A-Za-z0-9]{0,39}$/;
 /** A field of an entity by dotted path ("salary", "company.name"), as M27's columns. */
@@ -848,9 +879,10 @@ export function declaredOnly(item: Record<string, unknown>, fields: readonly str
   return out;
 }
 
-export const AppDefinitionSchema = z
+const AppObjectSchema = z
   .object({
-    name: z.string().trim().regex(APP_NAME, "letters, digits, spaces, . _ - (max 60)"),
+    title: titleSchema(60).describe("what people read; changed freely"),
+    acronym: AcronymSchema.optional().describe("its key: how pipelines name it (app: <acronym>); never changed; proposed from the title when left out"),
     description: z.string().max(2000).optional(),
     icon: z.enum(VIEW_ICONS).default("list"),
     types: z
@@ -878,7 +910,16 @@ export const AppDefinitionSchema = z
     }
     checkPages(app, issue);
   });
-export type AppDefinition = z.output<typeof AppDefinitionSchema>;
+export const AppDefinitionSchema = z.preprocess(titleFromName, AppObjectSchema);
+export type AppDefinition = z.output<typeof AppObjectSchema>;
+
+/**
+ * M74-T2c1: an App's acronym: as its text has it (a saved App's always does: Storm writes it in), else the one its
+ * title proposes, as a new App gets.
+ */
+export function appAcronym(app: Pick<AppDefinition, "title" | "acronym">): string {
+  return app.acronym ?? acronymFromTitle(app.title) ?? "app";
+}
 
 const FILTER_KINDS: readonly FieldKind[] = ["enum", "yesno", "ref"];
 // M56: a ref is searched by what it points at's title.
@@ -1509,6 +1550,8 @@ export interface AppPipelineView {
 export interface AppSummaryView {
   appId: string;
   name: string;
+  /** M74-T2c1: how its pipelines name it (`app:`); never changes. */
+  acronym: string;
   icon: (typeof VIEW_ICONS)[number];
   version: number | null;
   types: { name: string; entities: number }[];

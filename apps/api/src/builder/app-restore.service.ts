@@ -1,9 +1,10 @@
 import { apps as appResources, pipelines as pipelineResources, Prisma, type App, type AppVersion, type PipelineVersion } from "@realentity/storm-db";
 import {
   checkAppSource,
-  editAppSource,
+  setAppProperty,
   namedPipelines,
   readAppSource,
+  type AppDefinition,
   withCurrentNames,
   withCurrentRuns,
   type AppRefs,
@@ -168,7 +169,7 @@ export class AppRestoreService {
       savePointId: point.savePointId,
       version: point.appVersion.version,
       dateCreated: point.dateCreated.toISOString(),
-      app: diffApps(readAppSource(now), readAppSource(source)),
+      app: diffApps(readAppSource(now), keptAcronym(readAppSource(source), readAppSource(now))),
       data: await this.apps.dataIssuesOf(appId, readAppSource(now), readAppSource(source)),
       pipelines: [],
       deleted: [],
@@ -198,8 +199,8 @@ export class AppRestoreService {
         view.moved.push({ name: pipeline.name, app: owner?.name ?? null });
         continue;
       }
-      const definition = named(was, pipeline.name, app.name, idsThen, names);
-      const { changes, summary } = diffDefinitions(named(is, pipeline.name, app.name, {}, names), definition);
+      const definition = named(was, pipeline.name, app.acronym, idsThen, names);
+      const { changes, summary } = diffDefinitions(named(is, pipeline.name, app.acronym, {}, names), definition);
       if (changes.length === 0) continue;
       const ids = { ...idsThen, ...was.refs?.pipelines };
       view.others.push(...othersNow(namedPipelines(was), ids, names).map((other) => otherNow(`"${pipeline.name}"`, other)));
@@ -250,16 +251,19 @@ function savedPipelines(before: SavePointPipeline[], after: SavePointPipeline[],
   ];
 }
 
-/** A version's YAML under the App's name now, its buttons' pipelines under theirs. */
+/** A version's YAML under the App's title now (M74-T2c1: `title:`), its buttons' pipelines under their names now. */
 function appSource(version: AppVersion, name: string, ids: Record<string, string>, names: CurrentNames): string {
   const { definition } = checkAppSource(version.source);
   if (!definition) throw new ConflictException(`Version ${version.version} of the App can't be restored: this version of Storm no longer reads it`);
   const refs = { pipelines: { ...ids, ...(version.refs as AppRefs | null)?.pipelines } };
   const source = withCurrentRuns(version.source, refs, names);
-  return definition.name === name ? source : editAppSource(source, (document) => document.setIn(["name"], name));
+  return definition.title === name ? source : setAppProperty(source, "title", name);
 }
 
-/** A pipeline's version under its name and its App's now, with the pipelines it names under theirs. */
+/**
+ * A pipeline's version under its name now, in its App (by its acronym, M74-T2c1), with the pipelines it names under
+ * theirs.
+ */
 function named(definition: CompiledDefinition, name: string, app: string, ids: Record<string, string>, names: CurrentNames): CompiledDefinition {
   const refs = { ...definition.refs, pipelines: { ...ids, ...definition.refs?.pipelines } };
   return { ...withCurrentNames({ ...definition, refs }, names, name), app };
@@ -287,4 +291,9 @@ function summaryOf({ version, savePointId, deleted, moved, others }: RestorePrev
     ...left,
     "Data deleted since doesn't come back.",
   ].join(" ");
+}
+
+/** M74-T2c1: a version from before the App had an acronym keeps the one it has now (`now`): no change for that. */
+function keptAcronym(version: AppDefinition, now: AppDefinition): AppDefinition {
+  return { ...version, acronym: version.acronym ?? now.acronym };
 }

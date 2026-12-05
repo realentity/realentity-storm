@@ -623,7 +623,7 @@ describe("M12: the Storm bot and webhooks", () => {
       const last = (await chats()).at(-1)!;
       expect(last).toMatchObject({ pipelineId: pipeline.pipelineId });
       expect(last.messages).toHaveLength(2);
-      expect(JSON.stringify(llm.last.messages)).toContain("name: Replies");
+      expect(JSON.stringify(llm.last.messages)).toContain("title: Replies");
     });
 
     // M21-S1
@@ -665,7 +665,7 @@ describe("M12: the Storm bot and webhooks", () => {
 
         const checks = {
           name: "Checks",
-          app: "Ops tg",
+          app: "ops_tg",
           trigger: { schedule: "0 * * * *", tz: "Europe/Sofia" },
           steps: [{ id: "rows", type: "db.query", with: { connection: "{{cred:database}}", sql: "SELECT 1" } }],
         };

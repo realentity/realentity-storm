@@ -2,7 +2,7 @@
 # paid, with a reminder in your calendar; every morning the unpaid ones due soon come to Telegram. M71: generic
 # steps only: email.attachments reads the PDFs, llm.extract the bill, data.map its key, data.save keeps it.
 app:
-  name: Bills
+  title: Bills
   description: Bills from email, by month, paid or not
   icon: receipt
   summary: >-
@@ -55,7 +55,7 @@ pipelines:
     # M23: bills from email (the text or a PDF): a calendar reminder 3 days before each is due (after Act at the gate,
     # like every event), and a message when one is more than 30% above the sender's usual (the median of their last
     # six). Nothing is paid.
-    name: Read bills
+    title: Read bills
     description: Bills from email, kept with a reminder before they're due.
     trigger: { schedule: "0 8,18 * * *" }
     steps:
@@ -172,7 +172,7 @@ pipelines:
 
   due-soon:
     # M71 (was the morning brief's): every morning, the unpaid bills due within three days, and the overdue ones.
-    name: Bills due soon
+    title: Bills due soon
     description: The unpaid bills due in the next three days, and the overdue ones, every morning.
     trigger: { schedule: "30 7 * * *" }
     steps:

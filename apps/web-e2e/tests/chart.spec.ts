@@ -1,14 +1,14 @@
 import { exampleYaml } from "@realentity/storm-shared/example-files";
 import { createPrismaConnection } from "@realentity/storm-db";
 import { expect, test } from "@playwright/test";
-import { unique, openAppPage } from "./support";
+import { acronymOf, unique, openAppPage } from "./support";
 
 // M29-E1 (on an App since M71): a list's chart of every key's trend above the list
 test("a list's chart: a line per key with a legend, values on hover, the list below", async ({ page }) => {
   const name = unique("Tables");
   const tag = name.split(" ")[1];
   const source = exampleYaml("apps/tables.yaml")
-    .replace("name: Tables", `name: ${name}`)
+    .replace("title: Tables\nacronym: tables\n", `title: ${name}\nacronym: ${acronymOf(name)}\n`)
     .replace("menu: { label: Tables, icon: chart }", `menu: { label: "Tables ${tag}", icon: chart }`)
     .replaceAll("table-rows", `rows-${tag.toLowerCase()}`);
   const created = await page.request.post("/api/apps", { data: { source } });

@@ -1,6 +1,6 @@
 import { createPrismaConnection, type PrismaConnection } from "@realentity/storm-db";
 import { JobQueue, QUEUES, type EventJob } from "@realentity/storm-queue";
-import { acronymFromTitle, AppDefinitionSchema, type AppDefinition } from "@realentity/storm-shared";
+import { appAcronym, AppDefinitionSchema, type AppDefinition } from "@realentity/storm-shared";
 import { TestEnvironment } from "@realentity/storm-testing";
 import { KeyRing } from "@realentity/storm-crypto";
 import { PipelineRunner } from "../src/runner/pipeline-runner";
@@ -59,7 +59,7 @@ describe("M30: entities", () => {
 
   beforeEach(async () => {
     emitted = [];
-    const app = await db.client.app.create({ data: { userId, name: JOB_SEARCH.name, acronym: acronymFromTitle(JOB_SEARCH.name)! } });
+    const app = await db.client.app.create({ data: { userId, name: JOB_SEARCH.title, acronym: appAcronym(JOB_SEARCH) } });
     const version = await db.client.appVersion.create({
       data: { appId: app.appId, version: 1, definition: JOB_SEARCH as never, source: JSON.stringify(JOB_SEARCH) },
     });
@@ -85,7 +85,7 @@ describe("M30: entities", () => {
     stepKey: "k",
     itemIndex: null,
     dryRun,
-    app: "Job Search",
+    app: "job_search",
     recordUsage: () => undefined,
     attention: NO_ATTENTION,
     emit: (event, data) => {
@@ -234,23 +234,27 @@ steps:
     with: { text: "{{trigger.item.position}}: {{trigger.before.salary}} → {{trigger.item.salary}}" }
 `;
 
-    async function enabled(source: string, app: AppDefinition): Promise<string> {
+    async function enabled(source: string, app: AppDefinition, inApp: string): Promise<string> {
       const versionId = await createVersion(db.client, userId, source, undefined, { app });
-      const { pipelineId } = await db.client.pipelineVersion.findUniqueOrThrow({ where: { pipelineVersionId: versionId } });
+      const { pipelineId, definition } = await db.client.pipelineVersion.findUniqueOrThrow({ where: { pipelineVersionId: versionId } });
+      await db.client.pipelineVersion.update({
+        where: { pipelineVersionId: versionId },
+        data: { definition: { ...(definition as object), refs: { appId: inApp, pipelines: {} } } },
+      });
       await db.client.pipeline.update({ where: { pipelineId }, data: { enabled: true } });
       return pipelineId;
     }
 
     it("starts the App's pipelines watching the type (and the field), never the writer itself or another App's", async () => {
-      const salary = await enabled(watcher("Salary watch", "Job Search", "salary"), JOB_SEARCH);
-      await enabled(watcher("Any change", "Job Search"), JOB_SEARCH);
-      const other = AppDefinitionSchema.parse({ ...JOB_SEARCH, name: "Other" });
-      await enabled(watcher("Other app", "Other"), other);
+      const salary = await enabled(watcher("Salary watch", "job_search", "salary"), JOB_SEARCH, appId);
+      await enabled(watcher("Any change", "job_search"), JOB_SEARCH, appId);
+      const other = AppDefinitionSchema.parse({ ...JOB_SEARCH, title: "Other" });
+      await enabled(watcher("Other app", "other"), other, "00000000-0000-4000-8000-0000000000aa");
 
       const event = (changed: string[], pipelineId = "00000000-0000-4000-8000-000000000002"): EventJob => ({
         userId,
         event: "entity.changed",
-        data: { app: "Job Search", type: "Job", key: "https://jobs.test/1", item: job(1), before: job(1), changed, by: "pipeline" },
+        data: { app: "Job Search", appId, type: "Job", key: "https://jobs.test/1", item: job(1), before: job(1), changed, by: "pipeline" },
         source: { runId: "00000000-0000-4000-8000-000000000001", pipelineId, depth: 0 },
       });
       const started = async (e: EventJob) => {

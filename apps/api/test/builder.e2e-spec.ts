@@ -90,7 +90,7 @@ describe("builder chat", () => {
       diff: null,
       policy: { provenance: [expect.objectContaining({ source: "item.from" })] },
     });
-    expect(reply.proposal!.source).toContain("name: Recruiter replies");
+    expect(reply.proposal!.source).toContain("title: Recruiter replies");
     expect(answered.costUsd).toBeCloseTo(0.05); // the brief's turn too
   });
 
@@ -192,7 +192,7 @@ describe("builder chat", () => {
 
     llm.answer(propose(replies(undefined, "Work"), "Read the Work mailbox", "Recruiter replies"), say("It now reads Work."));
     const answered = await send(chat.chatId, "Read the Work mailbox instead of INBOX");
-    expect(userText(llm.requests[0])).toMatch(/^<current_pipeline version="1" id="[0-9a-f-]+">\nname: Recruiter replies/);
+    expect(userText(llm.requests[0])).toMatch(/^<current_pipeline version="1" id="[0-9a-f-]+">\ntitle: Recruiter replies\nacronym: recruiter_replies\n/);
     expect(userText(llm.requests[0])).toMatch(/Read the Work mailbox instead of INBOX$/);
     const proposal = lastProposal(answered).proposal!;
     expect(proposal.diff!.changes).toEqual([
@@ -299,16 +299,16 @@ describe("builder chat", () => {
       .post(`/api/builder/chats/${draft.chatId}/messages`)
       .send({ text: "Tidy this", editor: { source: "name: Recruiter replies\nsteps: []\n" } })
       .expect(200);
-    // The last call is the check's (M72-T4): saved as a new pipeline, its name is taken.
-    expect(toolResults(llm.requests.at(-2)!)[0]).toMatchObject({ content: expect.stringContaining("Compiled.") as unknown });
+    // Saved as a new pipeline beside the saved one (M74-T2c1: titles may repeat), so the check finds nothing to send back.
+    expect(toolResults(llm.requests.at(-1)!)[0]).toMatchObject({ content: expect.stringContaining("Compiled.") as unknown });
     // M72-T8: the draft unchanged, it isn't shown again: that it was is known from the chat's earlier messages.
     llm.answer(propose(replies(undefined, "Work"), undefined, "Recruiter replies"), say("Done again."));
     await agent
       .post(`/api/builder/chats/${draft.chatId}/messages`)
       .send({ text: "And read Work", editor: { source: "name: Recruiter replies\nsteps: []\n" } })
       .expect(200);
-    expect(JSON.stringify(llm.requests.at(-3)!.messages.at(-1))).not.toContain("<editor_draft>");
-    expect(toolResults(llm.requests.at(-2)!)[0]).toMatchObject({ content: expect.stringContaining("Compiled.") as unknown });
+    expect(JSON.stringify(llm.requests.at(-2)!.messages.at(-1))).not.toContain("<editor_draft>");
+    expect(toolResults(llm.requests.at(-1)!)[0]).toMatchObject({ content: expect.stringContaining("Compiled.") as unknown });
   });
 
   it("a new proposal supersedes the open one before it", async () => {

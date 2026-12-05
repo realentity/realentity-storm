@@ -38,13 +38,13 @@ test.describe("reference questions", () => {
   test("the pipeline editor's save asks which App it is in when its text names another, and saves it in the one chosen", async ({ page }) => {
     const shelf = await createApp(page, appSource(unique("Shelf")));
     const library = await createApp(page, appSource(unique("Library")));
-    const pipeline = await createPipeline(page, pipelineSource(unique("Books in"), `app: ${shelf.name}\n`));
+    const pipeline = await createPipeline(page, pipelineSource(unique("Books in"), `app: ${shelf.acronym}\n`));
 
     await page.goto(`/pipelines/${pipeline.pipelineId}/edit`);
-    await writeApp(page, shelf.name, library.name);
+    await writeApp(page, shelf.acronym, library.acronym);
     await page.getByTestId("save").click();
     const asked = page.getByTestId("reference-questions");
-    await expect(asked).toContainText(`It is in "${shelf.name}", and the text names "${library.name}", another App of yours: choose its App`);
+    await expect(asked).toContainText(`It is in "${shelf.name}", and the text names "${library.acronym}", another App of yours: choose its App`);
     await expect(page.getByTestId("reference-answer")).toBeDisabled();
     await asked.getByLabel(`"${library.name}", the App of that name`).check();
     await page.getByTestId("reference-answer").click();
@@ -55,10 +55,10 @@ test.describe("reference questions", () => {
   test("Don't save leaves it as it was", async ({ page }) => {
     const shelf = await createApp(page, appSource(unique("Shelf kept")));
     const library = await createApp(page, appSource(unique("Library kept")));
-    const pipeline = await createPipeline(page, pipelineSource(unique("Books kept"), `app: ${shelf.name}\n`));
+    const pipeline = await createPipeline(page, pipelineSource(unique("Books kept"), `app: ${shelf.acronym}\n`));
 
     await page.goto(`/pipelines/${pipeline.pipelineId}/edit`);
-    await writeApp(page, shelf.name, library.name);
+    await writeApp(page, shelf.acronym, library.acronym);
     await page.getByTestId("save").click();
     await expect(page.getByTestId("reference-questions")).toBeVisible();
     await page.getByRole("button", { name: "Don't save" }).click();
@@ -70,13 +70,13 @@ test.describe("reference questions", () => {
   test("what was asked goes once the text it was asked of changes, in the editor and the designer", async ({ page }) => {
     const shelf = await createApp(page, appSource(unique("Shelf changed")));
     const library = await createApp(page, appSource(unique("Library changed")));
-    const pipeline = await createPipeline(page, pipelineSource(unique("Books changed"), `app: ${shelf.name}\n`));
+    const pipeline = await createPipeline(page, pipelineSource(unique("Books changed"), `app: ${shelf.acronym}\n`));
 
     await page.goto(`/pipelines/${pipeline.pipelineId}/edit`);
-    await writeApp(page, shelf.name, library.name);
+    await writeApp(page, shelf.acronym, library.acronym);
     await page.getByTestId("save").click();
     await expect(page.getByTestId("reference-questions")).toBeVisible();
-    await writeApp(page, library.name, shelf.name);
+    await writeApp(page, library.acronym, shelf.acronym);
     await expect(page.getByTestId("reference-questions")).toHaveCount(0);
 
     const fetchName = unique("Fetch changed");

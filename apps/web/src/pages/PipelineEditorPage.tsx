@@ -313,11 +313,12 @@ export function PipelineEditorPage() {
                   editable={editable}
                   catalog={catalog}
                   issues={shownIssues}
-                  apps={(apps.data ?? []).map((a) => ({ id: a.appId, name: a.name }))}
+                  apps={(apps.data ?? []).map((a) => ({ id: a.appId, name: a.name, acronym: a.acronym }))}
                   appId={appId}
                   onApp={(chosen) => {
-                    edit((s) => setPipelineProperty(s, "app", chosen?.name ?? ""));
-                    setPicked((p) => ({ ...p, app: { text: chosen?.name ?? null, id: chosen?.id ?? null } }));
+                    // M74-T2c1: the text names it by its acronym.
+                    edit((s) => setPipelineProperty(s, "app", chosen?.acronym ?? ""));
+                    setPicked((p) => ({ ...p, app: { text: chosen?.acronym ?? null, id: chosen?.id ?? null } }));
                   }}
                   types={types}
                   pipelines={{

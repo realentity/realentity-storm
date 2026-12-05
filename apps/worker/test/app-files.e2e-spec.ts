@@ -88,7 +88,7 @@ describe("an App's files in pipelines", () => {
     await rm(artifactsDir, { recursive: true, force: true });
   });
 
-  const context = (dryRun = false, app = "Papers"): StepContext => ({
+  const context = (dryRun = false, app = "papers"): StepContext => ({
     runId: randomUUID(),
     userId,
     pipelineId: randomUUID(),

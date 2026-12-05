@@ -114,13 +114,13 @@ export class TelegramCommands implements OnApplicationBootstrap {
   async clash(
     userId: string,
     pipelineId: string,
-    definition: Pick<CompiledDefinition, "trigger" | "app" | "name">,
+    definition: Pick<CompiledDefinition, "trigger" | "app" | "title">,
   ): Promise<string | null> {
     const wanted = commandOf(definition.trigger);
     if (!wanted) return null;
     const taken = (await this.registry(userId)).find((c) => c.command === wanted.command && c.pipelineId !== pipelineId);
     if (!taken) return null;
-    const prefix = (definition.app ?? definition.name)
+    const prefix = (definition.app ?? definition.title)
       .toLowerCase()
       .replace(/[^a-z0-9]+/g, "_")
       .replace(/^_|_$/g, "");

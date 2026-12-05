@@ -1,6 +1,6 @@
 import { exampleYaml } from "@realentity/storm-shared/example-files";
 import { expect, test } from "@playwright/test";
-import { unique, openAppPage } from "./support";
+import { acronymOf, unique, openAppPage } from "./support";
 
 // M33-E1 (Prices; M71: its shops a type of mine): a product of mine added on its list, a shop for it on the Shops
 // list (its product picked, its page and variant typed); its offers' list a tab of the App
@@ -8,7 +8,7 @@ test("the Prices App: a watched product, a shop for it, and the Prices list", as
   const name = unique("Prices");
   const tag = name.split(" ")[1];
   const source = exampleYaml("apps/prices.yaml")
-    .replace("name: Prices", `name: ${name}`)
+    .replace("title: Prices\nacronym: prices\n", `title: ${name}\nacronym: ${acronymOf(name)}\n`)
     .replace("menu: { label: Prices, icon: tag }", `menu: { label: "Prices ${tag}", icon: tag }`)
     .replace("menu: { label: Watched products, icon: tag }", `menu: { label: "Watched ${tag}", icon: tag }`)
     .replace("menu: { label: Shops, icon: tag }", `menu: { label: "Shops ${tag}", icon: tag }`);

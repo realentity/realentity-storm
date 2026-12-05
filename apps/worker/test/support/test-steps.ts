@@ -1,4 +1,4 @@
-import { acronymFromTitle } from "@realentity/storm-shared";
+import { acronymFromTitle, freeAcronym } from "@realentity/storm-shared";
 import { type Prisma, type PrismaClient } from "@realentity/storm-db";
 import { defaultCatalog, PipelineCompiler, type CompileContext, type StepDefinition } from "@realentity/storm-steps";
 import { z } from "zod";
@@ -72,12 +72,12 @@ export class Counting implements StepExecutor {
 export async function createVersion(prisma: PrismaClient, userId: string, source: string, using = compiler, context: CompileContext = {}): Promise<string> {
   const result = using.compileText(source, context);
   if (!result.ok) throw new Error(result.errors.map((e) => `${e.path}: ${e.message}`).join("\n"));
-  // M39-T1: a saved pipeline's name is its own; a test's second one of a name gets " (2)", as the migration names them.
-  let name = result.definition.name;
-  for (let n = 2; await prisma.pipeline.findFirst({ where: { userId, name, currentVersionId: { not: null } } }); n++) {
-    name = `${result.definition.name} (${n})`;
-  }
-  const pipeline = await prisma.pipeline.create({ data: { userId, name: name, acronym: acronymFromTitle(name)! } });
+  // M74-T2c1: its title as written; its acronym as its text asks, else made from its title, free among the user's.
+  const name = result.definition.title;
+  const taken = new Set((await prisma.pipeline.findMany({ where: { userId }, select: { acronym: true } })).map((p) => p.acronym));
+  const acronym = result.definition.acronym ?? freeAcronym(acronymFromTitle(name) ?? "pipeline", taken);
+  result.definition.acronym = acronym;
+  const pipeline = await prisma.pipeline.create({ data: { userId, name, acronym } });
   const v = await prisma.pipelineVersion.create({
     data: {
       pipelineId: pipeline.pipelineId,

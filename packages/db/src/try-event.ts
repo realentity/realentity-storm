@@ -51,10 +51,10 @@ async function scheduledStart(client: PrismaClient, userId: string, pipelineId: 
 async function newestEntity(client: PrismaClient, userId: string, want: RealEventWanted): Promise<RealEvent["entity"]> {
   if (!want.appId && !want.app) return null;
   const owner = { userId };
-  const app = await apps.tryFind(
+  const app = await apps.tryGet(
     client,
     owner,
-    want.appId ? { kind: "app", id: want.appId } : { kind: "app", title: want.app!, scope: owner },
+    want.appId ? { kind: "app", id: want.appId } : { kind: "app", acronym: want.app!, scope: owner },
   );
   if (!app) return null;
   const row = await client.dataEntity.findFirst({ where: { appId: app.appId, type: want.entityType, removedAt: null }, orderBy: { lastSeenAt: "desc" } });

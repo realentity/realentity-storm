@@ -19,7 +19,7 @@ types:
 `;
 const pipeline = (name: string, more: object = {}) => ({
   name,
-  app: "Reading list",
+  app: "reading_list",
   policy: { allowedDomains: ["books.example.org"] },
   steps: [
     { id: "feed", type: "http.fetch", with: { url: "https://books.example.org/new.atom" } },
@@ -196,7 +196,7 @@ describe("the builder's build", () => {
     expect(results.map((r) => [r.is_error, r.content])).toEqual([
       [true, 'Only the pipeline "New books" is built here, under exactly that name.'],
       [true, 'Only the pipeline "New books" is built here, under exactly that name.'],
-      [true, 'It is in the App "Reading list": say "app": "Reading list".'],
+      [true, 'It is in the App "Reading list": say "app": "reading_list".'],
       [true, 'Only the pipeline "New books" is built here: "changes" is "New books" or null.'],
       [true, 'Only the pipeline "New books" is built here, under exactly that name.'],
       ...["state_plan", "build", "remove_part"].map((tool) => [true, expect.stringMatching(new RegExp(`^${tool} isn't for here`)) as unknown]),
@@ -210,7 +210,7 @@ describe("the builder's build", () => {
     expect(toolResults(llm.requests[2])[0]).toMatchObject({ is_error: true, content: "Its name and its App stay as they are." });
     expect(names(described)).toEqual(["New books"]);
     // A part that is there: as it is now, with the steps it uses whole.
-    expect(told(1)).toMatch(/It is there: change it with edit_part, only what is needed; write it whole with create_part \("changes": "New books"\) when most of it changes\.[\s\S]*<part>\nname: New books\n[\s\S]*<\/part>[\s\S]*<steps_used>\n## http\.fetch\n[\s\S]*## data\.save\n/);
+    expect(told(1)).toMatch(/It is there: change it with edit_part, only what is needed; write it whole with create_part \("changes": "New books"\) when most of it changes\.[\s\S]*<part>\ntitle: New books\n[\s\S]*<\/part>[\s\S]*<steps_used>\n## http\.fetch\n[\s\S]*## data\.save\n/);
   });
 
   it("at a limit between parts: those built are kept, what is left is said, and go on builds it", async () => {
@@ -307,7 +307,7 @@ describe("the builder's build", () => {
     const done = await send(chat.chatId, "Just the feed.");
     expect(told(1)).toContain('the pipeline "Release feed", of no App');
     expect(told(1)).toContain('Write it whole with create_part ("changes": null).');
-    expect(answer(done)).toMatchObject({ appProposal: null, proposal: { summary: "The reading list", definition: { name: "Release feed" }, check: { errors: [] } } });
+    expect(answer(done)).toMatchObject({ appProposal: null, proposal: { summary: "The reading list", definition: { title: "Release feed" }, check: { errors: [] } } });
   });
 
   it("an App of the user's that the chat isn't about is shown whole to its part", async () => {
@@ -315,7 +315,8 @@ describe("the builder's build", () => {
     const chat = await plannedChat();
     llm.answer(build(APP), create("app", `${READING}      year: { type: number }\n`, "Reading list"), say("With the year."), say("Done."));
     const done = await send(chat.chatId, "Add the year.");
-    expect(told(1)).toContain(`<part>\n${READING}`);
+    // M74-T2c1: as saved, with its acronym written in.
+    expect(told(1)).toContain(`<part>\n${READING.replace("name: Reading list\n", "name: Reading list\nacronym: reading_list\n")}`);
     expect(told(1)).toContain('write the App whole with create_part ("changes": "Reading list"), everything that stays as it is here');
     expect(answer(done).appProposal?.app).toMatchObject({ isNew: false, changes: [expect.stringContaining("year") as unknown] });
   });

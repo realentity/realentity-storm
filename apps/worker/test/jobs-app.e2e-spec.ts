@@ -132,7 +132,7 @@ describe("examples/apps/job-search.yaml", () => {
     stepKey: "k",
     itemIndex: null,
     dryRun: false,
-    app: "Job Search",
+    app: "job_search",
     recordUsage: () => undefined,
     attention: NO_ATTENTION,
   };

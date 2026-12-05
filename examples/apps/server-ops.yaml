@@ -6,7 +6,7 @@
 # (fix-offer) and on an incident's Fix button (fix), each sent only after you Act. M58-T2b: issues go to the
 # monitor's Repository, or the default one, with its GitHub owner's token (as in Lockbox). No LLM.
 app:
-  name: Server ops
+  title: Server ops
   description: Your monitors, and incidents on what you run
   icon: cpu
   # M50: chosen when you install it; two installs can watch two databases. Repositories and their tokens are rows.
@@ -163,7 +163,7 @@ pipelines:
     # tells you on Telegram; up again, the Incident is resolved with how long it lasted. A paused one isn't checked.
     # The addresses are the ones you typed on the Monitors page (fields of mine): only those may be on your network or
     # Tailscale. No LLM.
-    name: Check monitors
+    title: Check monitors
     description: Checks your monitors every five minutes; one down opens an incident, up again resolves it.
     trigger: { schedule: "*/5 * * * *" }
     steps:
@@ -269,7 +269,7 @@ pipelines:
     # one that is up again resolves it, with how long it lasted. It reads Uptime Kuma's webhook ({ monitor: { name, url },
     # heartbeat: { status: 0 or 1, msg } }) and a plain one ({ "monitor": "api", "status": "down" or "up", "url", "message" }).
     # The body is only read and kept, never used as an address.
-    name: Monitor alerts
+    title: Monitor alerts
     description: A monitor down opens an incident, up again resolves it.
     trigger: { webhook: token }
     steps:
@@ -334,7 +334,7 @@ pipelines:
     # "can't connect" Incident (database-down). Its database is the App's: you choose the credential when you
     # install it (kind database: postgresql://reader:…@host:5432/app, a user that may only read). Change `sql` to your
     # tables.
-    name: Database check
+    title: Database check
     description: Database checks above 0 open incidents, back at 0 resolve them.
     trigger: { schedule: "*/10 * * * *" }
     steps:
@@ -398,7 +398,7 @@ pipelines:
     # When Database check (database-check) fails, the database can't be reached or answered with an error: an Incident
     # in the Server ops App, once, until a check works again and resolves it. Save database-check first: this one
     # names it.
-    name: Database down
+    title: Database down
     description: The database check failing opens an incident, once.
     trigger: { on: run.finished, pipeline: database-check, status: [FAILED] }
     steps:
@@ -441,7 +441,7 @@ pipelines:
     # address. M58-T2b: it goes to its monitor's Repository, or the default one, with the token of that repository's
     # GitHub owner (a credential: a handle here, opened only as the request goes to api.github.com). Without
     # either, you're told what to add.
-    name: Incident issue
+    title: Incident issue
     description: A GitHub issue for an incident, after you approve it; the incident is acknowledged.
     trigger: { on: entity.action, type: Incident }
     steps:
@@ -501,7 +501,7 @@ pipelines:
   ops-week:
     # Every Monday morning, the Server ops App's last week in numbers, on Telegram: incidents per source, how long they
     # lasted, the longest, and what is still open. Counted here, no LLM.
-    name: Week
+    title: Week
     description: Every Monday, last week's incidents in numbers.
     trigger: { schedule: "0 9 * * 1" }
     steps:
@@ -535,7 +535,7 @@ pipelines:
     # Act (or Approve on Telegram) or reject it; nothing is sent before. A webhook's host is approved at the gate the
     # first time (the inbox asks). Then you're told what each answered, and the Incident is acknowledged. One that
     # resolved itself in the meantime: reject the request. A monitor without runbooks offers nothing.
-    name: Offer a fix
+    title: Offer a fix
     description: When a monitor goes down, its runbooks proposed for you to approve.
     trigger: { on: entity.changed, type: Incident, stage: open }
     limits:
@@ -568,7 +568,7 @@ pipelines:
   fix:
     # From an open or acknowledged Incident's button (Fix) in the Server ops App: its monitor's Runbooks again, as
     # fix-offer does, each after you Act. A monitor without runbooks says so.
-    name: Fix
+    title: Fix
     description: An incident's runbooks, from its button, each after you approve it.
     trigger: { on: entity.action, type: Incident }
     limits:

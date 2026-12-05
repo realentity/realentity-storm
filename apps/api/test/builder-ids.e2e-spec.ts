@@ -19,7 +19,7 @@ const FILMS = {
 };
 const FEED = {
   name: "Book feed",
-  app: "Reading list",
+  app: "reading_list",
   policy: { allowedDomains: ["books.example.org"] },
   steps: [
     { id: "feed", type: "http.fetch", with: { url: "https://books.example.org/new.atom" } },
@@ -134,20 +134,21 @@ describe("the builder's Apps and pipelines, by id (M72-T10)", () => {
     expect(toolResults(llm.requests[1])[0]).toMatchObject({ is_error: true, content: expect.stringContaining('"Old books" is another pipeline of this App') as unknown });
   });
 
-  it("a new App's pipeline never takes over a saved pipeline of the same name: the check says so, and Save refuses it", async () => {
+  // M74-T2c1: titles may repeat; a saved pipeline is replaced only by a change that names it, by id.
+  it("a new App's pipeline never takes over a saved pipeline of the same title: it is a new one beside it", async () => {
     const standalone = await newPipeline({ name: "Book feed", steps: [FEED.steps[0]], policy: FEED.policy });
     const chat = await plannedChat();
-    llm.answer(proposeApp(READING, [FEED]), say("Books."), say("Books, still."));
+    llm.answer(proposeApp(READING, [FEED]), say("Books."));
     const answered = await send(chat.chatId, "Agreed.");
-    // A new App: its pipeline is new too, though a saved one has its name.
+    // A new App: its pipeline is new too, though a saved one has its title.
     expect(answered.messages.at(-1)!.appProposal!.pipelines).toMatchObject([{ name: "Book feed", isNew: true, pipelineId: null, nameNow: null }]);
     expect(answered.messages.at(-1)!.appProposal!.app).toMatchObject({ isNew: true, appId: null, nameNow: null });
-    expect(standalone.pipelineId).toBeTruthy();
-    expect(JSON.stringify(llm.requests.at(-1)!.messages.at(-1))).toContain('\\"Book feed\\" is another pipeline of yours: give this one another name');
+    expect(answered.messages.at(-1)!.appProposal!.check).toMatchObject({ errors: [] });
 
-    const refused = await save(answered).expect(409);
-    expect(JSON.stringify(refused.body)).toContain('\\"Book feed\\" is another pipeline of yours');
-    expect(await pipelines()).toEqual([{ pipelineId: standalone.pipelineId, name: "Book feed" }]);
+    await save(answered).expect(201);
+    const both = await pipelines();
+    expect(both.map((p) => p.name)).toEqual(["Book feed", "Book feed"]);
+    expect(both.map((p) => p.pipelineId)).toContain(standalone.pipelineId);
     expect(((await agent.get(`/api/pipelines/${standalone.pipelineId}`).expect(200)).body as PipelineDetailView).currentVersion).toBe(1);
   });
 
@@ -268,7 +269,7 @@ describe("the builder's Apps and pipelines, by id (M72-T10)", () => {
     const app = await newApp(READING);
     const after = await newPipeline({
       name: "After the feed",
-      app: "Reading list",
+      app: "reading_list",
       trigger: { on: "run.finished", pipeline: "Book feed" },
       steps: [{ id: "read", type: "data.read", with: { type: "Book" } }],
     });
@@ -481,7 +482,8 @@ describe("the builder's Apps and pipelines, by id (M72-T10)", () => {
     });
   });
 
-  it("two chats may each draft a new App of the same name; the second to save is refused, even saving over changes", async () => {
+  // M74-T2c1: titles may repeat: each is its own App, by its own acronym.
+  it("two chats may each draft a new App of the same title; each saves as its own App, the second with an acronym of its own", async () => {
     const first = await plannedChat();
     llm.answer(proposeApp(READING, []), say("Books."));
     const one = await send(first.chatId, "Agreed.");
@@ -491,9 +493,12 @@ describe("the builder's Apps and pipelines, by id (M72-T10)", () => {
     expect((await db.client.appDraft.findMany({ where: { status: "open" } })).length).toBe(2);
 
     await save(one).expect(201);
-    const refused = await save(two, { overChanges: true, breakUses: true }).expect(409);
-    expect(JSON.stringify(refused.body)).toContain('\\"Reading list\\" is another App of yours: give this one another name');
-    const [saved] = await apps();
-    expect(((await agent.get(`/api/apps/${saved.appId}`).expect(200)).body as AppDetailView).version).toBe(1);
+    await save(two).expect(201);
+    const saved = await db.client.app.findMany({ orderBy: { dateCreated: "asc" } });
+    expect(saved.map((a) => [a.name, a.acronym])).toEqual([
+      ["Reading list", "reading_list"],
+      ["Reading list", "reading_list_2"],
+    ]);
+    expect(((await agent.get(`/api/apps/${saved[0].appId}`).expect(200)).body as AppDetailView).version).toBe(1);
   });
 });

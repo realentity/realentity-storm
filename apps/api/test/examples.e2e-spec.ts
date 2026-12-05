@@ -99,7 +99,7 @@ describe("examples", () => {
         .expect(201)
     ).body as { appId: string };
     expect((await agent.get(`/api/examples/apps/${other.appId}/checklist`).expect(200)).body).toEqual({ example: null, items: [], done: true });
-    const news = ["name: Plain · News", "app: Plain", "trigger: manual", "steps:", "  - { id: tell, type: notify.telegram, with: { text: Hi } }"].join("\n");
+    const news = ["name: Plain · News", "app: plain", "trigger: manual", "steps:", "  - { id: tell, type: notify.telegram, with: { text: Hi } }"].join("\n");
     const created = (await agent.post("/api/pipelines").send({ source: news }).expect(201)).body as { pipelineId: string };
     expect(((await agent.get(`/api/examples/apps/${other.appId}/checklist`).expect(200)).body as ChecklistView).items).toEqual([
       { label: 'Telegram, for "News"', done: setup.telegram, link: null, note: "Set on the server (.env)" },

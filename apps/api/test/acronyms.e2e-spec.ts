@@ -10,7 +10,7 @@ const app = (name: string) => ({
 });
 const feed = (name: string, appName?: string) => ({
   name,
-  ...(appName ? { app: appName } : {}),
+  ...(appName ? { app: acronymFromTitle(appName)! } : {}),
   policy: { allowedDomains: ["books.example.org"] },
   steps: [
     { id: "feed", type: "http.fetch", with: { url: "https://books.example.org/new.atom" } },

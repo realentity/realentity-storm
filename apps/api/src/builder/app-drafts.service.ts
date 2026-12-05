@@ -2,8 +2,9 @@ import { apps as appResources, pipelines as pipelineResources, Prisma, type AppD
 import {
   checkAppSource,
   definitionToSource,
-  editAppSource,
+  appAcronym,
   readAppSource,
+  setAppProperty,
   type AppDefinition,
   type AppDraftConflictView,
   type AppDraftIds,
@@ -124,7 +125,7 @@ export class AppDraftsService {
     if (!draft) {
       const app = change.ids.appId ? await appResources.tryGet(tx, { userId }, { kind: "app", id: change.ids.appId }) : null;
       if (change.ids.appId && !app?.currentVersionId) throw new NotFoundException();
-      const name = app?.name ?? readAppSource(change.appSource).name;
+      const name = app?.name ?? readAppSource(change.appSource).title;
       draft = await tx.appDraft.create({ data: { userId, appId: app?.appId ?? null, name, baseVersionId: app?.currentVersionId ?? null } });
     }
     const before = await this.latest(tx, draft);
@@ -163,7 +164,7 @@ export class AppDraftsService {
       source: latest?.source ?? "",
       summary: row?.summary ?? null,
       restored: first?.summary ?? null,
-      pipelineSources: (latest?.pipelines ?? []).map((p) => ({ name: p.definition.name, source: definitionToSource(p.definition), isNew: p.baseVersionId === null })),
+      pipelineSources: (latest?.pipelines ?? []).map((p) => ({ name: p.definition.title, source: definitionToSource(p.definition), isNew: p.baseVersionId === null })),
     };
   }
 
@@ -178,7 +179,7 @@ export class AppDraftsService {
     if (!definition) throw new BadRequestException({ message: "The App doesn't hold together", errors });
     const before = await this.latest(this.prisma.client, draft);
     const name = before?.name ?? draft.name;
-    if (definition.name !== name) throw new BadRequestException(`A draft keeps its App's name ("${name}"): rename the App once it is saved`);
+    if (definition.title !== name) throw new BadRequestException(`A draft keeps its App's name ("${name}"): rename the App once it is saved`);
     await this.prisma.client.$transaction([
       this.prisma.client.appDraftVersion.create({
         data: {
@@ -240,7 +241,7 @@ export class AppDraftsService {
     if (checked.refusal) throw new ConflictException(checked.refusal);
     if (usedBy.length > 0) throw asks(latest.name, [], usedBy);
 
-    const names = latest.pipelines.map((p) => p.definition.name);
+    const names = latest.pipelines.map((p) => p.definition.title);
     let appId = checked.existing?.appId ?? null;
     if (!appId) appId = (await this.apps.create(userId, latest.source)).appId;
     // Its other pipelines and its data were checked against it, and are again there; the draft's next versions follow.
@@ -292,34 +293,35 @@ export class AppDraftsService {
     const app = readAppSource(whole.source);
     const appId = whole.appId;
     const existing = appId ? await this.apps.byId(userId, appId) : null;
-    const names = whole.pipelines.map((p) => p.definition.name);
+    // M74-T2c1: the App's acronym, as saved (a new one's as its text has it or its title proposes): what its pipelines name.
+    const acronym = existing?.definition.acronym ?? appAcronym(app);
+    const names = whole.pipelines.map((p) => p.definition.title);
     const ids = whole.pipelines.flatMap((p) => (p.pipelineId ? [p.pipelineId] : []));
-    // Saved ones only: a pipeline that was never saved may share a name.
-    const pipelines = await pipelineResources.list(this.prisma.client, { userId }, {
-      where: { currentVersionId: { not: null }, OR: [{ pipelineId: { in: ids } }, { name: { in: names } }] },
-    });
+    // The saved ones it changes. M74-T2c1: titles may repeat, so another one with the same title is no conflict.
+    const pipelines = await pipelineResources.list(this.prisma.client, { userId }, { where: { currentVersionId: { not: null }, pipelineId: { in: ids } } });
     const versions = await pipelineResources.versions.list(this.prisma.client, { userId }, { where: { pipelineVersionId: { in: pipelines.map((p) => p.currentVersionId!) } } });
-    const apps = await appResources.list(this.prisma.client, { userId }, { select: { appId: true, name: true } });
+    const apps = await appResources.list(this.prisma.client, { userId }, { select: { appId: true, name: true, acronym: true } });
 
     const writes: WholeCheck["writes"] = [];
     const compile: CompileIssue[] = [];
     const taken: string[] = [];
-    const named = apps.find((a) => a.name === app.name);
-    if (named && named.appId !== appId) taken.push(`"${app.name}" is another App of yours: give this one another name`);
+    // M74-T2c1: an acronym its text asks for that another App or pipeline of the user's has: Save refuses it.
+    const otherApp = !existing && app.acronym !== undefined ? apps.find((a) => a.acronym === app.acronym) : undefined;
+    if (otherApp) taken.push(`"${app.acronym}" is the acronym of another App of yours ("${otherApp.name}"): give this one another, or leave it out`);
+    const asked = whole.pipelines.filter((p) => !p.pipelineId && p.definition.acronym !== undefined);
+    const acronyms = asked.length > 0 ? await pipelineResources.list(this.prisma.client, { userId }, { select: { acronym: true, name: true } }) : [];
+    for (const { definition } of asked) {
+      const other = acronyms.find((p) => p.acronym === definition.acronym);
+      if (other) taken.push(`"${definition.acronym}" is the acronym of another pipeline of yours ("${other.name}"): give this one another, or leave it out`);
+    }
     for (const { definition, pipelineId } of whole.pipelines) {
       const source = definitionToSource(definition);
-      const result = await this.apps.compileWith(source, app);
-      if (!result.ok) compile.push(...result.errors.map((e) => ({ path: `${definition.name}: ${e.path}`, message: e.message })));
+      const result = await this.apps.compileWith(source, { ...app, acronym });
+      if (!result.ok) compile.push(...result.errors.map((e) => ({ path: `${definition.title}: ${e.path}`, message: e.message })));
       const pipeline = pipelineId ? pipelines.find((p) => p.pipelineId === pipelineId) : undefined;
       const version = pipeline && versions.find((v) => v.pipelineVersionId === pipeline.currentVersionId);
-      const other = pipelines.find((p) => p.name === definition.name && p.pipelineId !== pipeline?.pipelineId);
-      if (other) {
-        const owner = appOf(versions.find((v) => v.pipelineVersionId === other.currentVersionId)?.definition as unknown as CompiledDefinition | undefined, apps);
-        taken.push(owner ? `"${other.name}" is another pipeline, in "${owner.name}": give this App's another name` : `"${other.name}" is another pipeline of yours: give this one another name`);
-        continue;
-      }
       if (!pipeline || !version) {
-        writes.push({ name: definition.name, source, pipelineId: null, changed: true });
+        writes.push({ name: definition.title, source, pipelineId: null, changed: true });
         continue;
       }
       const now = version.definition as unknown as CompiledDefinition;
@@ -329,24 +331,29 @@ export class AppDraftsService {
         taken.push(`"${pipeline.name}" is another pipeline, in "${owner.name}": give this App's another name`);
         continue;
       }
-      // A pipeline of this App follows a rename by its id: that alone is no new version.
-      const before = now.refs?.appId && now.refs.appId === appId ? { ...now, app: app.name } : now;
-      const changed = diffDefinitions(before, definition).changes.length > 0;
+      // A pipeline of this App names it by its acronym (M74-T2c1): one saved before it had one is no new version for that.
+      const before = now.refs?.appId && now.refs.appId === appId ? { ...now, app: acronym } : now;
+      // M74-T2c1: an acronym the draft's text leaves out is the pipeline's (its save keeps it): no change for that.
+      const changed = diffDefinitions(before, { ...definition, acronym: definition.acronym ?? before.acronym }).changes.length > 0;
       // As saved now, the draft's own too: each is saved in turn, so one can't take another's command in the same save.
       const clash = changed ? await this.pipelines.commandTaken(userId, pipeline, definition) : null;
       if (clash) taken.push(clash);
-      writes.push({ name: definition.name, source, pipelineId: pipeline.pipelineId, changed });
+      writes.push({ name: definition.title, source, pipelineId: pipeline.pipelineId, changed });
     }
 
     // Only what Save changes: an App it leaves as it is breaks nothing.
-    const appChanges = existing !== null && diffApps(existing.definition, app).length > 0;
+    // A text that leaves out the acronym keeps the App's (M74-T2c1): no change for that.
+    const appChanges = existing !== null && diffApps(existing.definition, { ...app, acronym: app.acronym ?? acronym }).length > 0;
     return {
       existing,
       appChanges,
       writes,
       compile,
       taken,
-      refusal: existing && appChanges ? await this.apps.refusalOf(userId, { ...existing, name: existing.definition.name }, app, names) : null,
+      refusal:
+        existing && appChanges
+          ? await this.apps.refusalOf(userId, { appId: existing.appId, acronym, title: existing.definition.title, definition: existing.definition }, { ...app, acronym }, names)
+          : null,
       changedSince: draft ? await this.changedSince(userId, draft, whole) : [],
       usedBy: existing && appChanges ? await this.apps.usesBrokenBy(userId, existing.appId, app) : [],
     };
@@ -359,7 +366,7 @@ export class AppDraftsService {
   private async withBases(db: Db, userId: string, before: OpenDraft | null, change: Pick<DraftChange, "ids" | "pipelines">): Promise<SavedPipelineOf[]> {
     const pipelines: SavedPipelineOf[] = [];
     for (const definition of change.pipelines) {
-      const pipelineId = change.ids.pipelines[definition.name] ?? null;
+      const pipelineId = change.ids.pipelines[definition.title] ?? null;
       const kept = pipelineId ? before?.pipelines.find((p) => p.pipelineId === pipelineId) : undefined;
       pipelines.push({ definition, pipelineId, baseVersionId: kept ? kept.baseVersionId : await this.savedVersionOf(db, userId, pipelineId) });
     }
@@ -376,8 +383,8 @@ export class AppDraftsService {
     if (app && app.currentVersionId !== draft.baseVersionId) {
       const [base, current] = await Promise.all([appVersion(draft.baseVersionId), appVersion(app.currentVersionId)]);
       const [was, is] = [base && readAppSource(base.source), current && readAppSource(current.source)];
-      const changes = was && is ? diffApps({ ...was, name: is.name }, is) : [];
-      const onlyRenamed = was && is && was.name !== is.name && changes.length === 0;
+      const changes = was && is ? diffApps({ ...was, title: is.title, acronym: is.acronym }, is) : [];
+      const onlyRenamed = was && is && was.title !== is.title && changes.length === 0;
       if (!onlyRenamed) lines.push(...(changes.length > 0 ? changes.map((c) => `the App: ${c}`) : ["the App was saved again"]));
     }
     // A name taken since, by another App or pipeline, is refused by the check: not asked about here.
@@ -387,11 +394,11 @@ export class AppDraftsService {
       if (now === baseVersionId) continue;
       const [base, current] = await Promise.all([pipelineVersion(baseVersionId), pipelineVersion(now)]);
       if (!current) {
-        lines.push(`"${definition.name}" was deleted`);
+        lines.push(`"${definition.title}" was deleted`);
         continue;
       }
       const summary = base ? diffDefinitions(base.definition as unknown as CompiledDefinition, current.definition as unknown as CompiledDefinition).summary : "";
-      lines.push(...(summary ? summary.split("\n").filter(Boolean).map((l) => `"${definition.name}": ${l}`) : [`"${definition.name}" was saved again`]));
+      lines.push(...(summary ? summary.split("\n").filter(Boolean).map((l) => `"${definition.title}": ${l}`) : [`"${definition.title}" was saved again`]));
     }
     return lines;
   }
@@ -423,7 +430,7 @@ export class AppDraftsService {
     const app = draft.appId ? await appResources.tryGet(db, owner, { kind: "app", id: draft.appId }, { select: { name: true } }) : null;
     // It follows its App's rename while it keeps the name it began with; one renamed in it keeps that (M72-T10).
     const base = draft.baseVersionId ? await appResources.versions.tryGet(db, owner, draft.baseVersionId, { select: { source: true } }) : null;
-    const renamedHere = base !== null && readAppSource(base.source).name !== readAppSource(stored.source).name;
+    const renamedHere = base !== null && readAppSource(base.source).title !== readAppSource(stored.source).title;
     const version = app && !renamedHere ? underName(stored, app.name) : stored;
     const pipelines: SavedPipelineOf[] = [];
     for (const p of version.pipelines as unknown as DraftPipeline[]) {
@@ -433,7 +440,7 @@ export class AppDraftsService {
     }
     return {
       draftId: draft.appDraftId,
-      name: readAppSource(version.source).name,
+      name: readAppSource(version.source).title,
       appId: draft.appId,
       baseVersionId: draft.baseVersionId,
       version: version.version,
@@ -457,7 +464,7 @@ export class AppDraftsService {
       appId: draft.appId,
       status: draft.status as AppDraftStatus,
       version: latest?.version ?? 0,
-      pipelines: (latest?.pipelines ?? []).map((p) => p.definition.name),
+      pipelines: (latest?.pipelines ?? []).map((p) => p.definition.title),
       chatIds: chats.map((c) => c.builderChatId),
       dateUpdated: draft.dateUpdated.toISOString(),
     };
@@ -472,14 +479,11 @@ function asks(name: string, changedSince: string[], usedBy: AppUsedByView[]): Co
   return new ConflictException({ message, changedSince, usedBy } satisfies AppDraftConflictView);
 }
 
-/** A draft's version with its App, and the App its pipelines name, under this name; as it is when that is its name. */
+/**
+ * A draft's version with its App under this title; as it is when that is its title. Its pipelines name the App by its
+ * acronym (M74-T2c1), which a rename doesn't change.
+ */
 function underName(version: AppDraftVersion, name: string): AppDraftVersion {
-  const written = readAppSource(version.source).name;
-  if (written === name) return version;
-  const pipelines = (version.pipelines as unknown as DraftPipeline[]).map((p) => (p.definition.app === written ? { ...p, definition: { ...p.definition, app: name } } : p));
-  return {
-    ...version,
-    source: editAppSource(version.source, (document) => document.setIn(["name"], name)),
-    pipelines: pipelines as unknown as Prisma.JsonValue,
-  };
+  if (readAppSource(version.source).title === name) return version;
+  return { ...version, source: setAppProperty(version.source, "title", name) };
 }

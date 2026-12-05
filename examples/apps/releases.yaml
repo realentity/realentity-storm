@@ -2,7 +2,7 @@
 # Release; Upgraded (mine) hides one from the list, Upgrade notes asks Release notes (release-notes) about it.
 #
 app:
-  name: Releases
+  title: Releases
   description: Releases of what runs on your server
   icon: package
   summary: >-
@@ -47,7 +47,7 @@ pipelines:
     # github.com needs its host in policy.allowedDomains too.
     # M27, M33: the releases kept are Releases of the Releases App, on its
     # page newest first; Upgraded marks one, and Upgrade notes asks the Release notes pipeline (release-notes) about it.
-    name: Watch
+    title: Watch
     description: New releases of your server's stack, summarized for upgrading; nothing on a quiet day.
     trigger: { schedule: "0 9 * * *" }
     policy:
@@ -89,7 +89,7 @@ pipelines:
   release-notes:
     # M27, M33: from a Release's button in the Releases App: what upgrading to that release
     # means, on Telegram. The Release is {{trigger.item}}: what the feed said, so it is summarized, never followed.
-    name: Notes
+    title: Notes
     description: Upgrade notes for one release, from its button on its page.
     trigger: { on: entity.action, type: Release }
     steps:
@@ -109,7 +109,7 @@ pipelines:
     # M29: when the watch fails, a GitHub issue proposed in your repository, with what went wrong; created only when you
     # press Act at its gate. You choose its GitHub credential (a fine-grained token with Issues: read and write on the
     # repository, kind API key, allowed host api.github.com) and type the repository on its page.
-    name: Failed run issue
+    title: Failed run issue
     description: A GitHub issue, after you approve it, when the watch fails.
     needs:
       github: { kind: credential, type: api_key, for: api.github.com, label: "GitHub, to open issues" }

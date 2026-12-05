@@ -3,7 +3,7 @@
 # Subscribers, approved as one batch. Each email says how to stop: a reply with "unsubscribe" keeps that address out
 # of every later issue.
 app:
-  name: Newsletter
+  title: Newsletter
   description: The week's links you pick, written up and emailed to your subscribers
   icon: news
   summary: >-
@@ -116,7 +116,7 @@ pipelines:
     # are new Links. A reply whose first line says "unsubscribe" keeps its sender out of later issues (Unsubscribed).
     # Nothing is sent. Your feeds are your Feeds (not paused), each read on its own; one that fails doesn't stop the
     # others.
-    name: Collect links
+    title: Collect links
     description: Links from the emails you forward with #link and from your feeds, kept for Friday's issue.
     trigger: { schedule: "0 */3 * * *" }
     steps:
@@ -174,7 +174,7 @@ pipelines:
     # the issue is written from the ones you pick, with your note on each, and kept as an Issue; then one email per
     # Subscriber (not the Unsubscribed) waits for your approval as one batch, each saying how to stop getting it.
     # Sent, the Issue is sent and the picked Links used; the others are skipped.
-    name: Write the issue
+    title: Write the issue
     description: The week's links you pick, written up and emailed to your subscribers after you approve them.
     trigger: { schedule: "0 9 * * 5" }
     needs:

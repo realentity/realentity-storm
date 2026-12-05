@@ -250,7 +250,7 @@ export function AppPage() {
             <div className="list-group list-group-flush">
               {data.pipelines.length === 0 && (
                 <div className="list-group-item text-secondary">
-                  None yet: a pipeline joins with <code>app: {data.name}</code>
+                  None yet: a pipeline joins with <code>app: {data.acronym}</code>
                 </div>
               )}
               {data.pipelines.map((p) => (

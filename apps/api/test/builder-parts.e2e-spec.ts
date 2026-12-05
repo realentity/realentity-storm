@@ -22,7 +22,7 @@ types:
 `;
 const COLLECT = {
   name: "Book feed",
-  app: "Reading list",
+  app: "reading_list",
   policy: { allowedDomains: ["books.example.org"] },
   steps: [
     { id: "feed", type: "http.fetch", with: { url: "https://books.example.org/new.atom" } },
@@ -174,7 +174,7 @@ describe("the builder's part tools", () => {
 
     llm.answer(callTools({ name: "read_part", input: { part: "Book feed" } }), say("There it is."));
     await send(chat.chatId, "Show me the feed.");
-    expect(toolResults(llm.last)[0].content).toMatch(/^"Book feed" as it is in this chat's draft:\nname: Book feed\napp: Reading list/);
+    expect(toolResults(llm.last)[0].content).toMatch(/^"Book feed" as it is in this chat's draft:\ntitle: Book feed\nacronym: book_feed\napp: reading_list\n/);
   });
 
   it("a pipeline's chat: an edit builds on the chat's open proposal; the editor's unsaved draft comes before both", async () => {

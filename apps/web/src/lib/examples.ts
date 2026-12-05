@@ -29,7 +29,7 @@ export const EXAMPLES: ExampleEntry[] = readExamples(byId).map((example) => {
     app: checkAppSource(appSource).definition,
     pipelines: pipelineSources.map((source) => {
       const parsed = (parse(source) ?? {}) as Partial<CompiledDefinition>;
-      const name = String(parsed.name ?? "");
+      const name = String(parsed.title ?? "");
       return { pipelineId: name, name, enabled: false, definition: { trigger: parsed.trigger ?? "manual", steps: parsed.steps ?? [] } };
     }),
   };

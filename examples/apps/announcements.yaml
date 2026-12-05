@@ -2,7 +2,7 @@
 # drafted for each new one, and posted to your Mastodon account after you approve it at the gate, where you edit the
 # text. Not the Releases App: that one watches what you use; this one tells others about what you make.
 app:
-  name: Announcements
+  title: Announcements
   description: Your releases announced on Mastodon, each post approved first
   icon: rss
   summary: >-
@@ -83,7 +83,7 @@ pipelines:
     # gate as a request to your Mastodon account (the first Account), where you edit the text; approved, it is posted
     # and the Release is posted. The server's address is approved at the gate the first time. Without an Account,
     # nothing is drafted.
-    name: Announce
+    title: Announce
     description: A post for each new release of your projects, posted to Mastodon after you approve it.
     trigger: { schedule: "0 * * * *" }
     policy:

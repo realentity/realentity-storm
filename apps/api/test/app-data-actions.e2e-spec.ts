@@ -43,7 +43,7 @@ pages:
 `;
 
 const TELL_VAT = `name: Tell vat
-app: Bills
+app: bills
 steps:
   - id: read
     type: data.read
@@ -55,7 +55,7 @@ steps:
 `;
 
 const MARK_PAID = `name: Mark paid
-app: Bills
+app: bills
 steps:
   - id: read
     type: data.read
@@ -66,7 +66,7 @@ steps:
 `;
 
 const NOTES = `name: Notes
-app: Bills
+app: bills
 steps:
   - id: read
     type: data.read

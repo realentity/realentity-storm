@@ -164,7 +164,7 @@ describe("references to pipelines, by id", () => {
     await agent.post("/api/apps").send({ source: appSource() }).expect(201);
     const jobs = await newPipeline(pipelineSource("Jobs"));
     const watcher = await newPipeline(`name: Status after jobs
-app: Reading list
+app: reading_list
 trigger: { on: run.finished, pipeline: Jobs }
 steps:
   - id: feed

@@ -2,7 +2,7 @@ import { exampleYaml } from "@realentity/storm-shared/example-files";
 import { checkAppSource, listPageOf, viewPageOf } from "@realentity/storm-shared";
 import { expect, test, type Locator, type Page } from "@playwright/test";
 import { readFileSync } from "node:fs";
-import { createPipeline, startRun, unique } from "./support";
+import { acronymOf, createPipeline, startRun, unique } from "./support";
 
 /** Type into a designer box and leave it: the designer writes it into the YAML then. */
 async function commit(page: Page, testId: string, value: string, nth = 0) {
@@ -59,7 +59,7 @@ test("the designer builds a type in its table: fields, kinds, key, renames and U
   await row("notes").getByTestId("remove-field").click();
 
   await expect(page.getByTestId("app-check")).toContainText("No problems");
-  expect(await yaml(page)).toBe(`name: ${name}
+  expect(await yaml(page)).toBe(`title: ${name}
 icon: cpu
 types:
   Disk:
@@ -311,7 +311,7 @@ types:
       title: { type: text }
 `;
   const pipeline = (pipelineName: string) => `name: ${pipelineName}
-app: ${name}
+app: ${acronymOf(name)}
 steps:
   - id: save
     type: data.save
@@ -344,8 +344,8 @@ steps:
   const file = await download;
   expect(file.suggestedFilename()).toMatch(/^shelf-.*\.yaml$/);
   const text = readFileSync(await file.path(), "utf8");
-  expect(text).toContain(`app:\n  name: ${name}\n`);
-  expect(text).toContain(`fullName: ${pipelineName}`);
+  expect(text).toContain(`app:\n  title: ${name}\n  acronym: ${acronymOf(name)}\n`);
+  expect(text).toContain(`fullTitle: ${pipelineName}`);
 
   // Imported again: the same, nothing to do.
   await page.goto("/pipelines");
@@ -391,7 +391,7 @@ types:
   const pipeline = await createPipeline(
     page,
     `name: ${unique("Drives in")}
-app: ${name}
+app: ${acronymOf(name)}
 steps:
   - id: save
     type: data.save
@@ -441,11 +441,11 @@ test("the App's map: what starts its pipelines, what they write, its pages' butt
   const appName = unique("Tables");
   const pipelineName = unique("Table growth");
   const app = exampleYaml("apps/tables.yaml")
-    .replace("name: Tables", `name: ${appName}`)
+    .replace("title: Tables\nacronym: tables\n", `title: ${appName}\nacronym: ${acronymOf(appName)}\n`)
     .replace("run: Tables · Growth", `run: ${pipelineName}`);
   const pipeline = exampleYaml("table-growth.yaml")
-    .replace("name: Tables · Growth", `name: ${pipelineName}`)
-    .replace("app: Tables", `app: ${appName}`);
+    .replace("title: Tables · Growth", `title: ${pipelineName}`)
+    .replace("app: tables", `app: ${acronymOf(appName)}`);
   const saved = await page.request.post("/api/bundles", { data: { text: `${app}---\n${pipeline}` } });
   expect(saved.ok(), await saved.text()).toBe(true);
 

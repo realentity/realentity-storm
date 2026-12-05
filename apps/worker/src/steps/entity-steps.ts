@@ -28,6 +28,7 @@ import {
   type Condition,
   type DataType,
   type SealedValue,
+  isAcronym,
 } from "@realentity/storm-shared";
 import { type CredentialVault } from "../secrets/credential-vault";
 import { type StepContext, type StepExecutor } from "../runner/step-executor";
@@ -73,18 +74,19 @@ export async function appType(
 ): Promise<{ appId: string; app: AppDefinition; type: DataType }> {
   const { appId, app } = await pipelineApp(prisma, context, typeName);
   const type = Object.hasOwn(app.types, typeName) ? app.types[typeName] : undefined;
-  if (!type) throw new Error(`"${app.name}" has no type "${typeName}"`);
+  if (!type) throw new Error(`"${app.title}" has no type "${typeName}"`);
   return { appId, app, type };
 }
 
 /** The pipeline's App as its current version says. */
 async function pipelineApp(prisma: Db, context: StepContext, typeName: string): Promise<{ appId: string; app: AppDefinition }> {
   if (!context.app) throw new Error(`${typeName} is an App's type, and this pipeline has no app:`);
-  // M39-T3: by the id its version was saved with, so a renamed App is still found; by name before M39.
+  // M39-T3: by the id its version was saved with; else by the acronym its text names it by (M74-T2c1).
   const owner = { userId: context.userId };
-  const appId = context.appId ?? (await apps.tryFind(prisma, owner, { kind: "app", title: context.app, scope: owner }))?.appId;
+  const appId =
+    context.appId ?? (isAcronym(context.app) ? (await apps.tryGet(prisma, owner, { kind: "app", acronym: context.app, scope: owner }))?.appId : undefined);
   const found = appId ? await apps.tryCurrent(prisma, owner, { kind: "app", id: appId }) : null;
-  if (!found?.version) throw new Error(`There is no App named "${context.app}"`);
+  if (!found?.version) throw new Error(`There is no App "${context.app}"`);
   return { appId: found.app.appId, app: readAppSource(found.version.source) };
 }
 
@@ -103,7 +105,7 @@ async function usedType(
   const notChosen = () => {
     // An optional use not chosen reads nothing: the App works without it.
     if (use.optional) return null;
-    throw new Error(`${name} isn't chosen yet: choose which of your Apps it comes from, on ${app.name}'s page`);
+    throw new Error(`${name} isn't chosen yet: choose which of your Apps it comes from, on ${app.title}'s page`);
   };
   const chosen = await prisma.appUse.findUnique({ where: { appId_name: { appId, name } } });
   if (!chosen) return notChosen();
@@ -113,7 +115,7 @@ async function usedType(
   const definition = readAppSource(version.source);
   const type = Object.hasOwn(definition.types, chosen.sourceType) ? definition.types[chosen.sourceType] : undefined;
   const problems = type ? useProblems(use, type, identifiedUses(app).has(name)) : [`it has no type ${chosen.sourceType} any more`];
-  if (!type || problems.length > 0) throw new Error(`${owner.name} › ${chosen.sourceType} no longer fits ${name}: ${problems.join("; ")}. Choose again on ${app.name}'s page`);
+  if (!type || problems.length > 0) throw new Error(`${owner.name} › ${chosen.sourceType} no longer fits ${name}: ${problems.join("; ")}. Choose again on ${app.title}'s page`);
   return { appId: owner.appId, typeName: chosen.sourceType, type };
 }
 
@@ -290,7 +292,7 @@ async function writeEntities(
     removed: gone.map((e) => entityItem(e.value, e.mine, stageOf(type, e.stage))),
     invalid,
   };
-  return { appId, app: app.name, result, events, released };
+  return { appId, app: app.title, result, events, released };
 }
 
 /** Entities data.read gives at most, before `where` and `limit`. */
@@ -324,7 +326,7 @@ export class ReadStep implements StepExecutor {
     if (use) return this.readUse(context, own, typeName, use, { where, sort, limit, removed });
     const { appId } = own;
     const type = Object.hasOwn(own.app.types, typeName) ? own.app.types[typeName] : undefined;
-    if (!type) throw new Error(`"${own.app.name}" has no type "${typeName}"`);
+    if (!type) throw new Error(`"${own.app.title}" has no type "${typeName}"`);
     const rows = await this.prisma.dataEntity.findMany({
       where: { appId, type: typeName, removedAt: removed ? { not: null } : null },
       orderBy: { firstSeenAt: "desc" },

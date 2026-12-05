@@ -34,7 +34,7 @@ const READING = {
 };
 const COLLECT = {
   name: "Book feed",
-  app: "Reading list",
+  app: "reading_list",
   policy: { allowedDomains: ["books.example.org"] },
   steps: [
     { id: "feed", type: "http.fetch", with: { url: "https://books.example.org/new.atom" } },
@@ -157,7 +157,7 @@ describe("the builder and Apps", () => {
 
     const seen = userText(llm.requests[0]);
     expect(seen).toContain('<current_app name="Reading list">');
-    expect(seen).toContain("<app_pipeline>\nname: Book feed");
+    expect(seen).toContain("<app_pipeline>\ntitle: Book feed");
     expect(toolResults(llm.requests[1])[0].content).toContain(
       '"Book feed" (as it is).steps[1].with.type: "Reading list" has no type "Book"',
     );
@@ -258,7 +258,7 @@ describe("the builder and Apps", () => {
     expect(example.content).toContain("\npipelines:\n");
     expect(missing).toMatchObject({ is_error: true, content: "No such example: list_examples gives their ids." });
     expect(app.content).toContain("\"rating\":{\"type\":\"number\",\"mine\":true}");
-    expect(app.content).toContain(`\n---\nname: ${COLLECT.name}`);
+    expect(app.content).toContain(`\n---\ntitle: ${COLLECT.name}`);
     expect(none).toMatchObject({ is_error: true, content: "The user has no App of that name: <apps> lists theirs." });
   });
 
@@ -296,7 +296,8 @@ describe("the builder and Apps", () => {
       .expect(201);
     llm.answer(callTools({ name: "propose_pipeline", input: { summary: "The feed", changes: null, pipeline: COLLECT } }), say("Done."));
     const answered = await send((await briefedChat()).chatId, "Fill my reading list from the feed.");
-    expect(answered.messages[3].proposal?.definition.app).toBe("Reading list");
+    // M74-T2c1: by its acronym.
+    expect(answered.messages[3].proposal?.definition.app).toBe("reading_list");
   });
 
   // M34-T4

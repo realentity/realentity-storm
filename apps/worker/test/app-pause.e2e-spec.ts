@@ -26,7 +26,7 @@ types:
       title: { type: text }
 `;
 
-const pipeline = (name: string, trigger: string, app = "app: Shelf\n") =>
+const pipeline = (name: string, trigger: string, app = "app: shelf\n") =>
   `name: ${name}\n${app}trigger: ${trigger}\nsteps:\n  - id: note\n    type: test.note\n    with: { text: "x" }\n`;
 
 // M72-T7e: a paused App: none of its pipelines starts, however triggered; only runs from before change its data
@@ -78,8 +78,8 @@ describe("a paused App in the worker", () => {
    * follows none), or only by their names, as before.
    */
   async function enabled(source: string, byId = true): Promise<{ versionId: string; pipelineId: string }> {
-    const versionId = await createVersion(db.client, userId, source, undefined, source.includes("app: Shelf") ? { app: shelf } : {});
-    if (byId && source.includes("app: Shelf")) {
+    const versionId = await createVersion(db.client, userId, source, undefined, source.includes("app: shelf") ? { app: shelf } : {});
+    if (byId && source.includes("app: shelf")) {
       await db.client
         .$executeRaw`UPDATE "PipelineVersions" SET definition = definition || ${JSON.stringify({ refs: { appId, pipelines: { Search: searchId } } })}::jsonb WHERE "pipelineVersionId" = ${versionId}::uuid`;
     }
@@ -144,7 +144,7 @@ describe("a paused App in the worker", () => {
       stepKey: "save",
       itemIndex: null,
       dryRun: false,
-      app: "Shelf",
+      app: "shelf",
       recordUsage: () => undefined,
       attention: NO_ATTENTION,
     });

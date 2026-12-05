@@ -81,7 +81,7 @@ describe("read_step (M72-T1)", () => {
       choice: { model: "claude-opus-5-5", effort: "high" },
       history: [],
       user: { role: "user", content: [{ type: "text", text: "Tell me about these steps" }] },
-      current: { name: "Mail", trigger: "manual", steps: [], limits: {}, policy: { allowedDomains: [], allowedRecipients: [] } },
+      current: { title: "Mail", trigger: "manual", steps: [], limits: {}, policy: { allowedDomains: [], allowedRecipients: [] } },
       runs: null,
       budget: { tokensLeft: 1_000_000 },
       apps: [],

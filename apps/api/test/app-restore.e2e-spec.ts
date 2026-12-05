@@ -1,5 +1,6 @@
 import { createPrismaConnection, lockAppAlone, type PrismaConnection } from "@realentity/storm-db";
 import {
+  acronymFromTitle,
   type AppDetailView,
   type AppDraftConflictView,
   type AppDraftView,
@@ -24,7 +25,7 @@ types:
       title: { type: text, required: true }
 ${fields}${run ? `pages:\n  - list: Book\n    actions:\n      - { label: Start, run: ${run} }\n` : ""}`;
 const pipelineSource = (name: string, app: string | null, text = "First", more = "") => `name: ${name}
-${app ? `app: ${app}\n` : ""}${more}steps:
+${app ? `app: ${acronymFromTitle(app)}\n` : ""}${more}steps:
   - id: tell
     type: notify.telegram
     with: { text: "${text}" }
@@ -152,7 +153,7 @@ describe("Restore", () => {
     expect(draft.source).toContain("run: News");
     await saveAll(draft.draftId).expect(201);
     expect([(await pipeline(feed)).name, await textOf(feed)]).toEqual(["News", "First"]);
-    expect((await pipeline(after)).current!.definition).toMatchObject({ name: "Later", app: "Library", trigger: { pipeline: "News" }, refs: { pipelines: { News: feed } } });
+    expect((await pipeline(after)).current!.definition).toMatchObject({ title: "Later", app: "books", trigger: { pipeline: "News" }, refs: { pipelines: { News: feed } } });
     expect(await db.client.pipeline.count()).toBe(2);
   });
 

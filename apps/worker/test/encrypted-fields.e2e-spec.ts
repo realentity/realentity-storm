@@ -67,7 +67,7 @@ describe("encrypted fields in pipelines", () => {
     stepKey: "save",
     itemIndex: null,
     dryRun: false,
-    app: "Secrets",
+    app: "secrets",
     recordUsage: () => undefined,
     attention: NO_ATTENTION,
   });

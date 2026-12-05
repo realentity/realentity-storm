@@ -31,6 +31,7 @@ import {
   type DataType,
   type EntityActionDef,
   type RunDetailView,
+  appAcronym,
 } from "@realentity/storm-shared";
 import { BadRequestException, ConflictException, Injectable, NotFoundException } from "@nestjs/common";
 import { PrismaService } from "../database/prisma.service";
@@ -246,10 +247,10 @@ export class EntityActionsService {
     if (!isEventTrigger(trigger) || trigger.on !== "entity.action") {
       throw new ConflictException(`"${target.name}" isn't triggered by { on: entity.action }, so an entity's button can't start it`);
     }
-    const ofThisApp = definition.refs?.appId ? definition.refs.appId === appId : definition.app === app.name;
+    const ofThisApp = definition.refs?.appId ? definition.refs.appId === appId : definition.app === appAcronym(app);
     if (!ofThisApp || (trigger.type && trigger.type !== typeName)) {
       throw new ConflictException(
-        `"${target.name}" takes ${trigger.type ?? "entities"} of "${definition.app ?? "no App"}", not ${typeName} of "${app.name}"`,
+        `"${target.name}" takes ${trigger.type ?? "entities"} of "${definition.app ?? "no App"}", not ${typeName} of "${app.title}"`,
       );
     }
     const entity = await this.entity(appId, typeName, key);
@@ -258,7 +259,7 @@ export class EntityActionsService {
       throw new ConflictException(`"${action.label}" doesn't apply to this ${typeName} now`);
     }
     return this.runs.startVersion(userId, version.pipelineVersionId, false, "view", {
-      app: app.name,
+      app: app.title,
       type: typeName,
       key,
       item,
@@ -312,7 +313,7 @@ export class EntityActionsService {
       if (app.uses && Object.hasOwn(app.uses, field.to)) {
         const chosen = (await this.uses.chosen(userId, appId, app)).get(field.to);
         if (!chosen) {
-          errors.push({ path: name, message: `${field.to} isn't chosen yet: choose which of your Apps it comes from, on ${app.name}'s page` });
+          errors.push({ path: name, message: `${field.to} isn't chosen yet: choose which of your Apps it comes from, on ${app.title}'s page` });
           continue;
         }
         where = { appId: chosen.appId, type: chosen.typeName };
@@ -386,7 +387,7 @@ export class EntityActionsService {
   ): Promise<void> {
     const dataType = app.types[type];
     const data = {
-      app: app.name,
+      app: app.title,
       appId,
       type,
       key,
@@ -406,7 +407,7 @@ export class EntityActionsService {
     if (!row || !version) throw new NotFoundException();
     const app = readAppSource(version.source);
     const type = Object.hasOwn(app.types, typeName) ? app.types[typeName] : undefined;
-    if (!type) throw new NotFoundException(`"${app.name}" has no type "${typeName}"`);
+    if (!type) throw new NotFoundException(`"${app.title}" has no type "${typeName}"`);
     return { app, type, refs: version.refs as AppRefs | null };
   }
 

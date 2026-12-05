@@ -1,13 +1,17 @@
-import {
-  acronymFromTitle,
-  freeAcronym,
-  resolveIn,
-  StormLookupError,
-  type StormLookup,
-  type StormSignature,
-} from "@realentity/storm-shared";
+import { resolveIn, StormLookupError, type StormLookup, type StormSignature } from "@realentity/storm-shared";
 import { type AppVersion, type Prisma } from "../generated/prisma/client";
-import { orNull, ownerWhere, ownsScope, StormNotFoundError, without, type Db, type NoArgs, type Owner, type UserOwner } from "./resolver";
+import {
+  chosenAcronym,
+  orNull,
+  ownerWhere,
+  ownsScope,
+  StormNotFoundError,
+  without,
+  type Db,
+  type NoArgs,
+  type Owner,
+  type UserOwner,
+} from "./resolver";
 
 /** What a read may ask for besides the row: its relations, or some of its fields. */
 export type AppShape = { select?: Prisma.AppSelect | null; include?: Prisma.AppInclude | null };
@@ -93,9 +97,9 @@ async function current(db: Db, owner: Owner, signature: StormSignature<"app">): 
 }
 
 /** The acronym a new App with this title gets: made from it, free among the user's Apps. */
-async function freeAcronymFor(db: Db, owner: UserOwner, title: string): Promise<string> {
+async function freeAcronymFor(db: Db, owner: UserOwner, title: string, wanted?: string): Promise<string> {
   const taken = await db.app.findMany({ where: { userId: owner.userId }, select: { acronym: true } });
-  return freeAcronym(acronymFromTitle(title) ?? "app", new Set(taken.map((a) => a.acronym)));
+  return chosenAcronym(wanted, title, "app", new Set(taken.map((row) => row.acronym)));
 }
 
 /** What a write may set: never the id, the owner or the acronym. */
@@ -178,9 +182,14 @@ export const apps = {
   freeAcronym: freeAcronymFor,
 
   /** A new App of the owner's; its acronym made from its title (its name), free among the user's Apps. */
-  async create(db: Db, owner: UserOwner, data: Omit<Prisma.AppUncheckedCreateInput, "appId" | "userId" | "acronym">): Promise<AppResource> {
-    const acronym = await freeAcronymFor(db, owner, data.name);
-    return asResource(await db.app.create({ data: { ...without(data, FIXED), userId: owner.userId, acronym } }));
+  async create(
+    db: Db,
+    owner: UserOwner,
+    data: Omit<Prisma.AppUncheckedCreateInput, "appId" | "userId" | "acronym">,
+    acronym?: string,
+  ): Promise<AppResource> {
+    const free = await freeAcronymFor(db, owner, data.name, acronym);
+    return asResource(await db.app.create({ data: { ...without(data, FIXED), userId: owner.userId, acronym: free } }));
   },
 
   /** Changes the App a signature names (by its id). */

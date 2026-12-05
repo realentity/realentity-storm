@@ -38,7 +38,7 @@ test.describe("reference pickers", () => {
   test("its App: shown by id, another picked or none, saved so without a question", async ({ page }) => {
     const shelf = await createApp(page, appSource(unique("Shelf picked")));
     const library = await createApp(page, appSource(unique("Library picked")));
-    const pipeline = await createPipeline(page, pipelineSource(unique("Books picked"), `app: ${shelf.name}\n`));
+    const pipeline = await createPipeline(page, pipelineSource(unique("Books picked"), `app: ${shelf.acronym}\n`));
     const app = page.getByTestId("pipeline-app");
 
     await page.goto(`/pipelines/${pipeline.pipelineId}/edit`);
@@ -46,7 +46,7 @@ test.describe("reference pickers", () => {
     await app.selectOption({ label: `in ${library.name}` });
     await save(page, pipeline.pipelineId);
     const moved = await current(page, pipeline.pipelineId);
-    expect([moved.version, moved.definition.app, moved.definition.refs?.appId]).toEqual([2, library.name, library.appId]);
+    expect([moved.version, moved.definition.app, moved.definition.refs?.appId]).toEqual([2, library.acronym, library.appId]);
 
     await page.goto(`/pipelines/${pipeline.pipelineId}/edit`);
     await expect(app).toHaveValue(library.appId);
@@ -102,7 +102,7 @@ test.describe("reference pickers", () => {
     const second = await createPipeline(page, pipelineSource(unique("Second broken")));
     const pipeline = await createPipeline(
       page,
-      pipelineSource(unique("Books broken"), `app: ${shelf.name}\ntrigger: { on: run.finished, pipeline: ${first.name} }\n`),
+      pipelineSource(unique("Books broken"), `app: ${shelf.acronym}\ntrigger: { on: run.finished, pipeline: ${first.name} }\n`),
     );
     const yaml = page.getByTestId("pipeline-source");
     const app = page.getByTestId("pipeline-app");
@@ -120,9 +120,9 @@ test.describe("reference pickers", () => {
     await expect(page.getByTestId("event-pipeline")).toHaveValue(second.pipelineId);
 
     await page.getByTestId("pipeline-tab-yaml").click();
-    await yaml.fill((await yaml.inputValue()).replace(`app: ${library.name}`, "app: No such App"));
+    await yaml.fill((await yaml.inputValue()).replace(`app: ${library.acronym}`, "app: no_such_app"));
     await page.getByTestId("pipeline-tab-cards").click();
-    await expect(app.locator("option:checked")).toHaveText("in No such App, which isn't an App of yours");
+    await expect(app.locator("option:checked")).toHaveText("in no_such_app, which isn't an App of yours");
   });
 
   test("a flow.later's pipeline: picked from the list, its name written in the input, bound by id", async ({ page }) => {

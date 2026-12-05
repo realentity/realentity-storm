@@ -18,7 +18,7 @@ types:
 `;
 
 const SAVE = `name: Disk prices
-app: Disks
+app: disks
 steps:
   - id: save
     type: data.save
@@ -29,7 +29,7 @@ steps:
 `;
 
 const READ = `name: Cheapest disks
-app: Disks
+app: disks
 steps:
   - id: read
     type: data.read
@@ -77,14 +77,15 @@ describe("bundles", () => {
     const saved = (await agent.post("/api/bundles").send({ text }).expect(201)).body as BundleCheckView;
     const appId = saved.items[0].id!;
     const app = (await agent.get(`/api/apps/${appId}`).expect(200)).body as AppDetailView;
-    expect(app.source).toBe(APP);
+    // M74-T2c1: with its acronym, written in after its title.
+    expect(app.source).toBe(APP.replace("name: Disks\n", "name: Disks\nacronym: disks\n"));
     expect(app.pipelines.map((p) => p.name).sort()).toEqual(["Cheapest disks", "Disk prices"]);
 
     // Exported as one file, the App with its pipelines in it; imported again, nothing changes.
     const exported = (await agent.get(`/api/bundles/apps/${appId}`).expect(200)).body as BundleExportView;
     expect(exported.filename).toBe("disks.yaml");
-    expect(exported.text).toContain("app:\n  name: Disks\n");
-    expect(exported.text).toContain("pipelines:\n  cheapestDisks:\n    fullName: Cheapest disks\n");
+    expect(exported.text).toContain("app:\n  title: Disks\n  acronym: disks\n");
+    expect(exported.text).toContain("pipelines:\n  cheapestDisks:\n    fullTitle: Cheapest disks\n    acronym: cheapest_disks\n");
     expect((await check(exported.text)).items.map((i) => i.action)).toEqual(["same", "same", "same"]);
 
     // M72-T6: a type's description alone is a change too.
@@ -205,7 +206,7 @@ describe("bundles", () => {
 
   it("a pipeline holds by id the one it follows, saved after it in the file", async () => {
     const after = `name: After the prices
-app: Disks
+app: disks
 trigger: { on: run.finished, pipeline: Disk prices }
 steps:
   - id: read
@@ -244,7 +245,7 @@ steps:
 
   it("never replaces another App's pipeline of the same name", async () => {
     await agent.post("/api/bundles").send({ text: file(APP, SAVE) }).expect(201);
-    const other = file(APP.replace("name: Disks", "name: Drives"), SAVE.replace("app: Disks", "app: Drives"));
+    const other = file(APP.replace("name: Disks", "name: Drives"), SAVE.replace("app: disks", "app: drives"));
 
     const preview = (await agent.post("/api/bundles/check").send({ text: other, mode: "update" }).expect(201)).body as BundleCheckView;
     expect(preview.ok).toBe(false);
@@ -322,6 +323,13 @@ pipelines:
     expect(copy.items.map((i) => i.name)).toEqual(["Disks 2", "Disks 2 · After the prices", "Disks 2 · Prices"]);
     const { pipelineId } = await db.client.pipeline.findFirstOrThrow({ where: { name: "Disks 2 · Prices" } });
     expect((await pressFetch(copy.items[0].id!)).pipelineId).toBe(pipelineId);
+    // M74-T2c1: the copy's acronym is free too, and its pipelines are in it, the first install's in that one.
+    const [first, second] = await db.client.app.findMany({ orderBy: { dateCreated: "asc" } });
+    expect([first.acronym, second.acronym]).toEqual(["disks", "disks_2"]);
+    expect(second.appId).toBe(copy.items[0].id);
+    const inApp = async (name: string) => (await db.client.pipeline.findFirstOrThrow({ where: { name } })).appId;
+    expect([await inApp("Disks 2 · Prices"), await inApp("Disks 2 · After the prices")]).toEqual([second.appId, second.appId]);
+    expect([await inApp("Disks · Prices"), await inApp("Disks · After the prices")]).toEqual([first.appId, first.appId]);
   });
 
   it("says where a structured file has a problem", async () => {
@@ -332,7 +340,7 @@ pipelines:
     expect(badStep.items[1].errors[0].message).toContain("Drive");
     expect(badStep.items[1].errors[0].line).toBe(line("  after:"));
     const unnamed = await check(PACKAGE.replace("    name: Prices\n", ""));
-    expect(unnamed.errors[0]).toMatchObject({ path: "pipelines.prices", message: "a pipeline has a name" });
+    expect(unnamed.errors[0]).toMatchObject({ path: "pipelines.prices", message: "a pipeline has a title" });
   });
 
   it("updates a field renamed with the pipeline that uses it, though the saved pipeline alone would break", async () => {

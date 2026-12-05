@@ -1,13 +1,13 @@
-import { definitionToSource, type AppDefinition, type CompiledDefinition } from "@realentity/storm-shared";
+import { appAcronym, definitionToSource, type AppDefinition, type CompiledDefinition } from "@realentity/storm-shared";
 
 /**
  * What a builder chat's user message shows besides the user's words (M34, M38-T5): the user's Apps, the App the chat
  * is about, a draft open in the editor. The service frames each turn with these; the builder's eval (M67-T2) does too.
  */
 
-/** <apps>: each App by name, its types with their fields. */
+/** <apps>: each App by name (M74-T2c1: with the acronym its pipelines name it by), its types with their fields. */
 export function appsBlock(apps: AppDefinition[]): string {
-  const lines = apps.map((a) => `${a.name}: ${Object.entries(a.types).map(([t, d]) => `${t} (${Object.keys(d.fields).join(", ")})`).join("; ")}`);
+  const lines = apps.map((a) => `${a.title} (app: ${appAcronym(a)}): ${Object.entries(a.types).map(([t, d]) => `${t} (${Object.keys(d.fields).join(", ")})`).join("; ")}`);
   return `<apps>\n${lines.join("\n") || "none yet"}\n</apps>`;
 }
 

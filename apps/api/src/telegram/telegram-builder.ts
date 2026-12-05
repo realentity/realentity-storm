@@ -167,7 +167,7 @@ export function proposalText(summary: string, definition: CompiledDefinition, wa
   });
   return [
     `Proposal: ${summary}`,
-    `${definition.name}, ${triggerText(definition.trigger)}`,
+    `${definition.title}, ${triggerText(definition.trigger)}`,
     ...steps,
     ...(warnings.length ? ["Warnings:", ...warnings.map((w) => `• ${w}`)] : []),
   ].join("\n");

@@ -1,14 +1,17 @@
-import {
-  acronymFromTitle,
-  freeAcronym,
-  resolveIn,
-  StormLookupError,
-  type StormLookup,
-  type StormScopes,
-  type StormSignature,
-} from "@realentity/storm-shared";
+import { resolveIn, StormLookupError, type StormLookup, type StormScopes, type StormSignature } from "@realentity/storm-shared";
 import { type PipelineVersion, type Prisma } from "../generated/prisma/client";
-import { orNull, ownerWhere, ownsScope, StormNotFoundError, without, type Db, type NoArgs, type Owner, type UserOwner } from "./resolver";
+import {
+  chosenAcronym,
+  orNull,
+  ownerWhere,
+  ownsScope,
+  StormNotFoundError,
+  without,
+  type Db,
+  type NoArgs,
+  type Owner,
+  type UserOwner,
+} from "./resolver";
 
 /** What a read may ask for besides the row: its relations, or some of its fields. */
 export type PipelineShape = { select?: Prisma.PipelineSelect | null; include?: Prisma.PipelineInclude | null };
@@ -111,9 +114,9 @@ async function current(
  * The acronym a new pipeline with this title gets: made from it, free among all the user's pipelines, so it stays
  * free in whichever App the pipeline goes to (T2c makes an App's pipelines' acronyms its file's keys).
  */
-async function freeAcronymFor(db: Db, owner: UserOwner, title: string): Promise<string> {
+async function freeAcronymFor(db: Db, owner: UserOwner, title: string, wanted?: string): Promise<string> {
   const taken = await db.pipeline.findMany({ where: { userId: owner.userId }, select: { acronym: true } });
-  return freeAcronym(acronymFromTitle(title) ?? "pipeline", new Set(taken.map((p) => p.acronym)));
+  return chosenAcronym(wanted, title, "pipeline", new Set(taken.map((row) => row.acronym)));
 }
 
 /** What a write may set: never the id, the owner or the acronym. */
@@ -216,9 +219,10 @@ export const pipelines = {
     db: Db,
     owner: UserOwner,
     data: Omit<Prisma.PipelineUncheckedCreateInput, "pipelineId" | "userId" | "acronym">,
+    acronym?: string,
   ): Promise<PipelineResource> {
-    const acronym = await freeAcronymFor(db, owner, data.name);
-    return asResource(await db.pipeline.create({ data: { ...without(data, FIXED), userId: owner.userId, acronym } }));
+    const free = await freeAcronymFor(db, owner, data.name, acronym);
+    return asResource(await db.pipeline.create({ data: { ...without(data, FIXED), userId: owner.userId, acronym: free } }));
   },
 
   /** Changes the pipeline a signature names (by its id). */

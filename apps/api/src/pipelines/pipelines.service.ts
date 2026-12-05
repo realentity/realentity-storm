@@ -2,6 +2,7 @@ import { pipelineCost } from "../runs/run-costs";
 import { apps as appResources, pipelines as pipelineResources, Prisma, type PipelineVersion } from "@realentity/storm-db";
 import { JobQueue } from "@realentity/storm-queue";
 import {
+  acronymTakenProblem,
   emptySlots,
   canonicalJson,
   definitionToSource,
@@ -88,9 +89,11 @@ export class PipelinesService {
     if (!current) return { result };
     // M39-T5: a rename says what follows it.
     const pipeline = await pipelineResources.tryGet(this.prisma.client, { userId }, { kind: "pipeline", id: pipelineId });
+    // M74-T2c1: a text that leaves its acronym out keeps it: no change.
+    if (pipeline && result.definition.acronym === undefined) result.definition.acronym = pipeline.acronym;
     const renamed =
-      pipeline && result.definition.name !== pipeline.name
-        ? { from: pipeline.name, to: result.definition.name, followers: await this.apps.referrersOf(userId, pipelineId) }
+      pipeline && result.definition.title !== pipeline.name
+        ? { from: pipeline.name, to: result.definition.title, followers: await this.apps.referrersOf(userId, pipelineId) }
         : undefined;
     return {
       result,
@@ -107,8 +110,6 @@ export class PipelinesService {
 
   private async createNow(userId: string, source: string, appIds: readonly string[], { builderChatId, keep, ...bindings }: SaveOptions): Promise<string> {
     const compiled = await this.compileHeld(userId, source, undefined, bindings, keep);
-    const taken = await this.nameTaken(userId, compiled.definition.name);
-    if (taken) throw new ConflictException(taken);
     await this.savePointsOf(userId, compiled, null, appIds);
     const pipeline = await this.prisma.client.$transaction(async (tx) => {
       const created = await this.newPipeline(tx, userId, compiled);
@@ -131,14 +132,23 @@ export class PipelinesService {
     const pipeline = pipelineId ? await pipelineResources.tryGet(this.prisma.client, { userId }, { kind: "pipeline", id: pipelineId }) : null;
     const { result: compiled, asked } = await this.compileAsked(userId, source, pipeline ? await this.heldBy(userId, pipeline.pipelineId) : undefined);
     if (!compiled.ok) return compiled.errors;
-    const taken = await this.nameTaken(userId, compiled.definition.name, pipelineId);
+    const changed = pipeline && acronymChanged(compiled.definition, pipeline.acronym);
+    // M74-T2c1: a new one whose text asks for an acronym another of the user's pipelines has: its Save refuses it.
+    const wanted = pipeline ? undefined : compiled.definition.acronym;
+    const taken = wanted === undefined ? null : acronymTakenProblem(wanted, await this.acronymsTaken(userId));
     const clash = pipeline && (await this.commandTaken(userId, pipeline, compiled.definition));
     return [
-      ...(taken ? [{ path: "name", message: taken }] : []),
+      ...(changed ? [{ path: "acronym", message: changed }] : []),
+      ...(taken ? [{ path: "acronym", message: taken }] : []),
       ...(clash ? [{ path: "trigger", message: clash }] : []),
       // M72-T10: asked first, so not saved as it is.
       ...asked.map((q) => ({ path: q.question.reference === "app" ? "app" : "", message: q.message })),
     ];
+  }
+
+  /** M74-T2c1: the acronyms the user's pipelines have (a new one's is free among all of them). */
+  private async acronymsTaken(userId: string): Promise<Set<string>> {
+    return new Set((await pipelineResources.list(this.prisma.client, { userId }, { select: { acronym: true } })).map((p) => p.acronym));
   }
 
   /** M49: a pipeline that is on keeps its command only while no other has it: which one does, null when none. */
@@ -170,8 +180,7 @@ export class PipelinesService {
     const compiled = await this.compileHeld(userId, source, await this.heldBy(userId, pipelineId), bindings, keep);
     const pipeline = await pipelineResources.tryGet(this.prisma.client, { userId }, { kind: "pipeline", id: pipelineId });
     if (!pipeline) throw new NotFoundException();
-    const taken = await this.nameTaken(userId, compiled.definition.name, pipelineId);
-    if (taken) throw new ConflictException(taken);
+    keepAcronym(compiled.definition, pipeline.acronym);
     const current = await this.currentVersion(userId, pipelineId);
     // Saved by another while this waited: refused, as two saves at once always were.
     if (current?.pipelineVersionId !== before?.pipelineVersionId) throw new ConflictException(SAVED_MEANWHILE);
@@ -212,7 +221,7 @@ export class PipelinesService {
         // M74: the App it is in is its current version's.
         await pipelineResources.update(tx, { userId }, { kind: "pipeline", id: pipelineId }, {
           currentVersionId: saved.pipelineVersionId,
-          name: compiled.definition.name,
+          name: compiled.definition.title,
           appId: compiled.definition.refs?.appId ?? null,
         });
       }),
@@ -229,11 +238,13 @@ export class PipelinesService {
   }
 
   /**
-   * M74: a new pipeline: its name, its acronym made from it (free among all the user's pipelines; never changed after)
-   * and the App its first version is in.
+   * M74: a new pipeline: its title, its acronym (as its text asks, if free; else made from its title, free among all the
+   * user's pipelines; never changed after, M74-T2c1: written into its definition) and the App its first version is in.
    */
-  private newPipeline(tx: Prisma.TransactionClient, userId: string, { definition }: Compiled) {
-    return pipelineResources.create(tx, { userId }, { name: definition.name, appId: definition.refs?.appId ?? null });
+  private async newPipeline(tx: Prisma.TransactionClient, userId: string, { definition }: Compiled) {
+    const created = await pipelineResources.create(tx, { userId }, { name: definition.title, appId: definition.refs?.appId ?? null }, definition.acronym);
+    definition.acronym = created.acronym;
+    return created;
   }
 
   /** The Apps a save of this is in: the one it goes to, and the one its version now is in. */
@@ -271,6 +282,7 @@ export class PipelinesService {
           ? await pipelineResources.tryGet(tx, { userId }, { kind: "pipeline", id: pipelineId })
           : await this.newPipeline(tx, userId, compiled);
         if (!pipeline) throw new NotFoundException();
+        keepAcronym(compiled.definition, pipeline.acronym);
         const current = pipeline.currentVersionId ? await pipelineResources.versions.get(tx, { userId }, pipeline.currentVersionId) : null;
         const old = await this.draftOf(tx, userId, pipeline.pipelineId);
         if (old) await this.deleteDraft(tx, userId, old);
@@ -334,7 +346,7 @@ export class PipelinesService {
   private async uninstallNow(userId: string, appId: string): Promise<void> {
     const app = await appResources.tryGet(this.prisma.client, { userId }, { kind: "app", id: appId });
     if (!app) throw new NotFoundException();
-    const pipelines = (await pipelinesByApp(this.prisma.client, userId)).get(app.name) ?? [];
+    const pipelines = (await pipelinesByApp(this.prisma.client, userId)).get(app.appId) ?? [];
     const pipelineIds = pipelines.map((p) => p.pipelineId);
     const going = await this.prisma.client.run.findFirst({
       where: { pipelineVersion: { pipelineId: { in: pipelineIds } }, status: { in: ["QUEUED", "RUNNING", "WAITING_FOR_USER"] } },
@@ -504,7 +516,7 @@ export class PipelinesService {
       kept = asHeld.kept;
     }
     if (app === undefined) {
-      const apps = await appResources.list(this.prisma.client, { userId }, { select: { appId: true, name: true } });
+      const apps = await appResources.list(this.prisma.client, { userId }, { select: { appId: true, name: true, acronym: true } });
       const question = appQuestion({ app: result.ok ? result.definition.app : appNamed(source) }, appOf(held, apps), apps);
       if (question) asked.unshift(question);
     }
@@ -512,11 +524,11 @@ export class PipelinesService {
   }
 
   /** The App chosen in a selector (M72-T10), by id; null: none. */
-  private async appChosen(userId: string, appId: string | null): Promise<{ appId: string; name: string } | null> {
+  private async appChosen(userId: string, appId: string | null): Promise<{ appId: string; acronym: string } | null> {
     if (appId === null) return null;
-    const app = await appResources.tryGet(this.prisma.client, { userId }, { kind: "app", id: appId }, { select: { appId: true, name: true } });
+    const app = await appResources.tryGet(this.prisma.client, { userId }, { kind: "app", id: appId }, { select: { appId: true, acronym: true } });
     if (!app) throw new NotFoundException("That App isn't there");
-    return { appId: app.appId, name: app.name };
+    return { appId: app.appId, acronym: app.acronym };
   }
 
   /** What a pipeline's App is held by: its current version, else its draft (one only dry-run). */
@@ -538,11 +550,8 @@ export class PipelinesService {
     if (!current) throw new NotFoundException();
     const definition = current.definition as unknown as CompiledDefinition;
     if (!Object.hasOwn(definition.needs ?? {}, slot)) throw new NotFoundException(`"${slot}" isn't one of its own slots`);
-    const appId =
-      definition.refs?.appId ??
-      (definition.app
-        ? (await appResources.tryFind(this.prisma.client, { userId }, { kind: "app", title: definition.app, scope: { userId } }))?.appId
-        : undefined);
+    // M74-T2c1: the App its version is in, by id.
+    const appId = definition.refs?.appId;
     if (!appId) throw new BadRequestException("It isn't in an App");
     // M72-T7: all of it or none, with the App to itself from before it is read.
     return savingApp(this.prisma, userId, appId, () => this.moveSlotNow(userId, pipelineId, slot, appId));
@@ -615,19 +624,6 @@ export class PipelinesService {
   }
 
   /** Two saves (or drafts) at once collide on the version number. */
-  /**
-   * M39-T1: a saved pipeline's name is its own (other pipelines, buttons and the builder name it). A draft that was
-   * never saved may share one: it gets it only when saved.
-   */
-  private async nameTaken(userId: string, name: string, pipelineId?: string): Promise<string | null> {
-    const taken = await pipelineResources.count(this.prisma.client, { userId }, {
-      name,
-      currentVersionId: { not: null },
-      ...(pipelineId ? { pipelineId: { not: pipelineId } } : {}),
-    });
-    return taken > 0 ? `There is already a pipeline named "${name}": give this one another name` : null;
-  }
-
   private async guardConcurrentSave<T>(work: () => Promise<T>): Promise<T> {
     try {
       return await work();
@@ -696,17 +692,17 @@ function versionView(v: PipelineVersion): PipelineVersionView {
 
 /**
  * M72-T10: the question a save asks when its text names another App than the one the pipeline is in (`held`), or
- * none; null when it names that App (under its name now), or when it is in none.
+ * none; null when it names that App (M74-T2c1: by its acronym), or when it is in none.
  */
 export function appQuestion(
   definition: Pick<CompiledDefinition, "app">,
-  held: { appId: string; name: string } | null,
-  apps: readonly { appId: string; name: string }[],
+  held: { appId: string; name: string; acronym: string } | null,
+  apps: readonly { appId: string; name: string; acronym: string }[],
 ): { message: string; question: ReferenceQuestionView } | null {
   if (!held) return null;
   const text = definition.app ?? null;
-  if (text === held.name) return null;
-  const match = text === null ? null : (apps.find((a) => a.name === text) ?? null);
+  if (text === held.acronym) return null;
+  const match = text === null ? null : (apps.find((a) => a.acronym === text) ?? null);
   const names = text === null ? "no App" : match ? `"${text}", another App of yours` : `"${text}", which isn't an App of yours`;
   return {
     message: `It is in "${held.name}", and the text names ${names}: choose its App`,
@@ -717,6 +713,23 @@ export function appQuestion(
       match: match && { id: match.appId, name: match.name },
     },
   };
+}
+
+/**
+ * M74-T2c1: a saved pipeline's acronym never changes: its text may leave it out (it is kept) or say the same; why
+ * another is refused, else null.
+ */
+function acronymChanged(definition: CompiledDefinition, acronym: string): string | null {
+  return definition.acronym !== undefined && definition.acronym !== acronym
+    ? `a pipeline's acronym never changes: this one's is "${acronym}" (to name it otherwise, change its title)`
+    : null;
+}
+
+/** M74-T2c1: the definition with the pipeline's acronym; another one is refused. */
+function keepAcronym(definition: CompiledDefinition, acronym: string): void {
+  const changed = acronymChanged(definition, acronym);
+  if (changed) throw new UnprocessableEntityException({ message: "The pipeline isn't valid", errors: [{ path: "acronym", message: changed }] });
+  definition.acronym = acronym;
 }
 
 /** The App a source names, as written; undefined when it names none or can't be read. */

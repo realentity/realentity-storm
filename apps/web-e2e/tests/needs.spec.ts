@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { createPipeline, unique } from "./support";
+import { acronymOf, createPipeline, unique } from "./support";
 
 // M50-E1: a pipeline's needs filled on its page (a credential that fits, one added in place, a setting); switched on
 // only then; the Credentials page says where each is used, and asks before deleting one in use.
@@ -89,7 +89,7 @@ test("a pipeline's own slot moved to its App: shown as the App's, set on the App
   const pipeline = await createPipeline(
     page,
     `name: ${unique("Status feed")}
-app: ${app}
+app: ${acronymOf(app)}
 steps:
   - id: feed
     type: http.fetch
@@ -123,11 +123,11 @@ test("an App's slot only on the pipelines that use it: one that doesn't switches
   expect(created.status(), await created.text()).toBe(201);
   const ping = await createPipeline(
     page,
-    `name: ${unique("Ping")}\napp: ${app}\ntrigger: { schedule: "0 9 * * 1" }\nsteps:\n  - id: tell\n    type: notify.telegram\n    with: { text: "Still here" }\n`,
+    `name: ${unique("Ping")}\napp: ${acronymOf(app)}\ntrigger: { schedule: "0 9 * * 1" }\nsteps:\n  - id: tell\n    type: notify.telegram\n    with: { text: "Still here" }\n`,
   );
   const count = await createPipeline(
     page,
-    `name: ${unique("Count")}\napp: ${app}\ntrigger: { schedule: "0 9 * * 1" }\nsteps:\n  - id: rows\n    type: db.query\n    with: { connection: "{{cred:database}}", sql: "SELECT 1 AS n" }\n`,
+    `name: ${unique("Count")}\napp: ${acronymOf(app)}\ntrigger: { schedule: "0 9 * * 1" }\nsteps:\n  - id: rows\n    type: db.query\n    with: { connection: "{{cred:database}}", sql: "SELECT 1 AS n" }\n`,
   );
 
   await page.goto(`/pipelines/${ping.pipelineId}`);

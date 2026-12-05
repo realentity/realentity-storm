@@ -18,6 +18,8 @@ import {
   type CompiledDefinition,
   type ExampleNeed,
   withCurrentNames,
+  acronymFromTitle,
+  appAcronym,
 } from "@realentity/storm-shared";
 import { apps as appResources, pipelines as pipelineResources } from "@realentity/storm-db";
 import { diffApps, diffDefinitions } from "@realentity/storm-steps";
@@ -89,7 +91,7 @@ export class BundlesService {
   /** An App as one file: its YAML as written, its pipelines in it, and what to set up first. */
   async exportApp(userId: string, appId: string): Promise<BundleExportView> {
     const { name, source, pipelines } = await this.apps.forBuilder(userId, appId);
-    const sorted = [...pipelines].sort((a, b) => a.name.localeCompare(b.name));
+    const sorted = [...pipelines].sort((a, b) => a.title.localeCompare(b.title));
     const app = await appResources.tryGet(this.prisma.client, { userId }, { kind: "app", id: appId }, { select: { example: true } });
     const setup = (app?.example as { needs?: ExampleNeed[] } | null)?.needs;
     return { filename: `${fileName(name)}.yaml`, text: toAppPackage(source, sorted.map((p) => definitionToSource(p)), setup) };
@@ -103,17 +105,18 @@ export class BundlesService {
     return { filename: `${fileName(pipeline.name)}.yaml`, text: definitionToSource(definition) };
   }
 
-  private async takenNames(userId: string): Promise<{ apps: string[]; pipelines: string[] }> {
+  /** The user's Apps' and pipelines' names, and (M74-T2c1) their Apps' acronyms: a copy's is made free of them. */
+  private async takenNames(userId: string): Promise<{ apps: string[]; pipelines: string[]; appAcronyms: string[] }> {
     const [apps, pipelines] = await Promise.all([
-      appResources.list(this.prisma.client, { userId }, { select: { name: true } }),
+      appResources.list(this.prisma.client, { userId }, { select: { name: true, acronym: true } }),
       pipelineResources.list(this.prisma.client, { userId }, { select: { name: true } }),
     ]);
-    return { apps: apps.map((a) => a.name), pipelines: pipelines.map((p) => p.name) };
+    return { apps: apps.map((a) => a.name), pipelines: pipelines.map((p) => p.name), appAcronyms: apps.map((a) => a.acronym) };
   }
 
   /** The file's documents; as a copy, under names not taken yet, with what refers to them renamed with them. */
   private async documentsOf(userId: string, text: string, mode?: BundleMode) {
-    const copied = (documents: BundleDocument[], taken: { apps: string[]; pipelines: string[] }) =>
+    const copied = (documents: BundleDocument[], taken: { apps: string[]; pipelines: string[]; appAcronyms: string[] }) =>
       freeNames(documents, taken).map((source, i) => ({ ...documents[i], ...splitBundle(source)[0], line: documents[i].line }));
     if (!isAppPackage(text)) {
       const documents = splitBundle(text);
@@ -123,9 +126,10 @@ export class BundlesService {
     const written = readAppPackage(text);
     const setup = written.setup ? { name: written.name, needs: written.setup } : null;
     if (mode !== "copy" || written.errors.length > 0) return { documents: written.documents, errors: written.errors, setup };
-    // A copy's pipelines are named after its App: "Lockbox 2 · Sync".
+    // A copy's pipelines are named after its App: "Lockbox 2 · Sync"; its acronym is made free by `freeNames`
+    // ("lockbox_2", M74-T2c1), and its pipelines are in it by that one.
     const taken = await this.takenNames(userId);
-    const copy = readAppPackage(text, freeName(written.name, taken.apps, (n) => `${written.name} ${n}`));
+    const copy = readAppPackage(text, freeName(written.name, taken.apps, (n) => `${written.name} ${n}`), written.acronym);
     return { documents: copied(copy.documents, taken), errors: [], setup };
   }
 
@@ -150,15 +154,16 @@ export class BundlesService {
     if (appDocuments.length > 1)
       errors.push({ path: "", message: "One App a file: its pipelines may come with it", line: appDocuments[1].line });
 
-    // The App: checked as Save would, and what it changes against the one there is by its name.
+    // The App: checked as Save would, and what it changes against the one there is by its acronym (M74-T2c1).
     const appDocument = appDocuments[0];
     let app: AppDefinition | null = null;
     if (appDocument) {
       const checked = checkAppSource(appDocument.source);
       app = checked.definition;
-      const name = app?.name ?? appDocument.name ?? "App";
-      const existing = app ? await this.apps.byName(userId, app.name) : null;
-      const changes = existing && app ? diffApps(existing.definition, app) : [];
+      const name = app?.title ?? appDocument.name ?? "App";
+      const existing = app ? await this.apps.byAcronym(userId, appAcronym(app)) : null;
+      // M74-T2c1: a file that leaves its acronym out keeps the App's (as a save does): no change of it.
+      const changes = existing && app ? diffApps(existing.definition, { ...app, acronym: app.acronym ?? existing.definition.acronym }) : [];
       // M72-T7e: what the saved data doesn't allow: a copy of its own, or the App as it is.
       const data = existing && app ? await this.apps.dataIssuesOf(existing.appId, existing.definition, app) : [];
       items.push({
@@ -174,17 +179,19 @@ export class BundlesService {
     // Each pipeline: against the App in the file when it names it, else as Save would (the App there is, if any).
     const pipelineDocuments = documents.filter((d) => d.kind === "pipeline");
     const byName = new Map((await pipelineResources.list(this.prisma.client, { userId })).map((p) => [p.name, p]));
-    const userApps = await appResources.list(this.prisma.client, { userId }, { select: { appId: true, name: true } });
+    const userApps = await appResources.list(this.prisma.client, { userId }, { select: { appId: true, name: true, acronym: true } });
+    // M74-T2c1: its pipelines name it by its acronym.
+    const fileApp = app ? appAcronym(app) : appDocument?.name ? acronymFromTitle(appDocument.name) : null;
     const seen = new Set<string>();
     for (const document of pipelineDocuments) {
       const named = (parseYaml(document.source) as { app?: unknown }).app;
       const result =
-        app && named === app.name
+        app && named === fileApp
           ? await this.apps.compileWith(document.source, app)
           : await this.apps.compileSource(userId, document.source);
-      const name = result.ok ? result.definition.name : (document.name ?? "pipeline");
+      const name = result.ok ? result.definition.title : (document.name ?? "pipeline");
       const issues = result.ok ? [] : result.errors.map((e) => ({ path: e.path, message: e.message, line: document.line }));
-      if (appDocument && !app && named === appDocument.name)
+      if (appDocument && !app && named === fileApp)
         issues.push({ path: "app", message: "Its App in this file has problems", line: document.line });
       if (seen.has(name)) issues.push({ path: "name", message: `"${name}" is in the file twice`, line: document.line });
       seen.add(name);
@@ -193,12 +200,16 @@ export class BundlesService {
         ? await pipelineResources.versions.tryGet(this.prisma.client, { userId }, existing.currentVersionId)
         : null;
       // The same name in another App is another pipeline: never replaced by this one.
-      const owner = current ? (appOf(current.definition as unknown as CompiledDefinition, userApps)?.name ?? null) : null;
-      if (current && owner !== (typeof named === "string" ? named.trim() : null)) {
-        const where = owner ? `in "${owner}"` : "outside any App";
+      const owner = current ? appOf(current.definition as unknown as CompiledDefinition, userApps) : null;
+      if (current && (owner?.acronym ?? null) !== (typeof named === "string" ? named.trim() : null)) {
+        const where = owner ? `in "${owner.name}"` : "outside any App";
         issues.push({ path: "name", message: `"${name}" is another pipeline, ${where}: install a copy, or rename this one in the file`, line: document.line });
       }
-      const diff = current && result.ok ? diffDefinitions(current.definition as unknown as CompiledDefinition, result.definition) : null;
+      // M74-T2c1: a text that leaves its acronym out keeps the pipeline's: no change of it.
+      const diff =
+        current && result.ok
+          ? diffDefinitions(current.definition as unknown as CompiledDefinition, { ...result.definition, acronym: result.definition.acronym ?? existing!.acronym })
+          : null;
       const changes = diff && diff.changes.length > 0 ? diff.summary.split("\n") : [];
       items.push({
         kind: "pipeline",
@@ -211,7 +222,7 @@ export class BundlesService {
     }
 
     // The user's pipelines of the App that the file leaves out: they must still compile against it.
-    const broken = app ? await this.apps.brokenBy(userId, app.name, app, [...seen]) : [];
+    const broken = app ? await this.apps.brokenBy(userId, appAcronym(app), app, [...seen]) : [];
     const ok = errors.length === 0 && items.every((i) => i.errors.length === 0) && broken.length === 0;
     return {
       view: { ok, errors, items, broken } satisfies BundleCheckView,
@@ -220,7 +231,7 @@ export class BundlesService {
       pipelines: pipelineDocuments.map((d, i) => ({
         source: d.source,
         name: items.filter((x) => x.kind === "pipeline")[i].name,
-        inApp: app !== null && (parseYaml(d.source) as { app?: unknown }).app === app.name,
+        inApp: app !== null && (parseYaml(d.source) as { app?: unknown }).app === fileApp,
       })),
     };
   }
