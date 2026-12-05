@@ -146,7 +146,8 @@ describe("references to pipelines, by id", () => {
     const digest = await newPipeline(pipelineSource("Weekly digest"));
     const app = (await agent.post("/api/apps").send({ source: appSource("Weekly digest") }).expect(201)).body as AppDetailView;
     const other = await newPipeline(pipelineSource("Other"));
-    await api.app.get(AppsService).bindWithin(app.appId, { "Weekly digest": other.pipelineId });
+    const { userId } = await db.client.app.findUniqueOrThrow({ where: { appId: app.appId } });
+    await api.app.get(AppsService).bindWithin(userId, app.appId, { "Weekly digest": other.pipelineId });
     expect(await appRefs(app.appId)).toEqual({ pipelines: { "Weekly digest": digest.pipelineId } });
   });
 

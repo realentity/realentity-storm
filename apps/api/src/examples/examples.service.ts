@@ -8,7 +8,7 @@ import {
   type ServerEnv,
   type SetupView,
 } from "@realentity/storm-shared";
-import { Integrations } from "@realentity/storm-db";
+import { apps as appResources, Integrations } from "@realentity/storm-db";
 import { setupOf } from "@realentity/storm-steps";
 import { Inject, Injectable, NotFoundException } from "@nestjs/common";
 import { AppUsesService } from "../apps/app-uses.service";
@@ -71,7 +71,7 @@ export class ExamplesService {
    * (made in the chat or by hand) gets it from its pipelines' steps (M67-T7).
    */
   async checklist(userId: string, appId: string): Promise<ChecklistView> {
-    const app = await this.prisma.client.app.findFirst({ where: { appId, userId } });
+    const app = await appResources.tryGet(this.prisma.client, { userId }, { kind: "app", id: appId });
     if (!app) throw new NotFoundException();
     const example = app.example as { id: string; needs: ExampleNeed[] } | null;
     const needs = example?.needs ?? setupOf((await this.apps.forBuilder(userId, appId)).pipelines);

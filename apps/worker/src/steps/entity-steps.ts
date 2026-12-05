@@ -1,4 +1,4 @@
-import { AppBusyError, AppPausedError, lockAppShared, lockItems, type AppFile, type Prisma, type PrismaClient } from "@realentity/storm-db";
+import { AppBusyError, AppPausedError, apps, lockAppShared, lockItems, type AppFile, type Prisma, type PrismaClient } from "@realentity/storm-db";
 import { attachFiles, releaseFiles, removeFromDisk } from "@realentity/storm-files";
 import {
   addedByHand,
@@ -45,11 +45,16 @@ const WORK_MS = 600_000;
  * M72-T7: a change of an App's data by a pipeline: `work` in one transaction, never during a save of the App. It reads
  * the App in it, as it is then. Of a paused App, only a run that started before the pause changes it (M72-T7e).
  */
-export function changingData<T>(prisma: PrismaClient, appId: string, context: Pick<StepContext, "runId">, work: (tx: Db) => Promise<T>): Promise<T> {
+export function changingData<T>(
+  prisma: PrismaClient,
+  appId: string,
+  context: Pick<StepContext, "runId" | "userId">,
+  work: (tx: Db) => Promise<T>,
+): Promise<T> {
   return prisma.$transaction(
     async (tx) => {
       await lockAppShared(tx, appId, LOCK_WAIT_MS);
-      const app = await tx.app.findUnique({ where: { appId }, select: { name: true, pausedAt: true } });
+      const app = await apps.tryGet(tx, { userId: context.userId }, { kind: "app", id: appId }, { select: { name: true, pausedAt: true } });
       if (app?.pausedAt) {
         const run = await tx.run.findUnique({ where: { runId: context.runId }, select: { startedAt: true } });
         if (!run || run.startedAt >= app.pausedAt) throw new AppPausedError(app.name, "its data changes only by the runs that started before");
@@ -76,12 +81,11 @@ export async function appType(
 async function pipelineApp(prisma: Db, context: StepContext, typeName: string): Promise<{ appId: string; app: AppDefinition }> {
   if (!context.app) throw new Error(`${typeName} is an App's type, and this pipeline has no app:`);
   // M39-T3: by the id its version was saved with, so a renamed App is still found; by name before M39.
-  const row = context.appId
-    ? await prisma.app.findFirst({ where: { appId: context.appId, userId: context.userId } })
-    : await prisma.app.findUnique({ where: { userId_name: { userId: context.userId, name: context.app } } });
-  const version = row?.currentVersionId ? await prisma.appVersion.findUnique({ where: { appVersionId: row.currentVersionId } }) : null;
-  if (!row || !version) throw new Error(`There is no App named "${context.app}"`);
-  return { appId: row.appId, app: readAppSource(version.source) };
+  const owner = { userId: context.userId };
+  const appId = context.appId ?? (await apps.tryFind(prisma, owner, { kind: "app", title: context.app, scope: owner }))?.appId;
+  const found = appId ? await apps.tryCurrent(prisma, owner, { kind: "app", id: appId }) : null;
+  if (!found?.version) throw new Error(`There is no App named "${context.app}"`);
+  return { appId: found.app.appId, app: readAppSource(found.version.source) };
 }
 
 /**
@@ -103,8 +107,8 @@ async function usedType(
   };
   const chosen = await prisma.appUse.findUnique({ where: { appId_name: { appId, name } } });
   if (!chosen) return notChosen();
-  const owner = await prisma.app.findFirst({ where: { appId: chosen.sourceAppId, userId: context.userId } });
-  const version = owner?.currentVersionId ? await prisma.appVersion.findUnique({ where: { appVersionId: owner.currentVersionId } }) : null;
+  const used = await apps.tryCurrent(prisma, { userId: context.userId }, { kind: "app", id: chosen.sourceAppId });
+  const { app: owner, version } = used ?? { app: null, version: null };
   if (!owner || !version) return notChosen();
   const definition = readAppSource(version.source);
   const type = Object.hasOwn(definition.types, chosen.sourceType) ? definition.types[chosen.sourceType] : undefined;

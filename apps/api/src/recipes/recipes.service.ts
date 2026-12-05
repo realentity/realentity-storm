@@ -1,4 +1,4 @@
-import { Prisma, type SiteRecipe } from "@realentity/storm-db";
+import { pipelines as pipelineResources, Prisma, type SiteRecipe } from "@realentity/storm-db";
 import {
   type ImportRecipeRequest,
   type RecipeDetailView,
@@ -158,9 +158,12 @@ export class RecipesService {
     return { runId: run.runId, pipelineId };
   }
 
-  /** The pipeline called `name` with `source` as its current version: created the first time, a new version after. */
+  /**
+   * The pipeline called `name` with `source` as its current version: created the first time, a new version after. It
+   * is in no App; the one with that title there (M74: never a pick among several).
+   */
   private async pipelineFor(userId: string, name: string, source: string): Promise<string> {
-    const existing = await this.prisma.client.pipeline.findFirst({ where: { userId, name }, orderBy: { dateCreated: "asc" } });
+    const existing = await pipelineResources.tryFind(this.prisma.client, { userId }, { kind: "pipeline", title: name, scope: { userId, appId: null } });
     if (!existing) return (await this.pipelines.create(userId, source)).pipelineId;
     await this.pipelines.addVersion(userId, existing.pipelineId, source).catch((error: unknown) => {
       // The same inputs as last time: run the current version again.

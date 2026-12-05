@@ -1,6 +1,6 @@
 import { type ExampleLookups } from "./example-lookups";
 import { Prisma, type BuilderChat, type BuilderMessage } from "@realentity/storm-db";
-import { Integrations } from "@realentity/storm-db";
+import { apps as appResources, Integrations, pipelines as pipelineResources } from "@realentity/storm-db";
 import { hasCost, ModelRouter, type ChatMessage, type LlmChat, type LlmUsage } from "@realentity/storm-llm";
 import {
   definitionToSource,
@@ -148,7 +148,7 @@ export class BuilderService {
     const chat = await this.findChat(userId, chatId);
     const [messages, pipeline, suggestions] = await Promise.all([
       this.prisma.client.builderMessage.findMany({ where: { builderChatId: chatId }, orderBy: { dateCreated: "asc" } }),
-      chat.pipelineId ? this.prisma.client.pipeline.findUnique({ where: { pipelineId: chat.pipelineId } }) : null,
+      chat.pipelineId ? pipelineResources.tryGet(this.prisma.client, { userId }, { kind: "pipeline", id: chat.pipelineId }) : null,
       chat.pipelineId
         ? this.prisma.client.pipelineSuggestion.findMany({
             where: { userId, pipelineId: chat.pipelineId, status: "OPEN" },
@@ -156,7 +156,7 @@ export class BuilderService {
           })
         : [],
     ]);
-    const version = await this.currentVersion(chat.pipelineId);
+    const version = await this.currentVersion(userId, chat.pipelineId);
     const current = (version?.definition as unknown as CompiledDefinition | undefined) ?? null;
     const apps = await this.savedApps(userId);
     const appPipelines = await this.pipelineDefinitions(userId);
@@ -398,9 +398,9 @@ export class BuilderService {
     const transcripts = (messages: BuilderMessage[]) => messages.flatMap((m) => (m.transcript as ChatMessage[] | null) ?? []);
     const history = transcripts(firstKept ? answered.slice(answered.indexOf(firstKept)) : answered);
     const state = chatState(transcripts(answered));
-    const current = await this.currentVersion(chat.pipelineId);
+    const current = await this.currentVersion(userId, chat.pipelineId);
     // M39-T4: the builder sees, and its proposals are compared with, the names things have now.
-    const pipelineRow = chat.pipelineId ? await this.prisma.client.pipeline.findUnique({ where: { pipelineId: chat.pipelineId } }) : null;
+    const pipelineRow = chat.pipelineId ? await pipelineResources.tryGet(this.prisma.client, { userId }, { kind: "pipeline", id: chat.pipelineId }) : null;
     const currentDefinition = current
       ? withCurrentNames(current.definition as unknown as CompiledDefinition, await this.apps.currentNames(userId), pipelineRow?.name)
       : null;
@@ -571,16 +571,14 @@ export class BuilderService {
 
   /** The user's pipelines' current definitions, with their ids (M72-T10: an App proposal's are compared with them by id). */
   private async pipelineDefinitions(userId: string): Promise<SavedPipeline[]> {
-    const pipelines = await this.prisma.client.pipeline.findMany({ where: { userId, currentVersionId: { not: null } } });
-    const versions = await this.prisma.client.pipelineVersion.findMany({ where: { pipelineVersionId: { in: pipelines.map((p) => p.currentVersionId!) } } });
-    return versions.map((v) => ({ pipelineId: v.pipelineId, definition: v.definition as unknown as CompiledDefinition }));
+    const saved = await pipelineResources.listCurrent(this.prisma.client, { userId });
+    return saved.map(({ version: v }) => ({ pipelineId: v.pipelineId, definition: v.definition as unknown as CompiledDefinition }));
   }
 
   /** M72-T10: the user's saved Apps' current definitions, with their ids. */
   private async savedApps(userId: string): Promise<SavedApp[]> {
-    const apps = await this.prisma.client.app.findMany({ where: { userId, currentVersionId: { not: null } } });
-    const versions = await this.prisma.client.appVersion.findMany({ where: { appVersionId: { in: apps.map((a) => a.currentVersionId!) } } });
-    return versions.map((v) => ({ appId: v.appId, definition: readAppSource(v.source) }));
+    const saved = await appResources.listCurrent(this.prisma.client, { userId });
+    return saved.map(({ version: v }) => ({ appId: v.appId, definition: readAppSource(v.source) }));
   }
 
   private runsOf(userId: string, pipelineId: string): BuilderRuns {
@@ -625,7 +623,7 @@ export class BuilderService {
   }
 
   private async findPipeline(userId: string, pipelineId: string): Promise<void> {
-    const pipeline = await this.prisma.client.pipeline.findFirst({ where: { pipelineId, userId } });
+    const pipeline = await pipelineResources.tryGet(this.prisma.client, { userId }, { kind: "pipeline", id: pipelineId });
     if (!pipeline) throw new NotFoundException();
   }
 
@@ -648,11 +646,9 @@ export class BuilderService {
     return `<saved_recipes>\n${lines.length > 0 ? lines.join("\n") : "none yet"}\n</saved_recipes>`;
   }
 
-  private async currentVersion(pipelineId: string | null) {
+  private async currentVersion(userId: string, pipelineId: string | null) {
     if (!pipelineId) return null;
-    const pipeline = await this.prisma.client.pipeline.findUnique({ where: { pipelineId }, select: { currentVersionId: true } });
-    if (!pipeline?.currentVersionId) return null;
-    return this.prisma.client.pipelineVersion.findUnique({ where: { pipelineVersionId: pipeline.currentVersionId } });
+    return (await pipelineResources.tryCurrent(this.prisma.client, { userId }, { kind: "pipeline", id: pipelineId }))?.version ?? null;
   }
 
   private async changed(userId: string, chatId: string, learning: boolean): Promise<void> {

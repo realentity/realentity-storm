@@ -1,4 +1,4 @@
-import { type DataEntity } from "@realentity/storm-db";
+import { apps as appResources, type DataEntity } from "@realentity/storm-db";
 import {
   actionApplies,
   caselessFields,
@@ -71,18 +71,13 @@ export class AppPagesService {
    * its reports, whether anything of it runs by itself, and how many of its pipelines' proposals wait for a decision.
    */
   async menu(userId: string): Promise<AppMenuItem[]> {
-    const apps = await this.prisma.client.app.findMany({ where: { userId, currentVersionId: { not: null } }, orderBy: { name: "asc" } });
-    const versions = await this.prisma.client.appVersion.findMany({
-      where: { appVersionId: { in: apps.map((a) => a.currentVersionId!) } },
-    });
+    const saved = await appResources.listCurrent(this.prisma.client, { userId }, { orderBy: { name: "asc" } });
     const pipelines = await pipelinesByApp(this.prisma.client, userId);
     const waiting = await this.prisma.client.proposal.findMany({
       where: { userId, status: "PENDING_REVIEW" },
       select: { run: { select: { pipelineVersion: { select: { pipelineId: true } } } } },
     });
-    return apps.flatMap((app) => {
-      const version = versions.find((v) => v.appVersionId === app.currentVersionId);
-      if (!version) return [];
+    return saved.flatMap(({ app, version }) => {
       const definition = readAppSource(version.source);
       const own = pipelines.get(app.name) ?? [];
       const ids = new Set(own.map((p) => p.pipelineId));
@@ -115,8 +110,9 @@ export class AppPagesService {
 
   /** Pins an App to the sidebar, or takes it off. */
   async pin(userId: string, appId: string, pinned: boolean): Promise<void> {
-    const { count } = await this.prisma.client.app.updateMany({ where: { appId, userId }, data: { pinned } });
-    if (count === 0) throw new NotFoundException("No such App");
+    const app = await appResources.tryGet(this.prisma.client, { userId }, { kind: "app", id: appId });
+    if (!app) throw new NotFoundException("No such App");
+    await appResources.update(this.prisma.client, { userId }, { kind: "app", id: app.appId }, { pinned });
   }
 
   /** A type's report over the last `days` ("all": all time; left out: its first period), of its entities as its list reads them. */
@@ -178,10 +174,10 @@ export class AppPagesService {
     let rows: ViewRow[] = [];
     let version = 0;
     if (request.appId) {
-      const app = await this.prisma.client.app.findFirst({ where: { appId: request.appId, userId } });
+      const app = await appResources.tryGet(this.prisma.client, { userId }, { kind: "app", id: request.appId });
       if (!app) throw new NotFoundException();
       rows = (await this.rows(app.appId, definition, request.type)).filter((r) => !r.removedAt);
-      version = (await this.prisma.client.appVersion.count({ where: { appId: app.appId } })) + 1;
+      version = (await appResources.versions.count(this.prisma.client, { userId }, { appId: app.appId })) + 1;
     }
     const sample = rows.length === 0;
     if (sample) rows = sampleRows(request.type, definition.types[request.type]);
@@ -387,10 +383,7 @@ export class AppPagesService {
 
   /** The user's App as its current version says. */
   private async current(userId: string, appId: string): Promise<{ version: number; definition: AppDefinition; paused: string | null }> {
-    const app = await this.prisma.client.app.findFirst({ where: { appId, userId } });
-    const version = app?.currentVersionId
-      ? await this.prisma.client.appVersion.findUnique({ where: { appVersionId: app.currentVersionId } })
-      : null;
+    const { app, version } = (await appResources.tryCurrent(this.prisma.client, { userId }, { kind: "app", id: appId })) ?? {};
     if (!app || !version) throw new NotFoundException();
     return { version: version.version, definition: readAppSource(version.source), paused: app.pausedAt?.toISOString() ?? null };
   }

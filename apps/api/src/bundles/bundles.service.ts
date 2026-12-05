@@ -19,6 +19,7 @@ import {
   type ExampleNeed,
   withCurrentNames,
 } from "@realentity/storm-shared";
+import { apps as appResources, pipelines as pipelineResources } from "@realentity/storm-db";
 import { diffApps, diffDefinitions } from "@realentity/storm-steps";
 import { BadRequestException, ConflictException, Injectable, NotFoundException } from "@nestjs/common";
 import { parse as parseYaml } from "yaml";
@@ -62,7 +63,7 @@ export class BundlesService {
           item.id = (await this.apps.create(userId, app.source)).appId;
           // M40-T2: installed from an example, or a file saying what to set up: kept with it, for its checklist.
           const checklist = example ?? (setup ? { id: fileName(setup.name), needs: setup.needs } : null);
-          if (checklist) await this.prisma.client.app.update({ where: { appId: item.id }, data: { example: checklist } });
+          if (checklist) await appResources.update(this.prisma.client, { userId }, { kind: "app", id: item.id }, { example: checklist });
         } else if (item.action === "update") {
           // Its pipelines in the file were checked against it: their saved versions, replaced next, aren't.
           await this.apps.save(userId, item.id!, app.source, { savedWith: pipelines.map((p) => p.name), keep: true });
@@ -80,7 +81,7 @@ export class BundlesService {
       // What the file's App and pipelines name of each other, bound among themselves (M72-T10): the App is saved ahead of
       // its pipelines, and a trigger may name one further down.
       const saved = Object.fromEntries(view.items.flatMap((i) => (i.kind === "pipeline" && i.id ? [[i.name, i.id]] : [])));
-      await this.apps.bindWithin(appId ?? null, saved);
+      await this.apps.bindWithin(userId, appId ?? null, saved);
     }, SAVE_MS);
     return view;
   }
@@ -89,16 +90,13 @@ export class BundlesService {
   async exportApp(userId: string, appId: string): Promise<BundleExportView> {
     const { name, source, pipelines } = await this.apps.forBuilder(userId, appId);
     const sorted = [...pipelines].sort((a, b) => a.name.localeCompare(b.name));
-    const app = await this.prisma.client.app.findFirst({ where: { appId, userId }, select: { example: true } });
+    const app = await appResources.tryGet(this.prisma.client, { userId }, { kind: "app", id: appId }, { select: { example: true } });
     const setup = (app?.example as { needs?: ExampleNeed[] } | null)?.needs;
     return { filename: `${fileName(name)}.yaml`, text: toAppPackage(source, sorted.map((p) => definitionToSource(p)), setup) };
   }
 
   async exportPipeline(userId: string, pipelineId: string): Promise<BundleExportView> {
-    const pipeline = await this.prisma.client.pipeline.findFirst({ where: { pipelineId, userId } });
-    const version = pipeline?.currentVersionId
-      ? await this.prisma.client.pipelineVersion.findUnique({ where: { pipelineVersionId: pipeline.currentVersionId } })
-      : null;
+    const { pipeline, version } = (await pipelineResources.tryCurrent(this.prisma.client, { userId }, { kind: "pipeline", id: pipelineId })) ?? {};
     if (!pipeline || !version) throw new NotFoundException();
     // M39-T4: with the names things have now.
     const definition = withCurrentNames(version.definition as unknown as CompiledDefinition, await this.apps.currentNames(userId), pipeline.name);
@@ -107,8 +105,8 @@ export class BundlesService {
 
   private async takenNames(userId: string): Promise<{ apps: string[]; pipelines: string[] }> {
     const [apps, pipelines] = await Promise.all([
-      this.prisma.client.app.findMany({ where: { userId }, select: { name: true } }),
-      this.prisma.client.pipeline.findMany({ where: { userId }, select: { name: true } }),
+      appResources.list(this.prisma.client, { userId }, { select: { name: true } }),
+      pipelineResources.list(this.prisma.client, { userId }, { select: { name: true } }),
     ]);
     return { apps: apps.map((a) => a.name), pipelines: pipelines.map((p) => p.name) };
   }
@@ -175,8 +173,8 @@ export class BundlesService {
 
     // Each pipeline: against the App in the file when it names it, else as Save would (the App there is, if any).
     const pipelineDocuments = documents.filter((d) => d.kind === "pipeline");
-    const byName = new Map((await this.prisma.client.pipeline.findMany({ where: { userId } })).map((p) => [p.name, p]));
-    const userApps = await this.prisma.client.app.findMany({ where: { userId }, select: { appId: true, name: true } });
+    const byName = new Map((await pipelineResources.list(this.prisma.client, { userId })).map((p) => [p.name, p]));
+    const userApps = await appResources.list(this.prisma.client, { userId }, { select: { appId: true, name: true } });
     const seen = new Set<string>();
     for (const document of pipelineDocuments) {
       const named = (parseYaml(document.source) as { app?: unknown }).app;
@@ -192,7 +190,7 @@ export class BundlesService {
       seen.add(name);
       const existing = byName.get(name);
       const current = existing?.currentVersionId
-        ? await this.prisma.client.pipelineVersion.findUnique({ where: { pipelineVersionId: existing.currentVersionId } })
+        ? await pipelineResources.versions.tryGet(this.prisma.client, { userId }, existing.currentVersionId)
         : null;
       // The same name in another App is another pipeline: never replaced by this one.
       const owner = current ? (appOf(current.definition as unknown as CompiledDefinition, userApps)?.name ?? null) : null;

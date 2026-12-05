@@ -1,5 +1,5 @@
 import { open, type KeyRing } from "@realentity/storm-crypto";
-import { AppPausedError, type PrismaClient } from "@realentity/storm-db";
+import { AppPausedError, pipelines, type PrismaClient } from "@realentity/storm-db";
 import { type EventJob, type JobQueue, type LaterJob, type WebhookJob } from "@realentity/storm-queue";
 import { isEventTrigger, isWebhookTrigger, type CompiledDefinition, type DefinitionRefs, type EventTrigger } from "@realentity/storm-shared";
 import { Logger } from "@nestjs/common";
@@ -61,7 +61,7 @@ export class Triggers {
   async webhook(call: WebhookJob): Promise<string | null> {
     const hook = await this.prisma.webhook.findUnique({ where: { webhookId: call.webhookId }, include: { pipeline: true } });
     if (!hook?.pipeline.enabled || !hook.pipeline.currentVersionId) return null;
-    const version = await this.prisma.pipelineVersion.findUniqueOrThrow({ where: { pipelineVersionId: hook.pipeline.currentVersionId } });
+    const version = await pipelines.versions.get(this.prisma, { userId: hook.userId }, hook.pipeline.currentVersionId);
     const trigger = (version.definition as unknown as CompiledDefinition).trigger;
     if (!isWebhookTrigger(trigger)) return null;
     const body = Buffer.from(call.body, "base64");
@@ -92,9 +92,9 @@ export class Triggers {
       return null;
     };
     if (await this.paused(row.userId)) return skip("the kill switch was on");
-    const pipeline = await this.prisma.pipeline.findUnique({ where: { pipelineId: row.pipelineId } });
+    const pipeline = await pipelines.tryGet(this.prisma, { userId: row.userId }, { kind: "pipeline", id: row.pipelineId });
     if (!pipeline?.enabled || !pipeline.currentVersionId) return skip(`"${pipeline?.name ?? "?"}" isn't enabled`);
-    const version = await this.prisma.pipelineVersion.findUniqueOrThrow({ where: { pipelineVersionId: pipeline.currentVersionId } });
+    const version = await pipelines.versions.get(this.prisma, { userId: row.userId }, pipeline.currentVersionId);
     const trigger = (version.definition as unknown as CompiledDefinition).trigger;
     if (!isEventTrigger(trigger) || trigger.on !== "flow.later") return skip(`"${pipeline.name}" isn't triggered by flow.later any more`);
     const scheduledBy = row.scheduledByRunId ? await this.prisma.run.findUnique({ where: { runId: row.scheduledByRunId } }) : null;
@@ -131,16 +131,10 @@ export class Triggers {
   }
 
   private async enabled(userId: string) {
-    const pipelines = await this.prisma.pipeline.findMany({ where: { userId, enabled: true, currentVersionId: { not: null } } });
-    const versions = await this.prisma.pipelineVersion.findMany({
-      where: { pipelineVersionId: { in: pipelines.map((p) => p.currentVersionId!) } },
-    });
-    const byId = new Map(versions.map((v) => [v.pipelineVersionId, v]));
-    return pipelines.flatMap((p) => {
-      const version = byId.get(p.currentVersionId!);
-      if (!version) return [];
+    const saved = await pipelines.listCurrent(this.prisma, { userId }, { where: { enabled: true } });
+    return saved.map(({ pipeline: p, version }) => {
       const { trigger, app, refs } = version.definition as unknown as CompiledDefinition;
-      return [{ pipelineId: p.pipelineId, name: p.name, versionId: version.pipelineVersionId, trigger, app, refs }];
+      return { pipelineId: p.pipelineId, name: p.name, versionId: version.pipelineVersionId, trigger, app, refs };
     });
   }
 }

@@ -455,6 +455,17 @@ steps:
       expect(await fire(row.scheduledStartId)).toEqual(expect.any(String));
     });
 
+    // M74-T2b: by name (a version from before M39), among all the user's pipelines: exactly one, never a pick.
+    it("by name: the one pipeline with it; two with it, neither", async () => {
+      const at = { userId, fireAt: new Date(Date.now() + 60_000), data: {}, scheduledByRunId: "00000000-0000-4000-8000-000000000001" };
+      await expect(later.schedule({ ...at, pipeline: "Nothing like it" })).rejects.toThrow('There is no pipeline named "Nothing like it"');
+      await db.client.pipeline.create({ data: { userId, name: "Follow-up reminder", acronym: "follow_up_reminder_twin" } });
+      await expect(later.schedule({ ...at, pipeline: "Follow-up reminder" })).rejects.toThrow(
+        `More than one pipeline is named "Follow-up reminder": flow.later can't tell which to start`,
+      );
+      expect(queued).toEqual([]);
+    });
+
     it("starts the pipeline once, at its time, with the data", async () => {
       const row = await schedule();
       expect(row).toMatchObject({ status: "PENDING", key: "follow-up:app-1" });

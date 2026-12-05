@@ -1,4 +1,4 @@
-import { type PrismaClient } from "@realentity/storm-db";
+import { apps, pipelines as pipelineResources, type PrismaClient } from "@realentity/storm-db";
 import { isEventTrigger, type AppPipelineView, type CompiledDefinition, type Trigger } from "@realentity/storm-shared";
 
 /**
@@ -25,20 +25,12 @@ export function appOf<A extends { appId: string; name: string }>(
 
 /** Each App's pipelines (by the App's name now), with whether they are on and what that means. */
 export async function pipelinesByApp(prisma: PrismaClient, userId: string): Promise<Map<string, AppPipelineView[]>> {
-  const pipelines = await prisma.pipeline.findMany({
-    where: { userId, currentVersionId: { not: null } },
-    orderBy: { name: "asc" },
-  });
-  const versions = await prisma.pipelineVersion.findMany({
-    where: { pipelineVersionId: { in: pipelines.map((p) => p.currentVersionId!) } },
-    select: { pipelineVersionId: true, definition: true },
-  });
-  const apps = await prisma.app.findMany({ where: { userId }, select: { appId: true, name: true } });
+  const saved = await pipelineResources.listCurrent(prisma, { userId }, { orderBy: { name: "asc" } });
+  const names = await apps.list(prisma, { userId }, { select: { appId: true, name: true } });
   const byApp = new Map<string, AppPipelineView[]>();
-  for (const pipeline of pipelines) {
-    const compiled = versions.find((v) => v.pipelineVersionId === pipeline.currentVersionId)?.definition as unknown as
-      CompiledDefinition | undefined;
-    const app = appOf(compiled, apps)?.name;
+  for (const { pipeline, version } of saved) {
+    const compiled = version.definition as unknown as CompiledDefinition | undefined;
+    const app = appOf(compiled, names)?.name;
     if (!app) continue;
     const trigger = compiled?.trigger;
     const command = trigger !== undefined && isEventTrigger(trigger) && trigger.on === "telegram.command" ? trigger.command : null;

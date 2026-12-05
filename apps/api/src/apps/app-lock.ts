@@ -1,4 +1,4 @@
-import { AppBusyError, AppPausedError, lockAppAlone, lockAppShared, lockItems, lockPipeline } from "@realentity/storm-db";
+import { AppBusyError, AppPausedError, apps, lockAppAlone, lockAppShared, lockItems, lockPipeline } from "@realentity/storm-db";
 import { ConflictException, NotFoundException } from "@nestjs/common";
 import { type PrismaService } from "../database/prisma.service";
 
@@ -31,7 +31,7 @@ export function savingApps<T>(prisma: PrismaService, userId: string, appIds: rea
  */
 export function changingData<T>(prisma: PrismaService, userId: string, appId: string, work: () => Promise<T>): Promise<T> {
   return holdingApp(prisma, userId, appId, async () => {
-    const app = await prisma.client.app.findUniqueOrThrow({ where: { appId }, select: { name: true, pausedAt: true } });
+    const app = await apps.get(prisma.client, { userId }, { kind: "app", id: appId }, { select: { name: true, pausedAt: true } });
     if (app.pausedAt) throw new ConflictException(new AppPausedError(app.name, "its data can't be changed").message);
     return work();
   });
@@ -63,7 +63,8 @@ function locked<T>(
   return prisma.transaction(async () => {
     for (const appId of appIds) {
       // Only the user's own App is ever locked.
-      if (!(await prisma.client.app.findFirst({ where: { appId, userId }, select: { appId: true } }))) throw new NotFoundException();
+      if (!(await apps.tryGet(prisma.client, { userId }, { kind: "app", id: appId }, { select: { appId: true } })))
+        throw new NotFoundException();
       await refusingBusy(() => lock(appId));
     }
     return work();

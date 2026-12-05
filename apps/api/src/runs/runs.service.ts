@@ -1,4 +1,4 @@
-import { AppPausedError, assertRuns, Integrations, realEvent, type Prisma, type PrismaClient, type Takeover } from "@realentity/storm-db";
+import { AppPausedError, assertRuns, Integrations, pipelines, realEvent, type Prisma, type PrismaClient, type Takeover } from "@realentity/storm-db";
 import { JobQueue } from "@realentity/storm-queue";
 import {
   type CompiledDefinition,
@@ -49,7 +49,7 @@ export class RunsService {
 
   /** A run of the pipeline's current version. A dry run proposes but never executes a side effect. */
   async start(userId: string, pipelineId: string, dryRun: boolean, trigger: "manual" | "telegram" = "manual"): Promise<RunDetailView> {
-    const pipeline = await this.prisma.client.pipeline.findFirst({ where: { pipelineId, userId } });
+    const pipeline = await pipelines.tryGet(this.prisma.client, { userId }, { kind: "pipeline", id: pipelineId });
     if (!pipeline?.currentVersionId) throw new NotFoundException();
     return this.startVersion(userId, pipeline.currentVersionId, dryRun, trigger);
   }
@@ -68,7 +68,7 @@ export class RunsService {
     stopAfter?: string,
   ): Promise<RunDetailView> {
     await this.controls.assertNotPaused(userId);
-    const version = await this.prisma.client.pipelineVersion.findUniqueOrThrow({ where: { pipelineVersionId } });
+    const version = await pipelines.versions.get(this.prisma.client, { userId }, pipelineVersionId);
     if (!version.savedAt && !dryRun) throw new ConflictException("A draft only gets dry runs; save it first");
     // M72-T7e: however it would start (a button, Run, Telegram, a recipe); a dry run does, as it changes no data.
     if (!dryRun) await refusedWhilePaused(this.prisma.client, userId, version.definition);
@@ -187,14 +187,14 @@ export class RunsService {
     const check = this.retryCheck(run.status, run.steps);
     if (!check?.possible) throw new ConflictException(check?.reason ?? "Only a failed run can be retried");
     if (!run.dryRun) {
-      const { definition } = await this.prisma.client.pipelineVersion.findUniqueOrThrow({ where: { pipelineVersionId: run.pipelineVersionId } });
+      const { definition } = await pipelines.versions.get(this.prisma.client, { userId }, run.pipelineVersionId);
       await refusedWhilePaused(this.prisma.client, userId, definition);
     }
     await this.prisma.client.$transaction([
       this.prisma.client.step.deleteMany({ where: { runId, status: "FAILED" } }),
       this.prisma.client.run.update({ where: { runId }, data: { status: "QUEUED", finishedAt: null, summary: null, resumeAt: null } }),
     ]);
-    const version = await this.prisma.client.pipelineVersion.findUniqueOrThrow({ where: { pipelineVersionId: run.pipelineVersionId } });
+    const version = await pipelines.versions.get(this.prisma.client, { userId }, run.pipelineVersionId);
     await this.events.publish(userId, { type: "run", runId, pipelineId: version.pipelineId, status: "QUEUED" });
     await this.queue.enqueueRun(run);
     return this.get(userId, runId);

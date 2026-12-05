@@ -1,4 +1,5 @@
 import { Prisma, type PrismaClient } from "./generated/prisma/client";
+import { apps } from "./resources/apps";
 
 /**
  * What a dry run of a pipeline started by an event can take as its event (the shaping is @realentity/storm-steps'
@@ -49,10 +50,17 @@ async function scheduledStart(client: PrismaClient, userId: string, pipelineId: 
 
 async function newestEntity(client: PrismaClient, userId: string, want: RealEventWanted): Promise<RealEvent["entity"]> {
   if (!want.appId && !want.app) return null;
-  const app = await client.app.findFirst({ where: { userId, ...(want.appId ? { appId: want.appId } : { name: want.app }) } });
+  const owner = { userId };
+  const app = await apps.tryFind(
+    client,
+    owner,
+    want.appId ? { kind: "app", id: want.appId } : { kind: "app", title: want.app!, scope: owner },
+  );
   if (!app) return null;
   const row = await client.dataEntity.findFirst({ where: { appId: app.appId, type: want.entityType, removedAt: null }, orderBy: { lastSeenAt: "desc" } });
   if (!row) return null;
-  const version = app.currentVersionId ? await client.appVersion.findUnique({ where: { appVersionId: app.currentVersionId }, select: { source: true } }) : null;
+  const version = app.currentVersionId
+    ? await apps.versions.tryGet(client, owner, app.currentVersionId, { select: { source: true } })
+    : null;
   return { appId: app.appId, app: app.name, appSource: version?.source ?? null, type: row.type, key: row.key, value: row.value, mine: row.mine, stage: row.stage };
 }

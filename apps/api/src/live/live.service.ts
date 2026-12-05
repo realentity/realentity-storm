@@ -1,4 +1,4 @@
-import { Integrations } from "@realentity/storm-db";
+import { Integrations, pipelines } from "@realentity/storm-db";
 import { type CompiledDefinition, type LiveView, type LiveWindow, type ServerEnv, type TakeoverView } from "@realentity/storm-shared";
 import { StepCatalog } from "@realentity/storm-steps";
 import { ConflictException, Inject, Injectable, NotFoundException } from "@nestjs/common";
@@ -47,7 +47,7 @@ export class LiveService {
       path: LIVE_PATH,
       password: available && active ? ((control ? this.env.VNC_PASSWORD : this.env.VNC_VIEW_PASSWORD) ?? null) : null,
       control,
-      window: await this.window(run.runId, run.pipelineVersionId, active, control),
+      window: await this.window(userId, run.runId, run.pipelineVersionId, active, control),
     };
   }
 
@@ -55,14 +55,14 @@ export class LiveService {
    * Whether a browser window is on the display now: the running step is one that draws there (always, or with
    * `headed: true`), or the run waits for the user (only a headed step waits in the live view).
    */
-  private async window(runId: string, pipelineVersionId: string, active: boolean, control: boolean): Promise<LiveWindow> {
+  private async window(userId: string, runId: string, pipelineVersionId: string, active: boolean, control: boolean): Promise<LiveWindow> {
     const [running, screenshot] = await Promise.all([
       this.prisma.client.step.findFirst({ where: { runId, status: "RUNNING" }, orderBy: { startedAt: "desc" }, select: { stepKey: true, type: true } }),
       this.prisma.client.artifact.findFirst({ where: { runId, kind: "screenshot" }, orderBy: { dateCreated: "desc" }, select: { artifactId: true } }),
     ]);
     let open = active && control;
     if (active && running && !open) {
-      const version = await this.prisma.client.pipelineVersion.findUnique({ where: { pipelineVersionId }, select: { definition: true } });
+      const version = await pipelines.versions.tryGet(this.prisma.client, { userId }, pipelineVersionId, { select: { definition: true } });
       const step = (version?.definition as unknown as CompiledDefinition | undefined)?.steps.find((s) => s.id === running.stepKey);
       open = this.catalog.needsHeaded([step ?? { type: running.type }]);
     }

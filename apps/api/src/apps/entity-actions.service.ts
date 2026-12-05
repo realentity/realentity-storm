@@ -1,5 +1,5 @@
 import { SealKeys, sealField } from "@realentity/storm-crypto";
-import { type DataEntity, type Prisma } from "@realentity/storm-db";
+import { apps as appResources, pipelines as pipelineResources, type DataEntity, type Prisma } from "@realentity/storm-db";
 import { JobQueue } from "@realentity/storm-queue";
 import {
   actionApplies,
@@ -226,11 +226,14 @@ export class EntityActionsService {
     // bound to none starts none, until it is chosen; by its name only in a version from before M39, which held names.
     const id = refs?.pipelines[action.run];
     if (refs && !id) throw new NotFoundException(`No pipeline is chosen for "${action.run}": choose it in the App`);
-    const target = await this.prisma.client.pipeline.findFirst({
-      where: id ? { userId, pipelineId: id, currentVersionId: { not: null } } : { userId, name: action.run, currentVersionId: { not: null } },
-    });
-    if (!target?.currentVersionId) throw new NotFoundException(`No saved pipeline is called "${action.run}"`);
-    const version = await this.prisma.client.pipelineVersion.findUniqueOrThrow({ where: { pipelineVersionId: target.currentVersionId } });
+    const named = id ? [] : await pipelineResources.listCurrent(this.prisma.client, { userId }, { where: { name: action.run } });
+    const found = id
+      ? await pipelineResources.tryCurrent(this.prisma.client, { userId }, { kind: "pipeline", id })
+      : named.length === 1
+        ? named[0]
+        : null;
+    if (!found?.version) throw new NotFoundException(`No saved pipeline is called "${action.run}"`);
+    const { pipeline: target, version } = found;
     const definition = version.definition as unknown as CompiledDefinition;
     const trigger = definition.trigger;
 
@@ -399,10 +402,7 @@ export class EntityActionsService {
   }
 
   private async app(userId: string, appId: string, typeName: string): Promise<{ app: AppDefinition; type: DataType; refs: AppRefs | null }> {
-    const row = await this.prisma.client.app.findFirst({ where: { appId, userId } });
-    const version = row?.currentVersionId
-      ? await this.prisma.client.appVersion.findUnique({ where: { appVersionId: row.currentVersionId } })
-      : null;
+    const { app: row, version } = (await appResources.tryCurrent(this.prisma.client, { userId }, { kind: "app", id: appId })) ?? {};
     if (!row || !version) throw new NotFoundException();
     const app = readAppSource(version.source);
     const type = Object.hasOwn(app.types, typeName) ? app.types[typeName] : undefined;

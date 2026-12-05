@@ -1,4 +1,4 @@
-import { Integrations, type AppFile } from "@realentity/storm-db";
+import { apps as appResources, Integrations, type AppFile } from "@realentity/storm-db";
 import {
   attachFiles,
   dropRows,
@@ -135,8 +135,7 @@ export class AppFilesService {
   }
 
   private async definition(userId: string, appId: string): Promise<AppDefinition> {
-    const app = await this.prisma.client.app.findFirst({ where: { appId, userId } });
-    const version = app?.currentVersionId ? await this.prisma.client.appVersion.findUnique({ where: { appVersionId: app.currentVersionId } }) : null;
+    const { app, version } = (await appResources.tryCurrent(this.prisma.client, { userId }, { kind: "app", id: appId })) ?? {};
     if (!app || !version) throw new NotFoundException();
     return readAppSource(version.source);
   }

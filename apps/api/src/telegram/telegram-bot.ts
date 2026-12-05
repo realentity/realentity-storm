@@ -14,6 +14,7 @@ import {
   type TelegramMessage,
 } from "@realentity/storm-shared";
 import { batchHash } from "@realentity/storm-crypto";
+import { pipelines as pipelineResources } from "@realentity/storm-db";
 import { HttpException, Inject, Injectable, Logger } from "@nestjs/common";
 import { z } from "zod";
 import { SERVER_ENV } from "../config/server-env";
@@ -244,10 +245,14 @@ export class TelegramBot {
 
   /** One of the user's saved pipelines by its name or the start of it; otherwise says which there are, and null. */
   private async pipelineNamed(userId: string, name: string, command: string): Promise<{ pipelineId: string; name: string } | null> {
-    const pipelines = await this.prisma.client.pipeline.findMany({
-      where: { userId, currentVersionId: { not: null } },
-      orderBy: { name: "asc" },
-    });
+    const pipelines = await pipelineResources.list(
+      this.prisma.client,
+      { userId },
+      {
+        where: { currentVersionId: { not: null } },
+        orderBy: { name: "asc" },
+      },
+    );
     const wanted = name.trim().toLowerCase();
     if (!wanted) {
       await this.tell(`${command} <pipeline>. Pipelines: ${pipelines.map((p) => p.name).join(", ") || "none yet"}`);

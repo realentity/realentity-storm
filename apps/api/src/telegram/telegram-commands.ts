@@ -6,6 +6,7 @@ import {
   type TelegramCommandsView,
   type Trigger,
 } from "@realentity/storm-shared";
+import { pipelines as pipelineResources } from "@realentity/storm-db";
 import { Injectable, Logger, type OnApplicationBootstrap } from "@nestjs/common";
 import { PrismaService } from "../database/prisma.service";
 import { TelegramNotices } from "./telegram-notices";
@@ -76,17 +77,16 @@ export class TelegramCommands implements OnApplicationBootstrap {
 
   /** The commands of the user's pipelines; only those that are on, or all. */
   private async ofPipelines(userId: string, onlyOn: boolean): Promise<(PipelineCommand & { enabled: boolean })[]> {
-    const pipelines = await this.prisma.client.pipeline.findMany({
-      where: { userId, ...(onlyOn ? { enabled: true } : {}), currentVersionId: { not: null } },
-      orderBy: { name: "asc" },
-    });
-    const versions = await this.prisma.client.pipelineVersion.findMany({
-      where: { pipelineVersionId: { in: pipelines.map((p) => p.currentVersionId!) } },
-      select: { pipelineVersionId: true, definition: true },
-    });
-    const byId = new Map(versions.map((v) => [v.pipelineVersionId, v.definition as unknown as CompiledDefinition]));
-    return pipelines.flatMap((p) => {
-      const command = commandOf(byId.get(p.currentVersionId!)?.trigger ?? "manual");
+    const saved = await pipelineResources.listCurrent(
+      this.prisma.client,
+      { userId },
+      {
+        where: onlyOn ? { enabled: true } : {},
+        orderBy: { name: "asc" },
+      },
+    );
+    return saved.flatMap(({ pipeline: p, version }) => {
+      const command = commandOf((version.definition as unknown as CompiledDefinition).trigger ?? "manual");
       return command
         ? [
             {

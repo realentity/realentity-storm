@@ -1,4 +1,4 @@
-import { type AppFile, type Prisma, type PrismaClient } from "@realentity/storm-db";
+import { apps, type AppFile, type Prisma, type PrismaClient } from "@realentity/storm-db";
 import { FileProblem, readStored, recordFile, removeFromDisk, storeFile, sweepFiles, detectFile, safeName, type EntityFile } from "@realentity/storm-files";
 import { downloadTelegramFile, FILE_KINDS, fileRefId, telegramReady, type TelegramSource } from "@realentity/storm-shared";
 import { type EmailMessage } from "@realentity/storm-steps";
@@ -34,9 +34,12 @@ export class AppFileStore {
 /** The pipeline's App's id: by the id its version was saved with, else by name (M39-T3). */
 async function appOf(prisma: PrismaClient, context: StepContext): Promise<string> {
   if (!context.app) throw new Error("Files are an App's: this pipeline has no app:");
-  const app = context.appId
-    ? await prisma.app.findFirst({ where: { appId: context.appId, userId: context.userId } })
-    : await prisma.app.findUnique({ where: { userId_name: { userId: context.userId, name: context.app } } });
+  const owner = { userId: context.userId };
+  const app = await apps.tryFind(
+    prisma,
+    owner,
+    context.appId ? { kind: "app", id: context.appId } : { kind: "app", title: context.app, scope: owner },
+  );
   if (!app) throw new Error(`There is no App named "${context.app}"`);
   return app.appId;
 }

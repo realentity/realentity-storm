@@ -1,4 +1,4 @@
-import { AppPausedError, type PrismaClient, type RunStatus } from "@realentity/storm-db";
+import { ANY_OWNER, AppPausedError, pipelines, type PrismaClient, type RunStatus } from "@realentity/storm-db";
 import { type CompiledDefinition } from "@realentity/storm-shared";
 import {
   isScheduled,
@@ -139,7 +139,13 @@ export class JobHandlers {
    * is paused (M72-T7e).
    */
   async trigger(pipelineId: string): Promise<string | null> {
-    const pipeline = await this.prisma.pipeline.findUnique({ where: { pipelineId }, include: { user: { include: { settings: true } } } });
+    // The schedule's job carries only the pipeline: Storm scheduled it, for whoever's it is.
+    const pipeline = await pipelines.tryGet(
+      this.prisma,
+      ANY_OWNER,
+      { kind: "pipeline", id: pipelineId },
+      { include: { user: { include: { settings: true } } } },
+    );
     if (!pipeline?.enabled || !pipeline.currentVersionId) return null;
     if (pipeline.user.settings?.paused) {
       this.logger.log(`Kill switch is on: scheduled run of "${pipeline.name}" skipped`);
@@ -159,12 +165,10 @@ export class JobHandlers {
 
   /** pg-boss schedules = the enabled pipelines whose current version has a schedule trigger (key: pipelineId). */
   async syncSchedules(): Promise<void> {
-    const pipelines = await this.prisma.pipeline.findMany({ where: { enabled: true, currentVersionId: { not: null } } });
-    const versions = await this.prisma.pipelineVersion.findMany({
-      where: { pipelineVersionId: { in: pipelines.map((p) => p.currentVersionId!) } },
-    });
+    // Every user's: pg-boss holds one list of schedules.
+    const saved = await pipelines.listCurrent(this.prisma, ANY_OWNER, { where: { enabled: true } });
     const wanted = new Map<string, ScheduleTrigger>();
-    for (const version of versions) {
+    for (const { version } of saved) {
       const trigger = (version.definition as unknown as CompiledDefinition).trigger;
       if (isScheduled(trigger)) wanted.set(version.pipelineId, trigger);
     }

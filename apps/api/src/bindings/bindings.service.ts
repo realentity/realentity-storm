@@ -1,4 +1,4 @@
-import { type Credential } from "@realentity/storm-db";
+import { apps as appResources, pipelines as pipelineResources, type Credential } from "@realentity/storm-db";
 import {
   CALENDAR_SCOPE,
   DRIVE_SCOPE,
@@ -210,16 +210,13 @@ export class BindingsService {
   }
 
   private async pipelineNeeds(userId: string, pipelineId: string): Promise<{ own: Needs; app: { appId: string; needs: Needs } | null }> {
-    const pipeline = await this.prisma.client.pipeline.findFirst({ where: { pipelineId, userId } });
-    if (!pipeline) throw new NotFoundException();
-    const version = pipeline.currentVersionId
-      ? await this.prisma.client.pipelineVersion.findUnique({ where: { pipelineVersionId: pipeline.currentVersionId } })
-      : null;
-    const definition = version?.definition as unknown as CompiledDefinition | undefined;
+    const found = await pipelineResources.tryCurrent(this.prisma.client, { userId }, { kind: "pipeline", id: pipelineId });
+    if (!found) throw new NotFoundException();
+    const definition = found.version?.definition as unknown as CompiledDefinition | undefined;
     const appId =
       definition?.refs?.appId ??
       (definition?.app
-        ? (await this.prisma.client.app.findUnique({ where: { userId_name: { userId, name: definition.app } } }))?.appId
+        ? (await appResources.tryFind(this.prisma.client, { userId }, { kind: "app", title: definition.app, scope: { userId } }))?.appId
         : undefined);
     if (!appId) return { own: definition?.needs ?? {}, app: null };
     // Of its App's slots, only those its steps use: Server ops' Check monitors needs nothing its database check reads.
@@ -229,11 +226,9 @@ export class BindingsService {
   }
 
   private async appNeeds(userId: string, appId: string): Promise<Needs> {
-    const app = await this.prisma.client.app.findFirst({ where: { appId, userId } });
-    if (!app) throw new NotFoundException();
-    const version = app.currentVersionId
-      ? await this.prisma.client.appVersion.findUnique({ where: { appVersionId: app.currentVersionId } })
-      : null;
+    const found = await appResources.tryCurrent(this.prisma.client, { userId }, { kind: "app", id: appId });
+    if (!found) throw new NotFoundException();
+    const { version } = found;
     return version ? (readAppSource(version.source).needs ?? {}) : {};
   }
 }
