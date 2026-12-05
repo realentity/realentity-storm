@@ -28,8 +28,8 @@ export class LaterStarts {
   async schedule(request: {
     userId: string;
     pipeline: string;
-    /** M39-T3: the pipeline's id, when the version that names it resolved it; else it is found by name. */
-    pipelineId?: string;
+    /** M39-T3: the pipeline's id, as the version that names it resolved it. */
+    pipelineId: string;
     fireAt: Date;
     data: Record<string, unknown>;
     key?: string;
@@ -38,13 +38,8 @@ export class LaterStarts {
   }): Promise<{ scheduledStartId: string; replaced: number }> {
     if (request.fireAt.getTime() - Date.now() > MAX_DELAY_MS) throw new Error("flow.later waits at most a year");
     const owner = { userId: request.userId };
-    // By name (a version from before M39): among all the user's pipelines, whichever App they are in; exactly one.
-    const named = request.pipelineId
-      ? [await pipelines.tryGet(this.prisma, owner, { kind: "pipeline", id: request.pipelineId })].filter((p) => p !== null)
-      : await pipelines.list(this.prisma, owner, { where: { name: request.pipeline } });
-    if (named.length > 1) throw new Error(`More than one pipeline is named "${request.pipeline}": flow.later can't tell which to start`);
-    const target = named[0];
-    if (!target) throw new Error(`There is no pipeline named "${request.pipeline}" to start later`);
+    const target = await pipelines.tryGet(this.prisma, owner, { kind: "pipeline", id: request.pipelineId });
+    if (!target) throw new Error(`The pipeline "${request.pipeline}" isn't there any more to start later`);
     const version = target.currentVersionId ? await pipelines.versions.tryGet(this.prisma, owner, target.currentVersionId) : null;
     const trigger = (version?.definition as CompiledDefinition | undefined)?.trigger;
     if (!trigger || !isEventTrigger(trigger) || trigger.on !== "flow.later") {

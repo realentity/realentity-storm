@@ -1,4 +1,5 @@
 import {
+  acronymFromTitle,
   addedByHand,
   FIELD_KINDS,
   FILTER_CONTROLS,
@@ -37,6 +38,9 @@ const WHERE_FIELDS = ["to", "url", "attendees"];
 export interface PipelineApps {
   expected?: AppDefinition | null;
   actual?: AppDefinition | null;
+  /** M74-T2c2: each side's App's pipelines' titles by their acronyms: what a run.finished names is compared by its title. */
+  expectedTitles?: Readonly<Record<string, string>>;
+  actualTitles?: Readonly<Record<string, string>>;
 }
 
 /**
@@ -46,12 +50,17 @@ export interface PipelineApps {
  * item and to the same kind of place (an item, the trigger, a setting, another step's output: not which field of it),
  * at least the example's limits (more is a stricter cap), and as many slots (credentials, settings) used.
  */
-export function pipelineDifferences(expected: CompiledDefinition, actual: CompiledDefinition, catalog: StepCatalog, apps: PipelineApps = {}): string[] {
+export function pipelineDifferences(
+  expected: CompiledDefinition,
+  actual: CompiledDefinition,
+  catalog: StepCatalog,
+  apps: PipelineApps = {},
+): string[] {
   const problems: string[] = [];
   const same = (what: string, a: unknown, b: unknown) => {
     if (JSON.stringify(a) !== JSON.stringify(b)) problems.push(`${what}: expected ${JSON.stringify(a)}, got ${JSON.stringify(b)}`);
   };
-  same("trigger", triggerShape(expected, apps.expected), triggerShape(actual, apps.actual));
+  same("trigger", triggerShape(expected, apps.expected, apps.expectedTitles), triggerShape(actual, apps.actual, apps.actualTitles));
   const kinds = (d: CompiledDefinition) => [...new Set(d.steps.map((s) => s.type).filter((t) => !SHAPING.has(t)))].sort();
   const [wanted, used] = [kinds(expected), kinds(actual)];
   const standsIn = standInsFor(expected);
@@ -64,7 +73,8 @@ export function pipelineDifferences(expected: CompiledDefinition, actual: Compil
   same("side effects", e.sideEffects, a.sideEffects);
   // Credentials as the example uses them; its settings at least (one more lets me set what it hard-codes).
   same("credentials", e.slots.cred ?? 0, a.slots.cred ?? 0);
-  if ((a.slots.setting ?? 0) < (e.slots.setting ?? 0)) problems.push(`settings: expected at least ${e.slots.setting}, got ${a.slots.setting ?? 0}`);
+  if ((a.slots.setting ?? 0) < (e.slots.setting ?? 0))
+    problems.push(`settings: expected at least ${e.slots.setting}, got ${a.slots.setting ?? 0}`);
   // Every limit the example has, as it has it; one more is a stricter cap, which is fine.
   const limits = expected.limits ?? {};
   const kept = Object.fromEntries(Object.keys(limits).map((k) => [k, actual.limits?.[k] ?? null]));
@@ -96,14 +106,22 @@ export function appDifferences(expected: AppWithPipelines, actual: AppWithPipeli
     short("fields of mine", want.fieldsOfMine, got.fieldsOfMine);
     short("moves by a pipeline", want.pipelineMoves, got.pipelineMoves);
   }
-  same("reports", reportPagesOf(e).map((r) => r.type).sort(), reportPagesOf(a).map((r) => r.type).sort());
+  same(
+    "reports",
+    reportPagesOf(e)
+      .map((r) => r.type)
+      .sort(),
+    reportPagesOf(a)
+      .map((r) => r.type)
+      .sort(),
+  );
   // Credential slots as the example has them; its text settings at least (one more lets me set what it hard-codes).
   same("credential slots", slotsOf(e, "credential"), slotsOf(a, "credential"));
   const texts = slotsOf(e, "text").length;
   if (slotsOf(a, "text").length < texts) problems.push(`text settings: expected at least ${texts}, got ${slotsOf(a, "text").length}`);
   same("uses", usesOf(e), usesOf(a));
   same("pipelines", expected.pipelines.length, actual.pipelines.length);
-  const apps = { expected: e, actual: a };
+  const apps = { expected: e, actual: a, expectedTitles: titlesOf(expected.pipelines), actualTitles: titlesOf(actual.pipelines) };
   for (const [want, got] of pair(expected.pipelines, actual.pipelines, catalog, apps)) {
     if (!got) problems.push(`pipeline "${want.title}": none like it`);
     else problems.push(...pipelineDifferences(want, got, catalog, apps).map((p) => `pipeline "${want.title}": ${p}`));
@@ -122,7 +140,12 @@ function without(of: string[], from: string[]): string[] {
 }
 
 /** Each expected pipeline with the proposed one most like it (fewest differences), each proposed one used once. */
-function pair(expected: CompiledDefinition[], actual: CompiledDefinition[], catalog: StepCatalog, apps: PipelineApps): [CompiledDefinition, CompiledDefinition | null][] {
+function pair(
+  expected: CompiledDefinition[],
+  actual: CompiledDefinition[],
+  catalog: StepCatalog,
+  apps: PipelineApps,
+): [CompiledDefinition, CompiledDefinition | null][] {
   const left = [...actual];
   return expected.map((want) => {
     const scored = left.map((got) => ({ got, score: pipelineDifferences(want, got, catalog, apps).length }));
@@ -139,7 +162,9 @@ function typeShape(app: AppDefinition, name: string) {
   const stages = type.stages ? { initial: type.stages.initial, states: [...type.stages.states].sort() } : null;
   const pipelineMoves = (type.stages?.moves ?? [])
     .filter((m) => m.by.includes("pipeline"))
-    .flatMap((m) => (Array.isArray(m.from) ? m.from : [m.from]).flatMap((from) => m.to.filter((to) => to !== from).map((to) => `${from}→${to}`)));
+    .flatMap((m) =>
+      (Array.isArray(m.from) ? m.from : [m.from]).flatMap((from) => m.to.filter((to) => to !== from).map((to) => `${from}→${to}`)),
+    );
   return {
     key: kindOf(type.key),
     mine: type.mine,
@@ -184,12 +209,30 @@ function standInsFor(expected: CompiledDefinition): Partial<Record<string, strin
   };
 }
 
-/** A trigger's kind and what it points at: not a command's help text; a field by its kind; another pipeline by its short name. */
-function triggerShape(definition: CompiledDefinition, app: AppDefinition | null | undefined): unknown {
+/** M74-T2c2: an App's pipelines' titles by their acronyms (one without: the one its title makes). */
+function titlesOf(pipelines: CompiledDefinition[]): Record<string, string> {
+  return Object.fromEntries(
+    pipelines.flatMap((p) => {
+      const acronym = p.acronym ?? acronymFromTitle(p.title);
+      return acronym ? [[acronym, p.title]] : [];
+    }),
+  );
+}
+
+/**
+ * A trigger's kind and what it points at: not a command's help text; a field by its kind; another pipeline by its short
+ * title (M74-T2c2: named by its acronym, the title of the App's pipeline that has it).
+ */
+function triggerShape(
+  definition: CompiledDefinition,
+  app: AppDefinition | null | undefined,
+  titles: Readonly<Record<string, string>> = {},
+): unknown {
   const trigger = definition.trigger;
   if (trigger === "manual" || !("on" in trigger)) return trigger;
   const { description: _, ...shown } = trigger as typeof trigger & { description?: string };
-  if (shown.on === "run.finished") return { ...shown, pipeline: shortName(shown.pipeline) };
+  if (shown.on === "run.finished")
+    return { ...shown, pipeline: shortName(Object.hasOwn(titles, shown.pipeline) ? titles[shown.pipeline] : shown.pipeline) };
   if (shown.on === "entity.changed" && shown.field) {
     const type = app?.types[shown.type];
     const kind = type?.stages?.field === shown.field ? "stage" : type?.fields[shown.field]?.type;
@@ -219,7 +262,9 @@ function shape(definition: CompiledDefinition, catalog: StepCatalog) {
   const sideEffects = definition.steps
     .filter((s) => catalog.get(s.type)?.sideEffect)
     .map((s) => {
-      const fields = [...new Set([...Object.keys(catalog.get(s.type)?.targets ?? {}), ...WHERE_FIELDS])].filter((f) => s.with[f] !== undefined).sort();
+      const fields = [...new Set([...Object.keys(catalog.get(s.type)?.targets ?? {}), ...WHERE_FIELDS])]
+        .filter((f) => s.with[f] !== undefined)
+        .sort();
       const where = fields.map((f) => `${f} from ${[...new Set(refs(s.with[f]).map(root))].sort().join("+") || "text"}`);
       return `${s.type} ${s.forEach ? "per item" : "once"}${where.length > 0 ? `, ${where.join(", ")}` : ""}`;
     })
@@ -248,12 +293,16 @@ export function capabilitiesUsed(app: AppDefinition | null, pipelines: CompiledD
   for (const pipeline of pipelines) {
     for (const step of pipeline.steps) used.add(`step:${step.type}`);
     const trigger = pipeline.trigger;
-    used.add(`trigger:${trigger === "manual" ? "manual" : "schedule" in trigger ? "schedule" : "webhook" in trigger ? "webhook" : trigger.on}`);
+    used.add(
+      `trigger:${trigger === "manual" ? "manual" : "schedule" in trigger ? "schedule" : "webhook" in trigger ? "webhook" : trigger.on}`,
+    );
   }
   for (const type of Object.values(app?.types ?? {})) for (const field of Object.values(type.fields)) used.add(`field:${field.type}`);
   for (const page of app?.pages ?? []) {
     used.add(`page:${pageKind(page)[0]}`);
-    if ("list" in page) for (const c of [...(page.controls ?? []), ...(page.columns ?? []).filter((c) => typeof c !== "string")]) if (c.control) used.add(`control:${c.control}`);
+    if ("list" in page)
+      for (const c of [...(page.controls ?? []), ...(page.columns ?? []).filter((c) => typeof c !== "string")])
+        if (c.control) used.add(`control:${c.control}`);
   }
   return used;
 }

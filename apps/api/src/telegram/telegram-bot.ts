@@ -14,7 +14,7 @@ import {
   type TelegramMessage,
 } from "@realentity/storm-shared";
 import { batchHash } from "@realentity/storm-crypto";
-import { pipelines as pipelineResources } from "@realentity/storm-db";
+import { apps as appResources, pipelines as pipelineResources } from "@realentity/storm-db";
 import { HttpException, Inject, Injectable, Logger } from "@nestjs/common";
 import { z } from "zod";
 import { SERVER_ENV } from "../config/server-env";
@@ -74,7 +74,7 @@ type Update = z.infer<typeof UpdateSchema>;
 
 const HELP = [
   "Storm bot:",
-  "/run <pipeline>: start a pipeline",
+  "/run <pipeline>: start a pipeline, by its title or acronym",
   "/status: what runs, what waits",
   "/inbox: the proposals waiting for you",
   "/pause: kill switch on (nothing runs or acts)",
@@ -259,7 +259,11 @@ export class TelegramBot {
       return null;
     }
     const exact = pipelines.filter((p) => p.name.toLowerCase() === wanted);
-    const found = exact.length ? exact : pipelines.filter((p) => p.name.toLowerCase().startsWith(wanted));
+    // M74-T2c2: or by its acronym (`app/pipeline` for one in an App), as a text names it.
+    const apps = new Map((await appResources.list(this.prisma.client, { userId }, { select: { appId: true, acronym: true } })).map((a) => [a.appId, a.acronym]));
+    const byAcronym = pipelines.filter((p) => p.acronym === wanted || (p.appId !== null && `${apps.get(p.appId)}/${p.acronym}` === wanted));
+    const named = exact.length ? exact : byAcronym;
+    const found = named.length ? named : pipelines.filter((p) => p.name.toLowerCase().startsWith(wanted));
     if (found.length !== 1) {
       const which = found.length ? `"${name}" could be: ${found.map((p) => p.name).join(", ")}` : `No pipeline "${name}"`;
       await this.tell(`${which}. Pipelines: ${pipelines.map((p) => p.name).join(", ") || "none yet"}`);

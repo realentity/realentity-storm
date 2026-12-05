@@ -33,8 +33,9 @@ Ready-made pipelines to copy are in [examples/](../examples/). This document exp
 ## 2. How a pipeline is written
 
 ```yaml
-title: Release watch                     # what you read; used by /run, flow.later and run.finished
-acronym: release_watch                   # its key; optional: made from the title when first saved, never changed
+title: Release watch                     # what you read; /run takes it too
+acronym: release_watch                   # its key, what run:, flow.later and run.finished name it by; optional: made
+                                         # from the title when first saved, never changed
 description: New releases, summarized.   # optional
 trigger: { schedule: "0 9 * * *", tz: Europe/Sofia }   # see §3; default: manual
 policy:
@@ -391,9 +392,9 @@ pages:
     fields: [due, done]
   - view: Job
     actions:
-      - { label: Apply, run: Job submit, when: { status: favorite }, confirm: "Apply to this job?" }
+      - { label: Apply, run: job_submit, when: { status: favorite }, confirm: "Apply to this job?" }
   - list: Job
-    actions: [{ label: Check now, run: Job Search collect }]
+    actions: [{ label: Check now, run: job_search_collect }]
 ```
 
 A target (an address to send to) never comes from a type pipelines write, even an entity you added by hand to one;
@@ -458,7 +459,7 @@ types: { ... }
 pages:
   - view: Bundle
     actions:
-      - { label: Sync, run: sync }     # a pipeline of this file, by its key
+      - { label: Sync, run: sync }     # a pipeline of this file, by its key: its acronym
 pipelines:
   sync:
     title: Sync              # saved as "Lockbox · Sync"
@@ -466,18 +467,23 @@ pipelines:
     steps: [ ... ]
 ```
 
-A pipeline's key is the file's own: a button's `run:`, a `run.finished` trigger's `pipeline` and a `flow.later` step's
-`pipeline` may use it, and the import puts the pipeline there by id. `app:` also takes the App's `needs` (its slots, §2.6).
-The App's acronym (`acronym:` under `app:`, else made from its title) is written into the App, and its pipelines
-belong to it by it; a copy gets a free one (`lockbox_2`). `fullTitle` instead of `title` saves a pipeline under exactly
-that title. A name that isn't a key of the file is looked up as
-a pipeline you have. Once saved, each is held by its id (M72-T10): renamed, it is still the one; a name that was no pipeline when it was
-saved starts none until you choose one, and a save whose text names another than the one held asks you which, first. An App without `setup` (one made in the chat or by hand) still gets a checklist, from what its
+A pipeline's key is its acronym (`compare-favorites` is read as `compare_favorites`): a button's `run:`, a
+`run.finished` trigger's `pipeline` and a `flow.later` step's `pipeline` name it by it, and the import holds it there by
+id. `app:` also takes the App's `needs` (its slots, §2.6). The App's acronym (`acronym:` under `app:`, else made from
+its title) is written into the App, and its pipelines belong to it by it; a copy gets a free one (`lockbox_2`). A pipeline's
+acronym is free among all of your pipelines, so one taken already gets a free one (`sync_2`) and what in the file names
+it follows; one that replaces a pipeline of yours keeps that one's. `fullTitle` instead of `title` saves a pipeline under exactly that title.
+
+**Naming another pipeline.** A reference (a button's `run:`, `run.finished`'s and `flow.later`'s `pipeline`) is a
+pipeline's acronym: bare, it is one of the same App (else one of no App; a pipeline of no App names only those); `app/pipeline` names another App's (`bills/due_soon`). Acronyms never change, so a new
+title changes no reference. Once saved, each is held by its id (M72-T10); one that was no pipeline when it was saved
+starts none until you choose one, and a save that would bind it to one that is there now asks first. An App without
+`setup` (one made in the chat or by hand) still gets a checklist, from what its
 pipelines' steps need: an email account, Google Calendar, Telegram, the LLM, each recipe they read. The chat's proposal
 says it before the App is saved. Files with an App and its pipelines as documents with `---` between them still import.
 
 Pipelines that depend on each other belong in the same App file, linked by their keys. A link to another App's pipeline
-uses its saved name, and Storm holds it by id once both exist. A standalone pipeline is one that connects to nothing.
+is `app/pipeline`, and Storm holds it by id once both exist. A standalone pipeline is one that connects to nothing.
 
 **Another App's data (M66).** A type belongs to the App that defines it: only that App changes its fields and stages,
 and only its pipelines write it. Another App may read it by declaring it under `uses:`, at the top of its file, under a
@@ -486,7 +492,7 @@ name of its own:
 ```yaml
 uses:
   Bill:                                   # this App's name for it
-    from: { app: Bills, type: Bill }      # the App and type it is, as written in the file
+    from: { app: bills, type: Bill }      # the App, by its acronym, and the type it is
     fields: [issuer, amount, currency, dueDate, month]
     help: Your bills, for the monthly expense report
 ```
@@ -584,7 +590,7 @@ steps:
 | --- | --- | --- |
 | `manual` (default) | You press Run, or send `/run <name>` on Telegram | — |
 | `{ schedule: "0 8 * * 1-5", tz: Europe/Sofia }` | A five-field cron time, in `tz` (default: the server's time zone) | — |
-| `{ on: run.finished, pipeline: Bills, status: [FAILED] }` | The pipeline it names (held by id once saved: §2) ends a run (default: only `DONE`) | `runId`, `pipeline`, `status`, `summary` (for a failed run, the step and its error), `outputs` |
+| `{ on: run.finished, pipeline: bills, status: [FAILED] }` | The pipeline it names by acronym (held by id once saved: §2) ends a run (default: only `DONE`) | `runId`, `pipeline`, `status`, `summary` (for a failed run, the step and its error), `outputs` |
 | `{ on: recipe.broken, site: jobs.example.com }` | A browser recipe stops matching its site | `site`, `recipe`, `version`, `reason`, `fixProposed` |
 | `{ on: email.classified, label: [interview] }` | An `email.classify` step labels an email | `label`, `reason`, `message` (the email) |
 | `{ on: flow.later }` | Another pipeline's `flow.later` fires | `data`, `key`, `scheduledAt`, `scheduledByRunId` |
@@ -809,7 +815,7 @@ than 2xx fails the step with its status.
 
 ```yaml
 # A GitHub issue when Release watch fails
-trigger: { on: run.finished, pipeline: Release watch, status: [FAILED] }
+trigger: { on: run.finished, pipeline: release_watch, status: [FAILED] }
 steps:
   - id: issue
     type: http.request
@@ -1629,8 +1635,8 @@ steps:
 #### `flow.later`
 Starts another pipeline (whose trigger is `{ on: flow.later }`) `after` a while (`30m`, `36h`, `7d`) or `at` a time,
 with `data` as its `{{trigger.data}}`. It fires once, unless cancelled first by `flow.cancel` with its `key`, or by an
-event matching `cancelOn`. Another `flow.later` with the same key replaces it. The pipeline is the one its version holds by id (§2);
-one not chosen fails the step, starting none.
+event matching `cancelOn`. Another `flow.later` with the same key replaces it. `pipeline` names it by acronym (§2), and
+it is the one its version holds by id; one not chosen fails the step, starting none.
 - In: `pipeline`, `after` or `at`, `timeZone`, `data`, `key`, `cancelOn` (`{ event, match }`; `event`: run.finished,
   recipe.broken, email.classified or entity.changed).
 - Out: `scheduledStartId`, `fireAt`, `replaced`.
@@ -1649,7 +1655,7 @@ steps:
   - id: later
     type: flow.later
     with:
-      pipeline: Follow-up reminder
+      pipeline: follow_up_reminder
       after: 7d
       key: "follow-up:{{trigger.key}}"
       data: { job: "{{trigger.item}}" }

@@ -34,11 +34,11 @@ pages:
     fields: [comments, rating]
   - view: Job
     actions:
-      - { label: Apply, run: Job submit, when: { status: favorite } }
-      - { label: Wrong, run: Plain }
+      - { label: Apply, run: job_submit, when: { status: favorite } }
+      - { label: Wrong, run: plain }
   - list: Job
     actions:
-      - { label: Check now, run: Plain }
+      - { label: Check now, run: plain }
 `;
 
 const SUBMIT = `
@@ -160,7 +160,7 @@ describe("entity actions", () => {
     const submit = (await agent.post("/api/pipelines").send({ source: SUBMIT }).expect(201)).body as PipelineDetailView;
     const plain = (await agent.post("/api/pipelines").send({ source: PLAIN }).expect(201)).body as PipelineDetailView;
     // M72-T10: saved after the App, they are chosen for its buttons.
-    const pipelines = { "Job submit": submit.pipelineId, Plain: plain.pipelineId };
+    const pipelines = { job_submit: submit.pipelineId, plain: plain.pipelineId };
     await agent.put(`/api/apps/${appId}`).send({ source: APP, bindings: { pipelines } }).expect(200);
     await agent.post(`/api/apps/${appId}/actions/Job/0`).send({ key: url }).expect(409);
     await agent.put(`${page()}/stage`).send({ to: "favorite" }).expect(200);

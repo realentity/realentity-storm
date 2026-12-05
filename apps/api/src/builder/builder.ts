@@ -11,7 +11,7 @@ import {
   type LlmUsage,
   type ModelChoice,
 } from "@realentity/storm-llm";
-import { acronymFromTitle, AppDefinitionSchema, appAcronym, BuilderPlanSchema, definitionToSource, NeedsSchema, PipelineDefinitionSchema, plainIssues, type AppDefinition, type AppDraftIds, type BuilderCheckView, type BuilderPlan, type BuilderTurnView, type CompiledDefinition, type CompileIssue, type CompileResult, sameTitle } from "@realentity/storm-shared";
+import { acronymFromTitle, AppDefinitionSchema, appAcronym, editAppSource, readPipelineRef, BuilderPlanSchema, definitionToSource, NeedsSchema, PipelineDefinitionSchema, plainIssues, type AppDefinition, type AppDraftIds, type BuilderCheckView, type BuilderPlan, type BuilderTurnView, type CompiledDefinition, type CompileIssue, type CompileResult, sameTitle } from "@realentity/storm-shared";
 import { applyEdits, beyondPlaces, describeFormat, describeIndex, describeSteps, diffApps, diffDefinitions, type PipelineCompiler, type StepCatalog } from "@realentity/storm-steps";
 import { Logger } from "@nestjs/common";
 import { parse, stringify } from "yaml";
@@ -725,7 +725,9 @@ export class Builder {
       }
       const wrong = pipelineHere(changes, request, workspace);
       if (wrong) return { ok: false, message: wrong };
-      const outcome = this.propose(given, request.current, request.apps);
+      // M74-T2c2: the pipelines it may name by title: this one as it is, the one proposed, the chat's App's.
+      const known = [request.current, workspace.pipeline, ...(request.appPipelines ?? [])].flatMap((d) => (d ? [knownPipeline(d)] : [])).filter((k) => k !== null);
+      const outcome = this.propose(given, request.current, request.apps, known);
       if (outcome.ok) {
         workspace.proposal = { summary: outcome.summary, compiled: outcome.compiled };
         workspace.pipeline = outcome.compiled.definition;
@@ -802,6 +804,7 @@ export class Builder {
     input: unknown,
     current: CompiledDefinition | null,
     apps: AppDefinition[] = [],
+    known: KnownPipeline[] = [],
   ): { ok: true; summary: string; compiled: Compiled; message: string } | { ok: false; errors: CompileIssue[]; message: string } {
     const parsed = ProposeInput.safeParse(input);
     if (!parsed.success) {
@@ -814,8 +817,10 @@ export class Builder {
     }
     const named = parsed.data.pipeline.app;
     const app = typeof named === "string" ? appNamedIn(named, apps) : undefined;
-    // M74-T2c1: by its acronym, whichever way the pipeline named it.
-    const result = this.compiler.compile(app ? { ...parsed.data.pipeline, app: appAcronym(app) } : parsed.data.pipeline, app ? { app } : {});
+    // M74-T2c1: by its acronym, whichever way the pipeline named it. M74-T2c2: the pipelines it names, by theirs.
+    const own = app ? appAcronym(app) : null;
+    const pipeline = withPipelineRefs(parsed.data.pipeline, known, own);
+    const result = this.compiler.compile(app ? { ...pipeline, app: own } : pipeline, app ? { app } : {});
     if (!result.ok) {
       return {
         ok: false,
@@ -858,7 +863,12 @@ export class Builder {
     const parsed = ProposeAppInput.safeParse(input);
     if (!parsed.success) return refuse([{ path: "", message: "propose_app needs { summary, app, pipelines }" }]);
     if (JSON.stringify(parsed.data).length > MAX_DEFINITION_CHARS) return refuse([{ path: "", message: "the proposal is too large" }]);
-    const appResult = AppDefinitionSchema.safeParse(parsed.data.app);
+    // M74-T2c2: the pipelines its buttons and its pipelines may name by title: the proposal's, the draft's, the App's saved.
+    const known = [...parsed.data.pipelines, ...(base.draft?.pipelines ?? []), ...(base.ids.appId !== null && base.ids.appId === request.appId ? (request.appPipelines ?? []) : [])]
+      .map((d) => knownPipeline(d, null))
+      .filter((k) => k !== null);
+    const appGiven = withAppRefs(parsed.data.app, known, request.apps);
+    const appResult = AppDefinitionSchema.safeParse(appGiven);
     if (!appResult.success) {
       return refuse(plainIssues(appResult.error.issues, ["app"]).map(({ path, message }) => ({ path: path.join("."), message })));
     }
@@ -892,7 +902,7 @@ export class Builder {
         errors.push({ path: `pipelines[${i}].app`, message: `must be "${acronym}"` });
         return;
       }
-      const result = this.compiler.compile({ ...pipeline, app: acronym }, { app });
+      const result = this.compiler.compile({ ...withPipelineRefs(pipeline, known, null), app: acronym }, { app });
       if (result.ok) pipelines.push(result);
       else errors.push(...result.errors.map((e) => ({ path: `pipelines[${i}].${e.path}`, message: e.message })));
     });
@@ -933,7 +943,8 @@ export class Builder {
     ];
     // The App as written: the draft's own YAML when it was given as that (its comments kept).
     const given = (input as { app?: unknown }).app;
-    const source = typeof given === "string" ? given : stringify(parsed.data.app, { lineWidth: 0 });
+    // M74-T2c2: its references as `withAppRefs` made them, in its text too.
+    const source = typeof given === "string" ? withAppRefsIn(given, appGiven) : stringify(appGiven, { lineWidth: 0 });
     // M70-T4: what changed since the draft's last version (M72-T2: from any chat about the App), for the builder and on the proposal's card.
     const changedSince = draft ? changesSince(draft, app, pipelines.map((p) => p.definition)) : null;
     if (changedSince) lines.push(`Changed since the draft's last version:\n${changedSince.join("\n") || "nothing"}`);
@@ -1654,6 +1665,111 @@ function chatApps(request: TurnRequest, workspace: Workspace): AppDefinition[] {
 function appAcronymFor(title: string, request: TurnRequest, workspace: Workspace): string {
   const app = appNamedIn(title, chatApps(request, workspace));
   return app ? appAcronym(app) : (acronymFromTitle(title) ?? title);
+}
+
+/** M74-T2c2: a pipeline the chat has, as a reference names it: its title, its acronym and its App's (null: none). */
+interface KnownPipeline {
+  title: string;
+  acronym: string;
+  app: string | null;
+}
+
+/** M74-T2c2: a pipeline as a reference would name it: its acronym, else the one its save would make from its title. */
+function knownPipeline(definition: Record<string, unknown> | CompiledDefinition, app?: string | null): KnownPipeline | null {
+  const value = definition as Record<string, unknown>;
+  const title = titleIn(value);
+  if (title === undefined) return null;
+  const acronym = typeof value.acronym === "string" ? value.acronym : acronymFromTitle(title);
+  if (!acronym) return null;
+  return { title, acronym, app: app !== undefined ? app : typeof value.app === "string" ? value.app : null };
+}
+
+/**
+ * M74-T2c2: until T2d the model names a pipeline by its title ("Notify", "Job search · Notify") where a reference is its
+ * acronym: one that isn't a reference and is the title (or the acronym it makes) of exactly one pipeline the chat has
+ * becomes its acronym (`app/pipeline` for another App's). Anything else stays as written, for the compiler to refuse.
+ */
+function pipelineRefFor(written: unknown, known: readonly KnownPipeline[], ownApp: string | null): unknown {
+  if (typeof written !== "string" || readPipelineRef(written) !== null) return written;
+  const short = (title: string) => title.replace(/^.+? · /, "");
+  const wanted = written.trim();
+  const asAcronym = acronymFromTitle(short(wanted));
+  const hits = known.filter((k) => sameTitle(k.title, wanted) || sameTitle(short(k.title), short(wanted)) || k.acronym === asAcronym);
+  const found = [...new Map(hits.map((k) => [`${k.app ?? ""}/${k.acronym}`, k])).values()];
+  if (found.length !== 1) return written;
+  const [target] = found;
+  return target.app === null || target.app === ownApp ? target.acronym : `${target.app}/${target.acronym}`;
+}
+
+/** M74-T2c2: a pipeline's references (run.finished's, flow.later's) by acronym, as `pipelineRefFor` makes them. */
+function withPipelineRefs(pipeline: Record<string, unknown>, known: readonly KnownPipeline[], ownApp: string | null): Record<string, unknown> {
+  const ref = (written: unknown) => pipelineRefFor(written, known, ownApp);
+  const trigger = pipeline.trigger as Record<string, unknown> | undefined;
+  const steps = pipeline.steps;
+  return {
+    ...pipeline,
+    ...(trigger && typeof trigger === "object" && trigger.on === "run.finished" ? { trigger: { ...trigger, pipeline: ref(trigger.pipeline) } } : {}),
+    ...(Array.isArray(steps)
+      ? {
+          steps: steps.map((step: unknown) => {
+            const s = step as Record<string, unknown> | null;
+            const given = s?.with as Record<string, unknown> | undefined;
+            return s && s.type === "flow.later" && given && typeof given === "object" ? { ...s, with: { ...given, pipeline: ref(given.pipeline) } } : step;
+          }),
+        }
+      : {}),
+  };
+}
+
+/** M74-T2c2: an App's buttons' pipelines by acronym (its own), and its uses' Apps by acronym (a title one App has). */
+function withAppRefs(app: Record<string, unknown>, known: readonly KnownPipeline[], apps: readonly AppDefinition[]): Record<string, unknown> {
+  const pages = Array.isArray(app.pages)
+    ? app.pages.map((page: unknown) => {
+        const p = page as Record<string, unknown> | null;
+        if (!p || !Array.isArray(p.actions)) return page;
+        return {
+          ...p,
+          actions: p.actions.map((action: unknown) => {
+            const a = action as Record<string, unknown> | null;
+            return a && typeof a === "object" ? { ...a, run: pipelineRefFor(a.run, known, null) } : action;
+          }),
+        };
+      })
+    : app.pages;
+  const uses =
+    app.uses && typeof app.uses === "object" && !Array.isArray(app.uses)
+      ? Object.fromEntries(
+          Object.entries(app.uses as Record<string, unknown>).map(([name, use]) => {
+            const u = use as { from?: Record<string, unknown> } | null;
+            const named = u?.from?.app;
+            const found = typeof named === "string" && !/^[a-z][a-z0-9_]*$/.test(named) ? appNamedIn(named, apps) : undefined;
+            return [name, found && u?.from ? { ...u, from: { ...u.from, app: appAcronym(found) } } : use];
+          }),
+        )
+      : app.uses;
+  return { ...app, ...(app.pages === undefined ? {} : { pages }), ...(app.uses === undefined ? {} : { uses }) };
+}
+
+/** M74-T2c2: an App's text with the buttons' `run:` and uses' `from.app` that `withAppRefs` changed, the rest as written. */
+function withAppRefsIn(text: string, app: Record<string, unknown>): string {
+  const pages = Array.isArray(app.pages) ? (app.pages as { actions?: { run?: unknown }[] }[]) : [];
+  const uses = (app.uses ?? {}) as Record<string, { from?: { app?: unknown } }>;
+  try {
+    return editAppSource(text, (document) => {
+      pages.forEach((page, i) =>
+        (Array.isArray(page?.actions) ? page.actions : []).forEach((action, j) => {
+          const path = ["pages", i, "actions", j, "run"];
+          if (typeof action?.run === "string" && document.getIn(path) !== action.run) document.setIn(path, action.run);
+        }),
+      );
+      for (const [name, use] of Object.entries(uses)) {
+        const path = ["uses", name, "from", "app"];
+        if (typeof use?.from?.app === "string" && document.getIn(path) !== use.from.app) document.setIn(path, use.from.app);
+      }
+    });
+  } catch {
+    return text;
+  }
 }
 
 /** YAML text as an object, or what is wrong with it. */

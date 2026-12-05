@@ -62,7 +62,7 @@ test("a pipeline built on cards: trigger, steps, inputs, renames and problems wh
   await commit(page, card(page, "telegram").getByTestId("step-when"), "{{inbox.messages}}");
 
   expect(await yaml(page)).toBe(`title: ${name}
-trigger: { schedule: "30 7 * * 1-5", tz: Europe/Sofia } # or { schedule: "0 8 * * 1-5", tz: Europe/Sofia }, { on: run.finished, pipeline: Jobs }, { webhook: hmac-sha256 }
+trigger: { schedule: "30 7 * * 1-5", tz: Europe/Sofia } # or { schedule: "0 8 * * 1-5", tz: Europe/Sofia }, { on: run.finished, pipeline: jobs }, { webhook: hmac-sha256 }
 steps:
   - id: inbox
     type: email.fetch
@@ -92,6 +92,8 @@ test("table-growth.yaml built on cards compiles the same as the template", async
   await page.request.post("/api/bundles", { data: { text: tables } });
   const template = exampleYaml("table-growth.yaml")
     .replaceAll("\r\n", "\n")
+    // M74-T2c2: the App file gives it the acronym of its key; one built on cards gets its own when it is saved.
+    .replace("acronym: table_growth\n", "")
     .replace("app: tables", `app: ${acronymOf(appName)}`);
   const name = unique("Table growth");
 

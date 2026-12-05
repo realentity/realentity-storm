@@ -23,7 +23,7 @@ import { BuilderMarksBanner, EditorChat } from "../components/EditorChat";
 import { PagesDesigner } from "../components/PagesDesigner";
 import { ReferenceQuestions } from "../components/ReferenceQuestions";
 import { PipelinePick, type PipelinePicks } from "../components/PipelinePick";
-import { RenameNote } from "../components/RenameNote";
+import { pipelineChoice } from "../lib/pipeline-choice";
 import { appMarks, type BuilderMarks } from "../lib/builder-marks";
 import { focusOf } from "../lib/focus";
 import { StagesDesigner } from "../components/StagesDesigner";
@@ -348,7 +348,7 @@ export function AppEditorPage() {
             <ButtonsCard
               runs={buttonRunsOf(source)}
               picks={{
-                pipelines: (pipelines.data ?? []).filter((p) => p.currentVersion !== null).map((p) => ({ id: p.pipelineId, name: p.name })),
+                pipelines: (pipelines.data ?? []).filter((p) => p.currentVersion !== null).map((p) => pipelineChoice(p, appId ?? null)),
                 bound: { ...check.result?.buttons, ...picked.pipelines },
                 onPick: (name, id) => setPicked((p) => ({ ...p, pipelines: { ...p.pipelines, [name]: id } })),
               }}
@@ -516,7 +516,6 @@ function CheckCard({ check, isNew }: { check: ReturnType<typeof useCheck>; isNew
             ))}
           </div>
         )}
-        {view?.renamed && <RenameNote renamed={view.renamed} what="pipeline" />}
         {view && view.usedBy.length > 0 && (
           <div data-testid="used-by">
             <div className="fw-bold mb-1">Other Apps read it</div>

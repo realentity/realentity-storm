@@ -446,10 +446,11 @@ if (require.main === module) {
 
 /**
  * M74-T2c1: the proposal compared without an acronym the example's text doesn't have (a saved pipeline's is kept in its
- * proposal; an example leaves it out).
+ * proposal; an example leaves it out). M74-T2c2: one the proposal leaves out is the example's (from its key): a save
+ * keeps it.
  */
 function keptAcronym(proposed: CompiledDefinition, example: CompiledDefinition): CompiledDefinition {
-  if (example.acronym !== undefined) return proposed;
+  if (example.acronym !== undefined) return { ...proposed, acronym: proposed.acronym ?? example.acronym };
   const { acronym: _, ...rest } = proposed;
   return rest;
 }

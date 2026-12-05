@@ -77,7 +77,7 @@ pages:
 # without it; choose which App they come from on Papers' page.
 uses:
   Bill:
-    from: { app: Bills, type: Bill }
+    from: { app: bills, type: Bill }
     fields: [issuer, amount, currency, dueDate, month, status]
     help: Your bills, listed in the monthly expense report with the receipts and invoices
     optional: true

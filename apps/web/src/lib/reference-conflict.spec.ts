@@ -30,15 +30,15 @@ describe("referenceConflictOf", () => {
 });
 
 describe("choicesOf", () => {
-  it("offers the one held, the one of that name now, and none", () => {
+  it("offers the one held, the one it names now, and none", () => {
     expect(choicesOf(appQuestion)).toEqual([
       { value: "a-shelf", label: '"Shelf", the App it is in' },
-      { value: "a-library", label: '"Library", the App of that name' },
+      { value: "a-library", label: '"Library", the App it names' },
       { value: null, label: "No App" },
     ]);
     expect(choicesOf(renamed).map((c) => c.value)).toEqual(["p-old", "p-jobs", null]);
     expect(choicesOf(boundToNone)).toEqual([
-      { value: "p-digest", label: '"Weekly digest", the pipeline of that name' },
+      { value: "p-digest", label: '"Weekly digest", the pipeline it names' },
       { value: null, label: "No pipeline: it starts none until one is chosen" },
     ]);
   });

@@ -659,7 +659,7 @@ function checkUseRead(
   const at = `${path}.with`;
   if (step.type !== "data.read") {
     const where = step.type === "data.dedupe" ? `${at}.againstType` : `${at}.type`;
-    errors.push({ path: where, message: `${typeName} is ${use.from.app}'s ${use.from.type} (uses:): this App only reads it, with data.read` });
+    errors.push({ path: where, message: `${typeName} is ${use.from.app} › ${use.from.type} (uses:): this App only reads it, with data.read` });
     return {};
   }
   const declared = (field: unknown, where: string, extra: string[] = []) => {

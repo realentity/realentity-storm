@@ -7,8 +7,9 @@ async function commit(box: Locator, value: string) {
   await box.press("Enter");
 }
 
-// M39-I1, M39-I2: an App and a pipeline renamed in the editors; what refers to them follows, and runs
-test("an App and its pipeline renamed: nothing follows the App, the pipeline's note says what does; its run, editor and button still work", async ({ page }) => {
+// M39-I1, M39-I2: an App and a pipeline given new titles in the editors; M74-T2c2: what refers to them does so by
+// acronym, which stays, so nothing changes there, and it runs
+test("an App and its pipeline given new titles: what names them by acronym is untouched; its run, editor and button still work", async ({ page }) => {
   const appName = unique("Shelf");
   const pipelineName = unique("Books in");
   const app = `name: ${appName}
@@ -21,7 +22,7 @@ types:
 pages:
   - list: Book
     actions:
-      - { label: Fetch now, run: ${pipelineName} }
+      - { label: Fetch now, run: ${acronymOf(pipelineName)} }
 `;
   const saved = await page.request.post("/api/bundles", {
     data: {
@@ -38,7 +39,6 @@ pages:
   await page.goto(`/apps/${appId}/edit`);
   await commit(page.getByTestId("app-name"), library);
   await expect(page.getByTestId("app-check")).toContainText("No problems");
-  await expect(page.getByTestId("rename-followers")).toHaveCount(0);
   await page.getByTestId("save-app").click();
   await page.waitForURL(`/apps/${appId}`);
 
@@ -56,10 +56,9 @@ pages:
   await expect(page.getByTestId("pipeline-app")).toHaveValue(appId);
   await expect(page.getByTestId("pipeline-app").locator("option:checked")).toHaveText(`in ${library}`);
 
-  // The pipeline renamed on its cards: the App's button follows, and starts it.
+  // The pipeline given a new title on its cards: the App's button names it by its acronym, which stays, and starts it.
   const fetched = unique("Books fetched");
   await commit(page.getByTestId("pipeline-name"), fetched);
-  await expect(page.getByTestId("rename-followers")).toContainText(`a button of "${library}"`);
   await page.getByTestId("save").click();
   await page.waitForURL(`/pipelines/${pipelineId}`);
   await page.goto(`/a/${appId}/Book`);

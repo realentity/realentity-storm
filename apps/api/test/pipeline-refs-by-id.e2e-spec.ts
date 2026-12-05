@@ -11,7 +11,7 @@ import type request from "supertest";
 import { AppsService } from "../src/apps/apps.service";
 import { createTestApp, type TestApp } from "./support/test-app";
 
-const appSource = (run = "") => `name: Reading list
+const appSource = (run = "") => `title: Reading list
 icon: book
 types:
   Book:
@@ -19,7 +19,7 @@ types:
     fields:
       title: { type: text, required: true }
 ${run ? `pages:\n  - list: Book\n    actions:\n      - { label: Start, run: ${run} }\n` : ""}`;
-const pipelineSource = (name: string, text = "First", more = "") => `name: ${name}
+const pipelineSource = (title: string, text = "First", more = "") => `title: ${title}
 ${more}steps:
   - id: tell
     type: notify.telegram
@@ -27,7 +27,8 @@ ${more}steps:
 `;
 const follower = (follows: string, text = "Done") => pipelineSource("After jobs", text, `trigger: { on: run.finished, pipeline: ${follows} }\n`);
 
-// M72-T10 (references by id): what a version names of other pipelines is held by id; nothing binds itself later
+// M72-T10 (references by id): what a version names of other pipelines is held by id; nothing binds itself later.
+// M74-T2c2: it names them by acronym, which never changes: a new title changes nothing there.
 describe("references to pipelines, by id", () => {
   let api: TestApp;
   let agent: ReturnType<typeof request.agent>;
@@ -63,109 +64,95 @@ describe("references to pipelines, by id", () => {
     return (await db.client.appVersion.findUniqueOrThrow({ where: { appVersionId: app.currentVersionId! } })).refs;
   };
 
-  it("A2: a button naming a pipeline that isn't there stays bound to none when one of that name is saved later", async () => {
-    const app = (await agent.post("/api/apps").send({ source: appSource("Weekly digest") }).expect(201)).body as AppDetailView;
+  it("A2: a button naming a pipeline that isn't there stays bound to none when one of that acronym is saved later", async () => {
+    const app = (await agent.post("/api/apps").send({ source: appSource("weekly_digest") }).expect(201)).body as AppDetailView;
     expect(await appRefs(app.appId)).toEqual({ pipelines: {} });
     const unrelated = await newPipeline(pipelineSource("Weekly digest", "Something else entirely"));
     expect(await appRefs(app.appId)).toEqual({ pipelines: {} });
     await agent.post(`/api/apps/${app.appId}/actions/Book/0`).send({}).expect(404);
 
     // Its next save asks; the answer is a version of its own, though the text is the same.
-    const asked = (await agent.put(`/api/apps/${app.appId}`).send({ source: appSource("Weekly digest") }).expect(409)).body as ReferenceConflictView;
-    expect(asked.questions).toEqual([{ reference: "pipeline", text: "Weekly digest", held: null, match: { id: unrelated.pipelineId, name: "Weekly digest" } }]);
-    await agent.put(`/api/apps/${app.appId}`).send({ source: appSource("Weekly digest"), bindings: { pipelines: { "Weekly digest": null } } }).expect(422);
+    const asked = (await agent.put(`/api/apps/${app.appId}`).send({ source: appSource("weekly_digest") }).expect(409)).body as ReferenceConflictView;
+    expect(asked.questions).toEqual([{ reference: "pipeline", text: "weekly_digest", held: null, match: { id: unrelated.pipelineId, name: "Weekly digest" } }]);
+    await agent.put(`/api/apps/${app.appId}`).send({ source: appSource("weekly_digest"), bindings: { pipelines: { weekly_digest: null } } }).expect(422);
     await agent
       .put(`/api/apps/${app.appId}`)
-      .send({ source: appSource("Weekly digest"), bindings: { pipelines: { "Weekly digest": unrelated.pipelineId } } })
+      .send({ source: appSource("weekly_digest"), bindings: { pipelines: { weekly_digest: unrelated.pipelineId } } })
       .expect(200);
-    expect(await appRefs(app.appId)).toEqual({ pipelines: { "Weekly digest": unrelated.pipelineId } });
+    expect(await appRefs(app.appId)).toEqual({ pipelines: { weekly_digest: unrelated.pipelineId } });
     const app2 = await db.client.app.findUniqueOrThrow({ where: { appId: app.appId } });
     expect((await db.client.appVersion.findUniqueOrThrow({ where: { appVersionId: app2.currentVersionId! } })).changeSummary).toBe(
-      '"Weekly digest" is the pipeline "Weekly digest"',
+      '"weekly_digest" is the pipeline "Weekly digest"',
     );
   });
 
   it("A3: a run.finished naming a pipeline that isn't there stays bound to none; its next save asks", async () => {
-    const watcher = await newPipeline(follower("Jobs"));
+    const watcher = await newPipeline(follower("jobs"));
     expect((await current(watcher.pipelineId)).refs).toEqual({});
     const jobs = await newPipeline(pipelineSource("Jobs", "Not the jobs you meant"));
     expect((await current(watcher.pipelineId)).refs).toEqual({});
 
-    const asked = (await save(watcher.pipelineId, follower("Jobs", "Second")).expect(409)).body as ReferenceConflictView;
+    const asked = (await save(watcher.pipelineId, follower("jobs", "Second")).expect(409)).body as ReferenceConflictView;
     expect(asked).toEqual({
-      message: '"Jobs" named no pipeline when this was saved, and names one now: choose whether it is the one. Nothing was saved',
-      questions: [{ reference: "pipeline", text: "Jobs", held: null, match: { id: jobs.pipelineId, name: "Jobs" } }],
+      message: '"jobs" named no pipeline when this was saved, and names one now: choose whether it is the one. Nothing was saved',
+      questions: [{ reference: "pipeline", text: "jobs", held: null, match: { id: jobs.pipelineId, name: "Jobs" } }],
     });
     // Chosen as none: saved, and it follows none.
-    await save(watcher.pipelineId, follower("Jobs", "Second"), { Jobs: null }).expect(201);
+    await save(watcher.pipelineId, follower("jobs", "Second"), { jobs: null }).expect(201);
     expect(await current(watcher.pipelineId)).toMatchObject({ version: 2, refs: {} });
     // Chosen: a version of its own, though the text is the same.
-    await save(watcher.pipelineId, follower("Jobs", "Second"), { Jobs: jobs.pipelineId }).expect(201);
-    expect(await current(watcher.pipelineId)).toEqual({ version: 3, refs: { Jobs: jobs.pipelineId }, summary: '"Jobs" is the pipeline "Jobs"' });
-    await save(watcher.pipelineId, follower("Jobs", "Second")).expect(422);
+    await save(watcher.pipelineId, follower("jobs", "Second"), { jobs: jobs.pipelineId }).expect(201);
+    expect(await current(watcher.pipelineId)).toEqual({ version: 3, refs: { jobs: jobs.pipelineId }, summary: '"jobs" is the pipeline "Jobs"' });
+    await save(watcher.pipelineId, follower("jobs", "Second")).expect(422);
   });
 
-  it("a pipeline followed keeps it under its name now; the name it had, now another's, is asked", async () => {
+  // M74-T2c2: what replaced "the name it had, now another's, is asked": an acronym never changes, so there is nothing to ask.
+  it("a pipeline followed keeps it by its acronym after its title changed, though another has that title now", async () => {
     const jobs = await newPipeline(pipelineSource("Jobs"));
-    const watcher = await newPipeline(follower("Jobs"));
-    expect((await current(watcher.pipelineId)).refs).toEqual({ Jobs: jobs.pipelineId });
-    await save(jobs.pipelineId, pipelineSource("Jobs daily")).expect(201);
-    await newPipeline(pipelineSource("Jobs", "Another"));
-
-    // The editor shows it under the name it has now; saved so, it is kept.
-    const shown = ((await agent.get(`/api/pipelines/${watcher.pipelineId}`).expect(200)).body as PipelineDetailView).current!.definition.trigger;
-    expect(shown).toMatchObject({ pipeline: "Jobs daily" });
-    await save(watcher.pipelineId, follower("Jobs daily", "Second")).expect(201);
-    expect((await current(watcher.pipelineId)).refs).toEqual({ "Jobs daily": jobs.pipelineId });
-  });
-
-  it("the text from before a rename is asked, with the one held and the one of that name", async () => {
-    const jobs = await newPipeline(pipelineSource("Jobs"));
-    const watcher = await newPipeline(follower("Jobs"));
+    const watcher = await newPipeline(follower("jobs"));
+    expect((await current(watcher.pipelineId)).refs).toEqual({ jobs: jobs.pipelineId });
     await save(jobs.pipelineId, pipelineSource("Jobs daily")).expect(201);
     const other = await newPipeline(pipelineSource("Jobs", "Another"));
-    const asked = (await save(watcher.pipelineId, follower("Jobs", "Second")).expect(409)).body as ReferenceConflictView;
-    expect(asked.message).toBe('"Jobs" is "Jobs daily" now, and "Jobs" another pipeline: choose which it is. Nothing was saved');
-    expect(asked.questions).toEqual([
-      { reference: "pipeline", text: "Jobs", held: { id: jobs.pipelineId, name: "Jobs daily" }, match: { id: other.pipelineId, name: "Jobs" } },
-    ]);
-    await save(watcher.pipelineId, follower("Jobs", "Second"), { Jobs: other.pipelineId }).expect(201);
-    expect((await current(watcher.pipelineId)).refs).toEqual({ Jobs: other.pipelineId });
+    expect(other.acronym).toBe("jobs_2");
+
+    // The editor shows it as written; saved so, it is kept, and nothing is asked.
+    const shown = ((await agent.get(`/api/pipelines/${watcher.pipelineId}`).expect(200)).body as PipelineDetailView).current!.definition.trigger;
+    expect(shown).toMatchObject({ pipeline: "jobs" });
+    await save(watcher.pipelineId, follower("jobs", "Second")).expect(201);
+    expect((await current(watcher.pipelineId)).refs).toEqual({ jobs: jobs.pipelineId });
   });
 
-  it("a new App's buttons start the pipelines chosen for them, whatever they are called", async () => {
+  it("a new App's buttons start the pipelines chosen for them, whatever their acronyms", async () => {
     const other = await newPipeline(pipelineSource("Something else"));
     const app = (await agent
       .post("/api/apps")
-      .send({ source: appSource("Weekly digest"), bindings: { pipelines: { "Weekly digest": other.pipelineId } } })
+      .send({ source: appSource("weekly_digest"), bindings: { pipelines: { weekly_digest: other.pipelineId } } })
       .expect(201)).body as AppDetailView;
-    expect(await appRefs(app.appId)).toEqual({ pipelines: { "Weekly digest": other.pipelineId } });
+    expect(await appRefs(app.appId)).toEqual({ pipelines: { weekly_digest: other.pipelineId } });
   });
 
-  it("a save of several binds among itself only what is bound to none", async () => {
-    const digest = await newPipeline(pipelineSource("Weekly digest"));
-    const app = (await agent.post("/api/apps").send({ source: appSource("Weekly digest") }).expect(201)).body as AppDetailView;
+  it("a save of several binds among itself only the ones it names, never another", async () => {
+    const app = (await agent.post("/api/apps").send({ source: appSource("daily") }).expect(201)).body as AppDetailView;
+    expect(await appRefs(app.appId)).toEqual({ pipelines: {} });
     const other = await newPipeline(pipelineSource("Other"));
     const { userId } = await db.client.app.findUniqueOrThrow({ where: { appId: app.appId } });
-    await api.app.get(AppsService).bindWithin(userId, app.appId, { "Weekly digest": other.pipelineId });
-    expect(await appRefs(app.appId)).toEqual({ pipelines: { "Weekly digest": digest.pipelineId } });
+    const apps = api.app.get(AppsService);
+    await apps.bindWithin(userId, app.appId, [other.pipelineId]);
+    expect(await appRefs(app.appId)).toEqual({ pipelines: {} });
+    // Its own pipeline of that acronym, saved with it: the button is bound to it.
+    const own = await newPipeline(pipelineSource("Daily", "Its own", "app: reading_list\n"));
+    expect(own.acronym).toBe("daily");
+    expect(await appRefs(app.appId)).toEqual({ pipelines: {} });
+    await apps.bindWithin(userId, app.appId, [own.pipelineId]);
+    expect(await appRefs(app.appId)).toEqual({ pipelines: { daily: own.pipelineId } });
   });
 
-  it("a version from before M39 held its names: saved again, they are found by them, nothing asked", async () => {
-    const jobs = await newPipeline(pipelineSource("Jobs"));
-    const watcher = await newPipeline(follower("Jobs"));
-    const { currentVersionId } = await db.client.pipeline.findUniqueOrThrow({ where: { pipelineId: watcher.pipelineId } });
-    await db.client.$executeRaw`UPDATE "PipelineVersions" SET definition = definition - 'refs' WHERE "pipelineVersionId" = ${currentVersionId}::uuid`;
-    await save(watcher.pipelineId, follower("Jobs", "Second")).expect(201);
-    expect((await current(watcher.pipelineId)).refs).toEqual({ Jobs: jobs.pipelineId });
-  });
-
-  it("a slot moved to its App keeps the pipelines it holds, one renamed since too", async () => {
+  it("a slot moved to its App keeps the pipelines it holds, one with another title since too", async () => {
     await agent.post("/api/apps").send({ source: appSource() }).expect(201);
     const jobs = await newPipeline(pipelineSource("Jobs"));
-    const watcher = await newPipeline(`name: Status after jobs
+    const watcher = await newPipeline(`title: Status after jobs
 app: reading_list
-trigger: { on: run.finished, pipeline: Jobs }
+trigger: { on: run.finished, pipeline: jobs }
 steps:
   - id: feed
     type: http.fetch
@@ -174,7 +161,7 @@ policy: { allowedDomains: [status.example.org] }
 `);
     await save(jobs.pipelineId, pipelineSource("Jobs daily")).expect(201);
     await agent.post(`/api/pipelines/${watcher.pipelineId}/needs/status/app`).expect(201);
-    expect(await current(watcher.pipelineId)).toMatchObject({ version: 2, refs: { Jobs: jobs.pipelineId } });
+    expect(await current(watcher.pipelineId)).toMatchObject({ version: 2, refs: { jobs: jobs.pipelineId } });
   });
 
   // M72-T10 (decided 2026-12-04): a save of several asks nothing; what it would ask is kept as held, and said
@@ -184,9 +171,9 @@ policy: { allowedDomains: [status.example.org] }
       return (await db.client.appVersion.findUniqueOrThrow({ where: { appVersionId: app.currentVersionId! } })).changeSummary;
     };
 
-    it("Save all keeps a button bound to none so, though a pipeline of its name was saved since, and says so", async () => {
-      const app = (await agent.post("/api/apps").send({ source: appSource("Weekly digest") }).expect(201)).body as AppDetailView;
-      await agent.put(`/api/apps/${app.appId}`).send({ source: `${appSource("Weekly digest")}description: Books\n` }).expect(200);
+    it("Save all keeps a button bound to none so, though a pipeline of its acronym was saved since, and says so", async () => {
+      const app = (await agent.post("/api/apps").send({ source: appSource("weekly_digest") }).expect(201)).body as AppDetailView;
+      await agent.put(`/api/apps/${app.appId}`).send({ source: `${appSource("weekly_digest")}description: Books\n` }).expect(200);
       await newPipeline(pipelineSource("Weekly digest"));
       const { points } = (await agent.get(`/api/apps/${app.appId}/restore`).expect(200)).body as { points: { savePointId: string }[] };
       const { draftId } = (await agent.post(`/api/apps/${app.appId}/restore`).send({ savePointId: points.at(-1)!.savePointId }).expect(201)).body as {
@@ -194,87 +181,83 @@ policy: { allowedDomains: [status.example.org] }
       };
       await agent.post(`/api/app-drafts/${draftId}/save`).send({}).expect(201);
       expect(await appRefs(app.appId)).toEqual({ pipelines: {} });
-      expect(await changeSummary(app.appId)).toContain('"Weekly digest" left with no pipeline, as it was: choose it in the editor');
+      expect(await changeSummary(app.appId)).toContain('"weekly_digest" left with no pipeline, as it was: choose it in the editor');
     });
 
     it("an import of a changed App keeps a button bound to none so, and says so", async () => {
-      const app = (await agent.post("/api/apps").send({ source: appSource("Weekly digest") }).expect(201)).body as AppDetailView;
+      const app = (await agent.post("/api/apps").send({ source: appSource("weekly_digest") }).expect(201)).body as AppDetailView;
       await newPipeline(pipelineSource("Weekly digest"));
-      await agent.post("/api/bundles").send({ text: `${appSource("Weekly digest")}description: Books\n`, mode: "update" }).expect(201);
+      await agent.post("/api/bundles").send({ text: `${appSource("weekly_digest")}description: Books\n`, mode: "update" }).expect(201);
       expect(await appRefs(app.appId)).toEqual({ pipelines: {} });
-      expect(await changeSummary(app.appId)).toContain('"Weekly digest" left with no pipeline, as it was: choose it in the editor');
+      expect(await changeSummary(app.appId)).toContain('"weekly_digest" left with no pipeline, as it was: choose it in the editor');
     });
 
-    it("an import keeps the pipeline a trigger follows as held, its name in the file the one it had", async () => {
+    it("an import keeps the pipeline a trigger follows as held, by id, its title changed since", async () => {
       const jobs = await newPipeline(pipelineSource("Jobs"));
-      const watcher = await newPipeline(follower("Jobs"));
+      const watcher = await newPipeline(follower("jobs"));
       await save(jobs.pipelineId, pipelineSource("Jobs daily")).expect(201);
       await newPipeline(pipelineSource("Jobs", "Another"));
-      await agent.post("/api/bundles").send({ text: follower("Jobs", "Imported"), mode: "update" }).expect(201);
-      expect(await current(watcher.pipelineId)).toMatchObject({
-        version: 2,
-        refs: { Jobs: jobs.pipelineId },
-        summary: expect.stringContaining('"Jobs" kept as the pipeline it was, "Jobs daily"') as unknown,
-      });
+      await agent.post("/api/bundles").send({ text: follower("jobs", "Imported"), mode: "update" }).expect(201);
+      expect(await current(watcher.pipelineId)).toMatchObject({ version: 2, refs: { jobs: jobs.pipelineId } });
     });
   });
 
   it("one chosen that isn't there is refused; the review screen says what saving asks", async () => {
-    const watcher = await newPipeline(follower("Jobs"));
-    await save(watcher.pipelineId, follower("Jobs", "Second"), { Jobs: "00000000-0000-4000-8000-000000000000" }).expect(404);
+    const watcher = await newPipeline(follower("jobs"));
+    await save(watcher.pipelineId, follower("jobs", "Second"), { jobs: "00000000-0000-4000-8000-000000000000" }).expect(404);
     const jobs = await newPipeline(pipelineSource("Jobs"));
-    const compiled = (await agent.post("/api/pipelines/compile").send({ source: follower("Jobs", "Second"), pipelineId: watcher.pipelineId }).expect(200))
+    const compiled = (await agent.post("/api/pipelines/compile").send({ source: follower("jobs", "Second"), pipelineId: watcher.pipelineId }).expect(200))
       .body as CompilePipelineResponse;
     expect(compiled.result.ok && compiled.result.warnings).toContainEqual({
       path: "",
-      message: '"Jobs" named no pipeline when this was saved, and names one now: choose whether it is the one',
+      message: '"jobs" named no pipeline when this was saved, and names one now: choose whether it is the one',
     });
     const chosen = (await agent
       .post("/api/pipelines/compile")
-      .send({ source: follower("Jobs", "Second"), pipelineId: watcher.pipelineId, bindings: { pipelines: { Jobs: jobs.pipelineId } } })
+      .send({ source: follower("jobs", "Second"), pipelineId: watcher.pipelineId, bindings: { pipelines: { jobs: jobs.pipelineId } } })
       .expect(200)).body as CompilePipelineResponse;
-    expect(chosen.result.ok && chosen.result.definition.refs?.pipelines).toEqual({ Jobs: jobs.pipelineId });
+    expect(chosen.result.ok && chosen.result.definition.refs?.pipelines).toEqual({ jobs: jobs.pipelineId });
   });
 
   // M72-T10: the designer's check says what each button's pipeline is bound to, by id, and what a save would ask
   describe("the App check", () => {
     const check = async (body: object) => (await agent.post("/api/apps/check").send(body).expect(201)).body as AppCheckView;
 
-    it("a button bound to none, though one has its name now: none, and what a save asks; one picked: bound, and a change", async () => {
-      const app = (await agent.post("/api/apps").send({ source: appSource("Weekly digest") }).expect(201)).body as AppDetailView;
+    it("a button bound to none, though one has its acronym now: none, and what a save asks; one picked: bound, and a change", async () => {
+      const app = (await agent.post("/api/apps").send({ source: appSource("weekly_digest") }).expect(201)).body as AppDetailView;
       const digest = await newPipeline(pipelineSource("Weekly digest"));
-      expect(await check({ source: appSource("Weekly digest"), appId: app.appId })).toMatchObject({
+      expect(await check({ source: appSource("weekly_digest"), appId: app.appId })).toMatchObject({
         buttons: {},
-        asked: ['"Weekly digest" named no pipeline when this was saved, and names one now: choose whether it is the one'],
+        asked: ['"weekly_digest" named no pipeline when this was saved, and names one now: choose whether it is the one'],
         changes: [],
       });
-      const picked = await check({ source: appSource("Weekly digest"), appId: app.appId, bindings: { pipelines: { "Weekly digest": digest.pipelineId } } });
-      expect(picked).toMatchObject({ buttons: { "Weekly digest": digest.pipelineId }, asked: [], changes: ['"Weekly digest" is the pipeline "Weekly digest"'] });
+      const picked = await check({ source: appSource("weekly_digest"), appId: app.appId, bindings: { pipelines: { weekly_digest: digest.pipelineId } } });
+      expect(picked).toMatchObject({ buttons: { weekly_digest: digest.pipelineId }, asked: [], changes: ['"weekly_digest" is the pipeline "Weekly digest"'] });
     });
 
-    it("one held: bound under its name now; another picked, or none, is a change", async () => {
+    it("one held: bound; another picked, or none, is a change", async () => {
       const digest = await newPipeline(pipelineSource("Weekly digest"));
       const other = await newPipeline(pipelineSource("Other"));
-      const app = (await agent.post("/api/apps").send({ source: appSource("Weekly digest") }).expect(201)).body as AppDetailView;
-      expect(await check({ source: appSource("Weekly digest"), appId: app.appId })).toMatchObject({ buttons: { "Weekly digest": digest.pipelineId }, asked: [] });
-      const moved = await check({ source: appSource("Other"), appId: app.appId, bindings: { pipelines: { Other: other.pipelineId } } });
-      expect(moved).toMatchObject({ buttons: { Other: other.pipelineId }, asked: [] });
-      expect(moved.changes).toContain('"Other" is the pipeline "Other"');
-      const none = await check({ source: appSource("Weekly digest"), appId: app.appId, bindings: { pipelines: { "Weekly digest": null } } });
-      expect(none).toMatchObject({ buttons: {}, asked: [], changes: ['"Weekly digest" is no pipeline'] });
+      const app = (await agent.post("/api/apps").send({ source: appSource("weekly_digest") }).expect(201)).body as AppDetailView;
+      expect(await check({ source: appSource("weekly_digest"), appId: app.appId })).toMatchObject({ buttons: { weekly_digest: digest.pipelineId }, asked: [] });
+      const moved = await check({ source: appSource("other"), appId: app.appId, bindings: { pipelines: { other: other.pipelineId } } });
+      expect(moved).toMatchObject({ buttons: { other: other.pipelineId }, asked: [] });
+      expect(moved.changes).toContain('"other" is the pipeline "Other"');
+      const none = await check({ source: appSource("weekly_digest"), appId: app.appId, bindings: { pipelines: { weekly_digest: null } } });
+      expect(none).toMatchObject({ buttons: {}, asked: [], changes: ['"weekly_digest" is no pipeline'] });
     });
 
-    it("a new App's: the pipeline of that name, nothing asked; one picked that isn't there is refused", async () => {
+    it("a new App's: the pipeline of that acronym, nothing asked; one picked that isn't there is refused", async () => {
       const digest = await newPipeline(pipelineSource("Weekly digest"));
-      expect(await check({ source: appSource("Weekly digest") })).toMatchObject({ buttons: { "Weekly digest": digest.pipelineId }, asked: [], changes: [] });
+      expect(await check({ source: appSource("weekly_digest") })).toMatchObject({ buttons: { weekly_digest: digest.pipelineId }, asked: [], changes: [] });
       await agent
         .post("/api/apps/check")
-        .send({ source: appSource("Weekly digest"), bindings: { pipelines: { "Weekly digest": "00000000-0000-4000-8000-000000000000" } } })
+        .send({ source: appSource("weekly_digest"), bindings: { pipelines: { weekly_digest: "00000000-0000-4000-8000-000000000000" } } })
         .expect(404);
     });
 
     it("an App that doesn't read: no buttons, nothing asked", async () => {
-      expect(await check({ source: "name: [" })).toMatchObject({ ok: false, buttons: {}, asked: [] });
+      expect(await check({ source: "title: [" })).toMatchObject({ ok: false, buttons: {}, asked: [] });
     });
   });
 });

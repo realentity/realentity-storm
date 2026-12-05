@@ -85,7 +85,8 @@ describe("bundles", () => {
     const exported = (await agent.get(`/api/bundles/apps/${appId}`).expect(200)).body as BundleExportView;
     expect(exported.filename).toBe("disks.yaml");
     expect(exported.text).toContain("app:\n  title: Disks\n  acronym: disks\n");
-    expect(exported.text).toContain("pipelines:\n  cheapestDisks:\n    fullTitle: Cheapest disks\n    acronym: cheapest_disks\n");
+    // M74-T2c2: keyed by its acronym.
+    expect(exported.text).toContain("pipelines:\n  cheapest_disks:\n    fullTitle: Cheapest disks\n");
     expect((await check(exported.text)).items.map((i) => i.action)).toEqual(["same", "same", "same"]);
 
     // M72-T6: a type's description alone is a change too.
@@ -169,7 +170,7 @@ describe("bundles", () => {
   const WITH_BUTTON = `${APP}pages:
   - list: Disk
     actions:
-      - { label: Fetch, run: Disk prices }
+      - { label: Fetch, run: disk_prices }
 `;
   const rename = async (name: string, to: string) => {
     const { pipelineId } = await db.client.pipeline.findFirstOrThrow({ where: { name } });
@@ -195,19 +196,19 @@ describe("bundles", () => {
     const pipelineId = await rename("Disk prices", "Disk prices daily");
     await rename("Disk prices daily", "Disk prices");
     const pressed = await agent.post(`/api/apps/${appId}/actions/Disk/0`).send({}).expect(404);
-    expect((pressed.body as { message: string }).message).toBe('No pipeline is chosen for "Disk prices": choose it in the App');
+    expect((pressed.body as { message: string }).message).toBe('No pipeline is chosen for "disk_prices": choose it in the App');
 
     // Saved again, the App asks; chosen, the button starts it.
     const asked = (await agent.put(`/api/apps/${appId}`).send({ source: WITH_BUTTON }).expect(409)).body as ReferenceConflictView;
-    expect(asked.questions).toEqual([{ reference: "pipeline", text: "Disk prices", held: null, match: { id: pipelineId, name: "Disk prices" } }]);
-    await agent.put(`/api/apps/${appId}`).send({ source: WITH_BUTTON, bindings: { pipelines: { "Disk prices": pipelineId } } }).expect(200);
+    expect(asked.questions).toEqual([{ reference: "pipeline", text: "disk_prices", held: null, match: { id: pipelineId, name: "Disk prices" } }]);
+    await agent.put(`/api/apps/${appId}`).send({ source: WITH_BUTTON, bindings: { pipelines: { disk_prices: pipelineId } } }).expect(200);
     expect((await pressFetch(appId)).pipelineId).toBe(pipelineId);
   });
 
   it("a pipeline holds by id the one it follows, saved after it in the file", async () => {
     const after = `name: After the prices
 app: disks
-trigger: { on: run.finished, pipeline: Disk prices }
+trigger: { on: run.finished, pipeline: disk_prices }
 steps:
   - id: read
     type: data.read
@@ -217,7 +218,7 @@ steps:
     const follower = await db.client.pipeline.findFirstOrThrow({ where: { name: "After the prices" } });
     const version = await db.client.pipelineVersion.findUniqueOrThrow({ where: { pipelineVersionId: follower.currentVersionId! } });
     const { pipelineId } = await db.client.pipeline.findFirstOrThrow({ where: { name: "Disk prices" } });
-    expect((version.definition as { refs?: { pipelines: Record<string, string> } }).refs?.pipelines).toEqual({ "Disk prices": pipelineId });
+    expect((version.definition as { refs?: { pipelines: Record<string, string> } }).refs?.pipelines).toEqual({ disk_prices: pipelineId });
   });
 
   it("asks what to do with a file that is here already: its next version, or a copy with what refers to it renamed", async () => {
@@ -239,7 +240,9 @@ steps:
       ["Disk prices (2)", "create"],
     ]);
     const copy = (await agent.post("/api/bundles").send({ text: changed, mode: "copy" }).expect(201)).body as BundleCheckView;
-    const { pipelineId } = await db.client.pipeline.findFirstOrThrow({ where: { name: "Disk prices (2)" } });
+    const { pipelineId, acronym } = await db.client.pipeline.findFirstOrThrow({ where: { name: "Disk prices (2)" } });
+    // M74-T2c2: a free acronym, and the copy's button names it so.
+    expect(acronym).toBe("disk_prices_2");
     expect((await pressFetch(copy.items[0].id!)).pipelineId).toBe(pipelineId);
   });
 
@@ -304,7 +307,7 @@ pipelines:
     expect((await pressFetch(appId)).pipelineId).toBe(pipelineId);
     const follower = await db.client.pipeline.findFirstOrThrow({ where: { name: "Disks · After the prices" } });
     const version = await db.client.pipelineVersion.findUniqueOrThrow({ where: { pipelineVersionId: follower.currentVersionId! } });
-    expect((version.definition as { refs?: { pipelines: Record<string, string> } }).refs?.pipelines).toEqual({ "Disks · Prices": pipelineId });
+    expect((version.definition as { refs?: { pipelines: Record<string, string> } }).refs?.pipelines).toEqual({ prices: pipelineId });
     expect((await db.client.app.findUniqueOrThrow({ where: { appId } })).example).toEqual({
       id: "disks",
       needs: [{ kind: "entities", type: "Disk", label: "The disks to watch" }],

@@ -26,7 +26,7 @@ types:
     fields: { id: { type: text }, total: { type: money } }
 uses:
   Bill:
-    from: { app: Bills, type: Bill }
+    from: { app: bills, type: Bill }
     fields: ${fields}
     help: Your bills, for the monthly expense report
 `;
@@ -82,12 +82,18 @@ describe("an App's uses of other Apps' types (M66)", () => {
     expect(await filled(report)).toEqual({ Bill: null });
   });
 
-  it("filled when the App it names starts to fit: renamed to that name, or given the fields; a new use of an App, at its save", async () => {
+  // M74-T2c2: it names the App by its acronym, which a new title doesn't change
+  it("filled when the App it names starts to fit: given the fields, never by a new title; a new use of an App, at its save", async () => {
     const report = await install(REPORT());
     const old = await install(BILLS("Old bills"));
     expect(await filled(report)).toEqual({ Bill: null });
     await agent.put(`/api/apps/${old}`).send({ source: BILLS("Bills") }).expect(200);
+    expect(await filled(report)).toEqual({ Bill: null });
+    const bills = await install(BILLS("Bills").replace("      dueDate: { type: date }\n", ""));
+    expect(await filled(report)).toEqual({ Bill: null });
+    await agent.put(`/api/apps/${bills}`).send({ source: BILLS("Bills") }).expect(200);
     expect(await filled(report)).toEqual({ Bill: "Bills › Bill" });
+    expect((await uses(report))[0].source?.appId).toBe(bills);
 
     // A use added to an App already installed: filled at that save.
     const notes = await install(REPORT("Notes").replace(/uses:[\s\S]*$/, ""));
@@ -128,7 +134,7 @@ describe("an App's uses of other Apps' types (M66)", () => {
     expect(refused.errors).toEqual([{ path: "Bill", message: "Household has no type Payment" }]);
   });
 
-  it("two Apps of the name it gives, or one named otherwise: waits for my choice", async () => {
+  it("an App of another acronym: waits for my choice", async () => {
     await install(BILLS("Home bills"));
     const report = await install(REPORT());
     expect(await filled(report)).toEqual({ Bill: null });

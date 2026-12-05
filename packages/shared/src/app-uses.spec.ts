@@ -27,25 +27,25 @@ types:
 // M66-U1: `uses:` in the App format: a local name, the App and type it names, the fields read
 describe("an App's uses (M66)", () => {
   it("reads a use: from, fields, help, optional", () => {
-    const result = app({ Bill: { from: { app: "Bills", type: "Bill" }, fields: ["issuer", "amount"], help: "For the report", optional: true } });
+    const result = app({ Bill: { from: { app: "bills", type: "Bill" }, fields: ["issuer", "amount"], help: "For the report", optional: true } });
     expect(result.success).toBe(true);
-    expect(result.data?.uses).toEqual({ Bill: { from: { app: "Bills", type: "Bill" }, fields: ["issuer", "amount"], help: "For the report", optional: true } });
-    expect(issues(app({ Bill: { from: { app: "Bills", type: "Bill" }, fields: ["issuer"], optional: "yes" } }))).toEqual([
+    expect(result.data?.uses).toEqual({ Bill: { from: { app: "bills", type: "Bill" }, fields: ["issuer", "amount"], help: "For the report", optional: true } });
+    expect(issues(app({ Bill: { from: { app: "bills", type: "Bill" }, fields: ["issuer"], optional: "yes" } }))).toEqual([
       "uses.Bill.optional: Invalid input: expected boolean, received string",
     ]);
   });
 
   it("refuses a use named as one of its own types, fields named twice or none, and anything else in it", () => {
-    expect(issues(app({ Expense: { from: { app: "Bills", type: "Bill" }, fields: ["issuer"] } }))).toEqual([
+    expect(issues(app({ Expense: { from: { app: "bills", type: "Bill" }, fields: ["issuer"] } }))).toEqual([
       "uses.Expense: \"Expense\" is a type of this App: give the use another name (e.g. BillsExpense)",
     ]);
-    expect(issues(app({ Bill: { from: { app: "Bills", type: "Bill" }, fields: ["issuer", "issuer"] } }))).toEqual(["uses.Bill.fields: a field is named once"]);
-    expect(issues(app({ Bill: { from: { app: "Bills", type: "Bill" }, fields: [] } }))).toEqual(["uses.Bill.fields: at least one field"]);
-    expect(issues(app({ Bill: { from: { app: "Bills", type: "Bill" }, fields: ["issuer"], write: true } }))).toEqual([
+    expect(issues(app({ Bill: { from: { app: "bills", type: "Bill" }, fields: ["issuer", "issuer"] } }))).toEqual(["uses.Bill.fields: a field is named once"]);
+    expect(issues(app({ Bill: { from: { app: "bills", type: "Bill" }, fields: [] } }))).toEqual(["uses.Bill.fields: at least one field"]);
+    expect(issues(app({ Bill: { from: { app: "bills", type: "Bill" }, fields: ["issuer"], write: true } }))).toEqual([
       'uses.Bill: Unrecognized key: "write"',
     ]);
-    expect(issues(app({ bill: { from: { app: "Bills", type: "Bill" }, fields: ["issuer"] } }))).toEqual(["uses.bill: Invalid key in record"]);
-    expect(issues(app({ Bill: { from: { app: "Bills", type: "bill" }, fields: ["issuer"] } }))).toEqual(['uses.Bill.from.type: a type name, e.g. "Bill"']);
+    expect(issues(app({ bill: { from: { app: "bills", type: "Bill" }, fields: ["issuer"] } }))).toEqual(["uses.bill: Invalid key in record"]);
+    expect(issues(app({ Bill: { from: { app: "bills", type: "bill" }, fields: ["issuer"] } }))).toEqual(['uses.Bill.from.type: a type name, e.g. "Bill"']);
   });
 
   it("M66-T6: a field under mine: fits only where it is mine (a field of mine, or a type of mine), and only one it reads", () => {
@@ -64,7 +64,7 @@ types:
     expect(useProblems({ fields: ["email", "phone"], mine: ["email"] }, contacts)).toEqual([]);
     expect(useProblems({ fields: ["email", "phone"], mine: ["email", "phone"] }, contacts)).toEqual(["phone isn't a field of mine there (typed by me)"]);
     expect(useProblems({ fields: ["issuer"], mine: ["issuer"] }, BILL)).toEqual([]);
-    expect(issues(app({ Person: { from: { app: "Contacts", type: "Person" }, fields: ["email"], mine: ["phone"] } }))).toEqual([
+    expect(issues(app({ Person: { from: { app: "contacts", type: "Person" }, fields: ["email"], mine: ["phone"] } }))).toEqual([
       'uses.Person.mine.0: "phone" isn\'t one of its fields (email)',
     ]);
   });
@@ -81,7 +81,7 @@ types:
 
   it("a ref points at a use; never matching through it; an unknown one lists the uses too", () => {
     const expense = (bill: Record<string, unknown>) => ({ Expense: { key: "id", fields: { id: { type: "text" }, parent: { type: "ref", to: "Expense" }, bill: { type: "ref", ...bill } } } });
-    const use = { Bill: { from: { app: "Bills", type: "Bill" }, fields: ["billKey", "issuer"] } };
+    const use = { Bill: { from: { app: "bills", type: "Bill" }, fields: ["billKey", "issuer"] } };
     expect(issues(app(use, expense({ to: "Bill" })))).toEqual([]);
     expect(issues(app(use, { Expense: { key: "id", fields: { id: { type: "text" }, bills: { type: "list", of: "ref", to: "Bill" } } } }))).toEqual([]);
     expect(issues(app(use, expense({ to: "Bill", match: "parent" })))).toEqual(["types.Expense.fields.bill.match: Bill is another App's type (a use): a ref to it can't match"]);
@@ -94,7 +94,7 @@ types:
       AppDefinitionSchema.safeParse({
         name: "Report",
         types: { Expense: { key: "id", fields: { id: { type: "text" }, bill: { type: "ref", to: "Bill" } } }, Note: { key: "id", fields: { id: { type: "text" }, expense: { type: "ref", to: "Expense" }, bill: { type: "ref", to: "Bill" } } } },
-        uses: { Bill: { from: { app: "Bills", type: "Bill" }, fields: ["billKey", "issuer", "dueDate"] } },
+        uses: { Bill: { from: { app: "bills", type: "Bill" }, fields: ["billKey", "issuer", "dueDate"] } },
         pages: [{ list: "Expense", sources }, ...extra],
       });
     expect(
@@ -132,8 +132,8 @@ types:
         name: "Report",
         types,
         uses: {
-          Bill: { from: { app: "Bills", type: "Bill" }, fields: ["issuer"] },
-          Payment: { from: { app: "Bills", type: "Payment" }, fields: ["issuer"] },
+          Bill: { from: { app: "bills", type: "Bill" }, fields: ["issuer"] },
+          Payment: { from: { app: "bills", type: "Payment" }, fields: ["issuer"] },
         },
         pages: [{ list: Object.keys(types)[0], sources }],
       });
@@ -183,7 +183,7 @@ types:
     const definition = AppDefinitionSchema.parse({
       name: "Report",
       types: { Expense: { key: "id", mine: true, fields: { id: { type: "text" }, bill: { type: "ref", to: "Bill" }, note: { type: "ref", to: "Expense" } } } },
-      uses: { Bill: { from: { app: "Bills", type: "Bill" }, fields: ["billKey"] } },
+      uses: { Bill: { from: { app: "bills", type: "Bill" }, fields: ["billKey"] } },
     });
     const form = viewPageOf(definition, "Expense").form;
     expect(form.find((f) => f.field === "bill")).toMatchObject({ ref: "Bill", use: true });
@@ -200,18 +200,18 @@ types:
     fields: { id: { type: text } }
 uses:
   Bill:
-    from: { app: Bills, type: Bill }
+    from: { app: bills, type: Bill }
     fields: [issuer]
 `);
     expect(read.errors).toEqual([]);
     const source = read.documents[0].source;
-    expect(AppDefinitionSchema.parse(parseYaml(source)).uses).toEqual({ Bill: { from: { app: "Bills", type: "Bill" }, fields: ["issuer"] } });
+    expect(AppDefinitionSchema.parse(parseYaml(source)).uses).toEqual({ Bill: { from: { app: "bills", type: "Bill" }, fields: ["issuer"] } });
 
     // Exported with its pipelines and read back: the use is still there, as written.
     const exported = toAppPackage(source, ["name: Report · Sum\napp: Report\nsteps: []\n"]);
-    expect(exported).toContain("uses:\n  Bill:\n    from: { app: Bills, type: Bill }\n    fields: [ issuer ]\n");
+    expect(exported).toContain("uses:\n  Bill:\n    from: { app: bills, type: Bill }\n    fields: [ issuer ]\n");
     const again = readAppPackage(exported);
     expect(again.errors).toEqual([]);
-    expect(AppDefinitionSchema.parse(parseYaml(again.documents[0].source)).uses).toEqual({ Bill: { from: { app: "Bills", type: "Bill" }, fields: ["issuer"] } });
+    expect(AppDefinitionSchema.parse(parseYaml(again.documents[0].source)).uses).toEqual({ Bill: { from: { app: "bills", type: "Bill" }, fields: ["issuer"] } });
   });
 });

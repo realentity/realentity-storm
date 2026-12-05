@@ -15,7 +15,6 @@ import {
   type CompileIssue,
   type CompileResult,
   type DryRunPipelineResponse,
-  withCurrentNames,
   type PipelineDetailView,
   type PipelineSummaryView,
   type PipelineVersionSummaryView,
@@ -87,19 +86,11 @@ export class PipelinesService {
     if (!result.ok || !pipelineId) return { result };
     const current = await this.currentVersion(userId, pipelineId);
     if (!current) return { result };
-    // M39-T5: a rename says what follows it.
     const pipeline = await pipelineResources.tryGet(this.prisma.client, { userId }, { kind: "pipeline", id: pipelineId });
     // M74-T2c1: a text that leaves its acronym out keeps it: no change.
     if (pipeline && result.definition.acronym === undefined) result.definition.acronym = pipeline.acronym;
-    const renamed =
-      pipeline && result.definition.title !== pipeline.name
-        ? { from: pipeline.name, to: result.definition.title, followers: await this.apps.referrersOf(userId, pipelineId) }
-        : undefined;
-    return {
-      result,
-      diff: diffDefinitions(current.definition as unknown as CompiledDefinition, result.definition),
-      ...(renamed ? { renamed } : {}),
-    };
+    // M74-T2c2: what refers to it does so by its acronym: a new title changes nothing there.
+    return { result, diff: diffDefinitions(current.definition as unknown as CompiledDefinition, result.definition) };
   }
 
   async create(userId: string, source: string, options: SaveOptions = {}): Promise<PipelineDetailView> {
@@ -187,7 +178,7 @@ export class PipelinesService {
     const diff = current ? diffDefinitions(current.definition as unknown as CompiledDefinition, compiled.definition) : null;
     // M72-T10: a pipeline chosen otherwise is a change of its own, though the text is the same.
     const bound = current
-      ? boundChanges((current.definition as unknown as CompiledDefinition).refs?.pipelines, compiled.definition.refs?.pipelines ?? {}, (await this.apps.currentNames(userId)).pipelines)
+      ? boundChanges((current.definition as unknown as CompiledDefinition).refs?.pipelines, compiled.definition.refs?.pipelines ?? {}, await this.apps.pipelineTitles(userId))
       : [];
     const summary = diff ? [diff.summary, ...bound, ...compiled.kept].filter(Boolean).join("\n") : null;
     if (diff?.changes.length === 0 && bound.length === 0) throw new UnprocessableEntityException("No changes compared to the current version");
@@ -423,7 +414,7 @@ export class PipelinesService {
       select: { pipelineVersionId: true, version: true, definition: true },
     });
     const byId = new Map(current.map((v) => [v.pipelineVersionId, v]));
-    const apps = await appResources.list(this.prisma.client, { userId }, { select: { appId: true, name: true } });
+    const apps = await appResources.list(this.prisma.client, { userId }, { select: { appId: true, name: true, acronym: true } });
     const latest = await lastRuns(this.prisma, userId);
     return pipelines.map((p) => {
       const version = byId.get(p.currentVersionId ?? "");
@@ -439,13 +430,7 @@ export class PipelinesService {
     if (!pipeline) throw new NotFoundException();
     const current = pipeline.versions.find((v) => v.pipelineVersionId === pipeline.currentVersionId) ?? null;
     const draft = pipeline.versions.find((v) => !v.savedAt) ?? null;
-    // M39-T4: the current version and the draft with the names things have now (the editor opens them); history as saved.
-    const names = await this.apps.currentNames(userId);
-    const now = (v: PipelineVersion) => {
-      const view = versionView(v);
-      return { ...view, definition: withCurrentNames(view.definition, names, pipeline.currentVersionId ? pipeline.name : undefined) };
-    };
-    const apps = await appResources.list(this.prisma.client, { userId }, { select: { appId: true, name: true } });
+    const apps = await appResources.list(this.prisma.client, { userId }, { select: { appId: true, name: true, acronym: true } });
     return {
       ...summary(
         pipeline,
@@ -453,8 +438,8 @@ export class PipelinesService {
         draft !== null,
         appOf((current ?? draft)?.definition as CompiledDefinition | undefined, apps),
       ),
-      current: current ? now(current) : null,
-      draft: draft ? now(draft) : null,
+      current: current ? versionView(current) : null,
+      draft: draft ? versionView(draft) : null,
       versions: pipeline.versions.filter((v) => v.savedAt).map(versionSummary),
       cost: await pipelineCost(this.prisma, pipelineId, (current?.definition as CompiledDefinition | undefined) ?? null),
     };
@@ -505,7 +490,7 @@ export class PipelinesService {
     { app, pipelines = {} }: ReferenceBindings = {},
     keep = false,
   ): Promise<{ result: CompileResult; asked: { message: string; question: ReferenceQuestionView }[]; kept: string[] }> {
-    const heldRefs = held ? { named: namedPipelines(held), refs: held.refs ? held.refs.pipelines : null } : null;
+    const heldRefs = held ? { named: namedPipelines(held), refs: held.refs?.pipelines ?? {} } : null;
     const chosen = app === undefined ? undefined : await this.appChosen(userId, app);
     const result = await this.apps.compileSource(userId, source, chosen, heldRefs, pipelines);
     const asked = result.ok ? [...(result.asked ?? [])] : [];
@@ -648,6 +633,7 @@ function summary(
   p: {
     pipelineId: string;
     name: string;
+    acronym: string;
     enabled: boolean;
     essential: boolean;
     currentVersionId: string | null;
@@ -657,11 +643,12 @@ function summary(
   },
   currentVersion: number | null,
   hasDraft: boolean,
-  app: { appId: string; name: string } | null,
+  app: { appId: string; name: string; acronym: string } | null,
 ): PipelineSummaryView {
   return {
     pipelineId: p.pipelineId,
     name: p.name,
+    acronym: p.acronym,
     enabled: p.enabled,
     essential: p.essential,
     autoApprove: p.autoApproveVersionId !== null && p.autoApproveVersionId === p.currentVersionId,

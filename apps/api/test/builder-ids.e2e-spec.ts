@@ -270,7 +270,7 @@ describe("the builder's Apps and pipelines, by id (M72-T10)", () => {
     const after = await newPipeline({
       name: "After the feed",
       app: "reading_list",
-      trigger: { on: "run.finished", pipeline: "Book feed" },
+      trigger: { on: "run.finished", pipeline: "book_feed" },
       steps: [{ id: "read", type: "data.read", with: { type: "Book" } }],
     });
     await newPipeline(FEED);
@@ -280,7 +280,7 @@ describe("the builder's Apps and pipelines, by id (M72-T10)", () => {
     const pipeline = await db.client.pipeline.findUniqueOrThrow({ where: { pipelineId: after.pipelineId } });
     const version = await db.client.pipelineVersion.findUniqueOrThrow({ where: { pipelineVersionId: pipeline.currentVersionId! } });
     expect((version.definition as unknown as CompiledDefinition).refs?.pipelines).toEqual({});
-    expect(version.changeSummary).toContain('"Book feed" left with no pipeline, as it was: choose it in the editor');
+    expect(version.changeSummary).toContain('"book_feed" left with no pipeline, as it was: choose it in the editor');
   });
 
   // M72-T10: a whole write says what it changes (`changes`: its name now; null: new), never found by the name in it.

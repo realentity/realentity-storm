@@ -40,7 +40,7 @@ types:
     fields: { id: { type: text } }
 uses:
   Bill:
-    from: { app: Bills, type: Bill }
+    from: { app: bills, type: Bill }
     fields: [issuer, amount, dueDate, status, note]
 `;
 

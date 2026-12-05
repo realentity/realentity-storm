@@ -1,7 +1,5 @@
 import { createPrismaConnection, type PrismaConnection } from "@realentity/storm-db";
 import { definitionToSource, type PipelineDetailView } from "@realentity/storm-shared";
-import { readFileSync } from "node:fs";
-import { join } from "node:path";
 import type request from "supertest";
 import { createTestApp, type TestApp } from "./support/test-app";
 
@@ -32,8 +30,6 @@ steps:
     type: llm.generate
     with: { instruction: "Say hi" }
 `;
-
-const BACKFILL = join(__dirname, "../../../packages/db/prisma/migrations/20270508000000_refs_backfill/migration.sql");
 
 // M39: references that survive a rename
 describe("references", () => {
@@ -79,11 +75,11 @@ describe("references", () => {
     );
     const after = await create(`name: After
 app: shelf
-trigger: { on: run.finished, pipeline: Books in }
+trigger: { on: run.finished, pipeline: books_in }
 steps:
   - id: soon
     type: flow.later
-    with: { pipeline: Later, after: 1d }
+    with: { pipeline: later, after: 1d }
 `);
     const version = await db.client.pipelineVersion.findUniqueOrThrow({
       where: {
@@ -92,7 +88,7 @@ steps:
     });
     expect((version.definition as { refs: unknown }).refs).toEqual({
       appId: app.appId,
-      pipelines: { "Books in": saver.pipelineId, Later: later.pipelineId },
+      pipelines: { books_in: saver.pipelineId, later: later.pipelineId },
     });
 
     // A pipeline it names that isn't saved yet: a warning, not a refusal (M72-T10: it starts none until one is chosen).
@@ -100,23 +96,30 @@ steps:
       await agent
         .post("/api/pipelines/compile")
         .send({
-          source: `name: Waits\ntrigger: { on: run.finished, pipeline: Not yet }\nsteps:\n  - id: note\n    type: llm.generate\n    with: { instruction: "Say hi" }\n`,
+          source: `name: Waits\ntrigger: { on: run.finished, pipeline: not_yet }\nsteps:\n  - id: note\n    type: llm.generate\n    with: { instruction: "Say hi" }\n`,
         })
         .expect(200)
     ).body as { result: { ok: boolean; warnings: { message: string }[] } };
     expect(compiled.result.ok).toBe(true);
     expect(compiled.result.warnings.map((w) => w.message)).toContain(
-      'There is no pipeline "Not yet" chosen: it starts none until one is',
+      'There is no pipeline "not_yet" chosen: it starts none until one is',
     );
 
     // An App's buttons: the pipelines they run, by id, with its version.
     const withButton = APP().replace(
       "      title: { type: text }\n",
-      "      title: { type: text }\npages:\n  - list: Book\n    actions:\n      - { label: Fetch now, run: Books in }\n",
+      "      title: { type: text }\npages:\n  - list: Book\n    actions:\n      - { label: Fetch now, run: books_in }\n",
     );
     await agent.put(`/api/apps/${app.appId}`).send({ source: withButton }).expect(200);
     const appVersion = await db.client.appVersion.findFirstOrThrow({ where: { appId: app.appId }, orderBy: { version: "desc" } });
-    expect(appVersion.refs).toEqual({ pipelines: { "Books in": saver.pipelineId } });
+    expect(appVersion.refs).toEqual({ pipelines: { books_in: saver.pipelineId } });
+
+    // M74-T2c2: a title is no reference.
+    const titled = (await agent
+      .post("/api/pipelines/compile")
+      .send({ source: `name: Waits\ntrigger: { on: run.finished, pipeline: Books in }\nsteps:\n  - id: note\n    type: llm.generate\n    with: { instruction: "Say hi" }\n` })
+      .expect(200)).body as { result: { ok: boolean; errors: { path: string; message: string }[] } };
+    expect(titled.result).toMatchObject({ ok: false, errors: [{ path: "trigger.pipeline", message: expect.stringContaining("a pipeline's acronym") as unknown }] });
   });
 
   // M39-T3 (M39-I1's api part): an App renamed under its pipelines: allowed, they stay its own
@@ -144,7 +147,7 @@ steps:
     const saver = await create(SAVER());
     const withButton = APP().replace(
       "      title: { type: text }\n",
-      "      title: { type: text }\npages:\n  - list: Book\n    actions:\n      - { label: Fetch now, run: Books in }\n",
+      "      title: { type: text }\npages:\n  - list: Book\n    actions:\n      - { label: Fetch now, run: books_in }\n",
     );
     await agent.put(`/api/apps/${app.appId}`).send({ source: withButton }).expect(200);
     await agent
@@ -155,16 +158,17 @@ steps:
     expect(run.pipelineId).toBe(saver.pipelineId);
   });
 
-  // M39-T4: what is shown (the editor, the export, the App's YAML) is the names things have now
-  it("shows the names things have now: a renamed App and pipeline in what refers to them, and saves them so", async () => {
+  // M39-T4, M74-T2c2: what is shown (the editor, the export, the App's YAML) is the text as written: a reference is an
+  // acronym, which a new title doesn't change
+  it("shows the text as written: a new title of the App or the pipeline changes nothing in what refers to them", async () => {
     const app = (await agent.post("/api/apps").send({ source: APP() }).expect(201)).body as { appId: string };
     const saver = await create(SAVER());
     const after = await create(
-      `name: After\napp: shelf\ntrigger: { on: run.finished, pipeline: Books in }\nsteps:\n  - id: note\n    type: llm.generate\n    with: { instruction: "Say hi" }\n`,
+      `name: After\napp: shelf\ntrigger: { on: run.finished, pipeline: books_in }\nsteps:\n  - id: note\n    type: llm.generate\n    with: { instruction: "Say hi" }\n`,
     );
     const withButton = APP().replace(
       "      title: { type: text }\n",
-      "      title: { type: text }\npages:\n  - list: Book\n    actions:\n      - { label: Fetch now, run: Books in }\n",
+      "      title: { type: text }\npages:\n  - list: Book\n    actions:\n      - { label: Fetch now, run: books_in }\n",
     );
     await agent.put(`/api/apps/${app.appId}`).send({ source: withButton }).expect(200);
     await agent
@@ -177,87 +181,32 @@ steps:
       .expect(201);
 
     const shown = (await agent.get(`/api/pipelines/${after.pipelineId}`).expect(200)).body as PipelineDetailView;
-    // M74-T2c1: the App by its acronym, which its rename didn't change.
-    expect(shown.current!.definition).toMatchObject({ app: "shelf", trigger: { on: "run.finished", pipeline: "Books fetched" } });
+    expect(shown.current!.definition).toMatchObject({ app: "shelf", trigger: { on: "run.finished", pipeline: "books_in" } });
     const exported = (await agent.get(`/api/bundles/pipelines/${after.pipelineId}`).expect(200)).body as { text: string };
     expect(exported.text).toContain("app: shelf\n");
-    expect(exported.text).toContain("pipeline: Books fetched");
+    expect(exported.text).toContain("pipeline: books_in");
     const appShown = (await agent.get(`/api/apps/${app.appId}`).expect(200)).body as { source: string };
-    expect(appShown.source).toContain("run: Books fetched");
+    expect(appShown.source).toContain("run: books_in");
 
-    // What the editor shows saves as it is: the names now are what the next version is saved with.
+    // What the editor shows saves as it is, still bound to the same one.
     const source = definitionToSource(shown.current!.definition).replace("Say hi", "Say hello");
     await agent.post(`/api/pipelines/${after.pipelineId}/versions`).send({ source }).expect(201);
+    const p = await db.client.pipeline.findUniqueOrThrow({ where: { pipelineId: after.pipelineId } });
+    const version = await db.client.pipelineVersion.findUniqueOrThrow({ where: { pipelineVersionId: p.currentVersionId! } });
+    expect((version.definition as { refs: { pipelines: unknown } }).refs.pipelines).toEqual({ books_in: saver.pipelineId });
   });
 
-  // M39-T5: a rename says what follows it, before Save
-  it("a rename in the editors says what refers to what is renamed", async () => {
+  // M39-T5 replaced (M74-T2c2): a new title has nothing that follows it, so the editors say nothing of it
+  it("a new title in the editors says nothing of what refers to it: that is by acronym", async () => {
     const app = (await agent.post("/api/apps").send({ source: APP() }).expect(201)).body as { appId: string };
     const saver = await create(SAVER());
-    await create(
-      `name: After\napp: shelf\ntrigger: { on: run.finished, pipeline: Books in }\nsteps:\n  - id: note\n    type: llm.generate\n    with: { instruction: "Say hi" }\n`,
-    );
-    const withButton = APP().replace(
-      "      title: { type: text }\n",
-      "      title: { type: text }\npages:\n  - list: Book\n    actions:\n      - { label: Fetch now, run: Books in }\n",
-    );
-    await agent.put(`/api/apps/${app.appId}`).send({ source: withButton }).expect(200);
-
-    const compiled = (
-      await agent
-        .post("/api/pipelines/compile")
-        .send({ source: SAVER("Books fetched"), pipelineId: saver.pipelineId })
-        .expect(200)
-    ).body as { renamed?: unknown };
-    expect(compiled.renamed).toEqual({
-      from: "Books in",
-      to: "Books fetched",
-      followers: ['"After" (its trigger)', 'a button of "Shelf"'],
-    });
-    const same = (await agent.post("/api/pipelines/compile").send({ source: SAVER(), pipelineId: saver.pipelineId }).expect(200)).body as {
+    const compiled = (await agent.post("/api/pipelines/compile").send({ source: SAVER("Books fetched"), pipelineId: saver.pipelineId }).expect(200)).body as {
       renamed?: unknown;
+      diff?: unknown;
     };
-    expect(same.renamed).toBeUndefined();
-
-    const checked = (
-      await agent
-        .post("/api/apps/check")
-        .send({ source: withButton.replace("name: Shelf", "name: Library"), appId: app.appId })
-        .expect(201)
-    ).body as { renamed?: unknown };
-    // M74-T2c1: an App's rename changes its title only: nothing that names it (by its acronym) follows.
+    expect(compiled.renamed).toBeUndefined();
+    expect(compiled.diff).toBeDefined();
+    const checked = (await agent.post("/api/apps/check").send({ source: APP("Library"), appId: app.appId }).expect(201)).body as { renamed?: unknown };
     expect(checked.renamed).toBeUndefined();
-  });
-
-  // M39-T3: what was saved before M39 gets its refs from the backfill
-  it("the backfill gives versions saved before M39 their refs", async () => {
-    const app = (await agent.post("/api/apps").send({ source: APP() }).expect(201)).body as { appId: string };
-    const saver = await create(SAVER());
-    const after = await create(
-      `name: After\napp: shelf\ntrigger: { on: run.finished, pipeline: Books in }\nsteps:\n  - id: note\n    type: llm.generate\n    with: { instruction: "Say hi" }\n`,
-    );
-    const withButton = APP().replace(
-      "      title: { type: text }\n",
-      "      title: { type: text }\npages:\n  - list: Book\n    actions:\n      - { label: Fetch now, run: Books in }\n",
-    );
-    await agent.put(`/api/apps/${app.appId}`).send({ source: withButton }).expect(200);
-    // As they were before M39: without refs, naming their App by its name (M74-T2c1: by its acronym since).
-    await db.client.$executeRawUnsafe(`UPDATE "PipelineVersions" SET definition = definition - 'refs'`);
-    await db.client.$executeRawUnsafe(`UPDATE "PipelineVersions" SET definition = jsonb_set(definition, '{app}', '"Shelf"') WHERE definition ? 'app'`);
-    await db.client.$executeRawUnsafe(`UPDATE "AppVersions" SET refs = NULL`);
-
-    const sql = readFileSync(BACKFILL, "utf8").replace(/^--.*$/gm, "");
-    for (const statement of sql.split(/;\s*\n/).filter((s) => s.trim())) await db.client.$executeRawUnsafe(statement);
-
-    const definitionOf = async (pipelineId: string) => {
-      const p = await db.client.pipeline.findUniqueOrThrow({ where: { pipelineId } });
-      return (await db.client.pipelineVersion.findUniqueOrThrow({ where: { pipelineVersionId: p.currentVersionId! } })).definition as {
-        refs: unknown;
-      };
-    };
-    expect((await definitionOf(after.pipelineId)).refs).toEqual({ appId: app.appId, pipelines: { "Books in": saver.pipelineId } });
-    expect((await definitionOf(saver.pipelineId)).refs).toEqual({ appId: app.appId, pipelines: {} });
-    const appVersion = await db.client.appVersion.findFirstOrThrow({ where: { appId: app.appId }, orderBy: { version: "desc" } });
-    expect(appVersion.refs).toEqual({ pipelines: { "Books in": saver.pipelineId } });
   });
 });

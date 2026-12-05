@@ -198,10 +198,11 @@ describe("apps", () => {
     const listed = ((await agent.get("/api/pipelines").expect(200)).body as PipelineDetailView[]).find(
       (p) => p.pipelineId === pipeline.pipelineId,
     );
-    expect(listed?.app).toEqual({ appId: app.appId, name: "Jobs" });
+    expect(listed?.app).toEqual({ appId: app.appId, name: "Jobs", acronym: "job_search" });
     expect(((await agent.get(`/api/pipelines/${pipeline.pipelineId}`).expect(200)).body as PipelineDetailView).app).toEqual({
       appId: app.appId,
       name: "Jobs",
+      acronym: "job_search",
     });
     // One in no App: none.
     const alone = (

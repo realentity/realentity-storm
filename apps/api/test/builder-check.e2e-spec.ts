@@ -38,7 +38,7 @@ types:
     fields: { id: { type: text } }
 uses:
   Book:
-    from: { app: Reading list, type: Book }
+    from: { app: reading_list, type: Book }
     fields: [title, author]
 `;
 // M74-T2c1: titles may repeat; what Save refuses is an acronym another has.
@@ -103,6 +103,29 @@ describe("the builder's check", () => {
     pipelines: await db.client.pipelineVersion.count(),
     drafts: await db.client.appDraftVersion.count(),
     runs: await db.client.run.count(),
+  });
+
+  // M74-T2c2: a pipeline's acronym is free among all the user's pipelines; one its text leaves out is made free, as an
+  // install's are, and what names it follows: nothing is left bound to none.
+  it("a pipeline whose title makes an acronym another App's pipeline has is saved under a free one, what names it bound to it", async () => {
+    await takeName();
+    const chat = await plannedChat();
+    const withButton = `${READING}pages:\n  - list: Book\n    actions:\n      - { label: Fetch, run: book_feed }\n`;
+    const after = { name: "By author", app: "reading_list", trigger: { on: "run.finished", pipeline: "book_feed" }, steps: [{ id: "read", type: "data.read", with: { type: "Book" } }] };
+    llm.answer(create("app", withButton), create("pipeline", COLLECT), create("pipeline", after), say("The App, its feed and what follows it."));
+    const built = await send(chat.chatId, "Agreed.");
+    expect(answer(built).appProposal?.check).toEqual({ errors: [], warnings: [] });
+    await saveApp(built).expect(201);
+
+    const app = await db.client.app.findFirstOrThrow({ where: { acronym: "reading_list" } });
+    const feed = await db.client.pipeline.findFirstOrThrow({ where: { appId: app.appId, name: "Book feed" } });
+    expect(feed.acronym).toBe("book_feed_2");
+    const version = await db.client.appVersion.findUniqueOrThrow({ where: { appVersionId: app.currentVersionId! } });
+    expect(version.source).toContain("run: book_feed_2");
+    expect(version.refs).toEqual({ pipelines: { book_feed_2: feed.pipelineId } });
+    const follower = await db.client.pipeline.findFirstOrThrow({ where: { appId: app.appId, name: "By author" } });
+    const followed = await db.client.pipelineVersion.findUniqueOrThrow({ where: { pipelineVersionId: follower.currentVersionId! } });
+    expect(followed.definition).toMatchObject({ trigger: { pipeline: "book_feed_2" }, refs: { pipelines: { book_feed_2: feed.pipelineId } } });
   });
 
   it("what it made fits together: said on its card, no call more", async () => {

@@ -9,9 +9,11 @@ const pipeline = (
   name: string,
   trigger: CompiledDefinition["trigger"],
   steps: [string, Record<string, unknown>?][],
+  acronym = pipelineId,
 ): AppMapPipeline => ({
   pipelineId,
   name,
+  acronym,
   enabled: true,
   definition: { trigger, steps: steps.map(([type, w], i) => ({ id: `s${i}`, type, with: w ?? {} })) },
 });
@@ -19,10 +21,14 @@ const pipeline = (
 // M37-T4: the map of an App: what starts its pipelines, what they write and read, its pages and their buttons
 describe("an App's map (M37-T4)", () => {
   it("shows Tables: Table growth on a schedule writing Table, Count now on its list starting it", () => {
-    const growth = pipeline("g", "Tables · Growth", { schedule: "0 * * * *", tz: "Europe/Sofia" }, [
-      ["db.query"],
-      ["data.save", { type: "Table", items: "{{counts.items}}" }],
-    ]);
+    // M74-T2c2: its list's button names it by its acronym.
+    const growth = pipeline(
+      "g",
+      "Tables · Growth",
+      { schedule: "0 * * * *", tz: "Europe/Sofia" },
+      [["db.query"], ["data.save", { type: "Table", items: "{{counts.items}}" }]],
+      "table_growth",
+    );
     const map = appMap(app("tables.yaml"), [growth], { Table: 12 });
     expect(map.triggers).toEqual([{ id: "trigger:g", label: "on a schedule: 0 * * * *" }]);
     expect(map.types).toEqual([expect.objectContaining({ id: "type:Table", entities: 12, detail: "12 kept" })]);
@@ -73,7 +79,7 @@ types:
     key: id
     fields: { id: { type: text }, bill: { type: ref, to: Bill } }
 uses:
-  Bill: { from: { app: Bills, type: Bill }, fields: [billKey, issuer] }
+  Bill: { from: { app: bills, type: Bill }, fields: [billKey, issuer] }
 pages:
   - list: Expense
     sources: { bills: { from: Bill } }

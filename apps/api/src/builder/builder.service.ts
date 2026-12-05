@@ -4,7 +4,6 @@ import { apps as appResources, Integrations, pipelines as pipelineResources } fr
 import { hasCost, ModelRouter, type ChatMessage, type LlmChat, type LlmUsage } from "@realentity/storm-llm";
 import {
   definitionToSource,
-  withCurrentNames,
   EFFORTS,
   type BuilderChatFilter,
   type BuilderCheckView,
@@ -399,11 +398,7 @@ export class BuilderService {
     const history = transcripts(firstKept ? answered.slice(answered.indexOf(firstKept)) : answered);
     const state = chatState(transcripts(answered));
     const current = await this.currentVersion(userId, chat.pipelineId);
-    // M39-T4: the builder sees, and its proposals are compared with, the names things have now.
-    const pipelineRow = chat.pipelineId ? await pipelineResources.tryGet(this.prisma.client, { userId }, { kind: "pipeline", id: chat.pipelineId }) : null;
-    const currentDefinition = current
-      ? withCurrentNames(current.definition as unknown as CompiledDefinition, await this.apps.currentNames(userId), pipelineRow?.name)
-      : null;
+    const currentDefinition = current ? (current.definition as unknown as CompiledDefinition) : null;
 
     // What the builder sees: the current version when it hasn't seen it yet, a suggestion to apply, the user's message.
     const parts: string[] = [];

@@ -32,7 +32,7 @@ pages:
     group: { by: status, totals: [{ field: salary, when: { status: [applied, interview] } }] }
   - view: Job
     actions:
-      - { label: Apply, run: Apply, when: { status: new } }
+      - { label: Apply, run: apply, when: { status: new } }
 `;
 
 const valid = (source: string) => {

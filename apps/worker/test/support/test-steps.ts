@@ -1,4 +1,4 @@
-import { acronymFromTitle, freeAcronym } from "@realentity/storm-shared";
+import { acronymFromTitle, freeAcronym, namedPipelines, readPipelineRef } from "@realentity/storm-shared";
 import { type Prisma, type PrismaClient } from "@realentity/storm-db";
 import { defaultCatalog, PipelineCompiler, type CompileContext, type StepDefinition } from "@realentity/storm-steps";
 import { z } from "zod";
@@ -75,9 +75,27 @@ export async function createVersion(prisma: PrismaClient, userId: string, source
   // M74-T2c1: its title as written; its acronym as its text asks, else made from its title, free among the user's.
   const name = result.definition.title;
   const taken = new Set((await prisma.pipeline.findMany({ where: { userId }, select: { acronym: true } })).map((p) => p.acronym));
-  const acronym = result.definition.acronym ?? freeAcronym(acronymFromTitle(name) ?? "pipeline", taken);
+  // A test saves the same example more than once: as asked when free, else the next free one.
+  const acronym = freeAcronym(result.definition.acronym ?? acronymFromTitle(name) ?? "pipeline", taken);
   result.definition.acronym = acronym;
-  const pipeline = await prisma.pipeline.create({ data: { userId, name, acronym } });
+  // M74-T2c2: what it names, by id, as a save binds it: its App by acronym; a pipeline by acronym, its App's, else one of
+  // no App's (`app/pipeline`: that App's).
+  const apps = await prisma.app.findMany({ where: { userId }, select: { appId: true, acronym: true } });
+  const appId = result.definition.app ? (apps.find((a) => a.acronym === result.definition.app)?.appId ?? null) : null;
+  const saved = await prisma.pipeline.findMany({ where: { userId }, select: { pipelineId: true, acronym: true, appId: true } });
+  const named = (text: string) => {
+    const ref = readPipelineRef(text);
+    if (!ref) return undefined;
+    const inApp = (id: string | null) => saved.find((p) => p.appId === id && p.acronym === ref.acronym)?.pipelineId;
+    if (ref.app !== null) {
+      const other = apps.find((a) => a.acronym === ref.app)?.appId;
+      return other ? inApp(other) : undefined;
+    }
+    return (appId ? inApp(appId) : undefined) ?? inApp(null);
+  };
+  const pipelines = Object.fromEntries(namedPipelines(result.definition).flatMap((text) => (named(text) ? [[text, named(text)!]] : [])));
+  result.definition.refs = { ...(appId ? { appId } : {}), pipelines };
+  const pipeline = await prisma.pipeline.create({ data: { userId, name, acronym, appId } });
   const v = await prisma.pipelineVersion.create({
     data: {
       pipelineId: pipeline.pipelineId,

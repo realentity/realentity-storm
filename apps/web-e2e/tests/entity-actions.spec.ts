@@ -34,7 +34,7 @@ pages:
     menu: { label: "${label}" }
   - view: Job
     actions:
-      - { label: Apply, run: "${submit}", when: { status: favorite }, confirm: "Apply to this job?" }
+      - { label: Apply, run: ${acronymOf(submit)}, when: { status: favorite }, confirm: "Apply to this job?" }
 `;
   const created = await page.request.post("/api/apps", { data: { source: appSource } });
   expect(created.status(), await created.text()).toBe(201);
@@ -49,7 +49,7 @@ steps:
     with: { to: "me@example.org", body: "Applying to {{trigger.item.title}}: {{trigger.item.comments}}" }
 `,
   );
-  await chooseForButtons(page, ((await created.json()) as { appId: string }).appId, appSource, { [submit]: submitted.pipelineId });
+  await chooseForButtons(page, ((await created.json()) as { appId: string }).appId, appSource, { [acronymOf(submit)]: submitted.pipelineId });
   const collect = await createPipeline(
     page,
     `name: ${unique("Job collect")}
@@ -220,12 +220,12 @@ test("Server ops: a monitor added on its form, checked by Check now: its status,
   const read = (file: string) => exampleYaml(file);
   const name = unique("Server ops");
   const checks = unique("Check monitors");
-  const app = read("apps/server-ops.yaml").replace("title: Server ops\nacronym: server_ops\n", `title: ${name}\nacronym: ${acronymOf(name)}\n`).replace("run: Server ops · Check monitors }", `run: "${checks}" }`);
+  const app = read("apps/server-ops.yaml").replace("title: Server ops\nacronym: server_ops\n", `title: ${name}\nacronym: ${acronymOf(name)}\n`);
   const created = await page.request.post("/api/apps", { data: { source: app } });
   expect(created.status(), await created.text()).toBe(201);
   const appId = ((await created.json()) as { appId: string }).appId;
   const checker = await createPipeline(page, read("check-monitors.yaml").replace("title: Server ops · Check monitors", `title: ${checks}`).replace("app: server_ops", `app: ${acronymOf(name)}`));
-  await chooseForButtons(page, appId, app, { [checks]: checker.pipelineId });
+  await chooseForButtons(page, appId, app, { check_monitors: checker.pipelineId });
 
   await page.goto(`/a/${appId}/Monitor`);
   for (const [monitor, url] of [

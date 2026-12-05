@@ -39,8 +39,8 @@ const jobSearch = AppDefinitionSchema.parse({
   },
   pages: [
     { form: "Job", fields: ["comments", "favorite"] },
-    { view: "Job", actions: [{ label: "Apply", run: "Job submit", when: { status: "favorite" }, confirm: "Apply?" }] },
-    { list: "Job", actions: [{ label: "Check now", run: "Job Search collect" }] },
+    { view: "Job", actions: [{ label: "Apply", run: "job_submit", when: { status: "favorite" }, confirm: "Apply?" }] },
+    { list: "Job", actions: [{ label: "Check now", run: "job_search_collect" }] },
   ],
 });
 
@@ -93,8 +93,8 @@ describe("forms, stages and buttons (M32)", () => {
         {
           view: "Job",
           actions: [
-            { label: "Go", run: "X", when: { nope: "a" } },
-            { label: "Go", run: "Y" },
+            { label: "Go", run: "x", when: { nope: "a" } },
+            { label: "Go", run: "y" },
           ],
         },
       ],

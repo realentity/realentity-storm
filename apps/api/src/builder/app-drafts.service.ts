@@ -2,6 +2,7 @@ import { apps as appResources, pipelines as pipelineResources, Prisma, type AppD
 import {
   checkAppSource,
   definitionToSource,
+  freePipelineAcronyms,
   appAcronym,
   readAppSource,
   setAppProperty,
@@ -58,6 +59,33 @@ export interface DraftChange {
 type Whole = Pick<OpenDraft, "appId" | "source" | "pipelines">;
 
 /**
+ * M74-T2c2: a draft's App and pipelines as Save writes them: each new pipeline under an acronym free among the user's
+ * (`saved`), what names it following; one the draft changes keeps its own. The App as written when nothing follows.
+ */
+function freedSources(
+  whole: Whole,
+  app: AppDefinition,
+  acronym: string,
+  saved: readonly { pipelineId: string; acronym: string }[],
+): { app: string; pipelines: string[] } {
+  const pipelines = whole.pipelines.map((p) => definitionToSource(p.definition));
+  // Its App's acronym written in, for what names its pipelines as `app/pipeline` (a text may leave it out).
+  const appSource = app.acronym === acronym ? whole.source : setAppProperty(whole.source, "acronym", acronym);
+  const kept = Object.fromEntries(
+    whole.pipelines.flatMap((p) => {
+      const own = p.pipelineId ? saved.find((s) => s.pipelineId === p.pipelineId) : undefined;
+      return own ? [[p.definition.title, own.acronym]] : [];
+    }),
+  );
+  const documents = [
+    { kind: "app" as const, name: app.title, source: appSource, line: 1 },
+    ...whole.pipelines.map((p, i) => ({ kind: "pipeline" as const, name: p.definition.title, source: pipelines[i], line: 1 })),
+  ];
+  const sources = freePipelineAcronyms(documents, saved.map((s) => s.acronym), kept);
+  return { app: sources[0] === appSource ? whole.source : sources[0], pipelines: sources.slice(1) };
+}
+
+/**
  * M72-T4: a draft checked whole against what is saved now, nothing written: what Save refuses, and what it asks about
  * first. The one check of Save and of the builder's `check`, so they agree.
  */
@@ -66,6 +94,8 @@ interface WholeCheck {
   existing: { appId: string; definition: AppDefinition } | null;
   /** Whether Save makes a version of the App. */
   appChanges: boolean;
+  /** M74-T2c2: the App's text as Save writes it: its buttons naming its pipelines by the acronyms they are saved with. */
+  appSource: string;
   /** Its pipelines as Save writes them: a new one (no id), the next version of one, or nothing (not changed). */
   writes: { name: string; source: string; pipelineId: string | null; changed: boolean }[];
   /** Its pipelines that don't compile against its App. */
@@ -243,18 +273,18 @@ export class AppDraftsService {
 
     const names = latest.pipelines.map((p) => p.definition.title);
     let appId = checked.existing?.appId ?? null;
-    if (!appId) appId = (await this.apps.create(userId, latest.source)).appId;
+    if (!appId) appId = (await this.apps.create(userId, checked.appSource)).appId;
     // Its other pipelines and its data were checked against it, and are again there; the draft's next versions follow.
-    else if (checked.appChanges) await this.apps.save(userId, appId, latest.source, { savedWith: names, keep: true });
+    else if (checked.appChanges) await this.apps.save(userId, appId, checked.appSource, { savedWith: names, keep: true });
     // M72-T10: in this App, by its id; what they name of each other bound among themselves once all are saved.
-    const saved: Record<string, string> = {};
-    for (const { name, source, pipelineId, changed } of checked.writes) {
+    const saved: string[] = [];
+    for (const { source, pipelineId, changed } of checked.writes) {
       // A save of several asks nothing: what it would ask is kept as held, and said in the version (decided 2026-12-04).
       const options = { builderChatId: chatId ?? undefined, app: appId, keep: true };
-      if (!pipelineId) saved[name] = (await this.pipelines.create(userId, source, options)).pipelineId;
+      if (!pipelineId) saved.push((await this.pipelines.create(userId, source, options)).pipelineId);
       else {
         if (changed) await this.pipelines.addVersion(userId, pipelineId, source, options);
-        saved[name] = pipelineId;
+        saved.push(pipelineId);
       }
     }
     await this.apps.bindWithin(userId, appId, saved);
@@ -309,14 +339,18 @@ export class AppDraftsService {
     const otherApp = !existing && app.acronym !== undefined ? apps.find((a) => a.acronym === app.acronym) : undefined;
     if (otherApp) taken.push(`"${app.acronym}" is the acronym of another App of yours ("${otherApp.name}"): give this one another, or leave it out`);
     const asked = whole.pipelines.filter((p) => !p.pipelineId && p.definition.acronym !== undefined);
-    const acronyms = asked.length > 0 ? await pipelineResources.list(this.prisma.client, { userId }, { select: { acronym: true, name: true } }) : [];
+    const acronyms = await pipelineResources.list(this.prisma.client, { userId }, { select: { pipelineId: true, acronym: true, name: true } });
     for (const { definition } of asked) {
       const other = acronyms.find((p) => p.acronym === definition.acronym);
       if (other) taken.push(`"${definition.acronym}" is the acronym of another pipeline of yours ("${other.name}"): give this one another, or leave it out`);
     }
-    for (const { definition, pipelineId } of whole.pipelines) {
-      const source = definitionToSource(definition);
+    // M74-T2c2: a pipeline's acronym is free among all the user's: a new one whose text leaves it out, and whose title
+    // proposes one that is taken, gets a free one ("sync_2"), and what the draft names it by follows (as an install's).
+    const free = freedSources(whole, app, acronym, acronyms);
+    for (const [i, { definition: written, pipelineId }] of whole.pipelines.entries()) {
+      const source = free.pipelines[i];
       const result = await this.apps.compileWith(source, { ...app, acronym });
+      const definition = result.ok ? result.definition : written;
       if (!result.ok) compile.push(...result.errors.map((e) => ({ path: `${definition.title}: ${e.path}`, message: e.message })));
       const pipeline = pipelineId ? pipelines.find((p) => p.pipelineId === pipelineId) : undefined;
       const version = pipeline && versions.find((v) => v.pipelineVersionId === pipeline.currentVersionId);
@@ -347,6 +381,7 @@ export class AppDraftsService {
     return {
       existing,
       appChanges,
+      appSource: free.app,
       writes,
       compile,
       taken,

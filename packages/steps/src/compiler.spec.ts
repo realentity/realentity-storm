@@ -532,8 +532,21 @@ steps:
   });
 
   describe("triggers (M12-T1/T2)", () => {
-    const after = { on: "run.finished", pipeline: "Jobs" };
+    const after = { on: "run.finished", pipeline: "jobs" };
     const tell = (text: string) => [{ id: "n", type: "notify.telegram", with: { text } }];
+
+    // M74-T2c2: another pipeline by its acronym (another App's: app/pipeline), never by its title.
+    it("names the pipeline a run.finished or a flow.later starts by its acronym", () => {
+      ok(compiler.compile(pipeline(tell("x"), { trigger: { on: "run.finished", pipeline: "job_search/jobs" } })));
+      const errors = (trigger: unknown) => errorsOf(compiler.compile(pipeline(tell("x"), { trigger }))).join("; ");
+      expect(errors({ on: "run.finished", pipeline: "Jobs daily" })).toMatch(/trigger.*a pipeline's acronym/);
+      const starting = (target: string) => compiler.compile(pipeline([{ id: "l", type: "flow.later", with: { pipeline: target, after: "1d" } }]));
+      const later = (target: string) => errorsOf(starting(target)).join("; ");
+      ok(starting("follow_up"));
+      ok(starting("job_search/follow_up"));
+      expect(later("Follow up")).toMatch(/pipeline: a pipeline's acronym/);
+      expect(later("a/b/c")).toMatch(/pipeline: a pipeline's acronym/);
+    });
 
     it("accepts event and webhook triggers and rejects unknown events and filters", () => {
       ok(compiler.compile(pipeline(tell("x"), { trigger: after })));

@@ -21,7 +21,7 @@ steps:
 
 const AFTER_SEARCH = `
 name: After search
-trigger: { on: run.finished, pipeline: Search }
+trigger: { on: run.finished, pipeline: search }
 steps:
   - id: note
     type: test.note
@@ -30,7 +30,7 @@ steps:
 
 const LOOP = `
 name: Loop
-trigger: { on: run.finished, pipeline: Loop }
+trigger: { on: run.finished, pipeline: loop }
 steps:
   - id: note
     type: test.note
@@ -131,6 +131,13 @@ describe("M12: event and webhook triggers", () => {
     return versionId;
   }
 
+  /** M74-T2c2: as the api binds it: what it names, by id (`pipelines`, by acronym). */
+  async function holding(versionId: string, pipelines: Record<string, string>): Promise<string> {
+    await db.client
+      .$executeRaw`UPDATE "PipelineVersions" SET definition = definition || ${JSON.stringify({ refs: { pipelines } })}::jsonb WHERE "pipelineVersionId" = ${versionId}::uuid`;
+    return versionId;
+  }
+
   async function runsOf(name: string) {
     return db.client.run.findMany({ where: { pipelineVersion: { pipeline: { name } } }, orderBy: { startedAt: "asc" } });
   }
@@ -150,8 +157,10 @@ describe("M12: event and webhook triggers", () => {
 
   it("M12-I1: Search finishes → After search runs with its outputs in {{trigger}}", async () => {
     await handlers.consume({ concurrency: 1, pollingIntervalSeconds: 0.5 });
+    // M74-T2c2: saved after the one it names, so it is bound to it by its acronym.
+    const searchVersion = await enabled(SEARCH);
     await enabled(AFTER_SEARCH);
-    const runId = await runner.start(await enabled(SEARCH), { trigger: "manual" });
+    const runId = await runner.start(searchVersion, { trigger: "manual" });
     await queue.enqueueRun({ runId, headed: false });
 
     await until(finished("After search"), "After search to finish");
@@ -163,13 +172,8 @@ describe("M12: event and webhook triggers", () => {
   // M72-T10 (references by id): nothing binds itself later
   it("follows the pipeline it holds by id, whatever finishes under its name; one it holds none for follows none", async () => {
     const searchId = randomUUID();
-    const holds = async (source: string, pipelines: Record<string, string>) => {
-      const versionId = await enabled(source);
-      await db.client
-        .$executeRaw`UPDATE "PipelineVersions" SET definition = definition || ${JSON.stringify({ refs: { pipelines } })}::jsonb WHERE "pipelineVersionId" = ${versionId}::uuid`;
-      return versionId;
-    };
-    const bound = await holds(AFTER_SEARCH, { Search: searchId });
+    const holds = async (source: string, pipelines: Record<string, string>) => holding(await enabled(source), pipelines);
+    const bound = await holds(AFTER_SEARCH, { search: searchId });
     await holds(AFTER_SEARCH.replace("name: After search", "name: After search too"), {});
     const event = (pipelineId: string): EventJob => ({
       userId,
@@ -184,16 +188,18 @@ describe("M12: event and webhook triggers", () => {
   });
 
   it("starts only enabled pipelines whose filter matches, and nothing with the kill switch on", async () => {
-    const versionId = await createVersion(db.client, userId, AFTER_SEARCH);
     const source = { runId: "00000000-0000-4000-8000-000000000001", pipelineId: "00000000-0000-4000-8000-000000000002", depth: 0 };
-    const event = (data: Record<string, unknown>): EventJob => ({ userId, event: "run.finished", data, source });
+    const versionId = await holding(await createVersion(db.client, userId, AFTER_SEARCH), { search: source.pipelineId });
+    const event = (data: Record<string, unknown>, from = source): EventJob => ({ userId, event: "run.finished", data, source: from });
     // Saved but not enabled.
     expect(await triggers.fire(event({ pipeline: "Search", status: "DONE", outputs: {} }))).toEqual([]);
 
     const { pipelineId } = await db.client.pipelineVersion.findUniqueOrThrow({ where: { pipelineVersionId: versionId } });
     await db.client.pipeline.update({ where: { pipelineId }, data: { enabled: true } });
     expect(await triggers.fire(event({ pipeline: "Search", status: "FAILED", outputs: {} }))).toEqual([]);
-    expect(await triggers.fire(event({ pipeline: "Other", status: "DONE", outputs: {} }))).toEqual([]);
+    // Another pipeline finished, though under the name it follows.
+    const other = { ...source, pipelineId: "00000000-0000-4000-8000-000000000003" };
+    expect(await triggers.fire(event({ pipeline: "Search", status: "DONE", outputs: {} }, other))).toEqual([]);
 
     await db.client.userSetting.create({ data: { userId, paused: true } });
     expect(await triggers.fire(event({ pipeline: "Search", status: "DONE", outputs: {} }))).toEqual([]);
@@ -204,10 +210,8 @@ describe("M12: event and webhook triggers", () => {
   // M39-T3: what an event is about is matched by the ids the version was saved with, so a rename breaks nothing
   it("matches the pipeline and the App by id: renamed, they still start it; another of the old name doesn't", async () => {
     const searchId = "00000000-0000-4000-8000-0000000000a1";
-    const versionId = await enabled(AFTER_SEARCH);
     // As the api saves it (M39-T2): the pipeline it names, by id.
-    await db.client
-      .$executeRaw`UPDATE "PipelineVersions" SET definition = definition || ${JSON.stringify({ refs: { pipelines: { Search: searchId } } })}::jsonb WHERE "pipelineVersionId" = ${versionId}::uuid`;
+    await holding(await enabled(AFTER_SEARCH), { search: searchId });
     const finishedBy = (pipelineId: string, name: string): EventJob => ({
       userId,
       event: "run.finished",
@@ -247,6 +251,9 @@ describe("M12: event and webhook triggers", () => {
     await handlers.consume({ concurrency: 1, pollingIntervalSeconds: 0.5 });
     const loop = await enabled(LOOP);
     const runId = await runner.start(loop, { trigger: "manual" });
+    // Bound to itself (as a save after its first would bind it): still never started by its own run.
+    const { pipelineId: loopId } = await db.client.pipelineVersion.findUniqueOrThrow({ where: { pipelineVersionId: loop } });
+    await holding(loop, { loop: loopId });
     await queue.enqueueRun({ runId, headed: false });
     await until(async () => events.length === 1, "the run.finished event");
     // Let the event be handled: it must start nothing.
@@ -261,7 +268,7 @@ describe("M12: event and webhook triggers", () => {
     );
     expect(await runsOf("Loop")).toHaveLength(1);
 
-    await enabled(AFTER_SEARCH);
+    await holding(await enabled(AFTER_SEARCH), { search: "00000000-0000-4000-8000-000000000002" });
     const deep = (depth: number): EventJob => ({
       userId,
       event: "run.finished",

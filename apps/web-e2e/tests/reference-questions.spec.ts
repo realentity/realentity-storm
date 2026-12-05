@@ -1,6 +1,6 @@
 import { expect, test, type Page } from "@playwright/test";
 import type { AppDetailView, PipelineDetailView } from "@realentity/storm-shared";
-import { createPipeline, unique } from "./support";
+import { acronymOf, createPipeline, unique } from "./support";
 
 const appSource = (name: string, run = "") => `name: ${name}
 types:
@@ -46,7 +46,7 @@ test.describe("reference questions", () => {
     const asked = page.getByTestId("reference-questions");
     await expect(asked).toContainText(`It is in "${shelf.name}", and the text names "${library.acronym}", another App of yours: choose its App`);
     await expect(page.getByTestId("reference-answer")).toBeDisabled();
-    await asked.getByLabel(`"${library.name}", the App of that name`).check();
+    await asked.getByLabel(`"${library.name}", the App it names`).check();
     await page.getByTestId("reference-answer").click();
     await page.waitForURL(`/pipelines/${pipeline.pipelineId}`);
     expect((await pipelineOf(page, pipeline.pipelineId)).current?.definition.refs?.appId).toBe(library.appId);
@@ -80,28 +80,28 @@ test.describe("reference questions", () => {
     await expect(page.getByTestId("reference-questions")).toHaveCount(0);
 
     const fetchName = unique("Fetch changed");
-    const app = await createApp(page, appSource(unique("Reading changed"), fetchName));
+    const app = await createApp(page, appSource(unique("Reading changed"), acronymOf(fetchName)));
     await createPipeline(page, pipelineSource(fetchName));
     await page.goto(`/apps/${app.appId}/edit`);
     await page.getByTestId("tab-yaml").click();
-    await page.getByTestId("app-source").fill(`${appSource(app.name, fetchName)}icon: book\n`);
+    await page.getByTestId("app-source").fill(`${appSource(app.name, acronymOf(fetchName))}icon: book\n`);
     await page.getByTestId("save-app").click();
     await expect(page.getByTestId("reference-questions")).toBeVisible();
-    await page.getByTestId("app-source").fill(`${appSource(app.name, fetchName)}icon: list\n`);
+    await page.getByTestId("app-source").fill(`${appSource(app.name, acronymOf(fetchName))}icon: list\n`);
     await expect(page.getByTestId("reference-questions")).toHaveCount(0);
   });
 
-  test("a dry run asks for a name that named no pipeline when it was saved; the save after it goes with the answer", async ({ page }) => {
+  test("a dry run asks for a reference that named no pipeline when it was saved; the save after it goes with the answer", async ({ page }) => {
     const digestName = unique("Digest");
-    const after = await createPipeline(page, pipelineSource(unique("After digest"), `trigger: { on: run.finished, pipeline: ${digestName} }\n`));
+    const after = await createPipeline(page, pipelineSource(unique("After digest"), `trigger: { on: run.finished, pipeline: ${acronymOf(digestName)} }\n`));
     const digest = await createPipeline(page, pipelineSource(digestName));
 
     await page.goto(`/pipelines/${after.pipelineId}/edit`);
     await expect(page.getByTestId("dry-run")).toBeEnabled();
     await page.getByTestId("dry-run").click();
     const asked = page.getByTestId("reference-questions");
-    await expect(asked).toContainText(`"${digestName}" named no pipeline when this was saved, and names one now: choose whether it is the one`);
-    await asked.getByLabel(`"${digestName}", the pipeline of that name`).check();
+    await expect(asked).toContainText(`"${acronymOf(digestName)}" named no pipeline when this was saved, and names one now: choose whether it is the one`);
+    await asked.getByLabel(`"${digestName}", the pipeline it names`).check();
     await page.getByRole("button", { name: "Dry run with these" }).click();
     await expect(page.getByTestId("dry-run-status")).toBeVisible();
     // The check goes with the answer too: it says the question no more.
@@ -111,19 +111,19 @@ test.describe("reference questions", () => {
     await page.getByTestId("save").click();
     await page.waitForURL(`/pipelines/${after.pipelineId}`);
     const saved = await pipelineOf(page, after.pipelineId);
-    expect(saved.current?.definition.refs?.pipelines).toEqual({ [digestName]: digest.pipelineId });
-    expect(saved.current?.changeSummary).toContain(`"${digestName}" is the pipeline "${digestName}"`);
+    expect(saved.current?.definition.refs?.pipelines).toEqual({ [acronymOf(digestName)]: digest.pipelineId });
+    expect(saved.current?.changeSummary).toContain(`"${acronymOf(digestName)}" is the pipeline "${digestName}"`);
   });
 
   test("trying up to a step asks the same, and tries with the answer", async ({ page }) => {
     const digestName = unique("Digest tried");
-    const after = await createPipeline(page, pipelineSource(unique("After tried"), `trigger: { on: run.finished, pipeline: ${digestName} }\n`));
+    const after = await createPipeline(page, pipelineSource(unique("After tried"), `trigger: { on: run.finished, pipeline: ${acronymOf(digestName)} }\n`));
     await createPipeline(page, pipelineSource(digestName));
 
     await page.goto(`/pipelines/${after.pipelineId}/edit`);
     await page.getByTestId("try-here").first().click();
     const asked = page.getByTestId("reference-questions");
-    await expect(asked).toContainText(`"${digestName}" named no pipeline when this was saved`);
+    await expect(asked).toContainText(`"${acronymOf(digestName)}" named no pipeline when this was saved`);
     await asked.getByLabel("No pipeline: it starts none until one is chosen").check();
     await page.getByRole("button", { name: "Try with these" }).click();
     await expect(page.getByTestId("dry-run-status")).toBeVisible();
@@ -133,23 +133,23 @@ test.describe("reference questions", () => {
 
   test("the designer's save asks which pipeline a button runs; no pipeline keeps it starting none", async ({ page }) => {
     const fetchName = unique("Fetch");
-    const app = await createApp(page, appSource(unique("Reading"), fetchName));
+    const app = await createApp(page, appSource(unique("Reading"), acronymOf(fetchName)));
     await createPipeline(page, pipelineSource(fetchName));
 
     // A change: one with none asks nothing to save.
     await page.goto(`/apps/${app.appId}/edit`);
     await page.getByTestId("tab-yaml").click();
-    await page.getByTestId("app-source").fill(`${appSource(app.name, fetchName)}icon: book\n`);
+    await page.getByTestId("app-source").fill(`${appSource(app.name, acronymOf(fetchName))}icon: book\n`);
     await page.getByTestId("save-app").click();
     const asked = page.getByTestId("reference-questions");
-    await expect(asked).toContainText(`"${fetchName}" named no pipeline when this was saved, and names one now: choose whether it is the one`);
+    await expect(asked).toContainText(`"${acronymOf(fetchName)}" named no pipeline when this was saved, and names one now: choose whether it is the one`);
     await asked.getByLabel("No pipeline: it starts none until one is chosen").check();
     await page.getByTestId("reference-answer").click();
     await page.waitForURL(`/apps/${app.appId}`);
 
     // Still bound to none: another save asks again.
-    const again = await page.request.put(`/api/apps/${app.appId}`, { data: { source: appSource(app.name, fetchName) } });
-    expect(((await again.json()) as { message: string }).message).toContain(`"${fetchName}" named no pipeline when this was saved`);
+    const again = await page.request.put(`/api/apps/${app.appId}`, { data: { source: appSource(app.name, acronymOf(fetchName)) } });
+    expect(((await again.json()) as { message: string }).message).toContain(`"${acronymOf(fetchName)}" named no pipeline when this was saved`);
     expect(again.status()).toBe(409);
   });
 });

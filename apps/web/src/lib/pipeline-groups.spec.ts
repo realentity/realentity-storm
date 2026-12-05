@@ -5,12 +5,13 @@ import { groupByApp } from "./pipeline-groups";
 const pipeline = (name: string, app: string | null): PipelineSummaryView => ({
   pipelineId: `${name}-id`,
   name,
+  acronym: name.toLowerCase().replaceAll(" ", "_"),
   enabled: false,
   essential: false,
   autoApprove: false,
   currentVersion: 1,
   hasDraft: false,
-  app: app ? { appId: `${app}-id`, name: app } : null,
+  app: app ? { appId: `${app}-id`, name: app, acronym: app.toLowerCase() } : null,
   dateCreated: "2026-11-15T08:00:00.000Z",
   dateUpdated: "2026-11-15T08:00:00.000Z",
 });
