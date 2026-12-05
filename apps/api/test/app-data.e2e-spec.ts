@@ -161,7 +161,7 @@ describe("an App saved, and its data with it", () => {
 
   it("an import is checked the same: a problem of its App, none of the file saved; a copy isn't about that data", async () => {
     await item("a", { vat: "1" });
-    const pipeline = "name: Add bills\napp: Bills\nsteps:\n  - id: save\n    type: data.save\n    with:\n      type: Bill\n      items:\n        - { id: x }\n";
+    const pipeline = "name: Add bills\napp: bills\nsteps:\n  - id: save\n    type: data.save\n    with:\n      type: Bill\n      items:\n        - { id: x }\n";
     const text = `${without(BILLS, "vat")}---\n${pipeline}`;
     const [before, versions] = [await data(), await saved()];
     const check = async (mode: string) => (await agent.post("/api/bundles/check").send({ text, mode }).expect(201)).body as BundleCheckView;
@@ -279,7 +279,7 @@ describe("an App saved, and its data with it", () => {
     });
 
     it("a deletion that fails leaves the App, its files, and, uninstalled, its pipelines", async () => {
-      const pipeline = `name: Add bills\napp: Bills\nsteps:\n  - id: save\n    type: data.save\n    with:\n      type: Bill\n      items:\n        - { id: x }\n`;
+      const pipeline = `name: Add bills\napp: bills\nsteps:\n  - id: save\n    type: data.save\n    with:\n      type: Bill\n      items:\n        - { id: x }\n`;
       await agent.post("/api/pipelines").send({ source: pipeline }).expect(201);
       await item("a");
       const scan = await upload();

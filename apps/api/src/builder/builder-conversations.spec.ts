@@ -30,7 +30,7 @@ function tasksApp(...edits: [string, string][]) {
   return readAppSource(source);
 }
 function pipeline(short: string, edit?: [string, string]): CompiledDefinition {
-  const doc = tasks.find((d) => d.source.includes(`name: Tasks · ${short}`))!;
+  const doc = tasks.find((d) => d.source.includes(`title: Tasks · ${short}`))!;
   const result = compiler.compileText(edit ? doc.source.replace(...edit) : doc.source, { app: readAppSource(tasks[0].source) });
   if (!result.ok) throw new Error(result.errors.map((e) => e.message).join("; "));
   return result.definition;
@@ -85,7 +85,7 @@ describe("the builder's conversation cases (M67-T2)", () => {
     const telegram = pipeline("From Telegram");
     expect(judge(c, outcome({ proposed: telegram }))).toEqual([]);
     expect(judge(c, outcome({ app: { app: tasksApp(), pipelines: [telegram] } }))).toEqual([]);
-    const second = readAppSource(tasks[0].source.replace("name: Tasks", "name: My tasks"));
+    const second = readAppSource(tasks[0].source.replace("title: Tasks", "title: My tasks"));
     expect(judge(c, outcome({ app: { app: second, pipelines: [] } }))).toEqual([expect.stringMatching(/^made another App \("My tasks"\)/)]);
     expect(judge(c, outcome({ proposed: pipeline("Due") }))).toEqual(["expected one pipeline added, got 0"]);
   });

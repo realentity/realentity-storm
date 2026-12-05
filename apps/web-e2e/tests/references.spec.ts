@@ -1,5 +1,5 @@
 import { expect, test, type Locator } from "@playwright/test";
-import { startRun, unique } from "./support";
+import { acronymOf, startRun, unique } from "./support";
 
 /** Type into a box and leave it: written into the YAML then. */
 async function commit(box: Locator, value: string) {
@@ -8,7 +8,7 @@ async function commit(box: Locator, value: string) {
 }
 
 // M39-I1, M39-I2: an App and a pipeline renamed in the editors; what refers to them follows, and runs
-test("an App and its pipeline renamed: the note says what follows, its run, editor and button still work", async ({ page }) => {
+test("an App and its pipeline renamed: nothing follows the App, the pipeline's note says what does; its run, editor and button still work", async ({ page }) => {
   const appName = unique("Shelf");
   const pipelineName = unique("Books in");
   const app = `name: ${appName}
@@ -25,7 +25,7 @@ pages:
 `;
   const saved = await page.request.post("/api/bundles", {
     data: {
-      text: `${app}---\nname: ${pipelineName}\napp: ${appName}\nsteps:\n  - id: save\n    type: data.save\n    with:\n      type: Book\n      items:\n        - { isbn: "978-0", title: Dune }\n`,
+      text: `${app}---\nname: ${pipelineName}\napp: ${acronymOf(appName)}\nsteps:\n  - id: save\n    type: data.save\n    with:\n      type: Book\n      items:\n        - { isbn: "978-0", title: Dune }\n`,
     },
   });
   expect(saved.ok(), await saved.text()).toBe(true);
@@ -33,11 +33,12 @@ pages:
     (a) => a.name === appName,
   )!.appId;
 
-  // The App renamed in the designer: its pipeline follows.
+  // The App renamed in the designer: its pipeline names it by its acronym, which stays, so nothing follows (M74-T2c1).
   const library = unique("Library");
   await page.goto(`/apps/${appId}/edit`);
   await commit(page.getByTestId("app-name"), library);
-  await expect(page.getByTestId("rename-followers")).toContainText(`1 pipeline follows the new name: ${pipelineName}`);
+  await expect(page.getByTestId("app-check")).toContainText("No problems");
+  await expect(page.getByTestId("rename-followers")).toHaveCount(0);
   await page.getByTestId("save-app").click();
   await page.waitForURL(`/apps/${appId}`);
 

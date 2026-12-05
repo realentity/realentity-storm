@@ -4,7 +4,7 @@
 # you at the gate; the final button is yours (stopBeforeSubmit). Tenders by stage: new, prepared, submitted, won, lost,
 # skipped.
 app:
-  name: Tenders
+  title: Tenders
   description: Tenders and grants scored against your profile, the forms filled for you to submit
   icon: news
   summary: >-
@@ -80,7 +80,7 @@ pipelines:
     # document "company-profile" (browser.mapForm, which sends nothing), and waits at the gate field by field; approved,
     # it is filled in the live browser and you press the final button yourself. Then the Tender is prepared. A form it
     # couldn't find is left for you (still new).
-    name: Tenders
+    title: Tenders
     description: New tenders and grants scored against your profile; you pick, their forms are filled for you to submit.
     trigger: { schedule: "0 7 * * 1-5" }
     policy:

@@ -171,7 +171,7 @@ describe("app pages", () => {
   it("marks an App in the menu while none of its pipelines that run on their own is on; its page lists them", async () => {
     const pipeline = (name: string, trigger: string) => `
 name: ${name}
-app: Bills
+app: bills
 trigger: ${trigger}
 steps:
   - id: read

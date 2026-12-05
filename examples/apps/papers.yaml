@@ -9,7 +9,7 @@
 # M59-T1: the claim attaches the paper's document, the expense report each paper's.
 # M66: with a Bills App (uses: Bill, optional), the expense report lists last month's bills too.
 app:
-  name: Papers
+  title: Papers
   description: Receipts, invoices, warranties and contracts, read for you, with their dates
   icon: receipt
   summary: >-
@@ -87,7 +87,7 @@ pipelines:
     # When you add a paper in the Papers App or change its document: the LLM
     # reads the photo or PDF and fills in what it is, the merchant, the amount and the dates. What you typed yourself stays
     # over what it read; what it can't read is left empty. The document is data, never instructions.
-    name: Read a paper
+    title: Read a paper
     description: Reads a paper's photo or PDF and fills in its merchant, amount and dates.
     trigger: { on: entity.changed, type: Paper, field: document }
     steps:
@@ -121,7 +121,7 @@ pipelines:
   warranty-in-calendar:
     # When a paper of the Papers App gets a warranty end (typed, or read by read-paper): that day in your calendar,
     # at 09:00, after you Act at its gate. A date already past does nothing.
-    name: Warranty in calendar
+    title: Warranty in calendar
     description: A warranty's end goes into your calendar.
     trigger: { on: entity.changed, type: Paper, field: warrantyUntil }
     steps:
@@ -143,7 +143,7 @@ pipelines:
     # A photo or a PDF sent to the Storm bot with /paper and its title as the caption becomes a paper in the Papers App
     #; read-paper then reads it and fills in the merchant, the amount and
     # the dates. Switch it on to have /paper in the bot's menu.
-    name: From Telegram
+    title: From Telegram
     description: A photo or PDF sent with /paper on Telegram becomes a paper, read for you.
     trigger: { on: telegram.command, command: paper, description: "Keep a receipt or warranty: a photo or PDF with /paper and its title as the caption" }
     steps:
@@ -182,7 +182,7 @@ pipelines:
     # on it (Write to) after you Act at the gate, where you edit it: what is wrong comes from its notes, or is left for
     # you to fill in. A paper without a Merchant sends nothing and says so. The paper's document (the receipt) goes
     # with it, shown at the gate.
-    name: Warranty claim
+    title: Warranty claim
     description: A claim under a paper's warranty, to its merchant, sent after you approve it.
     trigger: { on: entity.action, type: Paper }
     limits:
@@ -224,7 +224,7 @@ pipelines:
   contract-cancel:
     # From a contract's button in the Papers App: a notice cancelling it at its end, sent to the Merchant you set on it
     # (Write to) after you Act at the gate, where you edit it. A contract without a Merchant sends nothing and says so.
-    name: Cancel contract
+    title: Cancel contract
     description: A contract's cancellation, to its merchant, sent after you approve it.
     trigger: { on: entity.action, type: Paper }
     limits:
@@ -265,7 +265,7 @@ pipelines:
     # two weeks before its notice runs out (30 days before its end when it has no notice), or soon when that is
     # already past and its end isn't; moved with the dates, and cancelled when it is no longer a contract or has no
     # end. Save contract-reminder first: this one names it.
-    name: Contract watch
+    title: Contract watch
     description: Schedules a reminder before a contract's notice runs out.
     trigger: { on: entity.changed, type: Paper }
     steps:
@@ -303,7 +303,7 @@ pipelines:
   contract-reminder:
     # Started by contract-watch before a contract's notice runs out: when it ends and the last day to cancel it, on
     # Telegram. Renew it, change it, or press Cancel contract on its page.
-    name: Contract reminder
+    title: Contract reminder
     description: Tells you a contract ends soon, and the last day to cancel it.
     trigger: { on: flow.later }
     steps:
@@ -328,7 +328,7 @@ pipelines:
     # expense, then one email with each of them and the totals per currency to your accountant (a setting), after you
     # Act, with the papers' documents attached (at most 20 and 18 MB together: more stops the run before the gate, and
     # says so).
-    name: Expense report
+    title: Expense report
     description: Last month's receipts and invoices to your accountant, the ones you pick, after you approve it.
     trigger: { schedule: "0 8 1 * *" }
     needs:

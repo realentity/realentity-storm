@@ -33,7 +33,7 @@ export function pipelineMarks(before: string, after: string): BuilderMarks {
     marked.add(step.id);
   }
   for (const id of oldSteps.keys()) if (!next.steps.some((s) => s.id === id)) changes.push(`${id} removed`);
-  for (const property of ["name", "app", "description"] as const) {
+  for (const property of ["title", "app", "description"] as const) {
     if (old && !same(old[property], next[property])) changes.push(`its ${property} changed`);
   }
   return { marked, changes };
@@ -73,6 +73,6 @@ export function appMarks(before: string, after: string): BuilderMarks {
   }
   for (const [name] of old.types) if (!next.types.some(([n]) => n === name)) changes.push(`${name} removed`);
   if (!same(old.pages, next.pages)) changes.push("its pages changed");
-  if (old.name !== next.name) changes.push("its name changed");
+  if (old.title !== next.title) changes.push("its title changed");
   return { marked, changes };
 }

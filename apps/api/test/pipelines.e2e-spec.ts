@@ -50,7 +50,7 @@ describe("pipelines", () => {
 
   it("compiles without saving: plan and policy for a valid source", async () => {
     const body = (await agent.post("/api/pipelines/compile").send({ source: V1 }).expect(200)).body as CompilePipelineResponse;
-    expect(body.result).toMatchObject({ ok: true, definition: { name: "Morning digest", trigger: { tz: "Europe/Sofia" } } });
+    expect(body.result).toMatchObject({ ok: true, definition: { title: "Morning digest", trigger: { tz: "Europe/Sofia" } } });
   });
 
   it("refuses to save a source that doesn't compile", async () => {
@@ -178,7 +178,7 @@ steps:
       ].join("\n");
       const { appId } = (await agent.post("/api/apps").send({ source: trips }).expect(201)).body as { appId: string };
       try {
-        const changed = ["name: On a trip", "app: Trips", "trigger: { on: entity.changed, type: Trip }", "steps:", '  - { id: tell, type: notify.telegram, with: { text: "{{trigger.item.destination}}" } }'].join("\n");
+        const changed = ["name: On a trip", "app: trips", "trigger: { on: entity.changed, type: Trip }", "steps:", '  - { id: tell, type: notify.telegram, with: { text: "{{trigger.item.destination}}" } }'].join("\n");
         // No Trip yet: the example.
         expect(await triggerOf((await dryRun(changed)).run.runId)).toMatchObject({ key: "example", item: {} });
         await db.client.dataEntity.create({ data: { appId, type: "Trip", key: "Lisbon", value: { name: "Lisbon", destination: "Lisbon" }, mine: { notes: "window seat" } } });

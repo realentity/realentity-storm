@@ -3,7 +3,7 @@
 # pick who to invite to an interview. The invitations, and a kind no to the others, wait for your approval as two
 # batches; untick a no to hold it back. Candidates by stage: new, invited, hired, rejected.
 app:
-  name: Hiring
+  title: Hiring
   description: Applicants scored against your roles, invited or declined in batches
   icon: briefcase
   summary: >-
@@ -79,7 +79,7 @@ pipelines:
     # the day's applicants wait for you, the best first: pick who to invite. Each invitation is drafted and waits at
     # the gate with the others; a kind no to everyone else waits as another batch (untick one to hold it back). Each
     # one sent moves its Candidate: invited, or rejected. Replies go in the applicant's thread, to their address.
-    name: Applications
+    title: Applications
     description: The day's applicants scored against your roles; you pick who to invite, the rest get a kind no.
     trigger: { schedule: "0 17 * * 1-5" }
     limits:

@@ -1,5 +1,5 @@
 import { createPrismaConnection, lockAppAlone, lockPipeline, type Prisma, type PrismaConnection } from "@realentity/storm-db";
-import { type AppDetailView, type CompilePipelineResponse, type PipelineDetailView } from "@realentity/storm-shared";
+import { acronymFromTitle, type AppDetailView, type CompilePipelineResponse, type PipelineDetailView } from "@realentity/storm-shared";
 import { TestEnvironment } from "@realentity/storm-testing";
 import { ConflictException } from "@nestjs/common";
 import type request from "supertest";
@@ -19,7 +19,7 @@ types:
       title: { type: text, required: true }
 ${fields}`;
 const pipelineSource = (name: string, app: string | null, text = "First", type = "Book") => `name: ${name}
-${app ? `app: ${app}\n` : ""}steps:
+${app ? `app: ${acronymFromTitle(app)}\n` : ""}steps:
 ${app ? `  - id: read\n    type: data.read\n    with: { type: ${type} }\n` : ""}  - id: tell
     type: notify.telegram
     with: { text: "${text}" }
@@ -105,7 +105,8 @@ describe("save points", () => {
     const all = ["1", "1, Feed 1", "1, Feed 2", "2, Feed 2", "2, News 3", "3, News 3"];
     expect(await points()).toEqual(all);
 
-    await dryRun(pipelineSource("News", "Library", "Third"), feed).expect(202);
+    // M74-T2c1: the App renamed "Library" keeps its acronym, books.
+    await dryRun(pipelineSource("News", "Books", "Third"), feed).expect(202);
     await agent.delete(`/api/pipelines/${feed}/draft`).expect(204);
     await agent.patch(`/api/pipelines/${feed}`).send({ essential: true }).expect(200);
     await saveApp(appSource("Library", MORE)).expect(422);

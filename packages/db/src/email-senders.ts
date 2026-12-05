@@ -60,7 +60,7 @@ export async function emailSenders(
 async function emailSlots(prisma: PrismaClient, userId: string, pipelineId: string, definition: unknown): Promise<Record<string, string>> {
   const { app, refs } = (definition ?? {}) as { app?: string; refs?: { appId?: string } };
   const appId =
-    refs?.appId ?? (app ? (await apps.tryFind(prisma, { userId }, { kind: "app", title: app, scope: { userId } }))?.appId : undefined);
+    refs?.appId ?? (app ? (await apps.tryGet(prisma, { userId }, { kind: "app", acronym: app, scope: { userId } }))?.appId : undefined);
   const rows = await prisma.binding.findMany({
     where: { emailAccountId: { not: null }, OR: [{ pipelineId }, ...(appId ? [{ appId }] : [])] },
     select: { slot: true, emailAccountId: true, pipelineId: true },

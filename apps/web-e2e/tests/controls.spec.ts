@@ -1,5 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
-import { createPipeline, openAppPage, startRun, unique } from "./support";
+import { acronymOf, createPipeline, openAppPage, startRun, unique } from "./support";
 
 /** The calendar of a list opened while it has no items, and what saves one for each of these days. */
 async function emptyCalendar(page: Page) {
@@ -29,7 +29,7 @@ pages:
     const pipeline = await createPipeline(
       page,
       `name: ${unique("Plan reader")}
-app: ${name}
+app: ${acronymOf(name)}
 steps:
   - id: save
     type: data.save
@@ -116,7 +116,7 @@ pages:
   const pipeline = await createPipeline(
     page,
     `name: ${unique("Note reader")}
-app: ${name}
+app: ${acronymOf(name)}
 steps:
   - id: save
     type: data.save

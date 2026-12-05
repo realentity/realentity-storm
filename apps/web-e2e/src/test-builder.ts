@@ -1,11 +1,16 @@
-import { readAppPackage } from "@realentity/storm-shared";
+import { acronymFromTitle, readAppPackage } from "@realentity/storm-shared";
 import { exampleFiles } from "@realentity/storm-shared/example-files";
 import { parse } from "yaml";
 
-/** M67-T5: the App the chat proposes to run: the starter example (its feeds read by the http.fetch stand-in), named its own. */
+/**
+ * M67-T5: the App the chat proposes to run: the starter example (its feeds read by the http.fetch stand-in), named its
+ * own. M74-T2c1: its acronym made from the name it was first proposed under (`first`), as a model writes it once and
+ * keeps it when it renames the App; each test's App has its own.
+ */
 export const CHAT_APP = "Chat releases";
-function chatApp(name = CHAT_APP): { summary: string; app: string; pipelines: unknown[] } {
-  const renamed = (source: string) => source.replaceAll("Releases to read", name);
+function chatApp(name = CHAT_APP, first = name): { summary: string; app: string; pipelines: unknown[] } {
+  const renamed = (source: string) =>
+    source.replaceAll("Releases to read", name).replace("acronym: releases_to_read\n", `acronym: ${acronymFromTitle(first)}\n`);
   const [app, ...pipelines] = readAppPackage(exampleFiles()["releases-to-read"]).documents;
   return { summary: "New releases of the projects you follow, to read", app: renamed(app.source), pipelines: pipelines.map((p) => parse(renamed(p.source)) as unknown) };
 }
@@ -108,8 +113,8 @@ function answer(request: SentRequest) {
     const nameNow = agreed.slice(0, -1).reduce((name, m) => m[1]?.trim() ?? name, named);
     const to = agreed.at(-1)![1]?.trim() ?? nameNow;
     // Its pipelines keep their names, in the App under its new one.
-    const pipelines = chatApp(nameNow).pipelines.map((p) => ({ ...(p as object), app: to }));
-    const input = { ...chatApp(to), pipelines, changes: agreed.length > 1 ? nameNow : null };
+    const pipelines = chatApp(nameNow, named).pipelines.map((p) => ({ ...(p as object), app: to }));
+    const input = { ...chatApp(to, named), pipelines, changes: agreed.length > 1 ? nameNow : null };
     return Promise.resolve({ content: [{ type: "tool_use", id: "toolu_run_app", name: "propose_app", input }], stopReason: "tool_use", usage });
   }
   // M70-T2: a new idea is said back as a plan first; M72-T3: "weekly, not daily" changes it.
@@ -133,7 +138,9 @@ function answer(request: SentRequest) {
     return Promise.resolve({ content: [{ type: "text", text: "Which place should I add?" }], stopReason: "end_turn", usage });
   }
   // M72-T4: the change made at its place with edit_part, on the pipeline as shown (the editor's draft first).
-  const pipeline = parse(shown) as { name: string; steps: { id: string; with: Record<string, unknown> }[] };
+  // M74-T2c1: the pipeline as shown says `title:` (one written before, `name:`).
+  const parsed = parse(shown) as { title?: string; name?: string; steps: { id: string; with: Record<string, unknown> }[] };
+  const pipeline = { ...parsed, name: parsed.title ?? parsed.name ?? "" };
   const search = pipeline.steps.find((s) => s.id === "search");
   const edits = search ? [{ op: "set", at: "steps.search.with.query", value: `${String(search.with.query)} ${place}` }] : [];
   if (search && /, as planned$/i.test(texts.at(-1) ?? "")) {

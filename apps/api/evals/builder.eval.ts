@@ -1,7 +1,7 @@
 import { exampleFiles, exampleYaml } from "@realentity/storm-shared/example-files";
 import { config } from "dotenv";
 import { readAppPackage, readAppSource } from "@realentity/storm-shared";
-import { defaultTimeZone, type AppDefinition, type CompiledDefinition } from "@realentity/storm-shared";
+import { appAcronym, defaultTimeZone, type AppDefinition, type CompiledDefinition } from "@realentity/storm-shared";
 import {
   appDifferences,
   capabilities,
@@ -148,7 +148,7 @@ export function installedOf(c: Case): Installed | null {
   const pipelines = documents
     .slice(1)
     .map((d) => compiled(d.source, app))
-    .filter((p) => !without.includes(shortName(p.name)));
+    .filter((p) => !without.includes(shortName(p.title)));
   if (!c.editor) return { app, source, pipelines, open: null };
   if (!source.includes(c.editor.find)) throw new Error(`${c.name}: the App's source has no "${c.editor.find}"`);
   const edited = source.replace(c.editor.find, c.editor.replace);
@@ -243,7 +243,7 @@ export function judge(c: Case, outcome: Outcome): string[] {
     const current = examplePipeline(c.current);
     if (!proposed) problems.push("no proposal");
     else {
-      const changes = diffDefinitions(current, proposed).changes;
+      const changes = diffDefinitions(current, keptAcronym(proposed, current)).changes;
       const expected = [{ kind: "pipeline", field: "trigger", before: current.trigger, after: { schedule: "*/30 * * * *", tz: "Europe/Sofia" } }];
       if (JSON.stringify(changes) !== JSON.stringify(expected)) problems.push(`changes: ${JSON.stringify(changes)}`);
     }
@@ -277,25 +277,26 @@ const proposedPipelines = (outcome: Outcome) => outcome.app?.pipelines ?? (outco
 function editDifferences(installed: Installed, changes: NonNullable<Case["changes"]>, outcome: Outcome): string[] {
   const problems: string[] = [];
   const start = installed.open?.app ?? installed.app;
-  if (outcome.app && outcome.app.app.name !== installed.app.name) return [`proposed another App ("${outcome.app.app.name}"), not a change to "${installed.app.name}"`];
+  if (outcome.app && outcome.app.app.title !== installed.app.title) return [`proposed another App ("${outcome.app.app.title}"), not a change to "${installed.app.title}"`];
   if (!outcome.app && !outcome.proposed) return ["no proposal"];
-  const { extra, missing } = unmatched(outcome.app ? diffApps(start, outcome.app.app) : [], changes.app ?? [], changes.alsoFine);
+  // M74-T2c1: the example's text has no acronym; the proposal has the App's.
+  const { extra, missing } = unmatched(outcome.app ? diffApps({ ...start, acronym: outcome.app.app.acronym }, outcome.app.app) : [], changes.app ?? [], changes.alsoFine);
   if (extra.length > 0) problems.push(`the App changed beyond what was asked: ${extra.join("; ")}`);
   if (missing.length > 0) problems.push(`the App lacks the change asked: ${missing.join("; ")}`);
   const proposed = proposedPipelines(outcome);
   for (const p of proposed) {
-    const before = installed.pipelines.find((e) => shortName(e.name) === shortName(p.name));
+    const before = installed.pipelines.find((e) => shortName(e.title) === shortName(p.title));
     if (!before) {
-      problems.push(`pipeline "${p.name}" added`);
+      problems.push(`pipeline "${p.title}" added`);
       continue;
     }
-    const lines = diffDefinitions(before, p).summary.split("\n").filter(Boolean);
-    const found = unmatched(lines, changes.pipelines?.[shortName(p.name)] ?? []);
-    if (found.extra.length > 0) problems.push(`"${shortName(p.name)}" changed beyond what was asked: ${found.extra.join("; ")}`);
-    if (found.missing.length > 0) problems.push(`"${shortName(p.name)}" lacks the change asked: ${found.missing.join("; ")}`);
+    const lines = diffDefinitions(before, keptAcronym(p, before)).summary.split("\n").filter(Boolean);
+    const found = unmatched(lines, changes.pipelines?.[shortName(p.title)] ?? []);
+    if (found.extra.length > 0) problems.push(`"${shortName(p.title)}" changed beyond what was asked: ${found.extra.join("; ")}`);
+    if (found.missing.length > 0) problems.push(`"${shortName(p.title)}" lacks the change asked: ${found.missing.join("; ")}`);
   }
   for (const name of Object.keys(changes.pipelines ?? {})) {
-    if (!proposed.some((p) => shortName(p.name) === name)) problems.push(`"${name}" wasn't changed`);
+    if (!proposed.some((p) => shortName(p.title) === name)) problems.push(`"${name}" wasn't changed`);
   }
   return problems;
 }
@@ -305,17 +306,17 @@ function editDifferences(installed: Installed, changes: NonNullable<Case["change
  * unchanged with it; equivalent to the example's.
  */
 function addedPipelineDifferences(installed: Installed, example: AppWithPipelines, name: string, outcome: Outcome): string[] {
-  const expected = example.pipelines.find((p) => shortName(p.name) === name);
+  const expected = example.pipelines.find((p) => shortName(p.title) === name);
   if (!expected) throw new Error(`The example has no pipeline "${name}"`);
-  if (outcome.app && outcome.app.app.name !== installed.app.name) return [`made another App ("${outcome.app.app.name}") instead of adding to "${installed.app.name}"`];
+  if (outcome.app && outcome.app.app.title !== installed.app.title) return [`made another App ("${outcome.app.app.title}") instead of adding to "${installed.app.title}"`];
   const problems: string[] = [];
   if (outcome.app) {
-    const changed = diffApps(installed.app, outcome.app.app);
-    if (changed.length > 0) problems.push(`"${installed.app.name}" changed: ${changed.join("; ")}`);
+    const changed = diffApps({ ...installed.app, acronym: outcome.app.app.acronym }, outcome.app.app);
+    if (changed.length > 0) problems.push(`"${installed.app.title}" changed: ${changed.join("; ")}`);
   }
-  const added = proposedPipelines(outcome).filter((p) => !installed.pipelines.some((e) => shortName(e.name) === shortName(p.name)));
+  const added = proposedPipelines(outcome).filter((p) => !installed.pipelines.some((e) => shortName(e.title) === shortName(p.title)));
   if (added.length !== 1) return [...problems, `expected one pipeline added, got ${added.length}`];
-  if (added[0].app !== installed.app.name) problems.push(`the pipeline isn't in "${installed.app.name}" (app: ${added[0].app ?? "none"})`);
+  if (added[0].app !== appAcronym(installed.app)) problems.push(`the pipeline isn't in "${installed.app.title}" (app: ${added[0].app ?? "none"})`);
   const app = outcome.app?.app ?? installed.app;
   problems.push(...pipelineDifferences(expected, added[0], catalog, { expected: example.app, actual: app }));
   return problems;
@@ -441,4 +442,14 @@ if (require.main === module) {
     console.error(error);
     process.exitCode = 1;
   });
+}
+
+/**
+ * M74-T2c1: the proposal compared without an acronym the example's text doesn't have (a saved pipeline's is kept in its
+ * proposal; an example leaves it out).
+ */
+function keptAcronym(proposed: CompiledDefinition, example: CompiledDefinition): CompiledDefinition {
+  if (example.acronym !== undefined) return proposed;
+  const { acronym: _, ...rest } = proposed;
+  return rest;
 }

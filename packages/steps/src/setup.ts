@@ -22,7 +22,7 @@ export function setupOf(pipelines: CompiledDefinition[], catalog: StepCatalog = 
     for (const need of [...(started ? [{ kind: "telegram" } as const] : []), ...p.steps.flatMap((s) => stepNeeds(s, catalog))]) {
       const key = need.kind === "recipe" ? `recipe:${need.name}` : need.kind;
       const entry = needs.get(key) ?? { need, by: [] as string[] };
-      if (!entry.by.includes(p.name)) entry.by.push(p.name);
+      if (!entry.by.includes(p.title)) entry.by.push(p.title);
       needs.set(key, entry);
     }
   }

@@ -1,6 +1,6 @@
 import { createPrismaConnection, realEvent, type Prisma, type PrismaConnection } from "@realentity/storm-db";
 import { emptyUsage, ModelRouter, type LlmClient, type LlmUsage, type StructuredRequest } from "@realentity/storm-llm";
-import { acronymFromTitle, readAppSource, type AppDefinition, type CompiledDefinition, type EntityField } from "@realentity/storm-shared";
+import { appAcronym, readAppSource, type AppDefinition, type CompiledDefinition, type EntityField } from "@realentity/storm-shared";
 import { defaultCatalog, exampleTriggerData, PipelineCompiler, tryEventWanted } from "@realentity/storm-steps";
 import { TestEnvironment } from "@realentity/storm-testing";
 import { z } from "zod";
@@ -203,7 +203,7 @@ export class DryRuns {
   /** An App from its source, with one item of each of its types, as a used App has. */
   async installApp(source: string): Promise<AppDefinition> {
     const app = readAppSource(source);
-    const created = await this.db.client.app.create({ data: { userId: this.userId, name: app.name, acronym: acronymFromTitle(app.name)! } });
+    const created = await this.db.client.app.create({ data: { userId: this.userId, name: app.title, acronym: appAcronym(app) } });
     const version = await this.db.client.appVersion.create({ data: { appId: created.appId, version: 1, definition: {}, source } });
     await this.db.client.app.update({ where: { appId: created.appId }, data: { currentVersionId: version.appVersionId } });
     await addItems(this.db, created.appId, app);
@@ -214,13 +214,13 @@ export class DryRuns {
   async save(sources: string[], app?: AppDefinition): Promise<SavedPipeline[]> {
     const saved = [];
     for (const source of sources) {
-      const versionId = await createVersion(this.db.client, this.userId, source, this.compiler, app ? { app } : {});
+      const versionId = await createVersion(this.db.client, this.userId, app ? inApp(source, app) : source, this.compiler, app ? { app } : {});
       const version = await this.db.client.pipelineVersion.findUniqueOrThrow({ where: { pipelineVersionId: versionId } });
       const definition = version.definition as unknown as CompiledDefinition;
       // A made-up value each.
       const settings = [...new Set([...JSON.stringify(definition).matchAll(/\{\{\s*setting\.([A-Za-z][A-Za-z0-9]*)/g)].map(([, name]) => name))];
       if (settings.length > 0) await bindSlots(this.db.client, versionId, {}, Object.fromEntries(settings.map((name) => [name, "example"])));
-      saved.push({ name: definition.name, versionId, definition });
+      saved.push({ name: definition.title, versionId, definition });
     }
     return saved;
   }
@@ -260,4 +260,13 @@ export async function problemsOf(runs: DryRuns, pipelines: SavedPipeline[]): Pro
     problems.push(...(expected && found.length > 0 && found.every((p) => expected.test(p)) ? [] : found));
   }
   return problems;
+}
+
+/** M74-T2c1: a pipeline's text that names its App by title (a recording from before), naming it by its acronym. */
+function inApp(source: string, app: AppDefinition): string {
+  const line = `app: ${app.title}`;
+  return source
+    .split("\n")
+    .map((l) => (l.trimEnd() === line ? `app: ${appAcronym(app)}` : l))
+    .join("\n");
 }

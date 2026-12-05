@@ -51,7 +51,7 @@ test("an address kept as text is a short link; a pipeline deleted, then the App 
   const app = await createApp(page, unique("Posts"));
   const saver = await createPipeline(
     page,
-    `name: ${unique("Posts in")}\napp: ${app.name}\nsteps:\n  - id: save\n    type: data.save\n    with:\n      type: Post\n      items:\n        - { url: "https://www.postgresql.org/about/news/a-very-long-address-of-a-news-item-3430/", title: Autobase }\n`,
+    `name: ${unique("Posts in")}\napp: ${app.acronym}\nsteps:\n  - id: save\n    type: data.save\n    with:\n      type: Post\n      items:\n        - { url: "https://www.postgresql.org/about/news/a-very-long-address-of-a-news-item-3430/", title: Autobase }\n`,
   );
   await startRun(page, saver.pipelineId);
   await page.goto(`/a/${app.appId}/Post`);
@@ -66,7 +66,7 @@ test("an address kept as text is a short link; a pipeline deleted, then the App 
   // The pipeline alone.
   const other = await createPipeline(
     page,
-    `name: ${unique("Posts too")}\napp: ${app.name}\nsteps:\n  - id: save\n    type: data.save\n    with:\n      type: Post\n      items:\n        - { url: "https://example.com/a", title: A }\n`,
+    `name: ${unique("Posts too")}\napp: ${app.acronym}\nsteps:\n  - id: save\n    type: data.save\n    with:\n      type: Post\n      items:\n        - { url: "https://example.com/a", title: A }\n`,
   );
   await page.goto(`/pipelines/${other.pipelineId}`);
   await page.getByTestId("delete-pipeline").click();

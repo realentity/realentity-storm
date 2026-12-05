@@ -3,7 +3,7 @@
 # One who doesn't answer in 3 days gets one nudge, approved with the day's others. Each request is a Meeting:
 # proposed, booked, or dropped by you.
 app:
-  name: Meetings
+  title: Meetings
   description: Meeting requests answered with your free times, booked when they choose
   icon: calendar
   summary: >-
@@ -60,7 +60,7 @@ pipelines:
     # has free in the next working days, waiting for your approval; sent, it is a proposed Meeting. An answer in a
     # proposed Meeting's thread: the time they chose becomes an event with them invited (and a Meet link), waiting for
     # your approval too; created, the Meeting is booked. An answer without a time: you're told on Telegram.
-    name: Meetings
+    title: Meetings
     description: Answers meeting requests with your free times, and books the one they choose.
     trigger: { schedule: "*/15 * * * *" }
     limits:
@@ -205,7 +205,7 @@ pipelines:
   meeting-nudge:
     # On working days at 09:00: a proposed Meeting of the Meetings App whose email got no answer in 3 days gets one
     # nudge in its thread, asking which time suits them; the day's nudges wait at the gate as one batch.
-    name: Meeting nudge
+    title: Meeting nudge
     description: One nudge for a meeting request that got no answer in 3 days.
     trigger: { schedule: "0 9 * * 1-5" }
     limits:

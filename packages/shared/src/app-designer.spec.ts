@@ -150,14 +150,18 @@ describe("the App designer's edits (M35-T2)", () => {
     expect(removeField(SOURCE, "Bill", "issuer")).not.toContain("group:");
   });
 
-  it("sets the App's name, description and icon, a new one after the name", () => {
-    let edited = setAppProperty(SOURCE, "name", "Invoices");
-    expect(edited).toBe(SOURCE.replace("name: Bills\n", "name: Invoices\n"));
+  it("sets the App's title, acronym, description and icon, a new one after the title; a `name:` becomes its title, where it is (M74)", () => {
+    let edited = setAppProperty(SOURCE, "title", "Invoices");
+    expect(edited).toBe(SOURCE.replace("name: Bills\n", "title: Invoices\n"));
     edited = setAppProperty(edited, "icon", "receipt");
-    expect(edited).toBe(SOURCE.replace("name: Bills\n", "name: Invoices\nicon: receipt\n"));
+    expect(edited).toBe(SOURCE.replace("name: Bills\n", "title: Invoices\nicon: receipt\n"));
     edited = setAppProperty(edited, "description", "What I pay");
-    expect(edited).toBe(SOURCE.replace("name: Bills\n", "name: Invoices\ndescription: What I pay\nicon: receipt\n"));
-    expect(setAppProperty(edited, "description", "")).toBe(SOURCE.replace("name: Bills\n", "name: Invoices\nicon: receipt\n"));
+    expect(edited).toBe(SOURCE.replace("name: Bills\n", "title: Invoices\ndescription: What I pay\nicon: receipt\n"));
+    edited = setAppProperty(edited, "acronym", "bills");
+    expect(edited).toBe(SOURCE.replace("name: Bills\n", "title: Invoices\nacronym: bills\ndescription: What I pay\nicon: receipt\n"));
+    expect(setAppProperty(edited, "description", "")).toBe(
+      SOURCE.replace("name: Bills\n", "title: Invoices\nacronym: bills\nicon: receipt\n"),
+    );
     valid(edited);
   });
 });

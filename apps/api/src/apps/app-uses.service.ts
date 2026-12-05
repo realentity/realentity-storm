@@ -140,7 +140,7 @@ export class AppUsesService {
         if (use.from.app !== app.name || !Object.hasOwn(app.definition.types, use.from.type)) continue;
         if (useProblems(use, app.definition.types[use.from.type], identified.has(name)).length > 0) continue;
         const fitBefore =
-          before?.name === use.from.app &&
+          before?.title === use.from.app &&
           Object.hasOwn(before.types, use.from.type) &&
           useProblems(use, before.types[use.from.type], identified.has(name)).length === 0;
         if (!fitBefore) await fill(other, name, use);

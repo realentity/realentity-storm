@@ -2,7 +2,7 @@
 # row); the ones due today or overdue told every morning (tasks-due). A task's key is made by Storm, so its title
 # can change. No LLM.
 app:
-  name: Tasks
+  title: Tasks
   description: What you have to do, by due date, open until done
   icon: list
   summary: >-
@@ -56,7 +56,7 @@ pipelines:
   tasks-due:
     # Every morning, the open tasks of the Tasks App due today or overdue, in
     # one Telegram message; nothing when there are none. No LLM.
-    name: Due
+    title: Due
     description: Every morning, the tasks due today or overdue, on Telegram.
     trigger: { schedule: "0 7 * * *" }
     steps:
@@ -87,7 +87,7 @@ pipelines:
   task-from-telegram:
     # /task Renew the passport on the Storm bot adds a task to the Tasks App,
     # and says so. Switch it on to have /task in the bot's menu. No LLM.
-    name: From Telegram
+    title: From Telegram
     description: /task Buy milk #errands on Telegram adds a task, tagged.
     trigger: { on: telegram.command, command: task, description: "Add a task: /task Buy milk #errands" }
     steps:

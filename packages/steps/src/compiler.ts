@@ -1,5 +1,6 @@
 import {
   ACCOUNT_STEPS,
+  appAcronym,
   type AppDefinition,
   type AppUse,
   addedByHand,
@@ -103,8 +104,9 @@ export class PipelineCompiler {
     };
     const privateHosts: string[] = [];
     const ownHosts: string[] = [];
-    const app = definition.app && context.app?.name === definition.app ? context.app : undefined;
-    if (definition.app && !app) errors.push({ path: "app", message: `there is no App named "${definition.app}"` });
+    // M74-T2c1: by its acronym.
+    const app = definition.app && context.app && appAcronym(context.app) === definition.app ? context.app : undefined;
+    if (definition.app && !app) errors.push({ path: "app", message: `there is no App "${definition.app}" (by its acronym)` });
     checkAppTrigger(definition.trigger, app, Boolean(definition.app), errors);
 
     definition.steps.forEach((step, index) => {
@@ -310,7 +312,7 @@ export class PipelineCompiler {
       const listed = uses.length ? "; uses: " + uses.join(", ") : "";
       errors.push({
         path: `${at}.type`,
-        message: `"${scope.app.name}" has no type "${typeName}" (types: ${Object.keys(scope.app.types).join(", ")}${listed})`,
+        message: `"${scope.app.title}" has no type "${typeName}" (types: ${Object.keys(scope.app.types).join(", ")}${listed})`,
       });
       return {};
     }
@@ -476,7 +478,7 @@ export class PipelineCompiler {
     if (!type) {
       errors.push({
         path: `${at}.type`,
-        message: `"${scope.app.name}" has no type "${typeName}" (types: ${Object.keys(scope.app.types).join(", ")})`,
+        message: `"${scope.app.title}" has no type "${typeName}" (types: ${Object.keys(scope.app.types).join(", ")})`,
       });
       return;
     }
@@ -706,7 +708,7 @@ function checkAppTrigger(trigger: Trigger, app: AppDefinition | undefined, inApp
   if (!type) {
     errors.push({
       path: "trigger.type",
-      message: `"${app.name}" has no type "${trigger.type}" (types: ${Object.keys(app.types).join(", ")})`,
+      message: `"${app.title}" has no type "${trigger.type}" (types: ${Object.keys(app.types).join(", ")})`,
     });
     return;
   }

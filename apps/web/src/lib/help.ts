@@ -4,7 +4,8 @@
  */
 export const HELP = {
   // The App.
-  appName: "The App's name. Pipelines belong to it by writing it in `app:`; its pages are its tabs once it is open.",
+  appName:
+    "The App's title: what you read, changed freely. Its acronym (`acronym:`, made from the title when it is first saved, never changed) is how its pipelines belong to it (`app:`).",
   appIcon: "The App's icon: on its tile on Home, at the top of its pages, and on the Apps page.",
   appDescription: "What the App keeps, in a sentence. Shown on the App's page, and read by the builder when it proposes changes to it.",
 
@@ -69,7 +70,7 @@ export const HELP = {
   pageAdd: "New on the list adds one by hand (its key and its form's fields), and its page deletes it. Pipelines still add and update them.",
 
   // Pipelines and their steps.
-  pipelineName: "The pipeline's name: in the menu, on its runs, and how other pipelines and buttons start it.",
+  pipelineName: "The pipeline's title: in the menu, on its runs, and how other pipelines and buttons start it.",
   pipelineApp: "The App whose types its steps save and read. Without one, it keeps nothing of an App.",
   allowedSites:
     "The sites its steps may read from (its policy's allowedDomains). A step reading another site asks to allow it on its card.",

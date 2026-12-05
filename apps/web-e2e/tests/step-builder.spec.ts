@@ -1,6 +1,6 @@
 import { exampleYaml } from "@realentity/storm-shared/example-files";
 import { expect, test, type Page } from "@playwright/test";
-import { unique } from "./support";
+import { acronymOf, unique } from "./support";
 
 /** Type into a card's box and leave it: written into the YAML then. */
 async function commit(page: Page, locator: ReturnType<Page["getByTestId"]>, value: string) {
@@ -61,7 +61,7 @@ test("a pipeline built on cards: trigger, steps, inputs, renames and problems wh
   await card(page, "telegram").getByTestId("step-options").click();
   await commit(page, card(page, "telegram").getByTestId("step-when"), "{{inbox.messages}}");
 
-  expect(await yaml(page)).toBe(`name: ${name}
+  expect(await yaml(page)).toBe(`title: ${name}
 trigger: { schedule: "30 7 * * 1-5", tz: Europe/Sofia } # or { schedule: "0 8 * * 1-5", tz: Europe/Sofia }, { on: run.finished, pipeline: Jobs }, { webhook: hmac-sha256 }
 steps:
   - id: inbox
@@ -86,13 +86,13 @@ test("table-growth.yaml built on cards compiles the same as the template", async
   test.setTimeout(120_000);
   const appName = unique("Tables");
   const tables = exampleYaml("apps/tables.yaml").replace(
-    "name: Tables",
-    `name: ${appName}`,
+    "title: Tables\nacronym: tables\n",
+    `title: ${appName}\nacronym: ${acronymOf(appName)}\n`,
   );
   await page.request.post("/api/bundles", { data: { text: tables } });
   const template = exampleYaml("table-growth.yaml")
     .replaceAll("\r\n", "\n")
-    .replace("app: Tables", `app: ${appName}`);
+    .replace("app: tables", `app: ${acronymOf(appName)}`);
   const name = unique("Table growth");
 
   await page.goto("/pipelines/new");
@@ -156,7 +156,7 @@ test("table-growth.yaml built on cards compiles the same as the template", async
       }
     ).result;
   const made = await compile(built);
-  const expected = await compile(template.replace("name: Tables · Growth", `name: ${name}`));
+  const expected = await compile(template.replace("title: Tables · Growth", `title: ${name}`));
   expect([made.errors ?? [], built]).toEqual([[], built]);
   expect(made.definition).toEqual(expected.definition);
 });

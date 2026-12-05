@@ -133,7 +133,7 @@ describe("needs (M50)", () => {
       types: { Incident: { key: "id", fields: { id: { type: "text" } } } },
       needs: { github: { kind: "credential", for: "api.github.com" }, repository: { kind: "text", example: "me/infra" } },
     });
-    const result = ok(compiler.compile({ name: "P", app: "Ops", steps: [ISSUE] }, { app }));
+    const result = ok(compiler.compile({ name: "P", app: "ops", steps: [ISSUE] }, { app }));
     expect(result.definition.needs).toBeUndefined();
   });
 });

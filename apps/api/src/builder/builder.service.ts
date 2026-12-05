@@ -30,7 +30,7 @@ import {
   BUILDER_MESSAGE_MAX_USD,
 } from "@realentity/storm-shared";
 import { diffApps, diffDefinitions, RecipeSchema, setupOf } from "@realentity/storm-steps";
-import { readAppSource, type AppDraftIds, type AppProposalView } from "@realentity/storm-shared";
+import { readAppSource, sameTitle, type AppDraftIds, type AppProposalView } from "@realentity/storm-shared";
 import { AppsService } from "../apps/apps.service";
 import { BadRequestException, ConflictException, Inject, Injectable, Logger, NotFoundException, ServiceUnavailableException } from "@nestjs/common";
 import { PrismaService } from "../database/prisma.service";
@@ -204,7 +204,7 @@ export class BuilderService {
       .findLast((p): p is StoredProposal & { kind?: undefined } => p !== null && p.kind !== "app");
     const statusOf = (name: string): BuilderPlanPartStatus => {
       if (draft?.pipelines.some((p) => sameName(name, p))) return draft.status === "saved" ? "saved" : "built";
-      if (proposed && sameName(name, proposed.definition.name)) return proposed.status === "saved" ? "saved" : "built";
+      if (proposed && sameName(name, proposed.definition.title)) return proposed.status === "saved" ? "saved" : "built";
       return "planned";
     };
     const parts: BuilderPlanView["parts"] = [];
@@ -413,7 +413,8 @@ export class BuilderService {
       );
     }
     // M34: the user's Apps (names and their types' fields), and the App this chat is about, whole, with its pipelines.
-    const appsList = await this.apps.definitions(userId);
+    // M74-T2c1: with their acronyms as saved.
+    const appsList = (await this.savedApps(userId)).map((a) => a.definition);
     const appsShown = appsBlock(appsList);
     if (appsShown !== lastShown(history, "apps")) parts.push(appsShown);
     const about = chat.appId ? await this.apps.forBuilder(userId, chat.appId) : null;
@@ -454,7 +455,7 @@ export class BuilderService {
       budget: await this.budget(userId, chat),
       apps: appsList,
       // M72-T10: by id: what the builder names is resolved to one once.
-      appIds: Object.fromEntries((await this.savedApps(userId)).map((a) => [a.definition.name, a.appId])),
+      appIds: Object.fromEntries((await this.savedApps(userId)).map((a) => [a.definition.title, a.appId])),
       ...(about && chat.appId ? { appPipelines: about.pipelines, appId: chat.appId, appPipelineIds: about.pipelineIds } : {}),
       // M70-T4, M72-T2: the App draft the chat works on, changed in place by the next proposal.
       draft: draftApp(await this.drafts.ofChat(userId, chat)),
@@ -474,7 +475,10 @@ export class BuilderService {
         examples: () => this.examples.list(),
         example: (id) => this.examples.read(id),
         app: async (name) => {
-          const found = await this.apps.byName(userId, name);
+          // M74-T2c1: by its acronym, or a title exactly one of the user's Apps has.
+          const saved = await this.savedApps(userId);
+          const titled = saved.filter((a) => sameTitle(a.definition.title, name));
+          const found = saved.find((a) => a.definition.acronym === name.trim()) ?? (titled.length === 1 ? titled[0] : null);
           const app = found && (await this.apps.forBuilder(userId, found.appId));
           return app && appLookupText(app);
         },
@@ -500,7 +504,7 @@ export class BuilderService {
       kind: "app",
       status: "open",
       summary: result.appProposal.summary,
-      appName: result.appProposal.app.name,
+      appName: result.appProposal.app.title,
       appSource: result.appProposal.source,
       pipelines: result.appProposal.pipelines.map((p) => p.definition),
       savedAppId: null,
@@ -575,10 +579,11 @@ export class BuilderService {
     return saved.map(({ version: v }) => ({ pipelineId: v.pipelineId, definition: v.definition as unknown as CompiledDefinition }));
   }
 
-  /** M72-T10: the user's saved Apps' current definitions, with their ids. */
+  /** M72-T10: the user's saved Apps' current definitions, with their ids, by title. */
   private async savedApps(userId: string): Promise<SavedApp[]> {
-    const saved = await appResources.listCurrent(this.prisma.client, { userId });
-    return saved.map(({ version: v }) => ({ appId: v.appId, definition: readAppSource(v.source) }));
+    const saved = await appResources.listCurrent(this.prisma.client, { userId }, { orderBy: { name: "asc" } });
+    // M74-T2c1: with its acronym as saved (its text may be from before it had one).
+    return saved.map(({ app, version: v }) => ({ appId: v.appId, definition: { ...readAppSource(v.source), acronym: app.acronym } }));
   }
 
   private runsOf(userId: string, pipelineId: string): BuilderRuns {
@@ -743,10 +748,15 @@ function openPipeline(messages: BuilderMessage[], savedAt: Date | null): Compile
 }
 
 /** M72-T2: a draft as the builder changes it: the App and its pipelines, each whole. */
+/** M74-T2c1: an App's text that leaves out its acronym keeps the one it has (`kept`): no change for that. */
+function keepsAcronym(app: AppDefinition, kept: AppDefinition): AppDefinition {
+  return { ...app, acronym: app.acronym ?? kept.acronym };
+}
+
 function draftApp(draft: OpenDraft | null): DraftApp | null {
   if (!draft) return null;
   // M72-T10: what it is a version of, by id: its App, itself, and the saved pipelines its pipelines change.
-  const pipelines = Object.fromEntries(draft.pipelines.flatMap((p) => (p.pipelineId ? [[p.definition.name, p.pipelineId]] : [])));
+  const pipelines = Object.fromEntries(draft.pipelines.flatMap((p) => (p.pipelineId ? [[p.definition.title, p.pipelineId]] : [])));
   return { app: readAppSource(draft.source), source: draft.source, pipelines: draft.pipelines.map((p) => p.definition), ids: { appId: draft.appId, draftId: draft.draftId, pipelines } };
 }
 
@@ -774,7 +784,7 @@ function plansOf(messages: BuilderMessage[]): Map<string, StatedPlan> {
 function appProposalView(stored: StoredAppProposal, apps: SavedApp[], pipelines: SavedPipeline[]): AppProposalView {
   // M72-T10: compared with what it is a version of, by id (as Save saves it); a proposal from before by its names.
   const { ids } = stored;
-  const saved = ids ? apps.find((a) => a.appId === ids.appId) : apps.find((a) => a.definition.name === stored.appName);
+  const saved = ids ? apps.find((a) => a.appId === ids.appId) : apps.find((a) => a.definition.title === stored.appName);
   const current = saved?.definition;
   const open = stored.status === "open";
   return {
@@ -784,21 +794,21 @@ function appProposalView(stored: StoredAppProposal, apps: SavedApp[], pipelines:
       name: stored.appName,
       source: stored.appSource,
       isNew: !current,
-      changes: open && current ? diffApps(current, readAppSource(stored.appSource)) : [],
+      changes: open && current ? diffApps(current, keepsAcronym(readAppSource(stored.appSource), current)) : [],
       appId: saved?.appId ?? null,
-      nameNow: current?.name ?? null,
+      nameNow: current?.title ?? null,
     },
     pipelines: stored.pipelines.map((definition) => {
-      const id = ids?.pipelines[definition.name];
-      const was = ids ? pipelines.find((p) => p.pipelineId === id) : pipelines.find((p) => p.definition.name === definition.name);
+      const id = ids?.pipelines[definition.title];
+      const was = ids ? pipelines.find((p) => p.pipelineId === id) : pipelines.find((p) => p.definition.title === definition.title);
       const before = was?.definition;
       return {
-        name: definition.name,
+        name: definition.title,
         source: definitionToSource(definition),
         isNew: !before,
         changes: open && before ? diffDefinitions(before, definition).summary.split("\n").filter(Boolean) : [],
         pipelineId: was?.pipelineId ?? null,
-        nameNow: before?.name ?? null,
+        nameNow: before?.title ?? null,
       };
     }),
     changedSince: stored.changedSince ?? null,

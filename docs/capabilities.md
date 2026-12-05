@@ -33,7 +33,8 @@ Ready-made pipelines to copy are in [examples/](../examples/). This document exp
 ## 2. How a pipeline is written
 
 ```yaml
-name: Release watch                      # unique, used by /run, flow.later and run.finished
+title: Release watch                     # what you read; used by /run, flow.later and run.finished
+acronym: release_watch                   # its key; optional: made from the title when first saved, never changed
 description: New releases, summarized.   # optional
 trigger: { schedule: "0 9 * * *", tz: Europe/Sofia }   # see §3; default: manual
 policy:
@@ -50,6 +51,10 @@ steps:
     when: "{{feeds.items}}"              # skip the step when the value is empty
     with: { text: "New releases: {{feeds.items}}" }
 ```
+
+A pipeline's **title** is what you read and may change; titles may repeat. Its **acronym** (`snake_case`, unique among
+your pipelines) is its key: left out, Storm makes one from the title when it is first saved and writes it in; a save
+with another one is refused. (`name:` is still read as `title:`.)
 
 ### 2.1 References
 
@@ -134,12 +139,13 @@ one, make an App (§2.5), and *Move it here* on the App's page moves the list in
 ### 2.5 Apps and data types
 
 An **App** (the Apps page) groups what belongs together, Job Search or Bills, and declares the shape of its data as
-**types**. A pipeline joins an App with `app:`; its `data.save { type }` writes entities of a type, `data.read`
+**types**. A pipeline joins an App with `app:` and the App's acronym (`app: job_search`); its `data.save { type }` writes entities of a type, `data.read`
 reads them back and `{ on: entity.changed }` starts it when one changes. The compiler checks every field they name
 against the App, so `{{item.salery}}` is refused when the pipeline is saved, not found out on a page.
 
 ```yaml
-name: Job Search
+title: Job Search
+acronym: job_search              # its key, as for a pipeline (§2): unique among your Apps, never changed
 icon: briefcase
 types:
   Job:
@@ -443,7 +449,7 @@ pipelines.
 
 ```yaml
 app:
-  name: Lockbox
+  title: Lockbox
   description: GitHub variables and secrets, kept here and synced when you press Sync
   icon: lock
   setup:                     # what to set up first: the checklist on the App's page (without it: what its steps need)
@@ -455,14 +461,16 @@ pages:
       - { label: Sync, run: sync }     # a pipeline of this file, by its key
 pipelines:
   sync:
-    name: Sync               # saved as "Lockbox · Sync"
+    title: Sync              # saved as "Lockbox · Sync"
     trigger: { on: entity.action, type: Bundle }
     steps: [ ... ]
 ```
 
 A pipeline's key is the file's own: a button's `run:`, a `run.finished` trigger's `pipeline` and a `flow.later` step's
 `pipeline` may use it, and the import puts the pipeline there by id. `app:` also takes the App's `needs` (its slots, §2.6).
-`fullName` instead of `name` saves a pipeline under exactly that name. A name that isn't a key of the file is looked up as
+The App's acronym (`acronym:` under `app:`, else made from its title) is written into the App, and its pipelines
+belong to it by it; a copy gets a free one (`lockbox_2`). `fullTitle` instead of `title` saves a pipeline under exactly
+that title. A name that isn't a key of the file is looked up as
 a pipeline you have. Once saved, each is held by its id (M72-T10): renamed, it is still the one; a name that was no pipeline when it was
 saved starts none until you choose one, and a save whose text names another than the one held asks you which, first. An App without `setup` (one made in the chat or by hand) still gets a checklist, from what its
 pipelines' steps need: an email account, Google Calendar, Telegram, the LLM, each recipe they read. The chat's proposal
@@ -1608,7 +1616,7 @@ runs done with failed items).
 - Out: `sent`, `text`.
 
 ```yaml
-name: Daily digest
+title: Daily digest
 trigger: { schedule: "0 19 * * *", tz: Europe/Sofia }
 steps:
   - id: digest
@@ -1634,8 +1642,8 @@ Cancels the starts `flow.later` scheduled with `key` that haven't started yet.
 
 ```yaml
 # 7 days after you apply, a reminder, unless the employer answers first (application-replies moves the Job)
-name: Follow-up after applying
-app: Job Search
+title: Follow-up after applying
+app: job_search
 trigger: { on: entity.changed, type: Job, stage: applied }
 steps:
   - id: later

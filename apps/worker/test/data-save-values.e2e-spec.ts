@@ -72,7 +72,7 @@ describe("data.save over what pipelines wrote before", () => {
     stepKey: "save",
     itemIndex: null,
     dryRun: false,
-    app: "Cases",
+    app: "cases",
     recordUsage: () => undefined,
     attention: NO_ATTENTION,
   });

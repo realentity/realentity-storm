@@ -22,7 +22,7 @@ pages:
 `;
 const COLLECT = {
   name: "Book feed",
-  app: "Reading list",
+  app: "reading_list",
   policy: { allowedDomains: ["books.example.org"] },
   steps: [
     { id: "feed", type: "http.fetch", with: { url: "https://books.example.org/new.atom" } },
@@ -208,7 +208,7 @@ describe("the builder held to its plan", () => {
     llm.answer(callTools(planned("name"), written({ ...replies("Archive"), name: "Answers" })), say("Renamed."));
     expect(checkOf(await send(chatId, "Call it Answers."))).toEqual(CLEAN);
     llm.answer(callTools(planned("steps.draft"), written({ ...replies("Archive"), name: "My answers" })), say("Renamed."), say("Renamed."));
-    expect(checkOf(await send(chatId, "Reply in English."))?.beyond).toEqual(['"My answers": name changed']);
+    expect(checkOf(await send(chatId, "Reply in English."))?.beyond).toEqual(['"My answers": title changed']);
   });
 
   it("what the user changed in the editor isn't the builder's", async () => {

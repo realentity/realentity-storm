@@ -1,4 +1,13 @@
-import { StormLookupError, type StormIdentity, type StormKind, type StormLookup, type StormSignature } from "@realentity/storm-shared";
+import {
+  acronymFromTitle,
+  acronymTakenProblem,
+  freeAcronym,
+  StormLookupError,
+  type StormIdentity,
+  type StormKind,
+  type StormLookup,
+  type StormSignature,
+} from "@realentity/storm-shared";
 import { type Prisma, type PrismaClient } from "../generated/prisma/client";
 
 /**
@@ -53,6 +62,22 @@ export class StormNotFoundError extends Error {
     super(`No ${what}`);
     this.name = "StormNotFoundError";
   }
+}
+
+/** M74-T2c1: an acronym a text asks for that is taken in its scope (or not an acronym). */
+export class StormAcronymTakenError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "StormAcronymTakenError";
+  }
+}
+
+/** The acronym a new resource gets: the one its text asks for, if free (else `StormAcronymTakenError`), or one made free from its title. */
+export function chosenAcronym(wanted: string | undefined, title: string, fallback: string, taken: ReadonlySet<string>): string {
+  if (wanted === undefined) return freeAcronym(acronymFromTitle(title) ?? fallback, taken);
+  const problem = acronymTakenProblem(wanted, taken);
+  if (problem) throw new StormAcronymTakenError(problem);
+  return wanted;
 }
 
 /** None found: a lookup that nothing answers, or a part that isn't there. */

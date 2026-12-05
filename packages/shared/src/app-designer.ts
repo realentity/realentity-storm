@@ -290,11 +290,20 @@ function removeFromPage(page: YAMLMap, name: string): void {
 }
 
 /** The App's name, description or icon; an empty description removes it. */
-export function setAppProperty(source: string, property: "name" | "description" | "icon", value: string): string {
+export function setAppProperty(source: string, property: "title" | "acronym" | "description" | "icon", value: string): string {
   return editAppSource(source, (document) => {
+    if (property === "title") titleKeyOf(document);
     if (value === "" && property === "description") document.delete(property);
-    else setInOrder(document, document.contents, property, value, ["name", "description", "icon"]);
+    else setInOrder(document, document.contents, property, value, ["name", "title", "acronym", "description", "icon"]);
   });
+}
+
+/** M74-T2c1: a text that still says `name:` (read as its title) has it renamed `title:`, where it is. */
+export function titleKeyOf(document: Document): void {
+  const root = document.contents;
+  if (!isMap(root) || root.has("title")) return;
+  const pair = root.items.find((p) => isScalar(p.key) && p.key.value === "name");
+  if (pair && isScalar(pair.key)) pair.key.value = "title";
 }
 
 /**

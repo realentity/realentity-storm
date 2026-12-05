@@ -1,6 +1,6 @@
 import { exampleFiles } from "@realentity/storm-shared/example-files";
 import { createPrismaConnection, type PrismaConnection } from "@realentity/storm-db";
-import { type AppDetailView, type BindingView, type CredentialView, type PipelineDetailView } from "@realentity/storm-shared";
+import { acronymFromTitle, type AppDetailView, type BindingView, type CredentialView, type PipelineDetailView } from "@realentity/storm-shared";
 import { readExamples, type ChecklistView } from "@realentity/storm-shared";
 import type request from "supertest";
 import { PipelinesService } from "../src/pipelines/pipelines.service";
@@ -20,7 +20,7 @@ needs:
 
 const ISSUE = (app: string) => `
 name: Issue ${app}
-app: ${app}
+app: ${acronymFromTitle(app)}
 steps:
   - id: issue
     type: http.request
@@ -188,7 +188,7 @@ describe("bindings", () => {
     it("an App's pipeline waits only for the App's slots it uses: a credential, a setting deep in a body, or none", async () => {
       const app = (await agent.post("/api/apps").send({ source: OPS("Ops five") }).expect(201)).body as AppDetailView;
       const pipeline = async (name: string, step: object) =>
-        ((await agent.post("/api/pipelines").send({ source: JSON.stringify({ name, app: "Ops five", trigger: { schedule: "0 9 * * *" }, steps: [step] }) }).expect(201)).body as PipelineDetailView)
+        ((await agent.post("/api/pipelines").send({ source: JSON.stringify({ name, app: "ops_five", trigger: { schedule: "0 9 * * *" }, steps: [step] }) }).expect(201)).body as PipelineDetailView)
           .pipelineId;
       const issue = await pipeline("Issue", {
         id: "issue",

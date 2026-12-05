@@ -71,11 +71,12 @@ export class RecordedChat implements LlmChat {
   }
 }
 
-/** The name a part's YAML gives it; null: none. */
+/** The name a part's YAML gives it (its title); null: none. */
 function nameIn(source: string): string | null {
   try {
     const value: unknown = parse(source);
-    const name = value && typeof value === "object" ? (value as { name?: unknown }).name : undefined;
+    // M74-T2c1: its title (`name:` until T2d).
+    const name = value && typeof value === "object" ? ((value as { title?: unknown; name?: unknown }).title ?? (value as { name?: unknown }).name) : undefined;
     return typeof name === "string" ? name.trim() : null;
   } catch {
     return null;

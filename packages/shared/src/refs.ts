@@ -14,7 +14,10 @@ export interface CurrentNames {
   pipelines: Record<string, string>;
 }
 
-/** The definition with the names its ids have now; `ownName`: the pipeline's own (its row's, after a migration's " (2)"). */
+/**
+ * The definition with the names its ids have now; `ownName`: the pipeline's own title. Its App is named by its acronym,
+ * which never changes (M74-T2c1).
+ */
 export function withCurrentNames(definition: CompiledDefinition, names: CurrentNames, ownName?: string): CompiledDefinition {
   const refs = definition.refs;
   const renamed = new Map<string, string>();
@@ -22,7 +25,6 @@ export function withCurrentNames(definition: CompiledDefinition, names: CurrentN
     const now = names.pipelines[id];
     if (now && now !== written) renamed.set(written, now);
   }
-  const app = refs?.appId ? (names.apps[refs.appId] ?? definition.app) : definition.app;
   const trigger =
     typeof definition.trigger === "object" &&
     "on" in definition.trigger &&
@@ -36,8 +38,7 @@ export function withCurrentNames(definition: CompiledDefinition, names: CurrentN
   });
   return {
     ...definition,
-    name: ownName ?? definition.name,
-    ...(app ? { app } : {}),
+    title: ownName ?? definition.title,
     trigger,
     steps,
     ...(refs

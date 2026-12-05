@@ -35,7 +35,7 @@ pages:
 
 const SUBMIT = `
 name: Job submit
-app: Job Search
+app: job_search
 trigger: { on: entity.action, type: Job }
 steps:
   - id: tell

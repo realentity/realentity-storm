@@ -185,7 +185,7 @@ export function AppEditorPage() {
             ? `Draft: ${draft.data.name}${source === kept ? "" : ", changed here"}`
             : existing.data
               ? `Design: next is v${(existing.data.version ?? 0) + 1}`
-              : `New App: ${app.name ?? "…"}`
+              : `New App: ${app.title ?? "…"}`
         }
         actions={
           <div className="btn-list">

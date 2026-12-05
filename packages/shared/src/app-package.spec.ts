@@ -4,7 +4,7 @@ import { checkAppSource } from "./app-source";
 
 const FILE = `# Books I keep
 app:
-  name: Shelf
+  title: Shelf
   description: What I read
   icon: book
   setup:
@@ -22,7 +22,7 @@ pages:
       - { label: Elsewhere, run: Another pipeline }
 pipelines:
   fetch:
-    name: Books in
+    title: Books in
     steps:
       - id: later
         type: flow.later
@@ -60,8 +60,10 @@ describe("an App with its pipelines in one file", () => {
     expect(app.source).toContain("run: Shelf · Books in");
     expect(app.source).toContain("run: Another pipeline");
 
-    expect(parse(fetch.source)).toMatchObject({ name: "Shelf · Books in", app: "Shelf", steps: [{ with: { pipeline: "Tell me" } }] });
-    expect(parse(tell.source)).toMatchObject({ name: "Tell me", app: "Shelf", trigger: { pipeline: "Shelf · Books in" } });
+    // M74-T2c1: the App's acronym written in (made from its title), and its pipelines' `app:`; a `fullName:` read as `fullTitle:`.
+    expect(parse(app.source)).toMatchObject({ title: "Shelf", acronym: "shelf" });
+    expect(parse(fetch.source)).toMatchObject({ title: "Shelf · Books in", app: "shelf", steps: [{ with: { pipeline: "Tell me" } }] });
+    expect(parse(tell.source)).toMatchObject({ title: "Tell me", app: "shelf", trigger: { pipeline: "Shelf · Books in" } });
     // Text that only says the key is left as it is.
     expect(tell.source).toContain('instruction: "fetch"');
   });
@@ -70,13 +72,19 @@ describe("an App with its pipelines in one file", () => {
     const { documents } = readAppPackage(FILE, "Shelf 2");
     expect(documents.map((d) => d.name)).toEqual(["Shelf 2", "Shelf 2 · Books in", "Tell me"]);
     expect(documents[0].source).toContain("run: Shelf 2 · Books in");
-    expect(parse(documents[1].source)).toMatchObject({ app: "Shelf 2" });
+    expect(parse(documents[0].source)).toMatchObject({ title: "Shelf 2", acronym: "shelf_2" });
+    expect(parse(documents[1].source)).toMatchObject({ app: "shelf_2" });
+    // M74-T2c1: an acronym given for the copy; `name:` read as the App's title.
+    const copy = readAppPackage(FILE.replace("  title: Shelf\n", "  name: Shelf\n"), "Shelf", "my_shelf");
+    expect(copy.acronym).toBe("my_shelf");
+    expect(parse(copy.documents[0].source)).toMatchObject({ title: "Shelf", acronym: "my_shelf" });
+    expect(parse(copy.documents[2].source)).toMatchObject({ app: "my_shelf" });
   });
 
   it("says what is wrong, on its line", () => {
     const { errors } = readAppPackage(FILE.replace("  fetch:\n", "  Fetch:\n"));
     expect(errors[0]).toMatchObject({ path: "pipelines.Fetch", line: 20 });
-    expect(readAppPackage(FILE.replace("    name: Books in\n", "    name: Books in\n    app: Other\n")).errors[0].message).toContain("leave out its app");
+    expect(readAppPackage(FILE.replace("    title: Books in\n", "    title: Books in\n    app: other\n")).errors[0].message).toContain("leave out its app");
     expect(readAppPackage(FILE.replace("pipelines:\n", "extra: 1\npipelines:\n")).errors[0].path).toBe("");
   });
 
@@ -85,9 +93,9 @@ describe("an App with its pipelines in one file", () => {
     const written = toAppPackage(documents[0].source, documents.slice(1).map((d) => d.source), setup);
     expect(written).toContain("# Books I keep");
     expect(parse(written)).toMatchObject({
-      app: { name: "Shelf", icon: "book", setup: [{ kind: "telegram" }] },
+      app: { title: "Shelf", acronym: "shelf", icon: "book", setup: [{ kind: "telegram" }] },
       pages: [{ actions: [{ run: "booksIn" }, { run: "Another pipeline" }] }],
-      pipelines: { booksIn: { name: "Books in", steps: [{ with: { pipeline: "tellMe" } }] }, tellMe: { fullName: "Tell me", trigger: { pipeline: "booksIn" } } },
+      pipelines: { booksIn: { title: "Books in", steps: [{ with: { pipeline: "tellMe" } }] }, tellMe: { fullTitle: "Tell me", trigger: { pipeline: "booksIn" } } },
     });
 
     const again = readAppPackage(written);

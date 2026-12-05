@@ -1,6 +1,6 @@
 import { payloadHash } from "@realentity/storm-crypto";
 import { createPrismaConnection, type Prisma, type PrismaConnection } from "@realentity/storm-db";
-import { acronymFromTitle, readAppSource } from "@realentity/storm-shared";
+import { appAcronym, readAppSource } from "@realentity/storm-shared";
 import { TestEnvironment } from "@realentity/storm-testing";
 import { defaultCatalog, PipelineCompiler } from "@realentity/storm-steps";
 import { PipelineRunner } from "../src/runner/pipeline-runner";
@@ -58,7 +58,7 @@ describe("data.read through a use (M66)", () => {
 
   /** An App of the user's with its current version. */
   const app = async (source: string, owner = userId) => {
-    const row = await db.client.app.create({ data: { userId: owner, name: readAppSource(source).name, acronym: acronymFromTitle(readAppSource(source).name)! } });
+    const row = await db.client.app.create({ data: { userId: owner, name: readAppSource(source).title, acronym: appAcronym(readAppSource(source)) } });
     const version = await db.client.appVersion.create({ data: { appId: row.appId, version: 1, definition: {}, source } });
     await db.client.app.update({ where: { appId: row.appId }, data: { currentVersionId: version.appVersionId } });
     return row.appId;
@@ -89,7 +89,7 @@ describe("data.read through a use (M66)", () => {
     stepKey: "k",
     itemIndex: null,
     dryRun: false,
-    app: "Report",
+    app: "report",
     appId: reportId,
     recordUsage: () => undefined,
     attention: NO_ATTENTION,
@@ -163,7 +163,7 @@ describe("data.read through a use (M66)", () => {
       '"Report" has no type "Invoice"',
     );
     const gone = { ...context(), app: "Gone", appId: "00000000-0000-4000-8000-00000000dead" };
-    await expect(new ReadStep(db.client).execute(catalog.get("data.read")!.input.parse({ type: "Bill" }), gone)).rejects.toThrow('There is no App named "Gone"');
+    await expect(new ReadStep(db.client).execute(catalog.get("data.read")!.input.parse({ type: "Bill" }), gone)).rejects.toThrow('There is no App "Gone"');
   });
 
   it("reads only the App chosen, not another App with the same name of type", async () => {
@@ -231,7 +231,7 @@ describe("data.read through a use (M66)", () => {
       db.client,
       userId,
       `name: Report · Ask
-app: Report
+app: report
 steps:
   - id: bills
     type: data.read
@@ -275,7 +275,7 @@ steps:
       db.client,
       userId,
       `name: Report · Month
-app: Report
+app: report
 steps:
   - id: bills
     type: data.read

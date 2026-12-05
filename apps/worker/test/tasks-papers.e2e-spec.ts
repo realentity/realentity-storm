@@ -2,7 +2,7 @@ import { payloadHash } from "@realentity/storm-crypto";
 import { exampleYaml } from "@realentity/storm-shared/example-files";
 import { createPrismaConnection, type Prisma, type PrismaConnection, type Proposal } from "@realentity/storm-db";
 import { emptyUsage, ModelRouter, type LlmClient, type LlmFile, type LlmUsage, type StructuredRequest } from "@realentity/storm-llm";
-import { acronymFromTitle, entityItem, readAppSource } from "@realentity/storm-shared";
+import { acronymFromTitle, appAcronym, entityItem, readAppSource } from "@realentity/storm-shared";
 import { defaultCatalog, PipelineCompiler } from "@realentity/storm-steps";
 import { TestEnvironment } from "@realentity/storm-testing";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
@@ -96,7 +96,7 @@ describe("Tasks and Papers", () => {
 
   const install = async (file: string) => {
     const source = read(file);
-    const app = await db.client.app.create({ data: { userId, name: readAppSource(source).name, acronym: acronymFromTitle(readAppSource(source).name)! } });
+    const app = await db.client.app.create({ data: { userId, name: readAppSource(source).title, acronym: appAcronym(readAppSource(source)) } });
     const version = await db.client.appVersion.create({ data: { appId: app.appId, version: 1, definition: {}, source } });
     await db.client.app.update({ where: { appId: app.appId }, data: { currentVersionId: version.appVersionId } });
     return { appId: app.appId, definition: readAppSource(source) };

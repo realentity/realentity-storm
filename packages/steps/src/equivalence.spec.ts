@@ -58,7 +58,7 @@ describe("the builder's eval: equivalent to an example (M67)", () => {
   it("a pipeline: its wording, order and shaping steps may differ; its trigger, kinds of steps, side effects, slots and limits may not", () => {
     const replies = standalone("recruiter-replies.yaml");
     const reworded = structuredClone(replies);
-    reworded.name = "Answer recruiters";
+    reworded.title = "Answer recruiters";
     for (const step of reworded.steps) if (typeof step.with.instruction === "string") step.with.instruction = "Write a reply.";
     expect(pipelineDifferences(replies, reworded, catalog)).toEqual([]);
 
@@ -110,7 +110,7 @@ describe("the builder's eval: equivalent to an example (M67)", () => {
     expect(pipelineDifferences(storedExample, stored, catalog)).toEqual([expect.stringMatching(/^steps: .*"email\.attachments"/)]);
     // M67-T8: the new releases written up by llm.generate from them, where the example summarizes them: the same.
     // Written from nothing it was given to read, it is no summary.
-    const watch = exampleApp("releases").pipelines.find((p) => p.name.endsWith("Watch"))!;
+    const watch = exampleApp("releases").pipelines.find((p) => p.title.endsWith("Watch"))!;
     const summary = watch.steps.find((s) => s.type === "llm.summarize")!;
     const generated = (withContext: boolean) => {
       const copy = structuredClone(watch);
@@ -190,7 +190,7 @@ describe("the builder's eval: equivalent to an example (M67)", () => {
     const fewer = { app: bills.app, pipelines: bills.pipelines.slice(1) };
     expect(appDifferences(bills, fewer, catalog)).toEqual(expect.arrayContaining([`pipelines: expected ${bills.pipelines.length}, got ${bills.pipelines.length - 1}`]));
     const otherwise = { app: bills.app, pipelines: bills.pipelines.map((p, i) => (i === 0 ? { ...p, trigger: "manual" as const } : p)) };
-    expect(appDifferences(bills, otherwise, catalog)).toEqual(expect.arrayContaining([expect.stringMatching(new RegExp(`^pipeline "${bills.pipelines[0].name}": trigger`))]));
+    expect(appDifferences(bills, otherwise, catalog)).toEqual(expect.arrayContaining([expect.stringMatching(new RegExp(`^pipeline "${bills.pipelines[0].title}": trigger`))]));
   });
 
   it("stages: their states and initial, and at least the moves pipelines make; the ones I make, and staying put, may differ", () => {

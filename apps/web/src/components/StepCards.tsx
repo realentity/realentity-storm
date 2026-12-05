@@ -68,11 +68,12 @@ export function StepCards({
   catalog: StepTypeView[];
   issues: CompileIssue[];
   /** The user's Apps, to belong to one: picked by id (M72-T10). */
-  apps: { id: string; name: string }[];
+  /** M74-T2c1: with their acronyms, how a pipeline names its App (`app:`). */
+  apps: { id: string; name: string; acronym: string }[];
   /** The App it is in now, by id (null: none). */
   appId: string | null;
   /** An App picked (null: none): its name written in the text, and bound by id. */
-  onApp: (app: { id: string; name: string } | null) => void;
+  onApp: (app: { id: string; name: string; acronym: string } | null) => void;
   /** The App's types, for the trigger and data steps. */
   types: TriggerTypes;
   /** M72-T10: the pipelines a trigger or a flow.later may name, picked by id. */
@@ -101,12 +102,12 @@ export function StepCards({
       {!editable && <div className="alert alert-warning mb-0">The YAML has errors: fix them on the YAML tab to change the cards.</div>}
       <div className="d-flex gap-2 flex-wrap align-items-center">
         <CommitInput
-          value={pipeline.name}
+          value={pipeline.title}
           className="form-control fw-bold w-auto"
-          valid={(v) => v.length > 0 && v.length <= 100}
-          onCommit={(v) => onEdit((s) => setPipelineProperty(s, "name", v))}
+          valid={(v) => v.trim().length > 0 && v.length <= 100 && !/[\n\r\t]/.test(v)}
+          onCommit={(v) => onEdit((s) => setPipelineProperty(s, "title", v))}
           disabled={!editable}
-          ariaLabel="The pipeline's name"
+          ariaLabel="The pipeline's title"
           help={HELP.pipelineName}
           testId="pipeline-name"
         />

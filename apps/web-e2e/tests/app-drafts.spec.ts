@@ -1,6 +1,6 @@
 import { expect, test, type Page } from "@playwright/test";
 import type { AppDraftSummaryView, AppDraftView } from "@realentity/storm-shared";
-import { unique } from "./support";
+import { acronymOf, unique } from "./support";
 
 // M72-T2: an App proposed in a chat is its draft until saved: on the Apps page, gone on with in its chat, saved over
 // what changed meanwhile only when the user says so, discarded asking first. The model is scripted (src/test-builder.ts).
@@ -27,7 +27,7 @@ async function draftOf(page: Page, name: string): Promise<AppDraftSummaryView> {
   return draft!;
 }
 
-test("a proposed App is a draft on the Apps page, gone on with in its chat; its name taken meanwhile is refused, saved once free", async ({ page }) => {
+test("a proposed App is a draft on the Apps page, gone on with in its chat; its acronym taken meanwhile is refused, saved once free", async ({ page }) => {
   const name = unique("Draft releases");
   const chatUrl = await proposed(page, name);
 
@@ -49,8 +49,8 @@ test("a proposed App is a draft on the Apps page, gone on with in its chat; its 
   await expect(beside.getByTestId("plan-estimate")).toHaveCount(0);
   await expect(beside.getByTestId("plan-part")).toHaveText([new RegExp(`App\\s*${name}\\s*built`), /Pipeline\s*Read feeds\s*built/]);
 
-  // Meanwhile an App of that name is saved (as an import would): it is another App (M72-T10), so Save all is refused,
-  // and saves once the name is free again.
+  // Meanwhile an App with its acronym is saved (as an import would): it is another App (M72-T10), so Save all is refused,
+  // and saves once the acronym is free again (M74-T2c1: a title may repeat; an acronym never).
   const draft = (await (await page.request.get(`/api/app-drafts/${(await draftOf(page, name)).draftId}`)).json()) as AppDraftView;
   await expect(proposal.getByTestId("app-proposal-changes-what")).toHaveText(`Makes a new App "${name}"`);
   const other = await page.request.post("/api/apps", { data: { source: draft.source } });
@@ -59,7 +59,9 @@ test("a proposed App is a draft on the Apps page, gone on with in its chat; its 
   await page.reload();
   await expect(proposal.getByTestId("app-proposal-changes-what")).toHaveText(`Makes a new App "${name}"`);
   await proposal.getByTestId("save-app-proposal").click();
-  await expect(proposal.getByRole("alert")).toContainText(`"${name}" is another App of yours: give this one another name`);
+  await expect(proposal.getByRole("alert")).toContainText(
+    `"${acronymOf(name)}" is the acronym of another App of yours ("${name}"): give this one another, or leave it out`,
+  );
   await expect(proposal.getByTestId("app-proposal-conflict")).toHaveCount(0);
   const { appId } = (await other.json()) as { appId: string };
   expect((await page.request.post(`/api/apps/${appId}/uninstall`)).ok()).toBe(true);

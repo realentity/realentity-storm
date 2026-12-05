@@ -22,14 +22,14 @@ types:
 const WITHOUT_AUTHOR = READING.replace("      author: { type: text }\n", "");
 const COLLECT = {
   name: "Book feed",
-  app: "Reading list",
+  app: "reading_list",
   policy: { allowedDomains: ["books.example.org"] },
   steps: [
     { id: "feed", type: "http.fetch", with: { url: "https://books.example.org/new.atom" } },
     { id: "save", type: "data.save", with: { items: "{{feed.items}}", type: "Book" } },
   ],
 };
-const BY_AUTHOR = { name: "By author", app: "Reading list", steps: [{ id: "books", type: "data.read", with: { type: "Book", sort: "author" } }] };
+const BY_AUTHOR = { name: "By author", app: "reading_list", steps: [{ id: "books", type: "data.read", with: { type: "Book", sort: "author" } }] };
 /** Another App that reads the books, with their author. */
 const REPORT = `name: Report
 types:
@@ -41,7 +41,10 @@ uses:
     from: { app: Reading list, type: Book }
     fields: [title, author]
 `;
-const TAKEN = '"Book feed" is another pipeline, in "Other list": give this App\'s another name';
+// M74-T2c1: titles may repeat; what Save refuses is an acronym another has.
+const TAKEN = '"book_feed" is the acronym of another pipeline of yours ("Book feed"): give this one another, or leave it out';
+/** The feed, asking for the acronym another App's pipeline has (`takeName`). */
+const TAKEN_FEED = { ...COLLECT, acronym: "book_feed" };
 
 const create = (kind: "app" | "pipeline", part: unknown, changes: string | null = null) => callTools({ name: "create_part", input: { summary: "A part", kind, changes, part } });
 const edit = (part: string, edits: unknown[]) => callTools({ name: "edit_part", input: { summary: "A change", part, edits } });
@@ -86,10 +89,10 @@ describe("the builder's check", () => {
   const install = async (source: string) => ((await agent.post("/api/apps").send({ source }).expect(201)).body as { appId: string }).appId;
   const pipeline = async (definition: object) =>
     (await agent.post("/api/pipelines").send({ source: JSON.stringify(definition) }).expect(201)).body as PipelineDetailView;
-  /** Another App has a pipeline of the name the builder will use. */
+  /** Another App has a pipeline with the acronym the builder's will ask for. */
   const takeName = async () => {
     await install(READING.replace("Reading list", "Other list"));
-    await pipeline({ ...COLLECT, app: "Other list" });
+    await pipeline({ ...COLLECT, app: "other_list" });
   };
   const answer = (chat: BuilderChatView) => chat.messages.at(-1)!;
   const saveApp = (chat: BuilderChatView, body: object = {}) =>
@@ -104,7 +107,7 @@ describe("the builder's check", () => {
 
   it("what it made fits together: said on its card, no call more", async () => {
     const chat = await plannedChat();
-    llm.answer(create("app", READING), create("pipeline", COLLECT), say("The App and its feed."));
+    llm.answer(create("app", READING), create("pipeline", TAKEN_FEED), say("The App and its feed."));
     const built = await send(chat.chatId, "Agreed.");
     expect(answer(built).appProposal?.check).toEqual({ errors: [], warnings: [] });
     expect(llm.requests).toHaveLength(3);
@@ -116,7 +119,7 @@ describe("the builder's check", () => {
     const chat = await plannedChat();
     llm.answer(
       create("app", READING),
-      create("pipeline", COLLECT),
+      create("pipeline", TAKEN_FEED),
       say("The App and its feed."),
       callTools({ name: "remove_part", input: { summary: "Taken", part: "Book feed" } }, { name: "create_part", input: { summary: "The feed", kind: "pipeline", changes: null, part: { ...COLLECT, name: "Reading feed" } } }),
       say("The App and its Reading feed."),
@@ -138,7 +141,7 @@ describe("the builder's check", () => {
   it("only once: what is still wrong is shown, and Save all refuses it for the same reason", async () => {
     await takeName();
     const chat = await plannedChat();
-    llm.answer(create("app", READING), create("pipeline", COLLECT), say("Built."), say("The name is taken."), say("Never asked."));
+    llm.answer(create("app", READING), create("pipeline", TAKEN_FEED), say("Built."), say("The name is taken."), say("Never asked."));
     const built = await send(chat.chatId, "Agreed.");
     expect(llm.requests).toHaveLength(4);
     expect(answer(built)).toMatchObject({ text: "The name is taken.", appProposal: { check: { errors: [{ path: "", message: TAKEN }], warnings: [] } } });
@@ -149,7 +152,7 @@ describe("the builder's check", () => {
   it("a fix that fails (the model can't be reached, out of calls) keeps what it had made and answered", async () => {
     await takeName();
     const chat = await plannedChat();
-    llm.answer(create("app", READING), create("pipeline", COLLECT), say("Built."), () => {
+    llm.answer(create("app", READING), create("pipeline", TAKEN_FEED), say("Built."), () => {
       throw new Error("overloaded");
     });
     const built = await send(chat.chatId, "Agreed.");
@@ -158,7 +161,7 @@ describe("the builder's check", () => {
     expect(await db.client.appDraftVersion.count()).toBe(1);
 
     const other = await plannedChat();
-    llm.answer(create("app", READING), create("pipeline", COLLECT), say("Built."), ...Array.from({ length: MAX_CALLS_PER_TURN - 3 }, () => callTools({ name: "read_part", input: { part: "Book feed" } })));
+    llm.answer(create("app", READING), create("pipeline", TAKEN_FEED), say("Built."), ...Array.from({ length: MAX_CALLS_PER_TURN - 3 }, () => callTools({ name: "read_part", input: { part: "Book feed" } })));
     expect(answer(await send(other.chatId, "Agreed."))).toMatchObject(kept);
     expect(llm.requests).toHaveLength(MAX_CALLS_PER_TURN);
   });
@@ -179,7 +182,7 @@ describe("the builder's check", () => {
     await takeName();
     const chat = await plannedChat();
     const reads = Array.from({ length: MAX_CALLS_PER_TURN - 4 }, () => callTools({ name: "read_part", input: { part: "Reading list" } }));
-    llm.answer(create("app", READING), ...reads, create("pipeline", COLLECT), say("Built."), say("Never asked."));
+    llm.answer(create("app", READING), ...reads, create("pipeline", TAKEN_FEED), say("Built."), say("Never asked."));
     const built = await send(chat.chatId, "Agreed.");
     expect(llm.requests).toHaveLength(MAX_CALLS_PER_TURN - 1);
     expect(answer(built)).toMatchObject({ text: "Built.", appProposal: { check: { errors: [{ message: TAKEN }] } } });
@@ -188,7 +191,7 @@ describe("the builder's check", () => {
   it("out of calls: what it had made is checked too", async () => {
     await takeName();
     const chat = await plannedChat();
-    llm.answer(create("app", READING), create("pipeline", COLLECT), ...Array.from({ length: MAX_CALLS_PER_TURN - 2 }, () => callTools({ name: "read_part", input: { part: "Book feed" } })));
+    llm.answer(create("app", READING), create("pipeline", TAKEN_FEED), ...Array.from({ length: MAX_CALLS_PER_TURN - 2 }, () => callTools({ name: "read_part", input: { part: "Book feed" } })));
     const built = await send(chat.chatId, "Agreed.");
     expect(answer(built)).toMatchObject({ text: expect.stringContaining("What I've built so far is kept.") as unknown, appProposal: { check: { errors: [{ message: TAKEN }] } } });
   });
@@ -266,7 +269,7 @@ describe("the builder's check", () => {
 
     await takeName();
     const chat = await plannedChat();
-    llm.answer(create("app", READING), create("pipeline", COLLECT), check(), say("The name Book feed is taken: what should I call it?"), say("Never asked."));
+    llm.answer(create("app", READING), create("pipeline", TAKEN_FEED), check(), say("The name Book feed is taken: what should I call it?"), say("Never asked."));
     const built = await send(chat.chatId, "Agreed.");
     expect(toolResults(llm.last)[0]).toMatchObject({ content: `It doesn't fit together: Save would refuse it.\n- ${TAKEN}` });
     expect(llm.requests).toHaveLength(4);
@@ -317,10 +320,11 @@ describe("the builder's check", () => {
     expect(answer(await send(own.chatId, "Describe it.")).proposal?.check).toEqual({ errors: [], warnings: [] });
 
     const chat = await plannedChat();
-    llm.answer(create("pipeline", feed), say("The feed."), say("That name is taken."));
+    // M74-T2c1: its title may repeat; the acronym it asks for is taken.
+    llm.answer(create("pipeline", { ...feed, acronym: "release_feed" }), say("The feed."), say("That acronym is taken."));
     const proposed = await send(chat.chatId, "Agreed.");
-    const message = 'There is already a pipeline named "Release feed": give this one another name';
-    expect(answer(proposed)).toMatchObject({ text: "That name is taken.", proposal: { check: { errors: [{ path: "name", message }] } } });
+    const message = '"release_feed" is taken here: an acronym is unique in its scope';
+    expect(answer(proposed)).toMatchObject({ text: "That acronym is taken.", proposal: { check: { errors: [{ path: "acronym", message }] } } });
     const refused = await agent.post(`/api/builder/chats/${chat.chatId}/messages/${answer(proposed).messageId}/save`).expect(409);
     expect((refused.body as { message: string }).message).toBe(message);
   });

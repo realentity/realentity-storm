@@ -1,5 +1,5 @@
 import { createPrismaConnection, type PrismaConnection } from "@realentity/storm-db";
-import { acronymFromTitle, AppDefinitionSchema } from "@realentity/storm-shared";
+import { appAcronym, AppDefinitionSchema } from "@realentity/storm-shared";
 import { TestEnvironment } from "@realentity/storm-testing";
 import { NO_ATTENTION, type StepContext } from "../src/runner/step-executor";
 import { SaveStep } from "../src/steps/data-steps";
@@ -46,7 +46,7 @@ describe("M32: stages", () => {
 
   beforeEach(async () => {
     emitted = [];
-    const app = await db.client.app.create({ data: { userId, name: APPLICATIONS.name, acronym: acronymFromTitle(APPLICATIONS.name)! } });
+    const app = await db.client.app.create({ data: { userId, name: APPLICATIONS.title, acronym: appAcronym(APPLICATIONS) } });
     const version = await db.client.appVersion.create({
       data: { appId: app.appId, version: 1, definition: APPLICATIONS as never, source: JSON.stringify(APPLICATIONS) },
     });
@@ -69,7 +69,7 @@ describe("M32: stages", () => {
     stepKey: "k",
     itemIndex: null,
     dryRun: false,
-    app: "Applications",
+    app: "applications",
     recordUsage: () => undefined,
     attention: NO_ATTENTION,
     emit: (_event, data) => {

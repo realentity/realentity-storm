@@ -1,6 +1,9 @@
 import { isMap, isScalar, isSeq, parse } from "yaml";
 import { z } from "zod";
+import { appAcronym } from "./app";
+import { titleKeyOf } from "./app-designer";
 import { editAppSource } from "./app-source";
+import { freeAcronym } from "./storm-signature";
 import { type BundleDocument } from "./bundle";
 
 /**
@@ -81,10 +84,12 @@ export function needMet(need: ExampleNeed, setup: SetupView, entities = 0): bool
 
 /** One App's file as an example: `id` is the file's name. */
 function readExample(id: string, text: string): Example {
-  const { app } = parse(text) as { app: { name: string; description?: string; summary?: string; starter?: boolean; setup?: ExampleNeed[] } };
+  const { app } = parse(text) as {
+    app: { title?: string; name?: string; description?: string; summary?: string; starter?: boolean; setup?: ExampleNeed[] };
+  };
   return ExampleSchema.parse({
     id,
-    name: app.name,
+    name: app.title ?? app.name,
     description: app.summary ?? app.description,
     starter: app.starter ?? false,
     needs: app.setup ?? [],
@@ -108,22 +113,27 @@ export function freeName(name: string, used: string[], numbered: (n: number) => 
 }
 
 /**
- * M40-T2: an example installed again: its App and pipelines under names not taken yet ("Bills 2": an App's name has no
- * brackets; "Bills (2)" for a pipeline, as M39 named duplicates), and what refers to
- * them renamed with them (a pipeline's `app:`, a button's `run:`, run.finished's and flow.later's `pipeline`), the
- * comments kept. Installed the first time, the documents are as they are.
+ * M40-T2: an example installed again: its App and pipelines under titles not taken yet ("Bills 2": an App's title has
+ * no brackets; "Bills (2)" for a pipeline, as M39 named duplicates), and what refers to them renamed with them (a
+ * button's `run:`, run.finished's and flow.later's `pipeline`), the comments kept. M74-T2c1: the App under an acronym
+ * not taken yet either (`appAcronyms`: the user's; "bills_2"), written into its text, and its pipelines' `app:` with it;
+ * its pipelines without their acronyms (Storm makes free ones). Installed the first time, the documents are as they are.
  */
-export function freeNames(documents: BundleDocument[], taken: { apps: string[]; pipelines: string[] }): string[] {
+export function freeNames(documents: BundleDocument[], taken: { apps: string[]; pipelines: string[]; appAcronyms?: string[] }): string[] {
   const apps = new Map<string, string>();
+  const acronyms = new Map<string, string>();
   const pipelines = new Map<string, string>();
   for (const document of documents) {
     if (!document.name) continue;
     const name = document.name;
-    if (document.kind === "app")
+    if (document.kind === "app") {
       apps.set(
         name,
         freeName(name, taken.apps, (n) => `${name} ${n}`),
       );
+      const acronym = acronymOf(document.source, name);
+      acronyms.set(acronym, freeAcronym(acronym, new Set(taken.appAcronyms ?? [])));
+    }
     if (document.kind === "pipeline")
       pipelines.set(
         name,
@@ -134,7 +144,7 @@ export function freeNames(documents: BundleDocument[], taken: { apps: string[]; 
     typeof value === "string" && map.has(value) && map.get(value) !== value ? map.get(value)! : null;
 
   return documents.map((document) => {
-    const changes = [...apps, ...pipelines].some(([from, to]) => from !== to);
+    const changes = [...apps, ...acronyms, ...pipelines].some(([from, to]) => from !== to);
     if (!changes) return document.source;
     return editAppSource(document.source, (doc) => {
       const set = (node: unknown, key: string, map: Map<string, string>) => {
@@ -144,9 +154,12 @@ export function freeNames(documents: BundleDocument[], taken: { apps: string[]; 
         if (to && isScalar(value)) value.value = to;
       };
       const root = doc.contents;
-      set(root, "name", document.kind === "app" ? apps : pipelines);
+      titleKeyOf(doc);
+      set(root, "title", document.kind === "app" ? apps : pipelines);
       if (document.kind === "pipeline") {
-        set(root, "app", apps);
+        set(root, "app", acronyms);
+        // M74-T2c1: an exported pipeline's acronym is its original's: the copy leaves it out, and gets a free one.
+        if (isMap(root)) root.delete("acronym");
         if (isMap(root)) {
           const trigger = root.get("trigger", true);
           if (isMap(trigger) && trigger.get("on") === "run.finished") set(trigger, "pipeline", pipelines);
@@ -157,6 +170,16 @@ export function freeNames(documents: BundleDocument[], taken: { apps: string[]; 
         }
       }
       if (document.kind === "app" && isMap(root)) {
+        const [from, to] = [...acronyms][0] ?? [];
+        if (to && to !== from) {
+          if (root.has("acronym")) root.set("acronym", to);
+          else
+            root.items.splice(
+              root.items.findIndex((p) => isScalar(p.key) && p.key.value === "title") + 1,
+              0,
+              doc.createPair("acronym", to),
+            );
+        }
         const pages = root.get("pages", true);
         if (isSeq(pages)) {
           for (const page of pages.items) {
@@ -167,4 +190,10 @@ export function freeNames(documents: BundleDocument[], taken: { apps: string[]; 
       }
     });
   });
+}
+
+/** An App document's acronym: as written, else made from its title. */
+function acronymOf(source: string, title: string): string {
+  const parsed = parse(source) as { acronym?: unknown } | null;
+  return typeof parsed?.acronym === "string" ? parsed.acronym : appAcronym({ title });
 }

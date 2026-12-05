@@ -105,7 +105,7 @@ describe("an encrypted field's value (M52)", () => {
 describe("an encrypted field in a pipeline (M52-T5, T7)", () => {
   const compiler = new PipelineCompiler(defaultCatalog());
   const app = AppDefinitionSchema.parse(secrets);
-  const pipeline = (steps: object[]) => ({ name: "Sync", app: "GitHub Secrets", policy: { allowedDomains: ["api.github.com"] }, steps });
+  const pipeline = (steps: object[]) => ({ name: "Sync", app: "github_secrets", policy: { allowedDomains: ["api.github.com"] }, steps });
   const read = { id: "read", type: "data.read", with: { type: "Secret" } };
   const errors = (steps: object[]) => {
     const result = compiler.compile(pipeline(steps), { app });
@@ -162,7 +162,7 @@ describe("transforms in a reference (M52-T9)", () => {
   const app = AppDefinitionSchema.parse(secrets);
   const errors = (steps: object[]) => {
     const result = compiler.compile(
-      { name: "Sync", app: "GitHub Secrets", policy: { allowedDomains: ["api.github.com"] }, steps },
+      { name: "Sync", app: "github_secrets", policy: { allowedDomains: ["api.github.com"] }, steps },
       { app },
     );
     return result.ok ? [] : result.errors.map((e) => `${e.path}: ${e.message}`);

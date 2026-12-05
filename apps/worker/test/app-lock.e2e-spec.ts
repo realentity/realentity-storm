@@ -77,7 +77,7 @@ describe("data.save while its App or its items change", () => {
     stepKey: "save",
     itemIndex: null,
     dryRun: false,
-    app: "Papers",
+    app: "papers",
     recordUsage: () => undefined,
     attention: NO_ATTENTION,
     // What others can read when the App's pipelines are told.

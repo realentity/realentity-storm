@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { createPipeline, startRun, unique, openAppPage } from "./support";
+import { acronymOf, createPipeline, startRun, unique, openAppPage } from "./support";
 
 // M31-E1, S1: an App's list opened from its tile on Home, filtered and grouped with totals, an entity's page; values only as text
 test("an App opens from Home on its list, which filters and groups its entities and opens an entity's page", async ({ page }) => {
@@ -40,7 +40,7 @@ pages:
   const pipeline = await createPipeline(
     page,
     `name: ${unique("Bill reader")}
-app: ${name}
+app: ${acronymOf(name)}
 steps:
   - id: save
     type: data.save

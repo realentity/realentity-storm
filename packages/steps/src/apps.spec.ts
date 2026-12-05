@@ -42,7 +42,7 @@ const jobSearch: AppDefinition = AppDefinitionSchema.parse({
 
 const fetch = { id: "feed", type: "http.fetch", with: { url: "https://jobs.example.com/feed" } };
 const policy = { allowedDomains: ["jobs.example.com"] };
-const inApp = (steps: object[], extra: object = {}) => ({ name: "Jobs", app: "Job Search", policy, steps, ...extra });
+const inApp = (steps: object[], extra: object = {}) => ({ name: "Jobs", app: "job_search", policy, steps, ...extra });
 
 describe("Apps (M30)", () => {
   describe("an App's definition", () => {
@@ -168,12 +168,12 @@ describe("Apps (M30)", () => {
           { app: jobSearch },
         ),
       );
-      expect(compiled.definition.app).toBe("Job Search");
+      expect(compiled.definition.app).toBe("job_search");
     });
 
     it("refuses an unknown App, type or field, and a pipeline outside any App", () => {
       expect(errorsOf(compiler.compile(inApp([{ id: "read", type: "data.read", with: { type: "Job" } }])))).toEqual([
-        'app: there is no App named "Job Search"',
+        'app: there is no App "job_search" (by its acronym)',
       ]);
       expect(
         errorsOf(
@@ -288,7 +288,7 @@ describe("Apps (M30)", () => {
       compiler.compile(
         {
           name: "Score",
-          app: "Hiring",
+          app: "hiring",
           steps: [
             { id: "read", type: "data.read", with: { type: "Candidate", stageDates: true } },
             { id: "score", type: "llm.score", with: { items: "{{read.items}}", against: "A backend developer", examples: "{{read.items}}" } },
@@ -300,7 +300,7 @@ describe("Apps (M30)", () => {
     ok(compiler.compile({ name: "Score", steps: [{ id: "score", type: "llm.score", with: { items: [], against: "x", examples: [{ title: "a", outcome: "interview" }] } }] }));
     const form = (input: Record<string, unknown>) => ({
       name: "Apply",
-      app: "Tenders",
+      app: "tenders",
       policy: { allowedDomains: ["tenders.example"] },
       steps: [
         { id: "read", type: "data.read", with: { type: "Tender" } },
@@ -314,7 +314,7 @@ describe("Apps (M30)", () => {
   // M71-T4: data.read's stageDates: "@stages.<state>" to sort and filter on, only with it and only a state of the type
   it("takes @stages.<state> in data.read's sort and where only with stageDates", () => {
     const jobSearch = AppDefinitionSchema.parse(parseYaml(exampleYaml("apps/job-search.yaml")));
-    const read = (input: Record<string, unknown>) => ({ name: "Read", app: "Job Search", steps: [{ id: "read", type: "data.read", with: { type: "Job", ...input } }] });
+    const read = (input: Record<string, unknown>) => ({ name: "Read", app: "job_search", steps: [{ id: "read", type: "data.read", with: { type: "Job", ...input } }] });
     ok(compiler.compile(read({ stageDates: true, sort: "-@stages.applied", where: [{ field: "@stages.interview", op: "lt", value: "2026-11-01" }] }), { app: jobSearch }));
     expect(errorsOf(compiler.compile(read({ sort: "-@stages.applied" }), { app: jobSearch }))).toEqual(["steps[0].with.sort: @stages.applied needs stageDates: true"]);
     expect(errorsOf(compiler.compile(read({ stageDates: true, where: [{ field: "@stages.hired", op: "lt", value: "x" }] }), { app: jobSearch }))).toEqual([
@@ -337,7 +337,7 @@ uses:
     fields: [issuer, amount, dueDate, contact.email]
 `),
     );
-    const pipeline = (steps: object[]) => ({ name: "Report · Month", app: "Report", steps });
+    const pipeline = (steps: object[]) => ({ name: "Report · Month", app: "report", steps });
     const read = (extra: object = {}) => ({ id: "bills", type: "data.read", with: { type: "Bill", ...extra } });
 
     it("reads it with data.read: its declared fields in where, sort and the items", () => {
@@ -381,7 +381,7 @@ uses:
     });
 
     it("isn't watched: an entity trigger on a use is about a type of the App's own", () => {
-      const watch = { name: "Report · Paid", app: "Report", trigger: { on: "entity.changed", type: "Bill" }, steps: [{ id: "tell", type: "notify.telegram", with: { text: "x" } }] };
+      const watch = { name: "Report · Paid", app: "report", trigger: { on: "entity.changed", type: "Bill" }, steps: [{ id: "tell", type: "notify.telegram", with: { text: "x" } }] };
       expect(errorsOf(compiler.compile(watch, { app: report }))).toEqual(['trigger.type: "Report" has no type "Bill" (types: Expense)']);
     });
 

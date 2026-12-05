@@ -105,8 +105,8 @@ export function appDifferences(expected: AppWithPipelines, actual: AppWithPipeli
   same("pipelines", expected.pipelines.length, actual.pipelines.length);
   const apps = { expected: e, actual: a };
   for (const [want, got] of pair(expected.pipelines, actual.pipelines, catalog, apps)) {
-    if (!got) problems.push(`pipeline "${want.name}": none like it`);
-    else problems.push(...pipelineDifferences(want, got, catalog, apps).map((p) => `pipeline "${want.name}": ${p}`));
+    if (!got) problems.push(`pipeline "${want.title}": none like it`);
+    else problems.push(...pipelineDifferences(want, got, catalog, apps).map((p) => `pipeline "${want.title}": ${p}`));
   }
   return problems;
 }

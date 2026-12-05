@@ -31,7 +31,8 @@ pages:
       - { label: Fetch, run: Books in }   # hourly
 ---
 name: Books in
-app: Shelf
+app: shelf
+acronym: books_in
 steps:
   - id: later
     type: flow.later
@@ -47,12 +48,14 @@ steps:
     const documents = splitBundle(text);
     expect(freeNames(documents, { apps: [], pipelines: [] })).toEqual(documents.map((d) => d.source));
 
-    const [app, books, after] = freeNames(documents, { apps: ["Shelf"], pipelines: ["Books in", "Books in (2)"] });
-    expect(app).toContain("name: Shelf 2\n");
+    const [app, books, after] = freeNames(documents, { apps: ["Shelf"], pipelines: ["Books in", "Books in (2)"], appAcronyms: ["shelf"] });
+    // M74-T2c1: the App's title and acronym free ones, written in; its pipelines' `app:` with it; `name:` now `title:`.
+    expect(app).toContain("title: Shelf 2\nacronym: shelf_2\n");
     expect(app).toContain("run: Books in (3) } # hourly");
-    expect(books).toContain("name: Books in (3)\napp: Shelf 2\n");
+    expect(books).toContain("title: Books in (3)\napp: shelf_2\n");
     expect(books).toContain("pipeline: Books in (3)");
-    expect(after).toContain("name: After\n");
+    expect(books).not.toContain("acronym:");
+    expect(after).toContain("title: After\n");
     expect(after).toContain("pipeline: Books in (3) }");
     // Text that only says the name is left as it is.
     expect(after).toContain('instruction: "Books in"');

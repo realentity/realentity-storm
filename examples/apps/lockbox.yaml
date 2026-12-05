@@ -6,7 +6,7 @@
 # GitHub. Each GitHub owner (you, or an organization) has its token, a credential: one fine-grained token reaches
 # only its owner's repositories.
 app:
-  name: Lockbox
+  title: Lockbox
   description: GitHub variables and secrets, kept here and synced when you press Sync
   icon: lock
   summary: >-
@@ -165,7 +165,7 @@ pipelines:
     # sealed to the scope's public key (sealedBox: only GitHub opens them) and PUT; variables are created or updated. It
     # only adds and updates, never deletes. One that fails doesn't stop the others; run it again to send them.
     # Turn on "Act without asking when I start it" on this pipeline's page: pressing Sync is then the approval.
-    name: Sync
+    title: Sync
     description: A bundle's variables and secrets sent to GitHub; it never deletes.
     trigger: { on: entity.action, type: Bundle }
     policy: { allowedDomains: [api.github.com] }

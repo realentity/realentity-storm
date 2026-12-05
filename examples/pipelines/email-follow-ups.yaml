@@ -2,7 +2,7 @@
 # Each email is proposed once: rejecting one leaves that thread alone; writing in it again makes it count again (your
 # new email is another one). M71: email.awaiting remembers nothing; this pipeline keeps the emails it proposed in a
 # list of yours (follow-ups), and data.dedupe leaves those out. Gmail: sentMailbox is found by itself ([Gmail]/Sent Mail).
-name: Email follow-ups
+title: Email follow-ups
 description: A follow-up for your emails that got no answer in 5 days.
 trigger: { schedule: "0 9 * * 1-5" }
 steps:

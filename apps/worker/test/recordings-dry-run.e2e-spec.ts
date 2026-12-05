@@ -23,8 +23,8 @@ const read = <T>(file: string): T => JSON.parse(readFileSync(resolve(EVALS, file
 const recordings = read<Recording[]>("recordings.json");
 const starts = [...read<CaseStart[]>("builder-cases.json"), ...read<CaseStart[]>("builder-conversations.json")];
 
-/** A pipeline's name, as its YAML writes it (plain or in quotes). */
-const nameOf = (source: string) => /^name:\s*(.+?)\s*$/m.exec(source)![1].replace(/^(["'])(.*)\1$/, "$2");
+/** A pipeline's title, as its YAML writes it (plain or in quotes); `name:` before M74-T2d. */
+const nameOf = (source: string) => /^(?:title|name):\s*(.+?)\s*$/m.exec(source)![1].replace(/^(["'])(.*)\1$/, "$2");
 const shortName = (name: string) => name.replace(/^.+? · /, "");
 
 /**

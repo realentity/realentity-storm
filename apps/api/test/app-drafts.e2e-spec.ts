@@ -28,7 +28,7 @@ const READING = { name: "Reading list", icon: "book", types: { Book: BOOK } };
 const withField = (field: string, app = READING) => ({ ...app, types: { Book: { ...app.types.Book, fields: { ...app.types.Book.fields, [field]: { type: "text" } } } } });
 const COLLECT = {
   name: "Book feed",
-  app: "Reading list",
+  app: "reading_list",
   policy: { allowedDomains: ["books.example.org"] },
   steps: [
     { id: "feed", type: "http.fetch", with: { url: "https://books.example.org/new.atom" } },
@@ -95,7 +95,7 @@ describe("App drafts (M72-T2)", () => {
   // M72-T10 (references by id): the App is saved ahead of its pipelines; what they name of each other is bound among them
   it("Save all binds the App's buttons and its pipelines' triggers to the pipelines it saves, by id", async () => {
     const withButton = { ...READING, pages: [{ list: "Book", actions: [{ label: "Fetch", run: "Book feed" }] }] };
-    const after = { name: "After the feed", app: "Reading list", trigger: { on: "run.finished", pipeline: "Book feed" }, steps: [{ id: "read", type: "data.read", with: { type: "Book" } }] };
+    const after = { name: "After the feed", app: "reading_list", trigger: { on: "run.finished", pipeline: "Book feed" }, steps: [{ id: "read", type: "data.read", with: { type: "Book" } }] };
     llm.answer(proposeApp(withButton, [after, COLLECT]), say("Here it is."));
     const chat = await send((await briefedChat()).chatId, "Keep my books.");
     await saveApp(chat).expect(201);
@@ -273,7 +273,7 @@ describe("App drafts (M72-T2)", () => {
   });
 
   it("a field renamed with the pipeline that uses it: saved together, though the saved pipeline alone would break", async () => {
-    const list = { name: "By author", app: "Reading list", steps: [{ id: "books", type: "data.read", with: { type: "Book", sort: "author" } }] };
+    const list = { name: "By author", app: "reading_list", steps: [{ id: "books", type: "data.read", with: { type: "Book", sort: "author" } }] };
     llm.answer(proposeApp(READING, [list]), say("Here it is."));
     await saveApp(await send((await briefedChat()).chatId, "List my books.")).expect(201);
     const { appId } = await db.client.app.findFirstOrThrow({ where: { userId, name: "Reading list" } });
@@ -414,19 +414,20 @@ describe("App drafts (M72-T2)", () => {
     expect((await drafts()).map((d) => d.status)).toEqual(["open"]);
   });
 
-  it("never replaces another App's pipeline of the same name: refused, nothing saved", async () => {
+  // M74-T2c1: titles may repeat; what is replaced is decided by id only.
+  it("never replaces another App's pipeline of the same title: this App's is a new one beside it", async () => {
     await agent.post("/api/apps").send({ source: JSON.stringify({ ...READING, name: "Other list" }) }).expect(201);
-    await agent.post("/api/pipelines").send({ source: JSON.stringify({ ...COLLECT, app: "Other list" }) }).expect(201);
+    const theirs = (await agent.post("/api/pipelines").send({ source: JSON.stringify({ ...COLLECT, app: "other_list" }) }).expect(201)).body as { pipelineId: string };
     llm.answer(proposeApp(READING, [COLLECT]), say("Here it is."));
     const proposed = await send((await briefedChat()).chatId, "Keep my books.");
-    const refused = await saveApp(proposed);
-    expect({ status: refused.status, message: (refused.body as { message?: string }).message }).toEqual({
-      status: 409,
-      message: expect.stringContaining('"Book feed" is another pipeline, in "Other list"') as unknown,
-    });
-    expect(await db.client.app.count()).toBe(1);
-    expect(await db.client.pipelineVersion.count()).toBe(1);
-    expect(await drafts()).toHaveLength(1);
+    await saveApp(proposed).expect(201);
+    const pipelines = await db.client.pipeline.findMany({ where: { userId }, include: { versions: true, app: true }, orderBy: { dateCreated: "asc" } });
+    expect(pipelines.map((p) => [p.name, p.app?.name, p.versions.length])).toEqual([
+      ["Book feed", "Other list", 1],
+      ["Book feed", "Reading list", 1],
+    ]);
+    expect(pipelines[0].pipelineId).toBe(theirs.pipelineId);
+    expect(await db.client.app.count()).toBe(2);
   });
 
   it("a pipeline of the App outside the draft that it would break: refused, nothing saved", async () => {
@@ -435,7 +436,7 @@ describe("App drafts (M72-T2)", () => {
     llm.answer(changeApp({ ...READING, types: { Book: { ...BOOK, fields: { ...fields, writer: author } } } }, [{ ...COLLECT, description: "New books" }]), say("Renamed."));
     const changed = await send((await newChat({ appId })).chatId, "Call the author the writer.");
     // Saved by hand since, and it uses the field.
-    const list = { name: "By author", app: "Reading list", steps: [{ id: "books", type: "data.read", with: { type: "Book", sort: "author" } }] };
+    const list = { name: "By author", app: "reading_list", steps: [{ id: "books", type: "data.read", with: { type: "Book", sort: "author" } }] };
     await agent.post("/api/pipelines").send({ source: JSON.stringify(list) }).expect(201);
     const refused = await saveApp(changed).expect(409);
     expect((refused.body as { message: string }).message).toContain('It would break "By author"');
@@ -478,7 +479,8 @@ describe("App drafts (M72-T2)", () => {
       const versions = await db.client.pipelineVersion.findMany({ include: { pipeline: true }, orderBy: { version: "asc" } });
       expect(versions.map((v) => [v.pipeline.name, v.version]).sort()).toEqual([["Book feed 2", 1], ["Book feed", 1], ["Book feed", 2]]);
       const latest = versions.find((v) => v.pipeline.name === "Book feed" && v.version === 2)!;
-      expect(latest.definition).toMatchObject({ app: "My books", refs: { appId } });
+      // M74-T2c1: by the App's acronym, which its rename doesn't change.
+      expect(latest.definition).toMatchObject({ app: "reading_list", refs: { appId } });
     });
 
     it("changed besides its name: Save asks about that only, and saving over it keeps the new name", async () => {
@@ -528,6 +530,11 @@ describe("App drafts (M72-T2)", () => {
     await db.client.builderChat.updateMany({ data: { appDraftId: null } });
     await db.client.appDraft.deleteMany();
     await db.client.$executeRawUnsafe(`DROP INDEX "AppDrafts_appId_open_key"`);
+    // Their pipelines as proposals had them then: under "name" (M74-T2c1 made it "title").
+    await db.client.$executeRawUnsafe(`
+      UPDATE "BuilderMessages" SET proposal = jsonb_set(proposal, '{pipelines}',
+        (SELECT jsonb_agg((p - 'title') || jsonb_build_object('name', p->'title')) FROM jsonb_array_elements(proposal->'pipelines') p))
+      WHERE proposal->>'kind' = 'app' AND jsonb_array_length(proposal->'pipelines') > 0`);
     const sql = readFileSync(MIGRATION, "utf8").replace(/^--.*$/gm, "");
     const from = sql.indexOf('CREATE UNIQUE INDEX "AppDrafts_appId_open_key"');
     for (const statement of sql.slice(from).split(/;\s*\n/).filter((s) => s.trim())) await db.client.$executeRawUnsafe(statement);

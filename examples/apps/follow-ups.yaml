@@ -3,7 +3,7 @@
 # on Telegram). One you untick is snoozed for two weeks; Snooze a row yourself, or Drop it for good. At most two
 # nudges a thread; an answer ends it.
 app:
-  name: Follow-ups
+  title: Follow-ups
   description: Emails waiting on an answer, a nudge for each, approved together
   icon: bell
   summary: >-
@@ -61,7 +61,7 @@ pipelines:
     # its list, and a nudge drafted for each one you haven't snoozed or dropped, in its thread and language. They wait at
     # the gate together; each one you approve is sent from the account the email went from, and its row is nudged; one
     # you untick is snoozed. email.awaiting remembers nothing: the rows do.
-    name: Follow-ups
+    title: Follow-ups
     description: Every Monday, a nudge for each email still waiting on an answer, approved together.
     trigger: { schedule: "0 9 * * 1" }
     limits:
@@ -137,7 +137,7 @@ pipelines:
   snooze:
     # When a row of the Follow-ups App is snoozed (by you, or its nudge unticked): it waits again in two weeks, by wake.
     # Snoozed again, the two weeks start over. Save wake first: this one names it.
-    name: Snooze
+    title: Snooze
     description: A snoozed email waits again in two weeks.
     trigger: { on: entity.changed, type: FollowUp, stage: snoozed }
     steps:
@@ -151,7 +151,7 @@ pipelines:
 
   wake:
     # Two weeks after Snooze: the Follow-ups row waits again, unless you moved it in the meantime.
-    name: Wake
+    title: Wake
     description: A snoozed email waits again.
     trigger: { on: flow.later }
     steps:

@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { createPipeline, startRun, unique } from "./support";
+import { acronymOf, createPipeline, startRun, unique } from "./support";
 
 // M30: an App, its type's entities, a version that would break its pipeline, a type drafted from a dry run
 test("an App keeps its entities, refuses a version that breaks its pipeline, and drafts a type from a source", async ({ page }) => {
@@ -29,7 +29,7 @@ types:
   const pipeline = await createPipeline(
     page,
     `name: ${unique("Disk prices")}
-app: ${name}
+app: ${acronymOf(name)}
 steps:
   - id: save
     type: data.save

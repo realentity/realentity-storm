@@ -15,7 +15,10 @@ import {
   checkAppSource,
   definitionToSource,
   entityValueAt,
+  appAcronym,
+  isAcronym,
   readAppSource,
+  setAppProperty,
   type AddFieldRequest,
   type AppCheckRequest,
   type AppCheckView,
@@ -73,12 +76,12 @@ export class AppsService {
     private readonly uses: AppUsesService,
   ) {}
 
-  /** The App a pipeline names (`app:`), for the compiler; nothing for a pipeline outside any App. */
+  /** The App a pipeline names (`app:`, M74-T2c1: by its acronym), for the compiler; nothing for a pipeline outside any App. */
   async contextFor(userId: string, pipeline: unknown): Promise<CompileContext> {
-    const name = pipeline && typeof pipeline === "object" ? (pipeline as { app?: unknown }).app : undefined;
-    if (typeof name !== "string") return {};
-    const app = await this.currentDefinition(userId, name.trim());
-    return app ? { app } : {};
+    const acronym = pipeline && typeof pipeline === "object" ? (pipeline as { app?: unknown }).app : undefined;
+    if (typeof acronym !== "string") return {};
+    const found = await this.byAcronym(userId, acronym.trim());
+    return found ? { app: found.definition } : {};
   }
 
   /**
@@ -150,13 +153,13 @@ export class AppsService {
     const names = await this.currentNames(userId);
     const own = saved
       .map(({ pipeline, version: v }) => ({ pipeline, definition: v.definition as unknown as CompiledDefinition }))
-      .filter(({ definition }) => belongsTo(definition, app.appId, app.name))
+      .filter(({ definition }) => belongsTo(definition, app.appId))
       .map(({ pipeline, definition }) => ({ pipelineId: pipeline.pipelineId, definition: withCurrentNames(definition, names, pipeline.name) }));
     return {
       name: app.name,
       source: withCurrentRuns(version.source, version.refs as AppRefs | null, names),
       pipelines: own.map((p) => p.definition),
-      pipelineIds: Object.fromEntries(own.map((p) => [p.definition.name, p.pipelineId])),
+      pipelineIds: Object.fromEntries(own.map((p) => [p.definition.title, p.pipelineId])),
     };
   }
 
@@ -185,16 +188,19 @@ export class AppsService {
     });
   }
 
-  /** M34: the App of that name, with its id and current version's definition; null when there is none. */
-  async byName(userId: string, name: string): Promise<{ appId: string; definition: AppDefinition } | null> {
-    const found = await this.named(userId, name);
-    return found ? { appId: found.app.appId, definition: readAppSource(found.version.source) } : null;
+  /**
+   * M34, M74-T2c1: the App with that acronym, with its id and current version's definition (with its acronym, as the
+   * compiler matches it); null when there is none, or it isn't saved.
+   */
+  async byAcronym(userId: string, acronym: string): Promise<{ appId: string; definition: AppDefinition } | null> {
+    const found = isAcronym(acronym) ? await appResources.tryCurrent(this.prisma.client, { userId }, { kind: "app", acronym, scope: { userId } }) : null;
+    return found?.version ? { appId: found.app.appId, definition: { ...readAppSource(found.version.source), acronym: found.app.acronym } } : null;
   }
 
   /** M72-T10: the user's App of that id, with its current version's definition; null when there is none. */
   async byId(userId: string, appId: string): Promise<{ appId: string; definition: AppDefinition } | null> {
     const { app, version } = (await appResources.tryCurrent(this.prisma.client, { userId }, { kind: "app", id: appId })) ?? {};
-    return app && version ? { appId: app.appId, definition: readAppSource(version.source) } : null;
+    return app && version ? { appId: app.appId, definition: { ...readAppSource(version.source), acronym: app.acronym } } : null;
   }
 
   /** M34: a pipeline's source compiled against an App not saved yet. */
@@ -210,7 +216,7 @@ export class AppsService {
   async compileSource(
     userId: string,
     source: string,
-    app?: { appId: string; name: string } | null,
+    app?: { appId: string; acronym: string } | null,
     held: HeldPipelineRefs | null = null,
     chosen: Readonly<Record<string, string | null>> = {},
   ): Promise<CompileResult & { asked?: ResolvedPipelineRefs["questions"] }> {
@@ -222,7 +228,7 @@ export class AppsService {
     }
     if (app !== undefined && parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
       const { app: _named, ...rest } = parsed as Record<string, unknown>;
-      parsed = app ? { ...parsed, app: app.name } : rest;
+      parsed = app ? { ...parsed, app: app.acronym } : rest;
     }
     const result = this.compiler.compile(parsed, await this.contextFor(userId, parsed));
     if (result.ok) {
@@ -284,7 +290,7 @@ export class AppsService {
     held: HeldPipelineRefs | null,
     chosen: Readonly<Record<string, string | null>>,
   ): Promise<{ refs: DefinitionRefs } & Omit<ResolvedPipelineRefs, "pipelines">> {
-    const app = definition.app ? await appResources.tryFind(this.prisma.client, { userId }, { kind: "app", title: definition.app, scope: { userId } }) : null;
+    const app = definition.app ? await appResources.tryGet(this.prisma.client, { userId }, { kind: "app", acronym: definition.app, scope: { userId } }) : null;
     const { pipelines, ...rest } = resolvePipelineRefs(namedPipelines(definition), held, await this.savedPipelines(userId), chosen);
     return { refs: { ...(app ? { appId: app.appId } : {}), pipelines }, ...rest };
   }
@@ -357,13 +363,14 @@ export class AppsService {
       return {
         appId: app.appId,
         name: app.name,
+        acronym: app.acronym,
         icon: definition?.icon ?? "list",
         version: version?.version ?? null,
         types: Object.keys(definition?.types ?? {}).map((name) => ({
           name,
           entities: counts.find((c) => c.appId === app.appId && c.type === name)?._count._all ?? 0,
         })),
-        pipelines: pipelines.get(app.name) ?? [],
+        pipelines: pipelines.get(app.appId) ?? [],
         example: (app.example as { id?: string } | null)?.id ?? null,
       };
     });
@@ -450,21 +457,23 @@ export class AppsService {
   }
 
   private async createNow(userId: string, source: string, pipelines: Readonly<Record<string, string | null>>): Promise<string> {
-    const definition = parseApp(source);
-    const refs = toJson((await this.appRefsOf(userId, definition, null, pipelines)).refs);
+    const written = parseApp(source);
+    const refs = toJson((await this.appRefsOf(userId, written, null, pipelines)).refs);
     const appId = await this.unique(() =>
       this.prisma.client.$transaction(async (tx) => {
-        // M74: its acronym made from its name, free among the user's Apps; never changed after.
-        const app = await appResources.create(tx, { userId }, { name: definition.name });
+        // M74: its acronym as its text asks, if free, else made from its title, free among the user's Apps; never
+        // changed after. M74-T2c1: written into its text.
+        const app = await appResources.create(tx, { userId }, { name: written.title }, written.acronym);
         const signature = { kind: "app", id: app.appId } as const;
-        const version = await appResources.versions.create(tx, { userId }, signature, { version: 1, definition: toJson(definition), source, refs });
+        const { definition, text } = withAcronym(written, source, app.acronym);
+        const version = await appResources.versions.create(tx, { userId }, signature, { version: 1, definition: toJson(definition), source: text, refs });
         await appResources.update(tx, { userId }, signature, { currentVersionId: version.appVersionId });
         return app.appId;
       }),
     );
     await keepSavePoint(this.prisma, userId, appId, true);
     // M50: a slot one of the user's credentials alone fits is filled; the others wait for the user.
-    await this.bindings.fillWhereOneFits(userId, { appId }, definition.needs ?? {});
+    await this.bindings.fillWhereOneFits(userId, { appId }, written.needs ?? {});
     // M66: its uses filled by the App and type they name, and other Apps' uses by this one.
     await this.uses.fillWhereNamed(userId, appId, null);
     return appId;
@@ -482,10 +491,11 @@ export class AppsService {
     return savingApp(this.prisma, userId, appId, () => this.saveNow(userId, appId, source, saved));
   }
 
-  private async saveNow(userId: string, appId: string, source: string, { savedWith = [], pipelines = {}, keep = false }: SavedApp): Promise<AppDetailView> {
-    const definition = parseApp(source);
+  private async saveNow(userId: string, appId: string, written: string, { savedWith = [], pipelines = {}, keep = false }: SavedApp): Promise<AppDetailView> {
     const { app, version: current } = (await appResources.tryCurrent(this.prisma.client, { userId }, { kind: "app", id: appId })) ?? {};
     if (!app || !current) throw new NotFoundException();
+    // M74-T2c1: its acronym never changes: a text without one gets it, one with another is refused.
+    const { definition, text: source } = withAcronym(keptAcronym(parseApp(written), app.acronym), written, app.acronym);
     const previous = readAppSource(current.source);
     // M72-T10: its buttons' pipelines held by id: one named otherwise, or bound since, is asked first (a save of several
     // keeps it as held instead, and says so); one chosen otherwise is a change of its own, though the text is the same.
@@ -506,7 +516,7 @@ export class AppsService {
     if (changes.length === 0) throw new UnprocessableEntityException("No changes compared to the current version");
     changes.push(...kept);
 
-    const refusal = await this.refusalOf(userId, { appId, name: app.name, definition: previous }, definition, savedWith);
+    const refusal = await this.refusalOf(userId, { appId, acronym: app.acronym, title: app.name, definition: previous }, definition, savedWith);
     if (refusal) throw new ConflictException(refusal);
     await keepSavePoint(this.prisma, userId, appId);
     const refs = toJson(appRefs);
@@ -520,7 +530,7 @@ export class AppsService {
           changeSummary: changes.join("\n"),
           refs,
         });
-        await appResources.update(tx, { userId }, signature, { currentVersionId: version.appVersionId, name: definition.name });
+        await appResources.update(tx, { userId }, signature, { currentVersionId: version.appVersionId, name: definition.title });
       }),
     );
     await this.bindings.carryOver({ appId }, readAppSource(current.source).needs ?? {}, definition.needs ?? {});
@@ -536,11 +546,11 @@ export class AppsService {
    */
   async refusalOf(
     userId: string,
-    saved: { appId: string; name: string; definition: AppDefinition },
+    saved: { appId: string; acronym: string; title: string; definition: AppDefinition },
     definition: AppDefinition,
     savedWith: readonly string[] = [],
   ): Promise<AppSaveRefusal | null> {
-    const broken = (await this.brokenPipelines(userId, saved.appId, saved.name, definition)).filter((p) => !savedWith.includes(p.name));
+    const broken = (await this.brokenPipelines(userId, saved.appId, saved.acronym, definition)).filter((p) => !savedWith.includes(p.name));
     if (broken.length > 0) {
       return {
         message: `It would break ${broken.length === 1 ? `"${broken[0].name}"` : `${broken.length} pipelines`}: change ${broken.length === 1 ? "it" : "them"} first, or keep what they use`,
@@ -549,7 +559,7 @@ export class AppsService {
       };
     }
     const errors = await this.dataIssuesOf(saved.appId, saved.definition, definition);
-    return errors.length > 0 ? { message: `The data saved in "${saved.name}" doesn't allow this change`, errors } : null;
+    return errors.length > 0 ? { message: `The data saved in "${saved.title}" doesn't allow this change`, errors } : null;
   }
 
   /** M66-T4: other Apps' uses a version of this App would no longer fit: said, and a save asks first. */
@@ -569,21 +579,21 @@ export class AppsService {
   async check(userId: string, { source, appId, bindings }: AppCheckRequest): Promise<AppCheckView> {
     const app = appId ? await appResources.tryGet(this.prisma.client, { userId }, { kind: "app", id: appId }) : null;
     if (appId && !app) throw new NotFoundException();
-    const { definition, errors } = checkAppSource(source);
-    if (!definition) return { ok: false, errors, pipelines: [], changes: [], usedBy: [], data: [], buttons: {}, asked: [] };
+    const { definition: written, errors } = checkAppSource(source);
+    if (!written) return { ok: false, errors, pipelines: [], changes: [], usedBy: [], data: [], buttons: {}, asked: [] };
+    // M74-T2c1: a saved App's acronym never changes; a text that leaves it out keeps it.
+    if (app && written.acronym !== undefined && written.acronym !== app.acronym) {
+      return { ok: false, errors: [acronymKept(app.acronym)], pipelines: [], changes: [], usedBy: [], data: [], buttons: {}, asked: [] };
+    }
+    const definition = app ? { ...written, acronym: app.acronym } : written;
     const current = app?.currentVersionId ? await appResources.versions.tryGet(this.prisma.client, { userId }, app.currentVersionId) : null;
-    const pipelines = await this.brokenPipelines(userId, app?.appId ?? null, app?.name ?? definition.name, definition);
-    const before = current && readAppSource(current.source);
+    const pipelines = await this.brokenPipelines(userId, app?.appId ?? null, app?.acronym ?? appAcronym(definition), definition);
+    const before = current && app ? { ...readAppSource(current.source), acronym: app.acronym } : null;
     // M72-T10: its buttons' pipelines, as a save would bind them (with what was picked), and what it would ask.
     const heldRefs = (current?.refs as AppRefs | null | undefined)?.pipelines ?? null;
     const resolved = await this.appRefsOf(userId, definition, before ? { named: buttonRuns(before), refs: heldRefs } : null, bindings?.pipelines);
     const names = (await this.currentNames(userId)).pipelines;
     const changes = before ? [...diffApps(before, definition), ...boundChanges(heldRefs, resolved.refs.pipelines, names)] : [];
-    // M39-T5: a rename says what follows it.
-    const renamed =
-      app && definition.name !== app.name
-        ? { from: app.name, to: definition.name, followers: (await this.forBuilder(userId, app.appId)).pipelines.map((p) => p.name).sort((a, b) => a.localeCompare(b)) }
-        : undefined;
     // M66-T4: other Apps' uses it would no longer fit: said, and Save asks first.
     const usedBy = app ? await this.usesBrokenBy(userId, app.appId, definition) : [];
     // M72-T7e: what its data doesn't allow: Save refuses it.
@@ -593,7 +603,6 @@ export class AppsService {
       errors: [],
       pipelines,
       changes,
-      ...(renamed ? { renamed } : {}),
       usedBy,
       data,
       buttons: resolved.refs.pipelines,
@@ -612,7 +621,7 @@ export class AppsService {
       this.prisma.client.dataEntity.count({ where }),
     ]);
     return {
-      app: definition.name,
+      app: definition.title,
       type: typeName,
       dataType,
       total,
@@ -658,31 +667,31 @@ export class AppsService {
     return drafted(items);
   }
 
-  /** M35-T5: the pipelines naming the App (by its name now) that wouldn't compile against this definition, but these. */
-  async brokenBy(userId: string, name: string, definition: AppDefinition, except: string[] = []) {
-    const app = await appResources.tryFind(this.prisma.client, { userId }, { kind: "app", title: name, scope: { userId } });
-    return (await this.brokenPipelines(userId, app?.appId ?? null, name, definition)).filter((p) => !except.includes(p.name));
+  /** M35-T5: the pipelines of the App with that acronym that wouldn't compile against this definition, but these. */
+  async brokenBy(userId: string, acronym: string, definition: AppDefinition, except: string[] = []) {
+    const app = isAcronym(acronym) ? await appResources.tryGet(this.prisma.client, { userId }, { kind: "app", acronym, scope: { userId } }) : null;
+    return (await this.brokenPipelines(userId, app?.appId ?? null, acronym, definition)).filter((p) => !except.includes(p.name));
   }
 
   /**
-   * The App's pipelines (M39-T3: by the id their version was saved with, else by name) compiled against a version of
-   * it; under its new name when it is renamed, as the pipelines will then show it (M39-T4).
+   * The App's pipelines (M39-T3: by the id their version was saved with) compiled against a version of it, as they
+   * name it: by its acronym (M74-T2c1), which a version can't change.
    */
-  private async brokenPipelines(userId: string, appId: string | null, name: string, definition: AppDefinition) {
+  private async brokenPipelines(userId: string, appId: string | null, acronym: string, definition: AppDefinition) {
     const broken: { pipelineId: string; name: string; errors: AppIssue[] }[] = [];
-    for (const pipeline of await this.ownPipelines(userId, appId, name)) {
-      const result = this.compiler.compileText(definitionToSource({ ...pipeline.compiled, app: definition.name }), { app: definition });
+    for (const pipeline of await this.ownPipelines(userId, appId)) {
+      const result = this.compiler.compileText(definitionToSource({ ...pipeline.compiled, app: acronym }), { app: { ...definition, acronym } });
       if (!result.ok) broken.push({ pipelineId: pipeline.pipelineId, name: pipeline.name, errors: result.errors });
     }
     return broken;
   }
 
-  /** The saved pipelines of an App, as their current versions name it. */
-  private async ownPipelines(userId: string, appId: string | null, name: string) {
+  /** The saved pipelines of an App, as their current versions hold it. */
+  private async ownPipelines(userId: string, appId: string | null) {
     const saved = await pipelineResources.listCurrent(this.prisma.client, { userId });
     return saved.flatMap(({ pipeline, version }) => {
       const compiled = version.definition as unknown as CompiledDefinition;
-      if (!belongsTo(compiled, appId, name)) return [];
+      if (!belongsTo(compiled, appId)) return [];
       return [{ pipelineId: pipeline.pipelineId, name: pipeline.name, compiled }];
     });
   }
@@ -692,12 +701,12 @@ export class AppsService {
    * its pipelines that wouldn't compile, and other Apps' uses that wouldn't fit. `mentions`: its other pipelines whose
    * text names `named`, a use the compiler doesn't follow (a data.map expression, an LLM's fields).
    */
-  async usesOf(userId: string, app: { appId: string; name: string }, without: AppDefinition, named?: string): Promise<{ issues: AppIssue[]; mentions: string[] }> {
-    const broken = await this.brokenPipelines(userId, app.appId, app.name, without);
+  async usesOf(userId: string, app: { appId: string; acronym: string }, without: AppDefinition, named?: string): Promise<{ issues: AppIssue[]; mentions: string[] }> {
+    const broken = await this.brokenPipelines(userId, app.appId, app.acronym, without);
     const usedBy = await this.usesBrokenBy(userId, app.appId, without);
     const word = named ? new RegExp(`(^|[^A-Za-z0-9_$])${named.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}($|[^A-Za-z0-9_])`) : null;
     const mentions = word
-      ? (await this.ownPipelines(userId, app.appId, app.name))
+      ? (await this.ownPipelines(userId, app.appId))
           .filter((p) => !broken.some((b) => b.pipelineId === p.pipelineId) && word.test(definitionToSource(p.compiled)))
           .map((p) => p.name)
       : [];
@@ -710,26 +719,13 @@ export class AppsService {
     };
   }
 
-  /** Saved pipelines by the App they name. */
-  private async currentDefinition(userId: string, name: string): Promise<AppDefinition | null> {
-    const found = await this.named(userId, name);
-    return found ? readAppSource(found.version.source) : null;
-  }
-
-  /** M74: the App with that title (its name), with its current version; null when there is none, or it isn't saved. */
-  private async named(userId: string, name: string) {
-    const app = await appResources.tryFind(this.prisma.client, { userId }, { kind: "app", title: name, scope: { userId } });
-    const version = app?.currentVersionId ? await appResources.versions.tryGet(this.prisma.client, { userId }, app.currentVersionId) : null;
-    return app && version ? { app, version } : null;
-  }
-
-  /** Two Apps can't share a name: their pipelines name them. */
+  /** M74-T2c1: two Apps can't share an acronym (two made at once would). */
   private async unique<T>(work: () => Promise<T>): Promise<T> {
     try {
       return await work();
     } catch (error) {
       if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2002") {
-        throw new ConflictException("There is already an App with this name");
+        throw new ConflictException("There is already an App with this acronym");
       }
       throw error;
     }
@@ -787,9 +783,41 @@ function toJson(value: unknown): Prisma.InputJsonValue {
   return value as Prisma.InputJsonValue;
 }
 
-/** M39-T3: is a saved pipeline one of the App's? By the id its version was saved with, else (before M39) by name. */
-function belongsTo(definition: CompiledDefinition, appId: string | null, name: string): boolean {
-  return definition.refs?.appId && appId ? definition.refs.appId === appId : definition.app === name;
+/** M39-T3: is a saved pipeline one of the App's? By the id its version was saved with (M74-T2c1: only by it). */
+function belongsTo(definition: CompiledDefinition, appId: string | null): boolean {
+  return appId !== null && definition.refs?.appId === appId;
+}
+
+/** M74-T2c1: a saved App's acronym never changes: its text may leave it out, or say the same. */
+function keptAcronym(definition: AppDefinition, acronym: string): AppDefinition {
+  if (definition.acronym !== undefined && definition.acronym !== acronym) {
+    throw new UnprocessableEntityException({ message: "The App isn't valid", errors: [acronymKept(acronym)] } satisfies AppSaveRefusal);
+  }
+  return definition;
+}
+
+function acronymKept(acronym: string): AppIssue {
+  return { path: "acronym", message: `an App's acronym never changes: this one's is "${acronym}" (to name it otherwise, change its title)` };
+}
+
+/** M74-T2c1: the definition and its text with the App's acronym, written in after its title when the text has none. */
+function withAcronym(definition: AppDefinition, source: string, acronym: string): { definition: AppDefinition; text: string } {
+  return { definition: { ...definition, acronym }, text: definition.acronym === acronym ? source : acronymWrittenIn(source, acronym) };
+}
+
+/**
+ * The text with `acronym:` added, and nothing else of it changed: after its title's line (`title:`, or `name:` until
+ * T2d), or first in a text written as JSON. A text neither fits is written anew, as the designer does.
+ */
+export function acronymWrittenIn(source: string, acronym: string): string {
+  const json = /^(\s*\{)/.exec(source);
+  const lines = source.split("\n");
+  const at = lines.findIndex((line) => /^(title|name):/.test(line));
+  let text: string | null = null;
+  if (json) text = `${json[1]}"acronym":${JSON.stringify(acronym)},${source.slice(json[1].length)}`;
+  else if (at >= 0) text = [...lines.slice(0, at + 1), `acronym: ${acronym}${lines[at].endsWith("\r") ? "\r" : ""}`, ...lines.slice(at + 1)].join("\n");
+  // A title on more than one line, or nothing to put it after: written anew.
+  return text !== null && checkAppSource(text).definition?.acronym === acronym ? text : setAppProperty(source, "acronym", acronym);
 }
 
 /** The pipelines an App's buttons run (its pages' actions), by the names written. */

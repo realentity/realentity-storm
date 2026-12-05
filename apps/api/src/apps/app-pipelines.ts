@@ -11,26 +11,22 @@ export function runsOnItsOwn(trigger: Trigger | undefined): boolean {
 }
 
 /**
- * The App a pipeline's version belongs to (M39-T3): the one it was saved with, by id (renamed since, under its name
- * now); else the one it names. Null: none, or one that is gone.
+ * The App a pipeline's version belongs to (M39-T3): the one it was saved with, by id. Null: none, or one that is gone.
+ * M74-T2c1: never by what it names (`app:` is an acronym; every version saved with an App holds its id).
  */
-export function appOf<A extends { appId: string; name: string }>(
-  definition: Pick<CompiledDefinition, "app" | "refs"> | undefined,
-  apps: readonly A[],
-): A | null {
-  if (!definition) return null;
-  if (definition.refs?.appId) return apps.find((a) => a.appId === definition.refs!.appId) ?? null;
-  return definition.app ? (apps.find((a) => a.name === definition.app) ?? null) : null;
+export function appOf<A extends { appId: string }>(definition: Pick<CompiledDefinition, "refs"> | undefined, apps: readonly A[]): A | null {
+  const appId = definition?.refs?.appId;
+  return appId ? (apps.find((a) => a.appId === appId) ?? null) : null;
 }
 
-/** Each App's pipelines (by the App's name now), with whether they are on and what that means. */
+/** Each App's pipelines, by the App's id (M74-T2c1: titles may repeat), with whether they are on and what that means. */
 export async function pipelinesByApp(prisma: PrismaClient, userId: string): Promise<Map<string, AppPipelineView[]>> {
   const saved = await pipelineResources.listCurrent(prisma, { userId }, { orderBy: { name: "asc" } });
   const names = await apps.list(prisma, { userId }, { select: { appId: true, name: true } });
   const byApp = new Map<string, AppPipelineView[]>();
   for (const { pipeline, version } of saved) {
     const compiled = version.definition as unknown as CompiledDefinition | undefined;
-    const app = appOf(compiled, names)?.name;
+    const app = appOf(compiled, names)?.appId;
     if (!app) continue;
     const trigger = compiled?.trigger;
     const command = trigger !== undefined && isEventTrigger(trigger) && trigger.on === "telegram.command" ? trigger.command : null;

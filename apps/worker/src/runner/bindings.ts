@@ -22,7 +22,7 @@ export async function loadBindings(
   const appId =
     definition.refs?.appId ??
     (definition.app
-      ? (await apps.tryFind(prisma, { userId }, { kind: "app", title: definition.app, scope: { userId } }))?.appId
+      ? (await apps.tryGet(prisma, { userId }, { kind: "app", acronym: definition.app, scope: { userId } }))?.appId
       : undefined);
   const rows = await prisma.binding.findMany({
     where: { OR: [{ pipelineId }, ...(appId ? [{ appId }] : [])] },

@@ -79,7 +79,7 @@ export class AppPagesService {
     });
     return saved.flatMap(({ app, version }) => {
       const definition = readAppSource(version.source);
-      const own = pipelines.get(app.name) ?? [];
+      const own = pipelines.get(app.appId) ?? [];
       const ids = new Set(own.map((p) => p.pipelineId));
       const page = (kind: AppMenuPage["kind"], p: { type: string; label: string; icon: AppMenuPage["icon"] }): AppMenuPage => ({
         kind,
@@ -90,7 +90,7 @@ export class AppPagesService {
       return [
         {
           appId: app.appId,
-          name: definition.name,
+          name: definition.title,
           icon: definition.icon,
           description: definition.description ?? null,
           pages: [
@@ -119,7 +119,7 @@ export class AppPagesService {
   async report(userId: string, appId: string, type: string, picked: number | "all" | undefined): Promise<AppReportView> {
     const { header, definition } = await this.header(userId, appId, type);
     const page = reportPageOf(definition, type);
-    if (!page) throw new NotFoundException(`"${definition.name}" has no report of ${type}`);
+    if (!page) throw new NotFoundException(`"${definition.title}" has no report of ${type}`);
     const days = picked === "all" ? null : (picked ?? page.periods[0]);
     const entities = await this.prisma.client.dataEntity.findMany({ where: { appId, type }, orderBy: { firstSeenAt: "desc" }, take: MAX_ROWS });
     const rows = await this.withTitles(
@@ -170,7 +170,7 @@ export class AppPagesService {
   async preview(userId: string, request: AppPreviewRequest): Promise<AppPreviewView> {
     const { definition, errors } = checkAppSource(request.source);
     if (!definition) throw new BadRequestException(errors[0]?.message ?? "The App has problems");
-    if (!Object.hasOwn(definition.types, request.type)) throw new NotFoundException(`"${definition.name}" has no type "${request.type}"`);
+    if (!Object.hasOwn(definition.types, request.type)) throw new NotFoundException(`"${definition.title}" has no type "${request.type}"`);
     let rows: ViewRow[] = [];
     let version = 0;
     if (request.appId) {
@@ -191,7 +191,7 @@ export class AppPagesService {
     );
     const first = listed.rows[0];
     return {
-      list: { appId: request.appId ?? "", app: definition.name, version, type: request.type, paused: null, ...listed, chart: null },
+      list: { appId: request.appId ?? "", app: definition.title, version, type: request.type, paused: null, ...listed, chart: null },
       view: first ? { page: viewPageOf(definition, request.type), row: first } : null,
       sample,
     };
@@ -222,7 +222,7 @@ export class AppPagesService {
   /** M66: a ref's choices through a use: the chosen App's entities, by key, named by their title; none until chosen. */
   async useChoices(userId: string, appId: string, name: string): Promise<AppUseChoiceView[]> {
     const { definition } = await this.current(userId, appId);
-    if (!definition.uses || !Object.hasOwn(definition.uses, name)) throw new NotFoundException(`"${definition.name}" has no use "${name}"`);
+    if (!definition.uses || !Object.hasOwn(definition.uses, name)) throw new NotFoundException(`"${definition.title}" has no use "${name}"`);
     const use = (await this.uses.chosen(userId, appId, definition)).get(name);
     return use ? choicesOf(await this.useRows(use), use.title) : [];
   }
@@ -377,8 +377,8 @@ export class AppPagesService {
 
   private async header(userId: string, appId: string, type: string): Promise<{ header: AppPageHeader; definition: AppDefinition }> {
     const { version, definition, paused } = await this.current(userId, appId);
-    if (!Object.hasOwn(definition.types, type)) throw new NotFoundException(`"${definition.name}" has no type "${type}"`);
-    return { header: { appId, app: definition.name, version, type, paused }, definition };
+    if (!Object.hasOwn(definition.types, type)) throw new NotFoundException(`"${definition.title}" has no type "${type}"`);
+    return { header: { appId, app: definition.title, version, type, paused }, definition };
   }
 
   /** The user's App as its current version says. */

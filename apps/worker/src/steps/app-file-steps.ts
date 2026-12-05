@@ -31,16 +31,16 @@ export class AppFileStore {
   }
 }
 
-/** The pipeline's App's id: by the id its version was saved with, else by name (M39-T3). */
+/** The pipeline's App's id: by the id its version was saved with, else by its acronym (M39-T3, M74-T2c1). */
 async function appOf(prisma: PrismaClient, context: StepContext): Promise<string> {
   if (!context.app) throw new Error("Files are an App's: this pipeline has no app:");
   const owner = { userId: context.userId };
-  const app = await apps.tryFind(
+  const app = await apps.tryGet(
     prisma,
     owner,
-    context.appId ? { kind: "app", id: context.appId } : { kind: "app", title: context.app, scope: owner },
+    context.appId ? { kind: "app", id: context.appId } : { kind: "app", acronym: context.app, scope: owner },
   );
-  if (!app) throw new Error(`There is no App named "${context.app}"`);
+  if (!app) throw new Error(`There is no App "${context.app}"`);
   return app.appId;
 }
 

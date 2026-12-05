@@ -54,7 +54,7 @@ function errorsOf(result: CompileResult): string[] {
   return result.errors.map((e) => `${e.path}: ${e.message}`);
 }
 
-const inApp = (steps: object[], extra: object = {}) => ({ name: "P", app: "Job Search", steps, ...extra });
+const inApp = (steps: object[], extra: object = {}) => ({ name: "P", app: "job_search", steps, ...extra });
 
 // M32-U1
 describe("forms, stages and buttons (M32)", () => {
@@ -313,7 +313,7 @@ describe("entities kept by me and pipelines together (M45)", () => {
       compiler.compile(
         {
           name: "P",
-          app: "Tasks",
+          app: "tasks",
           steps: [
             { id: "save", type: "data.save", with: { items: [{ title: "Renew the passport" }], type: "Task", complete } },
           ],
@@ -329,7 +329,7 @@ describe("entities kept by me and pipelines together (M45)", () => {
         compiler.compile(
           {
             name: "P",
-            app: "Tasks",
+            app: "tasks",
             steps: [
               { id: "read", type: "data.read", with: { type: "Task" } },
               { id: "mail", type: "email.send", forEach: "{{read.items}}", with: { to: "{{item.owner}}", subject: "Due", body: "Hi" } },
@@ -377,7 +377,7 @@ describe("files and images (M46)", () => {
       compiler.compile(
         {
           name: "Receipts",
-          app: "Papers",
+          app: "papers",
           trigger: { schedule: "0 8 * * *" },
           steps: [
             { id: "receipts", type: "email.fetch", with: { mailbox: "INBOX" } },
@@ -392,7 +392,7 @@ describe("files and images (M46)", () => {
       compiler.compile(
         {
           name: "Read a paper",
-          app: "Papers",
+          app: "papers",
           trigger: { on: "entity.changed", type: "Paper" },
           steps: [{ id: "read", type: "llm.extract", with: { files: ["{{trigger.item.scan}}"], fields: { merchant: "the shop" } } }],
         },
@@ -403,7 +403,7 @@ describe("files and images (M46)", () => {
 
   it("keeps a file only into a file field of the App's types that pipelines write", () => {
     const keep = (type: string, field: string, app = papers) =>
-      compiler.compile({ name: "P", app: "Papers", steps: [{ id: "keep", type: "file.keep", with: { type, field, artifact: id } }] }, { app });
+      compiler.compile({ name: "P", app: "papers", steps: [{ id: "keep", type: "file.keep", with: { type, field, artifact: id } }] }, { app });
     ok(keep("Paper", "scan"));
     expect(errorsOf(keep("Paper", "title"))).toEqual(["steps[0].with.field: Paper.title isn't a file or an image (those: scan, receipt)"]);
     expect(errorsOf(keep("Note", "scan"))).toEqual(['steps[0].with.type: "Papers" has no type "Note" (types: Paper)']);

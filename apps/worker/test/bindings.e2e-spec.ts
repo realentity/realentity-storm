@@ -18,7 +18,7 @@ needs:
 
 const TELL = (app: string) => `
 name: Tell ${app}
-app: ${app}
+app: ${acronymFromTitle(app)}
 steps:
   - id: tell
     type: notify.telegram

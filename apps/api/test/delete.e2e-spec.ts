@@ -14,7 +14,7 @@ types:
 ${buttons ? "pages:\n  - list: Book\n    actions:\n      - { label: Fetch, run: Books in }\n" : ""}`;
 
 const SAVER = `name: Books in
-app: Shelf
+app: shelf
 steps:
   - id: save
     type: data.save

@@ -84,7 +84,7 @@ export class AppDataActionsService {
     const { app: row, version } = (await appResources.tryCurrent(this.prisma.client, { userId }, { kind: "app", id: appId })) ?? {};
     if (!row || !version) throw new NotFoundException();
     const definition = readAppSource(version.source);
-    const app = { appId, name: row.name };
+    const app = { appId, name: row.name, acronym: row.acronym };
     const type = Object.hasOwn(definition.types, action.type) ? definition.types[action.type] : undefined;
     if (!type) throw new NotFoundException(`"${row.name}" has no type "${action.type}"`);
 

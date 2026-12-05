@@ -29,7 +29,7 @@ types:
 
 const PIPELINE = (port: number) => `
 name: Sync secrets
-app: Deploy secrets
+app: deploy_secrets
 policy: { allowedDomains: [api.test] }
 steps:
   - id: read
@@ -174,7 +174,7 @@ describe("encrypted fields sent by http.request", () => {
     });
     const source = `
 name: Sync to GitHub
-app: Deploy secrets
+app: deploy_secrets
 policy: { allowedDomains: [api.test] }
 steps:
   - id: key

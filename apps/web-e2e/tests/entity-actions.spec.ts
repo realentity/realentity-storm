@@ -1,6 +1,6 @@
 import { exampleYaml } from "@realentity/storm-shared/example-files";
 import { expect, test } from "@playwright/test";
-import { chooseForButtons, createPipeline, startRun, unique, openAppPage } from "./support";
+import { acronymOf, chooseForButtons, createPipeline, startRun, unique, openAppPage } from "./support";
 
 // M32-E1: a comment on a job, a move to Favorite, then Apply starts its pipeline; a type of mine added by hand
 test("an entity's form, stage and button; a type of mine added from its list", async ({ page }) => {
@@ -41,7 +41,7 @@ pages:
   const submitted = await createPipeline(
     page,
     `name: ${submit}
-app: ${name}
+app: ${acronymOf(name)}
 trigger: { on: entity.action, type: Job }
 steps:
   - id: reply
@@ -53,7 +53,7 @@ steps:
   const collect = await createPipeline(
     page,
     `name: ${unique("Job collect")}
-app: ${name}
+app: ${acronymOf(name)}
 steps:
   - id: save
     type: data.save
@@ -123,7 +123,7 @@ pages:
   const collect = await createPipeline(
     page,
     `name: ${unique("Task collect")}
-app: ${name}
+app: ${acronymOf(name)}
 steps:
   - id: save
     type: data.save
@@ -220,11 +220,11 @@ test("Server ops: a monitor added on its form, checked by Check now: its status,
   const read = (file: string) => exampleYaml(file);
   const name = unique("Server ops");
   const checks = unique("Check monitors");
-  const app = read("apps/server-ops.yaml").replace("name: Server ops", `name: ${name}`).replace("run: Server ops · Check monitors }", `run: "${checks}" }`);
+  const app = read("apps/server-ops.yaml").replace("title: Server ops\nacronym: server_ops\n", `title: ${name}\nacronym: ${acronymOf(name)}\n`).replace("run: Server ops · Check monitors }", `run: "${checks}" }`);
   const created = await page.request.post("/api/apps", { data: { source: app } });
   expect(created.status(), await created.text()).toBe(201);
   const appId = ((await created.json()) as { appId: string }).appId;
-  const checker = await createPipeline(page, read("check-monitors.yaml").replace("name: Server ops · Check monitors", `name: ${checks}`).replace("app: Server ops", `app: ${name}`));
+  const checker = await createPipeline(page, read("check-monitors.yaml").replace("title: Server ops · Check monitors", `title: ${checks}`).replace("app: server_ops", `app: ${acronymOf(name)}`));
   await chooseForButtons(page, appId, app, { [checks]: checker.pipelineId });
 
   await page.goto(`/a/${appId}/Monitor`);

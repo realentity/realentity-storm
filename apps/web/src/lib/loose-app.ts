@@ -2,7 +2,8 @@ import { parse } from "yaml";
 
 /** The App as the YAML says, read loosely: the tabs show what is there even while it has problems. */
 export interface LooseApp {
-  name?: string;
+  /** M74-T2c1: `title:` (a `name:` read as it). */
+  title?: string;
   types: [string, LooseType][];
   pages: Record<string, unknown>[];
   /** M66: its uses of other Apps' types, by name. */
@@ -26,7 +27,7 @@ export function loose(source: string): LooseApp {
   }
   const root = asObject(parsed);
   return {
-    name: typeof root.name === "string" ? root.name : undefined,
+    title: typeof root.title === "string" ? root.title : typeof root.name === "string" ? root.name : undefined,
     types: Object.entries(asObject(root.types)).map(([name, raw]) => {
       const type = asObject(raw);
       const stages = asObject(type.stages);

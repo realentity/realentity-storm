@@ -1,7 +1,7 @@
 import {
   addField,
   addType,
-  APP_NAME,
+  titleSchema,
   ENTITY_FIELD,
   FIELD_KINDS,
   removeField,
@@ -23,6 +23,9 @@ import { HELP } from "../lib/help";
 import { VIEW_ICON } from "../lib/view";
 import { Issues } from "./AppIssues";
 import { Help } from "./Help";
+
+/** M74-T2c1: an App's title: one line, at most 60 characters. */
+const APP_TITLE = titleSchema(60);
 
 /** A change to the App's YAML, made by one of the designer's edits. */
 export type DesignerEdit = (source: string) => string;
@@ -588,15 +591,15 @@ export function AppProperties({
       <div className="row g-2 align-items-end">
         <div className="col-auto">
           <label className="form-label small text-secondary mb-1">
-            Name <Help text={HELP.appName} />
+            Title <Help text={HELP.appName} />
           </label>
           <CommitInput
-            value={app.name ?? ""}
+            value={app.title ?? ""}
             className="form-control fw-bold"
-            valid={(v) => APP_NAME.test(v)}
-            onCommit={(v) => onEdit((s) => setAppProperty(s, "name", v))}
+            valid={(v) => APP_TITLE.safeParse(v).success}
+            onCommit={(v) => onEdit((s) => setAppProperty(s, "title", v))}
             disabled={!editable}
-            ariaLabel="The App's name"
+            ariaLabel="The App's title"
             help={HELP.appName}
             testId="app-name"
           />
