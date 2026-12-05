@@ -1,4 +1,4 @@
-import { sameAbout, type Prisma, type PrismaClient } from "@realentity/storm-db";
+import { pipelines as pipelineResources, sameAbout, type Prisma, type PrismaClient } from "@realentity/storm-db";
 import { emptyUsage, type LlmBatches, type ModelRouter } from "@realentity/storm-llm";
 import { AUTO_APPROVED, isFreeMailDomain, looksSecret, maskSealed, normalizeDirection, RULE_STEP_TYPES } from "@realentity/storm-shared";
 import { type EmailMessage, type StepCatalog, type TopicProposal } from "@realentity/storm-steps";
@@ -248,7 +248,7 @@ export class Reflector {
   async save(userId: string, reflectionId: string, answer: ReflectionAnswer): Promise<{ rules: number; suggestions: number }> {
     const checked = ReflectionAnswerSchema.parse(answer);
     const pipelines = new Set(
-      (await this.prisma.pipeline.findMany({ where: { userId }, select: { pipelineId: true } })).map((p) => p.pipelineId),
+      (await pipelineResources.list(this.prisma, { userId }, { select: { pipelineId: true } })).map((p) => p.pipelineId),
     );
     const existing = new Set(
       (await this.prisma.rule.findMany({ where: { userId }, select: { text: true } })).map((r) => normalized(r.text)),

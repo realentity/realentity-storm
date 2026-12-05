@@ -1,5 +1,5 @@
 import { SealKeys, sealField } from "@realentity/storm-crypto";
-import { type Prisma } from "@realentity/storm-db";
+import { apps as appResources, type Prisma } from "@realentity/storm-db";
 import {
   checkEntity,
   encryptedFields,
@@ -38,10 +38,7 @@ export class AppImportsService {
   }
 
   private async moveNow(userId: string, appId: string, { collection, type }: AppImportRequest): Promise<AppImportResult> {
-    const row = await this.prisma.client.app.findFirst({ where: { appId, userId } });
-    const version = row?.currentVersionId
-      ? await this.prisma.client.appVersion.findUnique({ where: { appVersionId: row.currentVersionId } })
-      : null;
+    const { app: row, version } = (await appResources.tryCurrent(this.prisma.client, { userId }, { kind: "app", id: appId })) ?? {};
     if (!row || !version) throw new NotFoundException();
     const app = readAppSource(version.source);
     if (!(await this.available(userId, app)).some((i) => i.collection === collection)) {

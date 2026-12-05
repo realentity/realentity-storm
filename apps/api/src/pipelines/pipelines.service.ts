@@ -1,5 +1,5 @@
 import { pipelineCost } from "../runs/run-costs";
-import { pipelines as pipelineResources, Prisma, type PipelineVersion } from "@realentity/storm-db";
+import { apps as appResources, pipelines as pipelineResources, Prisma, type PipelineVersion } from "@realentity/storm-db";
 import { JobQueue } from "@realentity/storm-queue";
 import {
   emptySlots,
@@ -87,7 +87,7 @@ export class PipelinesService {
     const current = await this.currentVersion(userId, pipelineId);
     if (!current) return { result };
     // M39-T5: a rename says what follows it.
-    const pipeline = await this.prisma.client.pipeline.findFirst({ where: { pipelineId, userId } });
+    const pipeline = await pipelineResources.tryGet(this.prisma.client, { userId }, { kind: "pipeline", id: pipelineId });
     const renamed =
       pipeline && result.definition.name !== pipeline.name
         ? { from: pipeline.name, to: result.definition.name, followers: await this.apps.referrersOf(userId, pipelineId) }
@@ -111,18 +111,15 @@ export class PipelinesService {
     if (taken) throw new ConflictException(taken);
     await this.savePointsOf(userId, compiled, null, appIds);
     const pipeline = await this.prisma.client.$transaction(async (tx) => {
-      const created = await tx.pipeline.create({ data: await this.newPipeline(tx, userId, compiled) });
-      const version = await tx.pipelineVersion.create({
-        data: {
-          pipelineId: created.pipelineId,
-          version: 1,
-          definition: toJson(compiled.definition),
-          policy: toJson(compiled.policy),
-          builderChatId,
-          savedAt: new Date(),
-        },
+      const created = await this.newPipeline(tx, userId, compiled);
+      const version = await pipelineResources.versions.create(tx, { userId }, { kind: "pipeline", id: created.pipelineId }, {
+        version: 1,
+        definition: toJson(compiled.definition),
+        policy: toJson(compiled.policy),
+        builderChatId,
+        savedAt: new Date(),
       });
-      return tx.pipeline.update({ where: { pipelineId: created.pipelineId }, data: { currentVersionId: version.pipelineVersionId } });
+      return pipelineResources.update(tx, { userId }, { kind: "pipeline", id: created.pipelineId }, { currentVersionId: version.pipelineVersionId });
     });
     // M50: a slot one of the user's credentials alone fits is filled; the others wait for the user.
     await this.bindings.fillWhereOneFits(userId, { pipelineId: pipeline.pipelineId }, compiled.definition.needs ?? {});
@@ -131,7 +128,7 @@ export class PipelinesService {
 
   /** M72-T4: why saving this would be refused (as a pipeline's next version, else as a new one). Read only. */
   async problems(userId: string, source: string, pipelineId?: string): Promise<CompileIssue[]> {
-    const pipeline = pipelineId ? await this.prisma.client.pipeline.findFirst({ where: { pipelineId, userId } }) : null;
+    const pipeline = pipelineId ? await pipelineResources.tryGet(this.prisma.client, { userId }, { kind: "pipeline", id: pipelineId }) : null;
     const { result: compiled, asked } = await this.compileAsked(userId, source, pipeline ? await this.heldBy(userId, pipeline.pipelineId) : undefined);
     if (!compiled.ok) return compiled.errors;
     const taken = await this.nameTaken(userId, compiled.definition.name, pipelineId);
@@ -171,7 +168,7 @@ export class PipelinesService {
   ): Promise<void> {
     await holdPipeline(this.prisma, userId, pipelineId);
     const compiled = await this.compileHeld(userId, source, await this.heldBy(userId, pipelineId), bindings, keep);
-    const pipeline = await this.prisma.client.pipeline.findFirst({ where: { pipelineId, userId } });
+    const pipeline = await pipelineResources.tryGet(this.prisma.client, { userId }, { kind: "pipeline", id: pipelineId });
     if (!pipeline) throw new NotFoundException();
     const taken = await this.nameTaken(userId, compiled.definition.name, pipelineId);
     if (taken) throw new ConflictException(taken);
@@ -191,33 +188,32 @@ export class PipelinesService {
 
     await this.guardConcurrentSave(() =>
       this.prisma.client.$transaction(async (tx) => {
-        const draft = await this.draftOf(tx, pipelineId);
+        const draft = await this.draftOf(tx, userId, pipelineId);
         const now = new Date();
         let saved: PipelineVersion;
         if (draft && sameDefinition(draft, compiled)) {
           // What was dry-run is what is saved: the draft and its dry runs become this version.
-          saved = await tx.pipelineVersion.update({
-            where: { pipelineVersionId: draft.pipelineVersionId },
-            data: { savedAt: now, changeSummary: summary, ...(builderChatId ? { builderChatId } : {}) },
+          saved = await pipelineResources.versions.update(tx, { userId }, draft.pipelineVersionId, {
+            savedAt: now,
+            changeSummary: summary,
+            ...(builderChatId ? { builderChatId } : {}),
           });
         } else {
-          if (draft) await this.deleteDraft(tx, draft);
-          saved = await tx.pipelineVersion.create({
-            data: {
-              pipelineId,
-              version: (current?.version ?? 0) + 1,
-              definition: toJson(compiled.definition),
-              policy: toJson(compiled.policy),
-              changeSummary: summary,
-              builderChatId,
-              savedAt: now,
-            },
+          if (draft) await this.deleteDraft(tx, userId, draft);
+          saved = await pipelineResources.versions.create(tx, { userId }, { kind: "pipeline", id: pipelineId }, {
+            version: (current?.version ?? 0) + 1,
+            definition: toJson(compiled.definition),
+            policy: toJson(compiled.policy),
+            changeSummary: summary,
+            builderChatId,
+            savedAt: now,
           });
         }
-        await tx.pipeline.update({
-          where: { pipelineId },
-          // M74: the App it is in is its current version's.
-          data: { currentVersionId: saved.pipelineVersionId, name: compiled.definition.name, appId: compiled.definition.refs?.appId ?? null },
+        // M74: the App it is in is its current version's.
+        await pipelineResources.update(tx, { userId }, { kind: "pipeline", id: pipelineId }, {
+          currentVersionId: saved.pipelineVersionId,
+          name: compiled.definition.name,
+          appId: compiled.definition.refs?.appId ?? null,
         });
       }),
     );
@@ -233,17 +229,16 @@ export class PipelinesService {
   }
 
   /**
-   * M74: a new pipeline's row: its name, its acronym made from it (free among all the user's pipelines; never changed
-   * after) and the App its first version is in.
+   * M74: a new pipeline: its name, its acronym made from it (free among all the user's pipelines; never changed after)
+   * and the App its first version is in.
    */
-  private async newPipeline(tx: Prisma.TransactionClient, userId: string, { definition }: Compiled): Promise<Prisma.PipelineUncheckedCreateInput> {
-    const acronym = await pipelineResources.freeAcronym(tx, { userId }, definition.name);
-    return { userId, name: definition.name, acronym, appId: definition.refs?.appId ?? null };
+  private newPipeline(tx: Prisma.TransactionClient, userId: string, { definition }: Compiled) {
+    return pipelineResources.create(tx, { userId }, { name: definition.name, appId: definition.refs?.appId ?? null });
   }
 
   /** The Apps a save of this is in: the one it goes to, and the one its version now is in. */
   private async appsOf(userId: string, { definition }: Compiled, current: PipelineVersion | null): Promise<string[]> {
-    const apps = await this.prisma.client.app.findMany({ where: { userId }, select: { appId: true, name: true } });
+    const apps = await appResources.list(this.prisma.client, { userId }, { select: { appId: true, name: true } });
     const found = [definition, current?.definition as unknown as CompiledDefinition | undefined].map((d) => appOf(d, apps)?.appId);
     return [...new Set(found.filter((appId) => appId !== undefined))];
   }
@@ -254,7 +249,7 @@ export class PipelinesService {
     if (appIds.some((appId) => !held.includes(appId))) {
       throw new ConflictException("The pipeline's App changed meanwhile. Nothing was saved: try again");
     }
-    for (const appId of appIds) await keepSavePoint(this.prisma, appId);
+    for (const appId of appIds) await keepSavePoint(this.prisma, userId, appId);
   }
 
   /**
@@ -273,24 +268,19 @@ export class PipelinesService {
         const tx = this.prisma.client;
         if (pipelineId) await holdPipeline(this.prisma, userId, pipelineId);
         const pipeline = pipelineId
-          ? await tx.pipeline.findFirst({ where: { pipelineId, userId } })
-          : await tx.pipeline.create({ data: await this.newPipeline(tx, userId, compiled) });
+          ? await pipelineResources.tryGet(tx, { userId }, { kind: "pipeline", id: pipelineId })
+          : await this.newPipeline(tx, userId, compiled);
         if (!pipeline) throw new NotFoundException();
-        const current = pipeline.currentVersionId
-          ? await tx.pipelineVersion.findUniqueOrThrow({ where: { pipelineVersionId: pipeline.currentVersionId } })
-          : null;
-        const old = await this.draftOf(tx, pipeline.pipelineId);
-        if (old) await this.deleteDraft(tx, old);
-        return tx.pipelineVersion.create({
-          data: {
-            pipelineId: pipeline.pipelineId,
-            version: (current?.version ?? 0) + 1,
-            definition: toJson(compiled.definition),
-            policy: toJson(compiled.policy),
-            changeSummary: current
-              ? diffDefinitions(current.definition as unknown as CompiledDefinition, compiled.definition).summary
-              : null,
-          },
+        const current = pipeline.currentVersionId ? await pipelineResources.versions.get(tx, { userId }, pipeline.currentVersionId) : null;
+        const old = await this.draftOf(tx, userId, pipeline.pipelineId);
+        if (old) await this.deleteDraft(tx, userId, old);
+        return pipelineResources.versions.create(tx, { userId }, { kind: "pipeline", id: pipeline.pipelineId }, {
+          version: (current?.version ?? 0) + 1,
+          definition: toJson(compiled.definition),
+          policy: toJson(compiled.policy),
+          changeSummary: current
+            ? diffDefinitions(current.definition as unknown as CompiledDefinition, compiled.definition).summary
+            : null,
         });
       }),
     );
@@ -303,11 +293,11 @@ export class PipelinesService {
     await this.prisma.transaction(async () => {
       const tx = this.prisma.client;
       await holdPipeline(this.prisma, userId, pipelineId);
-      const pipeline = await tx.pipeline.findFirst({ where: { pipelineId, userId } });
+      const pipeline = await pipelineResources.tryGet(tx, { userId }, { kind: "pipeline", id: pipelineId });
       if (!pipeline) throw new NotFoundException();
-      const draft = await this.draftOf(tx, pipelineId);
-      if (draft) await this.deleteDraft(tx, draft);
-      if (!pipeline.currentVersionId) await tx.pipeline.delete({ where: { pipelineId } });
+      const draft = await this.draftOf(tx, userId, pipelineId);
+      if (draft) await this.deleteDraft(tx, userId, draft);
+      if (!pipeline.currentVersionId) await pipelineResources.delete(tx, { userId }, { kind: "pipeline", id: pipelineId });
     });
   }
 
@@ -317,7 +307,7 @@ export class PipelinesService {
    * pipeline's trigger or flow.later, an App's button): those would stop working.
    */
   async remove(userId: string, pipelineId: string): Promise<void> {
-    const pipeline = await this.prisma.client.pipeline.findFirst({ where: { pipelineId, userId } });
+    const pipeline = await pipelineResources.tryGet(this.prisma.client, { userId }, { kind: "pipeline", id: pipelineId });
     if (!pipeline) throw new NotFoundException();
     const going = await this.prisma.client.run.count({
       where: { pipelineVersion: { pipelineId }, status: { in: ["QUEUED", "RUNNING", "WAITING_FOR_USER"] } },
@@ -342,7 +332,7 @@ export class PipelinesService {
   }
 
   private async uninstallNow(userId: string, appId: string): Promise<void> {
-    const app = await this.prisma.client.app.findFirst({ where: { appId, userId } });
+    const app = await appResources.tryGet(this.prisma.client, { userId }, { kind: "app", id: appId });
     if (!app) throw new NotFoundException();
     const pipelines = (await pipelinesByApp(this.prisma.client, userId)).get(app.name) ?? [];
     const pipelineIds = pipelines.map((p) => p.pipelineId);
@@ -365,12 +355,12 @@ export class PipelinesService {
   private async removeAll(userId: string, pipelineIds: string[], wereOn: boolean): Promise<void> {
     if (pipelineIds.length === 0) return;
     const pipelineId = { in: pipelineIds };
-    await this.prisma.client.$transaction([
-      this.prisma.client.run.deleteMany({ where: { pipelineVersion: { pipelineId } } }),
-      this.prisma.client.rule.deleteMany({ where: { userId, pipelineId } }),
-      this.prisma.client.example.deleteMany({ where: { userId, pipelineId } }),
-      this.prisma.client.pipeline.deleteMany({ where: { userId, pipelineId } }),
-    ]);
+    await this.prisma.client.$transaction(async (tx) => {
+      await tx.run.deleteMany({ where: { pipelineVersion: { pipelineId } } });
+      await tx.rule.deleteMany({ where: { userId, pipelineId } });
+      await tx.example.deleteMany({ where: { userId, pipelineId } });
+      for (const id of pipelineIds) await pipelineResources.delete(tx, { userId }, { kind: "pipeline", id });
+    });
     if (wereOn) await this.prisma.afterCommit(() => this.queue.requestScheduleSync());
     if (wereOn) await this.prisma.afterCommit(() => this.commands.sync(userId));
   }
@@ -378,7 +368,7 @@ export class PipelinesService {
   /** Enabling puts the pipeline on its schedule (the worker syncs pg-boss schedules); disabling takes it off. */
   async update(userId: string, pipelineId: string, body: UpdatePipelineRequest): Promise<PipelineDetailView> {
     if (body.enabled) {
-      const pipeline = await this.prisma.client.pipeline.findFirst({ where: { pipelineId, userId } });
+      const pipeline = await pipelineResources.tryGet(this.prisma.client, { userId }, { kind: "pipeline", id: pipelineId });
       if (pipeline && !pipeline.currentVersionId) throw new ConflictException("Save the pipeline before enabling it");
       // M50-T13: not with a slot empty: it would fail at its first run.
       const empty = pipeline?.currentVersionId ? emptySlots(await this.bindings.ofPipeline(userId, pipelineId)) : [];
@@ -396,33 +386,32 @@ export class PipelinesService {
     let autoApproveVersionId: string | null | undefined;
     if (autoApprove !== undefined) {
       // M54: for the version saved now; a new one starts without it, so what changed is approved before it acts alone.
-      const pipeline = await this.prisma.client.pipeline.findFirst({ where: { pipelineId, userId } });
+      const pipeline = await pipelineResources.tryGet(this.prisma.client, { userId }, { kind: "pipeline", id: pipelineId });
       if (autoApprove && pipeline && !pipeline.currentVersionId)
         throw new ConflictException("Save the pipeline before letting it act without asking");
       autoApproveVersionId = autoApprove ? (pipeline?.currentVersionId ?? null) : null;
     }
-    const updated = await this.prisma.client.pipeline.updateMany({
-      where: { pipelineId, userId },
-      data: { ...flags, ...(autoApproveVersionId !== undefined ? { autoApproveVersionId } : {}) },
+    if (!(await pipelineResources.tryGet(this.prisma.client, { userId }, { kind: "pipeline", id: pipelineId }))) throw new NotFoundException();
+    await pipelineResources.update(this.prisma.client, { userId }, { kind: "pipeline", id: pipelineId }, {
+      ...flags,
+      ...(autoApproveVersionId !== undefined ? { autoApproveVersionId } : {}),
     });
-    if (updated.count === 0) throw new NotFoundException();
     if (body.enabled !== undefined) await this.queue.requestScheduleSync();
     if (body.enabled !== undefined) await this.commands.sync(userId);
     return this.get(userId, pipelineId);
   }
 
   async list(userId: string): Promise<PipelineSummaryView[]> {
-    const pipelines = await this.prisma.client.pipeline.findMany({
-      where: { userId },
+    const pipelines = await pipelineResources.list(this.prisma.client, { userId }, {
       include: { versions: { where: { savedAt: null }, select: { pipelineVersionId: true, definition: true } } },
       orderBy: { name: "asc" },
     });
-    const current = await this.prisma.client.pipelineVersion.findMany({
+    const current = await pipelineResources.versions.list(this.prisma.client, { userId }, {
       where: { pipelineVersionId: { in: pipelines.flatMap((p) => (p.currentVersionId ? [p.currentVersionId] : [])) } },
       select: { pipelineVersionId: true, version: true, definition: true },
     });
     const byId = new Map(current.map((v) => [v.pipelineVersionId, v]));
-    const apps = await this.prisma.client.app.findMany({ where: { userId }, select: { appId: true, name: true } });
+    const apps = await appResources.list(this.prisma.client, { userId }, { select: { appId: true, name: true } });
     const latest = await lastRuns(this.prisma, userId);
     return pipelines.map((p) => {
       const version = byId.get(p.currentVersionId ?? "");
@@ -432,8 +421,7 @@ export class PipelinesService {
   }
 
   async get(userId: string, pipelineId: string): Promise<PipelineDetailView> {
-    const pipeline = await this.prisma.client.pipeline.findFirst({
-      where: { pipelineId, userId },
+    const pipeline = await pipelineResources.tryGet(this.prisma.client, { userId }, { kind: "pipeline", id: pipelineId }, {
       include: { versions: { orderBy: { version: "desc" } } },
     });
     if (!pipeline) throw new NotFoundException();
@@ -445,7 +433,7 @@ export class PipelinesService {
       const view = versionView(v);
       return { ...view, definition: withCurrentNames(view.definition, names, pipeline.currentVersionId ? pipeline.name : undefined) };
     };
-    const apps = await this.prisma.client.app.findMany({ where: { userId }, select: { appId: true, name: true } });
+    const apps = await appResources.list(this.prisma.client, { userId }, { select: { appId: true, name: true } });
     return {
       ...summary(
         pipeline,
@@ -461,8 +449,8 @@ export class PipelinesService {
   }
 
   async getVersion(userId: string, pipelineId: string, version: number): Promise<PipelineVersionView> {
-    const row = await this.prisma.client.pipelineVersion.findFirst({
-      where: { pipelineId, version, savedAt: { not: null }, pipeline: { userId } },
+    const row = await pipelineResources.versions.first(this.prisma.client, { userId }, {
+      where: { pipelineId, version, savedAt: { not: null } },
     });
     if (!row) throw new NotFoundException();
     return versionView(row);
@@ -516,7 +504,7 @@ export class PipelinesService {
       kept = asHeld.kept;
     }
     if (app === undefined) {
-      const apps = await this.prisma.client.app.findMany({ where: { userId }, select: { appId: true, name: true } });
+      const apps = await appResources.list(this.prisma.client, { userId }, { select: { appId: true, name: true } });
       const question = appQuestion({ app: result.ok ? result.definition.app : appNamed(source) }, appOf(held, apps), apps);
       if (question) asked.unshift(question);
     }
@@ -526,19 +514,17 @@ export class PipelinesService {
   /** The App chosen in a selector (M72-T10), by id; null: none. */
   private async appChosen(userId: string, appId: string | null): Promise<{ appId: string; name: string } | null> {
     if (appId === null) return null;
-    const app = await this.prisma.client.app.findFirst({ where: { appId, userId }, select: { appId: true, name: true } });
+    const app = await appResources.tryGet(this.prisma.client, { userId }, { kind: "app", id: appId }, { select: { appId: true, name: true } });
     if (!app) throw new NotFoundException("That App isn't there");
-    return app;
+    return { appId: app.appId, name: app.name };
   }
 
   /** What a pipeline's App is held by: its current version, else its draft (one only dry-run). */
   private async heldBy(userId: string, pipelineId: string): Promise<CompiledDefinition | undefined> {
-    const pipeline = await this.prisma.client.pipeline.findFirst({ where: { pipelineId, userId }, select: { currentVersionId: true } });
+    const found = await pipelineResources.tryCurrent(this.prisma.client, { userId }, { kind: "pipeline", id: pipelineId });
     // Not the user's: nothing is held, and what it is for says it isn't there.
-    if (!pipeline) return undefined;
-    const version = pipeline.currentVersionId
-      ? await this.prisma.client.pipelineVersion.findUnique({ where: { pipelineVersionId: pipeline.currentVersionId } })
-      : await this.draftOf(this.prisma.client, pipelineId);
+    if (!found) return undefined;
+    const version = found.pipeline.currentVersionId ? found.version : await this.draftOf(this.prisma.client, userId, pipelineId);
     return version?.definition as unknown as CompiledDefinition | undefined;
   }
 
@@ -555,8 +541,7 @@ export class PipelinesService {
     const appId =
       definition.refs?.appId ??
       (definition.app
-        ? (await this.prisma.client.app.findUnique({ where: { userId_name: { userId, name: definition.app } }, select: { appId: true } }))
-            ?.appId
+        ? (await appResources.tryFind(this.prisma.client, { userId }, { kind: "app", title: definition.app, scope: { userId } }))?.appId
         : undefined);
     if (!appId) throw new BadRequestException("It isn't in an App");
     // M72-T7: all of it or none, with the App to itself from before it is read.
@@ -569,10 +554,9 @@ export class PipelinesService {
     const definition = current.definition as unknown as CompiledDefinition;
     const own = definition.needs ?? {};
     if (!Object.hasOwn(own, slot)) throw new NotFoundException(`"${slot}" isn't one of its own slots`);
-    const app = await this.prisma.client.app.findFirst({ where: { appId, userId } });
-    const appVersion = app?.currentVersionId
-      ? await this.prisma.client.appVersion.findUnique({ where: { appVersionId: app.currentVersionId } })
-      : null;
+    const found = await appResources.tryCurrent(this.prisma.client, { userId }, { kind: "app", id: appId });
+    const app = found?.app;
+    const appVersion = found?.version;
     if (!app || !appVersion) throw new NotFoundException();
 
     const need = own[slot];
@@ -617,19 +601,17 @@ export class PipelinesService {
   }
 
   private async currentVersion(userId: string, pipelineId: string): Promise<PipelineVersion | null> {
-    const pipeline = await this.prisma.client.pipeline.findFirst({ where: { pipelineId, userId }, select: { currentVersionId: true } });
-    if (!pipeline?.currentVersionId) return null;
-    return this.prisma.client.pipelineVersion.findUnique({ where: { pipelineVersionId: pipeline.currentVersionId } });
+    return (await pipelineResources.tryCurrent(this.prisma.client, { userId }, { kind: "pipeline", id: pipelineId }))?.version ?? null;
   }
 
-  private draftOf(tx: Tx, pipelineId: string): Promise<PipelineVersion | null> {
-    return tx.pipelineVersion.findFirst({ where: { pipelineId, savedAt: null } });
+  private draftOf(tx: Tx, userId: string, pipelineId: string): Promise<PipelineVersion | null> {
+    return pipelineResources.versions.first(tx, { userId }, { where: { pipelineId, savedAt: null } });
   }
 
   /** A draft's runs are dry runs (previews); they go with it. */
-  private async deleteDraft(tx: Tx, draft: PipelineVersion): Promise<void> {
+  private async deleteDraft(tx: Tx, userId: string, draft: PipelineVersion): Promise<void> {
     await tx.run.deleteMany({ where: { pipelineVersionId: draft.pipelineVersionId } });
-    await tx.pipelineVersion.delete({ where: { pipelineVersionId: draft.pipelineVersionId } });
+    await pipelineResources.versions.delete(tx, { userId }, draft.pipelineVersionId);
   }
 
   /** Two saves (or drafts) at once collide on the version number. */
@@ -638,10 +620,12 @@ export class PipelinesService {
    * never saved may share one: it gets it only when saved.
    */
   private async nameTaken(userId: string, name: string, pipelineId?: string): Promise<string | null> {
-    const taken = await this.prisma.client.pipeline.findFirst({
-      where: { userId, name, currentVersionId: { not: null }, ...(pipelineId ? { pipelineId: { not: pipelineId } } : {}) },
+    const taken = await pipelineResources.count(this.prisma.client, { userId }, {
+      name,
+      currentVersionId: { not: null },
+      ...(pipelineId ? { pipelineId: { not: pipelineId } } : {}),
     });
-    return taken ? `There is already a pipeline named "${name}": give this one another name` : null;
+    return taken > 0 ? `There is already a pipeline named "${name}": give this one another name` : null;
   }
 
   private async guardConcurrentSave<T>(work: () => Promise<T>): Promise<T> {

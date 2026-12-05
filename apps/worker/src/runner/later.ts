@@ -1,4 +1,4 @@
-import { type Prisma, type PrismaClient, type ScheduledStart } from "@realentity/storm-db";
+import { pipelines, type Prisma, type PrismaClient, type ScheduledStart } from "@realentity/storm-db";
 import { type EventJob, type JobQueue } from "@realentity/storm-queue";
 import { isEventTrigger, type CompiledDefinition, type TriggerEventName } from "@realentity/storm-shared";
 import { valueAt } from "../steps/data-steps";
@@ -37,13 +37,15 @@ export class LaterStarts {
     scheduledByRunId: string;
   }): Promise<{ scheduledStartId: string; replaced: number }> {
     if (request.fireAt.getTime() - Date.now() > MAX_DELAY_MS) throw new Error("flow.later waits at most a year");
-    const target = await this.prisma.pipeline.findFirst({
-      where: request.pipelineId ? { userId: request.userId, pipelineId: request.pipelineId } : { userId: request.userId, name: request.pipeline },
-    });
+    const owner = { userId: request.userId };
+    // By name (a version from before M39): among all the user's pipelines, whichever App they are in; exactly one.
+    const named = request.pipelineId
+      ? [await pipelines.tryGet(this.prisma, owner, { kind: "pipeline", id: request.pipelineId })].filter((p) => p !== null)
+      : await pipelines.list(this.prisma, owner, { where: { name: request.pipeline } });
+    if (named.length > 1) throw new Error(`More than one pipeline is named "${request.pipeline}": flow.later can't tell which to start`);
+    const target = named[0];
     if (!target) throw new Error(`There is no pipeline named "${request.pipeline}" to start later`);
-    const version = target.currentVersionId
-      ? await this.prisma.pipelineVersion.findUnique({ where: { pipelineVersionId: target.currentVersionId } })
-      : null;
+    const version = target.currentVersionId ? await pipelines.versions.tryGet(this.prisma, owner, target.currentVersionId) : null;
     const trigger = (version?.definition as CompiledDefinition | undefined)?.trigger;
     if (!trigger || !isEventTrigger(trigger) || trigger.on !== "flow.later") {
       throw new Error(`"${request.pipeline}" can't be started by flow.later: its trigger must be { on: flow.later }`);

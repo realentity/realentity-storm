@@ -1,5 +1,5 @@
 import { SealKeys, sealField } from "@realentity/storm-crypto";
-import { unfinishedRuns, type AppFile, type Prisma } from "@realentity/storm-db";
+import { apps as appResources, unfinishedRuns, type AppFile, type Prisma } from "@realentity/storm-db";
 import { type FileKind, type StoredFile } from "@realentity/storm-files";
 import {
   canonicalJson,
@@ -81,8 +81,7 @@ export class AppDataActionsService {
   }
 
   private async look(userId: string, appId: string, action: DataAction): Promise<Looked> {
-    const row = await this.prisma.client.app.findFirst({ where: { appId, userId } });
-    const version = row?.currentVersionId ? await this.prisma.client.appVersion.findUnique({ where: { appVersionId: row.currentVersionId } }) : null;
+    const { app: row, version } = (await appResources.tryCurrent(this.prisma.client, { userId }, { kind: "app", id: appId })) ?? {};
     if (!row || !version) throw new NotFoundException();
     const definition = readAppSource(version.source);
     const app = { appId, name: row.name };

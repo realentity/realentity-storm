@@ -1,4 +1,4 @@
-import { Prisma, type AppDraft, type AppDraftVersion } from "@realentity/storm-db";
+import { apps as appResources, pipelines as pipelineResources, Prisma, type AppDraft, type AppDraftVersion } from "@realentity/storm-db";
 import {
   checkAppSource,
   definitionToSource,
@@ -122,8 +122,8 @@ export class AppDraftsService {
   async record(tx: Prisma.TransactionClient, userId: string, chatId: string, messageId: string | null, change: DraftChange): Promise<string> {
     let draft = await this.draftOf(tx, userId, change.ids);
     if (!draft) {
-      const app = change.ids.appId ? await tx.app.findFirst({ where: { appId: change.ids.appId, userId, currentVersionId: { not: null } } }) : null;
-      if (change.ids.appId && !app) throw new NotFoundException();
+      const app = change.ids.appId ? await appResources.tryGet(tx, { userId }, { kind: "app", id: change.ids.appId }) : null;
+      if (change.ids.appId && !app?.currentVersionId) throw new NotFoundException();
       const name = app?.name ?? readAppSource(change.appSource).name;
       draft = await tx.appDraft.create({ data: { userId, appId: app?.appId ?? null, name, baseVersionId: app?.currentVersionId ?? null } });
     }
@@ -256,7 +256,7 @@ export class AppDraftsService {
         saved[name] = pipelineId;
       }
     }
-    await this.apps.bindWithin(appId, saved);
+    await this.apps.bindWithin(userId, appId, saved);
     await this.prisma.client.appDraft.update({ where: { appDraftId: draft.appDraftId }, data: { appId } });
     return { appId };
   }
@@ -295,11 +295,11 @@ export class AppDraftsService {
     const names = whole.pipelines.map((p) => p.definition.name);
     const ids = whole.pipelines.flatMap((p) => (p.pipelineId ? [p.pipelineId] : []));
     // Saved ones only: a pipeline that was never saved may share a name.
-    const pipelines = await this.prisma.client.pipeline.findMany({
-      where: { userId, currentVersionId: { not: null }, OR: [{ pipelineId: { in: ids } }, { name: { in: names } }] },
+    const pipelines = await pipelineResources.list(this.prisma.client, { userId }, {
+      where: { currentVersionId: { not: null }, OR: [{ pipelineId: { in: ids } }, { name: { in: names } }] },
     });
-    const versions = await this.prisma.client.pipelineVersion.findMany({ where: { pipelineVersionId: { in: pipelines.map((p) => p.currentVersionId!) } } });
-    const apps = await this.prisma.client.app.findMany({ where: { userId }, select: { appId: true, name: true } });
+    const versions = await pipelineResources.versions.list(this.prisma.client, { userId }, { where: { pipelineVersionId: { in: pipelines.map((p) => p.currentVersionId!) } } });
+    const apps = await appResources.list(this.prisma.client, { userId }, { select: { appId: true, name: true } });
 
     const writes: WholeCheck["writes"] = [];
     const compile: CompileIssue[] = [];
@@ -369,10 +369,10 @@ export class AppDraftsService {
   /** What changed in the saved App and its pipelines since the draft began, as lines. Not its name: the draft follows it. */
   private async changedSince(userId: string, draft: AppDraft, latest: Whole): Promise<string[]> {
     const lines: string[] = [];
-    const appVersion = (id: string | null) => (id ? this.prisma.client.appVersion.findUnique({ where: { appVersionId: id } }) : Promise.resolve(null));
+    const appVersion = (id: string | null) => (id ? appResources.versions.tryGet(this.prisma.client, { userId }, id) : Promise.resolve(null));
     const pipelineVersion = (id: string | null) =>
-      id ? this.prisma.client.pipelineVersion.findUnique({ where: { pipelineVersionId: id } }) : Promise.resolve(null);
-    const app = draft.appId ? await this.prisma.client.app.findFirst({ where: { appId: draft.appId, userId } }) : null;
+      id ? pipelineResources.versions.tryGet(this.prisma.client, { userId }, id) : Promise.resolve(null);
+    const app = draft.appId ? await appResources.tryGet(this.prisma.client, { userId }, { kind: "app", id: draft.appId }) : null;
     if (app && app.currentVersionId !== draft.baseVersionId) {
       const [base, current] = await Promise.all([appVersion(draft.baseVersionId), appVersion(app.currentVersionId)]);
       const [was, is] = [base && readAppSource(base.source), current && readAppSource(current.source)];
@@ -408,7 +408,7 @@ export class AppDraftsService {
 
   /** The current version of the user's saved pipeline of that id; null: none (or no id). */
   private async savedVersionOf(db: Db, userId: string, pipelineId: string | null): Promise<string | null> {
-    const pipeline = pipelineId ? await db.pipeline.findFirst({ where: { pipelineId, userId, currentVersionId: { not: null } } }) : null;
+    const pipeline = pipelineId ? await pipelineResources.tryGet(db, { userId }, { kind: "pipeline", id: pipelineId }) : null;
     return pipeline?.currentVersionId ?? null;
   }
 
@@ -419,15 +419,16 @@ export class AppDraftsService {
   private async latest(db: Db, draft: AppDraft): Promise<OpenDraft | null> {
     const stored: AppDraftVersion | null = await db.appDraftVersion.findFirst({ where: { appDraftId: draft.appDraftId }, orderBy: { version: "desc" } });
     if (!stored) return null;
-    const app = draft.appId ? await db.app.findUnique({ where: { appId: draft.appId }, select: { name: true } }) : null;
+    const owner = { userId: draft.userId };
+    const app = draft.appId ? await appResources.tryGet(db, owner, { kind: "app", id: draft.appId }, { select: { name: true } }) : null;
     // It follows its App's rename while it keeps the name it began with; one renamed in it keeps that (M72-T10).
-    const base = draft.baseVersionId ? await db.appVersion.findUnique({ where: { appVersionId: draft.baseVersionId }, select: { source: true } }) : null;
+    const base = draft.baseVersionId ? await appResources.versions.tryGet(db, owner, draft.baseVersionId, { select: { source: true } }) : null;
     const renamedHere = base !== null && readAppSource(base.source).name !== readAppSource(stored.source).name;
     const version = app && !renamedHere ? underName(stored, app.name) : stored;
     const pipelines: SavedPipelineOf[] = [];
     for (const p of version.pipelines as unknown as DraftPipeline[]) {
       // Before M72-T10, the saved pipeline it changes is its base version's.
-      const base = p.pipelineId === undefined && p.baseVersionId ? await db.pipelineVersion.findUnique({ where: { pipelineVersionId: p.baseVersionId } }) : null;
+      const base = p.pipelineId === undefined && p.baseVersionId ? await pipelineResources.versions.tryGet(db, owner, p.baseVersionId) : null;
       pipelines.push({ ...p, pipelineId: p.pipelineId ?? base?.pipelineId ?? null });
     }
     return {

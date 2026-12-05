@@ -1,4 +1,5 @@
 import { type PrismaClient } from "./generated/prisma/client";
+import { apps } from "./resources/apps";
 
 /** The email account an email goes out from. */
 export interface EmailSender {
@@ -59,8 +60,7 @@ export async function emailSenders(
 async function emailSlots(prisma: PrismaClient, userId: string, pipelineId: string, definition: unknown): Promise<Record<string, string>> {
   const { app, refs } = (definition ?? {}) as { app?: string; refs?: { appId?: string } };
   const appId =
-    refs?.appId ??
-    (app ? (await prisma.app.findUnique({ where: { userId_name: { userId, name: app } }, select: { appId: true } }))?.appId : undefined);
+    refs?.appId ?? (app ? (await apps.tryFind(prisma, { userId }, { kind: "app", title: app, scope: { userId } }))?.appId : undefined);
   const rows = await prisma.binding.findMany({
     where: { emailAccountId: { not: null }, OR: [{ pipelineId }, ...(appId ? [{ appId }] : [])] },
     select: { slot: true, emailAccountId: true, pipelineId: true },

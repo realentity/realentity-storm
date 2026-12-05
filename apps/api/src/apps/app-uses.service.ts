@@ -11,6 +11,7 @@ import {
   type AppUsedByView,
   type AppUseView,
 } from "@realentity/storm-shared";
+import { apps as appResources } from "@realentity/storm-db";
 import { BadRequestException, Injectable, NotFoundException } from "@nestjs/common";
 import { PrismaService } from "../database/prisma.service";
 
@@ -179,18 +180,11 @@ export class AppUsesService {
 
   /** The user's Apps with a current version (`ids`: only these). */
   private async installed(userId: string, ids?: string[]): Promise<InstalledApp[]> {
-    const apps = await this.prisma.client.app.findMany({
-      where: { userId, currentVersionId: { not: null }, ...(ids ? { appId: { in: ids } } : {}) },
-      select: { appId: true, name: true, currentVersionId: true },
+    const saved = await appResources.listCurrent(this.prisma.client, { userId }, {
+      ...(ids ? { where: { appId: { in: ids } } } : {}),
+      select: { appId: true, name: true },
     });
-    const versions = await this.prisma.client.appVersion.findMany({
-      where: { appVersionId: { in: apps.map((a) => a.currentVersionId!) } },
-      select: { appVersionId: true, source: true },
-    });
-    return apps.flatMap((app) => {
-      const version = versions.find((v) => v.appVersionId === app.currentVersionId);
-      return version ? [{ appId: app.appId, name: app.name, definition: readAppSource(version.source) }] : [];
-    });
+    return saved.map(({ app, version }) => ({ appId: app.appId, name: app.name, definition: readAppSource(version.source) }));
   }
 }
 

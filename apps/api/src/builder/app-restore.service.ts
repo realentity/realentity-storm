@@ -1,4 +1,4 @@
-import { Prisma, type App, type AppVersion, type PipelineVersion } from "@realentity/storm-db";
+import { apps as appResources, pipelines as pipelineResources, Prisma, type App, type AppVersion, type PipelineVersion } from "@realentity/storm-db";
 import {
   checkAppSource,
   editAppSource,
@@ -60,7 +60,7 @@ export class AppRestoreService {
     const older = { appId, savePoints: { none: {} } };
     const [saved, unrecorded] = await Promise.all([
       this.prisma.client.appSavePoint.count({ where: { appId } }),
-      this.prisma.client.appVersion.count({ where: older }),
+      appResources.versions.count(this.prisma.client, { userId }, older),
     ]);
     // One more, so the last one shown is compared with the one before it.
     const rows = await this.prisma.client.appSavePoint.findMany({
@@ -71,7 +71,7 @@ export class AppRestoreService {
       include: { appVersion: { select: { version: true, changeSummary: true } } },
     });
     const ids = rows.flatMap((r) => pipelinesOf(r.pipelines).map((p) => p.pipelineVersionId));
-    const versions = await this.prisma.client.pipelineVersion.findMany({
+    const versions = await pipelineResources.versions.list(this.prisma.client, { userId }, {
       where: { pipelineVersionId: { in: [...new Set(ids)] } },
       select: { pipelineVersionId: true, version: true },
     });
@@ -90,7 +90,7 @@ export class AppRestoreService {
     const left = limit - points.length;
     const earlier =
       left > 0
-        ? await this.prisma.client.appVersion.findMany({ where: older, orderBy: { version: "desc" }, skip: Math.max(0, offset - saved), take: left })
+        ? await appResources.versions.list(this.prisma.client, { userId }, { where: older, orderBy: { version: "desc" }, skip: Math.max(0, offset - saved), take: left })
         : [];
     return {
       points: [
@@ -146,13 +146,13 @@ export class AppRestoreService {
 
   private async plan(userId: string, appId: string, request: RestoreRequest): Promise<Planned> {
     const app = await this.find(userId, appId);
-    const point = await this.pointOf(appId, request);
-    const current = await this.prisma.client.appVersion.findUniqueOrThrow({ where: { appVersionId: app.currentVersionId! } });
+    const point = await this.pointOf(userId, appId, request);
+    const current = await appResources.versions.get(this.prisma.client, { userId }, app.currentVersionId!);
     const names = await this.apps.currentNames(userId);
-    const apps = await this.prisma.client.app.findMany({ where: { userId }, select: { appId: true, name: true } });
-    const saved = await this.prisma.client.pipeline.findMany({ where: { userId, currentVersionId: { not: null } }, orderBy: { name: "asc" } });
+    const apps = await appResources.list(this.prisma.client, { userId }, { select: { appId: true, name: true } });
+    const saved = await pipelineResources.list(this.prisma.client, { userId }, { where: { currentVersionId: { not: null } }, orderBy: { name: "asc" } });
     const then = point.pipelines ?? [];
-    const versions = await this.prisma.client.pipelineVersion.findMany({
+    const versions = await pipelineResources.versions.list(this.prisma.client, { userId }, {
       where: { pipelineVersionId: { in: [...saved.map((p) => p.currentVersionId!), ...then.map((p) => p.pipelineVersionId)] } },
     });
     const definitions = new Map(versions.map((v) => [v.pipelineVersionId, definitionOf(v)]));
@@ -210,20 +210,20 @@ export class AppRestoreService {
     return { view, app, source: view.app.length > 0 ? source : now, pipelines };
   }
 
-  private async pointOf(appId: string, request: RestoreRequest): Promise<Point> {
+  private async pointOf(userId: string, appId: string, request: RestoreRequest): Promise<Point> {
     if ("savePointId" in request) {
       const row = await this.prisma.client.appSavePoint.findFirst({ where: { appSavePointId: request.savePointId, appId }, include: { appVersion: true } });
       if (!row) throw new NotFoundException();
       return { savePointId: row.appSavePointId, appVersion: row.appVersion, pipelines: pipelinesOf(row.pipelines), dateCreated: row.dateCreated };
     }
-    const appVersion = await this.prisma.client.appVersion.findFirst({ where: { appId, version: request.version, savePoints: { none: {} } } });
+    const appVersion = await appResources.versions.first(this.prisma.client, { userId }, { where: { appId, version: request.version, savePoints: { none: {} } } });
     if (!appVersion) throw new NotFoundException();
     return { savePointId: null, appVersion, pipelines: null, dateCreated: appVersion.dateCreated };
   }
 
   private async find(userId: string, appId: string): Promise<App> {
-    const app = await this.prisma.client.app.findFirst({ where: { appId, userId, currentVersionId: { not: null } } });
-    if (!app) throw new NotFoundException();
+    const app = await appResources.tryGet(this.prisma.client, { userId }, { kind: "app", id: appId });
+    if (!app?.currentVersionId) throw new NotFoundException();
     return app;
   }
 }

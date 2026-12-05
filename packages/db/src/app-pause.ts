@@ -1,4 +1,5 @@
 import { type Prisma, type PrismaClient } from "./generated/prisma/client";
+import { apps } from "./resources/apps";
 
 type Db = PrismaClient | Prisma.TransactionClient;
 
@@ -29,9 +30,10 @@ export class AppPausedError extends Error {
 
 /** The App a run of this version belongs to, when it is paused: by the id its version names, by name before M39. */
 export async function pausedApp(prisma: Db, userId: string, names: RunsIn): Promise<{ appId: string; name: string; pausedAt: Date } | null> {
-  const where = names.appId ? { appId: names.appId, userId } : names.app ? { userId, name: names.app } : null;
-  if (!where) return null;
-  const app = await prisma.app.findFirst({ where, select: { appId: true, name: true, pausedAt: true } });
+  const owner = { userId };
+  if (!names.appId && !names.app) return null;
+  const lookup = names.appId ? { kind: "app" as const, id: names.appId } : { kind: "app" as const, title: names.app!, scope: owner };
+  const app = await apps.tryFind(prisma, owner, lookup, { select: { appId: true, name: true, pausedAt: true } });
   return app?.pausedAt ? { appId: app.appId, name: app.name, pausedAt: app.pausedAt } : null;
 }
 
