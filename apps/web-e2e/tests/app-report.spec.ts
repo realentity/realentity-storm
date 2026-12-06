@@ -6,7 +6,7 @@ test("an App's report: tiles, a share and a table, opened from the menu", async 
   const name = unique("Spending");
   const tag = name.split(" ")[1];
   const source = `
-name: ${name}
+title: ${name}
 types:
   Expense:
     mine: true

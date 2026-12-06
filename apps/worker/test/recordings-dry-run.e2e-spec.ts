@@ -23,9 +23,8 @@ const read = <T>(file: string): T => JSON.parse(readFileSync(resolve(EVALS, file
 const recordings = read<Recording[]>("recordings.json");
 const starts = [...read<CaseStart[]>("builder-cases.json"), ...read<CaseStart[]>("builder-conversations.json")];
 
-/** A pipeline's title, as its YAML writes it (plain or in quotes); `name:` before M74-T2d. */
-const nameOf = (source: string) => /^(?:title|name):\s*(.+?)\s*$/m.exec(source)![1].replace(/^(["'])(.*)\1$/, "$2");
-const shortName = (name: string) => name.replace(/^.+? · /, "");
+/** A pipeline's title, as its YAML writes it (plain or in quotes). */
+const nameOf = (source: string) => /^title:\s*(.+?)\s*$/m.exec(source)![1].replace(/^(["'])(.*)\1$/, "$2");
 
 /**
  * The App and pipelines an answer leaves the user with: its App (or the one they had), and its pipelines with the ones
@@ -38,7 +37,7 @@ function resultOf(r: Recording): { app: string | null; pipelines: string[] } {
   if (!had) return { app: lastApp?.source ?? null, pipelines: proposed };
   const [app, ...pipelines] = readAppPackage(exampleFiles()[had.file.replace(/^apps\/|\.yaml$/g, "")]).documents.map((d) => d.source);
   const changed = new Set(proposed.map(nameOf));
-  const kept = pipelines.filter((p) => !changed.has(nameOf(p)) && !had.without?.includes(shortName(nameOf(p))));
+  const kept = pipelines.filter((p) => !changed.has(nameOf(p)) && !had.without?.includes(nameOf(p)));
   return { app: lastApp?.source ?? app, pipelines: [...kept, ...proposed] };
 }
 

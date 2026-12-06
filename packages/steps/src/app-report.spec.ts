@@ -43,9 +43,9 @@ const REPORT = {
   ],
 };
 
-const app = (pages: unknown[] = [REPORT]) => AppDefinitionSchema.parse({ name: "Jobs", types, pages });
+const app = (pages: unknown[] = [REPORT]) => AppDefinitionSchema.parse({ title: "Jobs", types, pages });
 const issues = (report: Record<string, unknown>) => {
-  const result = AppDefinitionSchema.safeParse({ name: "Jobs", types, pages: [{ ...REPORT, ...report }] });
+  const result = AppDefinitionSchema.safeParse({ title: "Jobs", types, pages: [{ ...REPORT, ...report }] });
   return result.success ? [] : result.error.issues.map((i) => `${i.path.join(".")}: ${i.message}`);
 };
 
@@ -148,9 +148,9 @@ describe("an App's report page", () => {
     ]);
     expect(issues({ date: "source" })).toEqual(['pages.0.date: a report\'s date is a date field: "source" is text']);
     expect(issues({ tiles: [{ label: "Found", count: true, when: { colour: "red" } }], tables: [] })).toEqual(['pages.0.tiles.0.when.colour: Job has no field "colour"']);
-    const noStages = AppDefinitionSchema.safeParse({ name: "Jobs", types, pages: [{ report: "Note", tiles: [{ label: "Done", reached: "done" }] }] });
+    const noStages = AppDefinitionSchema.safeParse({ title: "Jobs", types, pages: [{ report: "Note", tiles: [{ label: "Done", reached: "done" }] }] });
     expect(noStages.success ? [] : noStages.error.issues.map((i) => i.message)).toEqual(["Note has no stages"]);
-    const twice = AppDefinitionSchema.safeParse({ name: "Jobs", types, pages: [REPORT, REPORT] });
+    const twice = AppDefinitionSchema.safeParse({ title: "Jobs", types, pages: [REPORT, REPORT] });
     expect(twice.success ? [] : twice.error.issues.map((i) => i.message)).toEqual(["Job already has a report page"]);
   });
 });

@@ -1,5 +1,6 @@
+import { shownPipeline } from "@realentity/storm-shared";
 import { SealKeys, seal } from "@realentity/storm-crypto";
-import { Prisma } from "@realentity/storm-db";
+import { PIPELINE_SHOWN, Prisma } from "@realentity/storm-db";
 import type { EmailAccountRequestSchema, EmailAccountUpdate, EmailAccountView } from "@realentity/storm-shared";
 import { ConflictException, Injectable, NotFoundException } from "@nestjs/common";
 import { randomUUID } from "node:crypto";
@@ -41,7 +42,7 @@ export class EmailAccountsService {
     });
     const bindings = await this.prisma.client.binding.findMany({
       where: { emailAccountId: { in: rows.map((r) => r.emailAccountId) } },
-      include: { pipeline: { select: { name: true } }, app: { select: { name: true } } },
+      include: { pipeline: { select: PIPELINE_SHOWN }, app: { select: { name: true } } },
       orderBy: { slot: "asc" },
     });
     return rows.map((row) =>
@@ -51,7 +52,7 @@ export class EmailAccountsService {
           .filter((b) => b.emailAccountId === row.emailAccountId)
           .map((b) =>
             b.pipelineId
-              ? { owner: "pipeline" as const, id: b.pipelineId, name: b.pipeline?.name ?? "", slot: b.slot }
+              ? { owner: "pipeline" as const, id: b.pipelineId, name: b.pipeline ? shownPipeline(b.pipeline) : "", slot: b.slot }
               : { owner: "app" as const, id: b.appId ?? "", name: b.app?.name ?? "", slot: b.slot },
           ),
       ),

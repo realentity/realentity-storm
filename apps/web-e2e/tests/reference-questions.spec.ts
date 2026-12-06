@@ -2,14 +2,14 @@ import { expect, test, type Page } from "@playwright/test";
 import type { AppDetailView, PipelineDetailView } from "@realentity/storm-shared";
 import { acronymOf, createPipeline, unique } from "./support";
 
-const appSource = (name: string, run = "") => `name: ${name}
+const appSource = (name: string, run = "") => `title: ${name}
 types:
   Book:
     key: title
     fields:
       title: { type: text, required: true }
 ${run ? `pages:\n  - list: Book\n    actions:\n      - { label: Start, run: ${run} }\n` : ""}`;
-const pipelineSource = (name: string, more = "") => `name: ${name}
+const pipelineSource = (name: string, more = "") => `title: ${name}
 ${more}steps:
   - id: tell
     type: notify.telegram

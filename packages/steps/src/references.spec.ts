@@ -11,7 +11,7 @@ import {
 } from "@realentity/storm-shared";
 import { join } from "node:path";
 
-const app = (types: object, pages: object[] = []) => ({ name: "Lockbox", types, pages });
+const app = (types: object, pages: object[] = []) => ({ title: "Lockbox", types, pages });
 const issues = (definition: object) => {
   const result = AppDefinitionSchema.safeParse(definition);
   return result.success ? [] : result.error.issues.map((i) => `${i.path.join(".")}: ${i.message}`);

@@ -46,11 +46,11 @@ const HOSTS = ["api.example.com", "mail.example.com"];
 /** The types of each example App, as its file has them; without its pages and pipelines, which have no data. */
 export function exampleTypes(): AppSpec[] {
   return Object.values(exampleFiles()).flatMap((text) => {
-    const { app, types } = parse(text) as { app: { title?: string; name?: string }; types?: AppSpec["types"] };
+    const { app, types } = parse(text) as { app: { title?: string }; types?: AppSpec["types"] };
     if (!types || Object.keys(types).length === 0) return [];
     // Only a list that adds items by hand may need one of mine, and the pages are left out; it changes no data.
     for (const type of Object.values(types)) for (const field of Object.values(type.fields)) if (field.mine) delete field.required;
-    const title = app.title ?? app.name ?? "";
+    const title = app.title ?? "";
     AppDefinitionSchema.parse({ title, types, pages: [] });
     return [{ name: title, types }];
   });
@@ -88,7 +88,7 @@ export class RandomApps {
   private valid(make: () => AppSpec): AppSpec {
     for (let tries = 0; tries < 500; tries++) {
       const app = make();
-      if (AppDefinitionSchema.safeParse({ ...app, pages: [] }).success) return app;
+      if (AppDefinitionSchema.safeParse({ title: app.name, types: app.types, pages: [] }).success) return app;
     }
     throw new Error("No valid App after 500 tries");
   }

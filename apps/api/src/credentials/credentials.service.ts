@@ -1,6 +1,12 @@
 import { SealKeys, seal } from "@realentity/storm-crypto";
-import { Prisma } from "@realentity/storm-db";
-import { CredentialKind, databaseProblem, type CreateCredentialRequest, type CredentialView } from "@realentity/storm-shared";
+import { PIPELINE_SHOWN, Prisma } from "@realentity/storm-db";
+import {
+  type CreateCredentialRequest,
+  CredentialKind,
+  type CredentialView,
+  databaseProblem,
+  shownPipeline,
+} from "@realentity/storm-shared";
 import { BadRequestException, ConflictException, Injectable, NotFoundException } from "@nestjs/common";
 import { randomUUID } from "node:crypto";
 import { PrismaService } from "../database/prisma.service";
@@ -36,7 +42,7 @@ export class CredentialsService {
     // M50-T14: where each is used, so a delete can say what loses it.
     const bindings = await this.prisma.client.binding.findMany({
       where: { credentialId: { in: rows.map((r) => r.credentialId) } },
-      include: { pipeline: { select: { name: true } }, app: { select: { name: true } } },
+      include: { pipeline: { select: PIPELINE_SHOWN }, app: { select: { name: true } } },
       orderBy: { slot: "asc" },
     });
     return rows.map((row) =>
@@ -46,7 +52,7 @@ export class CredentialsService {
           .filter((b) => b.credentialId === row.credentialId)
           .map((b) =>
             b.pipelineId
-              ? { owner: "pipeline" as const, id: b.pipelineId, name: b.pipeline?.name ?? "", slot: b.slot }
+              ? { owner: "pipeline" as const, id: b.pipelineId, name: b.pipeline ? shownPipeline(b.pipeline) : "", slot: b.slot }
               : { owner: "app" as const, id: b.appId!, name: b.app?.name ?? "", slot: b.slot },
           ),
       ),
@@ -82,7 +88,10 @@ export class CredentialsService {
   /** Seals a new value for the same row (new data key, current key version). */
   async replaceSecret(userId: string, credentialId: string, secret: string): Promise<CredentialView> {
     await this.requireOwned(userId, credentialId);
-    const { kind, allowedHosts } = await this.prisma.client.credential.findUniqueOrThrow({ where: { credentialId }, select: { kind: true, allowedHosts: true } });
+    const { kind, allowedHosts } = await this.prisma.client.credential.findUniqueOrThrow({
+      where: { credentialId },
+      select: { kind: true, allowedHosts: true },
+    });
     // A database's new connection string stays on its hosts (M29-T7): another server is another credential.
     const problem = kind === CredentialKind.DATABASE ? databaseProblem(secret, allowedHosts) : null;
     if (problem) throw new BadRequestException({ message: "Validation failed", errors: [{ path: "", message: problem }] });

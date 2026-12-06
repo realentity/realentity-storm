@@ -5,7 +5,7 @@ import { matches, matchesAll } from "./conditions";
 // M65-T1: a list of text (tags): cleaned on save, matched without case unless caseSensitive.
 const memos = (tags: Record<string, unknown> = { type: "list", of: "text" }): AppDefinition =>
   AppDefinitionSchema.parse({
-    name: "Memos",
+    title: "Memos",
     icon: "bookmark",
     types: {
       Memo: {
@@ -22,7 +22,7 @@ describe("list of text (M65)", () => {
     expect(memos().types.Memo.fields.tags).toMatchObject({ type: "list", of: "text" });
     expect(memos({ type: "list", of: "text", unique: false, caseSensitive: true }).types.Memo.fields.tags).toMatchObject({ unique: false, caseSensitive: true });
     const wrong = (field: Record<string, unknown>) => {
-      const result = AppDefinitionSchema.safeParse({ name: "X", icon: "bookmark", types: { T: { key: "a", fields: { a: { type: "text" }, f: field } } } });
+      const result = AppDefinitionSchema.safeParse({ title: "X", icon: "bookmark", types: { T: { key: "a", fields: { a: { type: "text" }, f: field } } } });
       return result.success ? [] : result.error.issues.map((i) => i.message);
     };
     expect(wrong({ type: "text", unique: true })).toEqual(["only a list of text has unique: type: list, of: text"]);

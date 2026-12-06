@@ -21,7 +21,7 @@ import { pdfWithText } from "./support/pdf";
 jest.setTimeout(60_000);
 
 const PAPERS = `
-name: Papers
+title: Papers
 types:
   Paper:
     key: title

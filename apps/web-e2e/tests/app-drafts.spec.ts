@@ -103,7 +103,7 @@ test("a proposed App is a draft on the Apps page, gone on with in its chat; its 
 // never another saved App, whatever its name): Restore's, saved from the designer.
 test("a saved App's draft asks on Save about the other Apps that read what it changes, together with what changed meanwhile", async ({ page }) => {
   const name = unique("Read releases");
-  const v1 = `name: ${name}
+  const v1 = `title: ${name}
 types:
   Release:
     key: title
@@ -122,7 +122,7 @@ types:
   const report = unique("Release report");
   const reader = await page.request.post("/api/apps", {
     data: {
-      source: `name: ${report}
+      source: `title: ${report}
 types:
   Line:
     key: id

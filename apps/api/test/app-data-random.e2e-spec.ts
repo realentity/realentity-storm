@@ -100,7 +100,7 @@ describe("random changes of an App and of its data", () => {
     await rm(documentsDir, { recursive: true, force: true });
   });
 
-  const source = (app: AppSpec) => JSON.stringify({ ...app, pages: [] });
+  const source = ({ name, ...app }: AppSpec) => JSON.stringify({ title: name, ...app, pages: [] });
   const json = (value: object) => value as Prisma.InputJsonValue;
 
   const call = async <T>(work: () => Promise<T>): Promise<Answer<T>> => {

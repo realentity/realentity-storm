@@ -40,7 +40,7 @@ const TEST_STEPS: StepDefinition[] = [
 ];
 
 const REPLY = `
-name: Replies
+title: Replies
 steps:
   - id: search
     type: test.search
@@ -311,7 +311,7 @@ describe("runs, proposals and controls", () => {
 
     it("lists runs (newest first, filtered by pipeline) and shows one with its steps and proposals", async () => {
       const { runId } = await waitingAt("act");
-      const other = await createPipeline(REPLY.replace("name: Replies", "name: Other"));
+      const other = await createPipeline(REPLY.replace("title: Replies", "title: Other"));
       await agent.post(`/api/pipelines/${other.pipelineId}/runs`).send({}).expect(202);
 
       const all = (await agent.get("/api/runs").expect(200)).body as RunSummaryView[];
@@ -462,7 +462,7 @@ describe("runs, proposals and controls", () => {
     // M2-S5 (api side; the runner stops running runs at the next step boundary)
     it("engaging stops queued and waiting runs, expires their proposals, and refuses new work", async () => {
       const { runId: waiting, proposalId } = await waitingAt("act");
-      const pipeline = await createPipeline(REPLY.replace("name: Replies", "name: Queued"));
+      const pipeline = await createPipeline(REPLY.replace("title: Replies", "title: Queued"));
       const queuedRun = (await agent.post(`/api/pipelines/${pipeline.pipelineId}/runs`).send({}).expect(202)).body as RunDetailView;
       const running = await db.client.run.create({
         data: { userId, pipelineVersionId: pipeline.current!.pipelineVersionId, trigger: "manual", status: "RUNNING" },
@@ -699,7 +699,7 @@ describe("runs, proposals and controls", () => {
     });
 
     it("cost: per run in the runs list; per pipeline the last 30 days, per run, and per month on its schedule", async () => {
-      const scheduled = await createPipeline(REPLY.replace("name: Replies", 'name: Daily\ntrigger: { schedule: "0 8 * * *", tz: Europe/Sofia }'));
+      const scheduled = await createPipeline(REPLY.replace("title: Replies", 'title: Daily\ntrigger: { schedule: "0 8 * * *", tz: Europe/Sofia }'));
       const none = (await agent.get(`/api/pipelines/${scheduled.pipelineId}`).expect(200)).body as PipelineDetailView;
       expect(none.cost).toEqual({ days: 30, runs: 0, dryRuns: 0, totalUsd: 0, perRunUsd: null, runsPerMonth: 30, perMonthUsd: null });
 

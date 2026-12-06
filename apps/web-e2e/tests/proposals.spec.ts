@@ -63,7 +63,7 @@ test.describe("proposals", () => {
     const pipeline = await createPipeline(
       page,
       JSON.stringify({
-        name,
+        title: name,
         steps: [
           {
             id: "send",
@@ -144,7 +144,7 @@ test("act without asking: turned on with a confirmation, a run started by hand d
   const name = unique("Auto reply");
   const pipeline = await createPipeline(
     page,
-    `name: ${name}\nsteps:\n  - id: reply\n    type: test.send\n    with: { to: ana@acme.test, body: Thanks }\n`,
+    `title: ${name}\nsteps:\n  - id: reply\n    type: test.send\n    with: { to: ana@acme.test, body: Thanks }\n`,
   );
   await page.goto(`/pipelines/${pipeline.pipelineId}`);
   const toggle = page.getByTestId("auto-approve");

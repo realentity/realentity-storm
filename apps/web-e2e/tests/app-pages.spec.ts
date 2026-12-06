@@ -7,7 +7,7 @@ test("an App opens from Home on its list, which filters and groups its entities 
   const label = `Bills ${name.split(" ")[1]}`;
   const created = await page.request.post("/api/apps", {
     data: {
-      source: `name: ${name}
+      source: `title: ${name}
 icon: receipt
 types:
   Bill:
@@ -39,7 +39,7 @@ pages:
 
   const pipeline = await createPipeline(
     page,
-    `name: ${unique("Bill reader")}
+    `title: ${unique("Bill reader")}
 app: ${acronymOf(name)}
 steps:
   - id: save

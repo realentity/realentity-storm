@@ -7,7 +7,7 @@ import { acronymOf, createPipeline, unique } from "./support";
 test("an earlier save of an App is looked at, opened as a draft and saved with its pipeline", async ({ page }) => {
   const name = unique("Restored books");
   const feed = `${name} · Feed`;
-  const source = (fields: string) => `name: ${name}
+  const source = (fields: string) => `title: ${name}
 types:
   Book:
     key: title
@@ -15,7 +15,7 @@ types:
       title: { type: text, required: true }
 ${fields}`;
   const pipelineSource = (pipeline: string, text: string) =>
-    `name: ${pipeline}\napp: ${acronymOf(name)}\nsteps:\n  - id: tell\n    type: notify.telegram\n    with: { text: "${text}" }\n`;
+    `title: ${pipeline}\napp: ${acronymOf(name)}\nsteps:\n  - id: tell\n    type: notify.telegram\n    with: { text: "${text}" }\n`;
   const created = await page.request.post("/api/apps", { data: { source: source("") } });
   expect(created.status(), await created.text()).toBe(201);
   const { appId } = (await created.json()) as AppDetailView;
@@ -80,7 +80,7 @@ ${fields}`;
 test("a version from before saves were recorded together: what is said when only the App can be restored", async ({ page }) => {
   // The test database has no such version: the server's answers for one (covered in the api's tests) are given here.
   const created = await page.request.post("/api/apps", {
-    data: { source: `name: ${unique("Older books")}\ntypes:\n  Book:\n    key: title\n    fields:\n      title: { type: text, required: true }\n` },
+    data: { source: `title: ${unique("Older books")}\ntypes:\n  Book:\n    key: title\n    fields:\n      title: { type: text, required: true }\n` },
   });
   const { appId } = (await created.json()) as AppDetailView;
   const dateCreated = "2026-01-05T10:00:00.000Z";

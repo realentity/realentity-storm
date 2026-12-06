@@ -52,7 +52,7 @@ describe("recipes", () => {
     // A pipeline pasted here by mistake says where it belongs.
     const pipeline = await agent
       .post("/api/recipes")
-      .send({ name: "dev.bg/search", source: "name: Daily .NET jobs\nsteps:\n  - id: search\n    type: browser.extract\n" })
+      .send({ name: "dev.bg/search", source: "title: Daily .NET jobs\nsteps:\n  - id: search\n    type: browser.extract\n" })
       .expect(400);
     expect((pipeline.body as { message: string }).message).toMatch(/^This is a pipeline \(it has steps\): paste it on Pipelines → New pipeline/);
     await agent.post("/api/recipes").send({ name: "dev.bg", source: RECIPE }).expect(400);

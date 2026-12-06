@@ -8,7 +8,7 @@ import { createTestApp, type TestApp } from "./support/test-app";
 // M72-T5: build makes the parts one after another, each in calls of its own: they see the plan, the App, the part and
 // what it needs, not the chat. Their errors stay with them; their cost and calls count as the message's.
 
-const READING = `name: Reading list
+const READING = `title: Reading list
 types:
   Book:
     key: url
@@ -18,7 +18,7 @@ types:
       title: { type: text, required: true }
 `;
 const pipeline = (name: string, more: object = {}) => ({
-  name,
+  title: name,
   app: "reading_list",
   policy: { allowedDomains: ["books.example.org"] },
   steps: [
@@ -184,7 +184,9 @@ describe("the builder's build", () => {
     const tries: Reply[] = [
       create("app", READING.replace("title: title", "title: url")),
       create("pipeline", pipeline("Old books")),
-      create("pipeline", { ...ALONE, name: "New books" }),
+      create("pipeline", { ...ALONE, title: "New books" }),
+      // M74-T2d: its App by its acronym, never by its title.
+      create("pipeline", pipeline("New books", { app: "Reading list" })),
       // M72-T10: it writes another part again under this one's name: a build renames nothing.
       create("pipeline", pipeline("New books"), "Old books"),
       edit("Reading list", [{ op: "remove", at: "types.Book.title" }]),
@@ -192,10 +194,11 @@ describe("the builder's build", () => {
     ];
     llm.answer(build(APP, NEW), create("app", READING), say("Books."), ...tries, create("pipeline", pipeline("New books")), say("The new ones."), say("Done."));
     const done = await send(chat.chatId, "Agreed.");
-    const results = [4, 5, 6, 7, 8, 9].flatMap((i) => toolResults(llm.requests[i]));
+    const results = [4, 5, 6, 7, 8, 9, 10].flatMap((i) => toolResults(llm.requests[i]));
     expect(results.map((r) => [r.is_error, r.content])).toEqual([
       [true, 'Only the pipeline "New books" is built here, under exactly that name.'],
       [true, 'Only the pipeline "New books" is built here, under exactly that name.'],
+      [true, 'It is in the App "Reading list": say "app": "reading_list".'],
       [true, 'It is in the App "Reading list": say "app": "reading_list".'],
       [true, 'Only the pipeline "New books" is built here: "changes" is "New books" or null.'],
       [true, 'Only the pipeline "New books" is built here, under exactly that name.'],
@@ -204,7 +207,7 @@ describe("the builder's build", () => {
     expect(names(done)).toEqual(["New books"]);
     expect(answer(done)).toMatchObject({ plan: null, appProposal: { app: { source: READING } } });
 
-    llm.answer(build(NEW), edit("New books", [{ op: "set", at: "name", value: "Newer" }]), edit("New books", [{ op: "add", at: "description", value: "Daily" }]), say("Described."), say("Done."));
+    llm.answer(build(NEW), edit("New books", [{ op: "set", at: "title", value: "Newer" }]), edit("New books", [{ op: "add", at: "description", value: "Daily" }]), say("Described."), say("Done."));
     llm.requests.length = 0;
     const described = await send(chat.chatId, "Describe it.");
     expect(toolResults(llm.requests[2])[0]).toMatchObject({ is_error: true, content: "Its name and its App stay as they are." });
@@ -316,7 +319,7 @@ describe("the builder's build", () => {
     llm.answer(build(APP), create("app", `${READING}      year: { type: number }\n`, "Reading list"), say("With the year."), say("Done."));
     const done = await send(chat.chatId, "Add the year.");
     // M74-T2c1: as saved, with its acronym written in.
-    expect(told(1)).toContain(`<part>\n${READING.replace("name: Reading list\n", "name: Reading list\nacronym: reading_list\n")}`);
+    expect(told(1)).toContain(`<part>\n${READING.replace("title: Reading list\n", "title: Reading list\nacronym: reading_list\n")}`);
     expect(told(1)).toContain('write the App whole with create_part ("changes": "Reading list"), everything that stays as it is here');
     expect(answer(done).appProposal?.app).toMatchObject({ isNew: false, changes: [expect.stringContaining("year") as unknown] });
   });

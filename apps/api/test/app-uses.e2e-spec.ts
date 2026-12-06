@@ -5,7 +5,7 @@ import { createTestApp, type TestApp } from "./support/test-app";
 
 /** An App that keeps bills; `extra`: more of its Bill's fields. */
 const BILLS = (name: string, extra = "") => `
-name: ${name}
+title: ${name}
 types:
   Bill:
     key: billKey
@@ -19,7 +19,7 @@ types:
 
 /** An App that reads another App's bills, under the name Bill. */
 const REPORT = (name = "Report", fields = "[issuer, amount, dueDate]") => `
-name: ${name}
+title: ${name}
 types:
   Expense:
     key: id

@@ -9,7 +9,7 @@ import { createTestApp, type TestApp } from "./support/test-app";
 // calls and cost so far, what it is doing, the parts built; none once it is over. It is kept in memory, beside what says
 // the chat is being answered: a turn the api stopped in the middle of is gone with it.
 
-const READING = `name: Reading list
+const READING = `title: Reading list
 types:
   Book:
     key: url
@@ -19,7 +19,7 @@ types:
       title: { type: text, required: true }
 `;
 const NEW_BOOKS = {
-  name: "New books",
+  title: "New books",
   app: "reading_list",
   policy: { allowedDomains: ["books.example.org"] },
   steps: [

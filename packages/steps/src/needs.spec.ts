@@ -31,7 +31,7 @@ describe("needs (M50)", () => {
   it("takes the slots it declares, and adds those its steps use: a database for db.query, a host when it is written", () => {
     const result = ok(
       compiler.compile({
-        name: "P",
+        title: "P",
         policy: { allowedDomains: ["api.example.org"], allowedRecipients: [] },
         needs: { github: { kind: "credential", type: "api_key", for: "api.github.com", label: "GitHub" } },
         steps: [
@@ -49,7 +49,7 @@ describe("needs (M50)", () => {
     });
     // Without slots, none.
     expect(
-      ok(compiler.compile({ name: "P", steps: [{ id: "t", type: "notify.telegram", with: { text: "hi" } }] })).definition.needs,
+      ok(compiler.compile({ title: "P", steps: [{ id: "t", type: "notify.telegram", with: { text: "hi" } }] })).definition.needs,
     ).toBeUndefined();
   });
 
@@ -62,7 +62,7 @@ describe("needs (M50)", () => {
     };
     const result = ok(
       compiler.compile({
-        name: "P",
+        title: "P",
         policy: { allowedDomains: [], allowedRecipients: ["a@example.org"] },
         steps: [{ id: "fetch", type: "email.fetch", with: { account: "work" } }, reply],
       }),
@@ -71,7 +71,7 @@ describe("needs (M50)", () => {
     expect(
       errorsOf(
         compiler.compile({
-          name: "P",
+          title: "P",
           needs: { work: { kind: "credential" } },
           steps: [{ id: "fetch", type: "email.fetch", with: { account: "work" } }],
         }),
@@ -81,12 +81,12 @@ describe("needs (M50)", () => {
 
   it("M50-T16: email.fetch's account: topics is the topics' mailboxes, not a slot; on other steps refused", () => {
     expect(
-      ok(compiler.compile({ name: "P", steps: [{ id: "fetch", type: "email.fetch", with: { account: "topics" } }] })).definition.needs,
+      ok(compiler.compile({ title: "P", steps: [{ id: "fetch", type: "email.fetch", with: { account: "topics" } }] })).definition.needs,
     ).toBeUndefined();
     expect(
       errorsOf(
         compiler.compile({
-          name: "P",
+          title: "P",
           policy: { allowedDomains: [], allowedRecipients: ["a@example.org"] },
           steps: [{ id: "send", type: "email.send", with: { to: "a@example.org", subject: "Hi", body: "Hi", account: "topics" } }],
         }),
@@ -96,14 +96,14 @@ describe("needs (M50)", () => {
 
   it("M50-T8: a calendar step's account is a google slot for the calendar; one declared for Drive only is refused", () => {
     const find = { id: "free", type: "calendar.find", with: { account: "work", calendar: "{{setting.calendar}}" } };
-    expect(ok(compiler.compile({ name: "P", steps: [find] })).definition.needs).toEqual({
+    expect(ok(compiler.compile({ title: "P", steps: [find] })).definition.needs).toEqual({
       work: { kind: "google", uses: ["calendar"] },
       calendar: { kind: "text" },
     });
-    expect(errorsOf(compiler.compile({ name: "P", needs: { work: { kind: "google", uses: ["drive"] } }, steps: [find] }))).toEqual([
+    expect(errorsOf(compiler.compile({ title: "P", needs: { work: { kind: "google", uses: ["drive"] } }, steps: [find] }))).toEqual([
       'steps[0].with.account: "work" is a Google account for drive: add calendar to its uses',
     ]);
-    expect(errorsOf(compiler.compile({ name: "P", needs: { work: { kind: "email" } }, steps: [find] }))).toEqual([
+    expect(errorsOf(compiler.compile({ title: "P", needs: { work: { kind: "email" } }, steps: [find] }))).toEqual([
       'steps[0].with.account: "work" is an email account, not a Google account',
     ]);
   });
@@ -112,7 +112,7 @@ describe("needs (M50)", () => {
     expect(
       errorsOf(
         compiler.compile({
-          name: "P",
+          title: "P",
           needs: { repository: { kind: "credential" }, github: { kind: "text" }, db: { kind: "credential", type: "api_key" } },
           steps: [ISSUE, { id: "rows", type: "db.query", with: { connection: "{{cred:db}}", sql: "SELECT 1" } }],
         }),
@@ -123,17 +123,17 @@ describe("needs (M50)", () => {
       'steps[1].with.connection: "db" is a api_key credential; db.query\'s connection is a database',
     ]);
     expect(
-      errorsOf(compiler.compile({ name: "P", steps: [{ id: "t", type: "notify.telegram", with: { text: "{{setting.a.b}}" } }] }))[0],
+      errorsOf(compiler.compile({ title: "P", steps: [{ id: "t", type: "notify.telegram", with: { text: "{{setting.a.b}}" } }] }))[0],
     ).toContain("is not a setting: {{setting.<slot>}}");
   });
 
   it("leaves a slot its App declares to the App: each install fills it", () => {
     const app = AppDefinitionSchema.parse({
-      name: "Ops",
+      title: "Ops",
       types: { Incident: { key: "id", fields: { id: { type: "text" } } } },
       needs: { github: { kind: "credential", for: "api.github.com" }, repository: { kind: "text", example: "me/infra" } },
     });
-    const result = ok(compiler.compile({ name: "P", app: "ops", steps: [ISSUE] }, { app }));
+    const result = ok(compiler.compile({ title: "P", app: "ops", steps: [ISSUE] }, { app }));
     expect(result.definition.needs).toBeUndefined();
   });
 });

@@ -5,7 +5,7 @@ import type request from "supertest";
 import { createTestApp, type TestApp } from "./support/test-app";
 
 const BILLS = `
-name: Bills
+title: Bills
 icon: receipt
 types:
   Bill:
@@ -170,7 +170,7 @@ describe("app pages", () => {
 
   it("marks an App in the menu while none of its pipelines that run on their own is on; its page lists them", async () => {
     const pipeline = (name: string, trigger: string) => `
-name: ${name}
+title: ${name}
 app: bills
 trigger: ${trigger}
 steps:
@@ -269,7 +269,7 @@ steps:
   // M65-T8: grouped by a list of text, a row under each of its values; spellings of one value without case as one.
   it("groups by a list of text: a row under each of its values, the ones without under No …", async () => {
     const source = `
-name: Chores
+title: Chores
 icon: list
 types:
   Task:

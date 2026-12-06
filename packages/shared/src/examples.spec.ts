@@ -19,7 +19,7 @@ describe("the examples (M40-T1)", () => {
   });
 
   it("gives a second install a free App title and acronym, and what refers to it as app/pipeline follows", () => {
-    const text = `name: Shelf
+    const text = `title: Shelf
 types:
   Book:
     key: isbn
@@ -31,7 +31,7 @@ pages:
       - { label: Fetch, run: books_in }   # hourly
       - { label: Also, run: shelf/books_in }
 ---
-name: Books in
+title: Books in
 app: shelf
 acronym: books_in
 steps:
@@ -39,7 +39,7 @@ steps:
     type: flow.later
     with: { pipeline: books_in, after: 1d }
 ---
-name: After
+title: After
 acronym: after
 trigger: { on: run.finished, pipeline: shelf/books_in }
 steps:

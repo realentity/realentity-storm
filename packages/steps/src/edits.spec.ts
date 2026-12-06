@@ -3,7 +3,7 @@ import { applyEdits, parsePlace, type EditsResult } from "./edits";
 
 // M72-U2: edit_part's operations: each one place, classified; nothing else in the part changes.
 
-const APP = `name: Receipts
+const APP = `title: Receipts
 # what I keep
 types:
   Receipt:
@@ -19,7 +19,7 @@ pages:
     fields: [number]
 `;
 
-const PIPELINE = `name: Read receipts
+const PIPELINE = `title: Read receipts
 app: Receipts
 trigger: manual
 steps:
@@ -135,7 +135,7 @@ describe("applyEdits", () => {
   it("a part that isn't YAML, or a place that isn't said, is refused", () => {
     expect(applyEdits("a: [", [{ op: "remove", at: "a" }])).toMatchObject({ ok: false, errors: [{ at: "", message: expect.stringContaining("isn't valid YAML") as unknown }] });
     expect(applyEdits(APP, [{ op: "remove", at: " " }])).toMatchObject({ ok: false, errors: [{ message: expect.stringContaining("say where") as unknown }] });
-    expect(applyEdits(APP, [{ op: "set", at: "name.first", value: "x" }])).toMatchObject({ ok: false, errors: [{ message: "name is a value, not a map or a list" }] });
+    expect(applyEdits(APP, [{ op: "set", at: "title.first", value: "x" }])).toMatchObject({ ok: false, errors: [{ message: "title is a value, not a map or a list" }] });
   });
 });
 

@@ -19,9 +19,9 @@ const types = {
   },
 };
 
-const app = (pages: unknown[] = []) => AppDefinitionSchema.parse({ name: "Bills", icon: "receipt", types, pages });
+const app = (pages: unknown[] = []) => AppDefinitionSchema.parse({ title: "Bills", icon: "receipt", types, pages });
 const issues = (pages: unknown[]) => {
-  const result = AppDefinitionSchema.safeParse({ name: "Bills", types, pages });
+  const result = AppDefinitionSchema.safeParse({ title: "Bills", types, pages });
   return result.success ? [] : result.error.issues.map((i) => `${i.path.join(".")}: ${i.message}`);
 };
 

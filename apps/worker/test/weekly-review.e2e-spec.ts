@@ -6,7 +6,7 @@ import { RunControls } from "../src/runner/run-controls";
 import { createVersion } from "./support/test-steps";
 
 const SIMPLE = (name: string) => `
-name: ${name}
+title: ${name}
 steps:
   - id: tell
     type: notify.telegram

@@ -325,7 +325,7 @@ describe("drafting with a topic", () => {
       ]),
     );
     const source = `
-name: Orion replies
+title: Orion replies
 steps:
   - id: inbox
     type: test.inbox

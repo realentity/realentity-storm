@@ -6,7 +6,7 @@ test("an encrypted field: set, shown only as set, replaced and cleared", async (
   const name = unique("Secrets");
   const created = await page.request.post("/api/apps", {
     data: {
-      source: `name: ${name}
+      source: `title: ${name}
 types:
   Secret:
     key: name

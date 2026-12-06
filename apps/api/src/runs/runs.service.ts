@@ -1,13 +1,24 @@
-import { AppPausedError, assertRuns, Integrations, pipelines, realEvent, type Prisma, type PrismaClient, type Takeover } from "@realentity/storm-db";
+import {
+  AppPausedError,
+  assertRuns,
+  Integrations,
+  PIPELINE_SHOWN,
+  pipelines,
+  type Prisma,
+  type PrismaClient,
+  realEvent,
+  type Takeover,
+} from "@realentity/storm-db";
 import { JobQueue } from "@realentity/storm-queue";
 import {
   type CompiledDefinition,
   type CostsView,
   type FailureCountView,
-  type RunDetailView,
   type RetryView,
+  type RunDetailView,
   type RunFilter,
   type RunSummaryView,
+  shownPipeline,
   type StepUsageView,
   type TakeoverView,
 } from "@realentity/storm-shared";
@@ -24,7 +35,7 @@ import { runCosts } from "./run-costs";
 const COSTS_LIMIT = 2000;
 
 const RUN_INCLUDE = {
-  pipelineVersion: { select: { pipelineId: true, version: true, pipeline: { select: { name: true } } } },
+  pipelineVersion: { select: { pipelineId: true, version: true, pipeline: { select: PIPELINE_SHOWN } } },
   // M54-T5: a done run's failed items (onError: continue), for "done with failures".
   _count: { select: { steps: { where: { status: "FAILED" } } } },
 } satisfies Prisma.RunInclude;
@@ -130,7 +141,9 @@ export class RunsService {
 
   /** Real runs that ended with something failed after `since`: the number on the menu's History. */
   async failureCount(userId: string, since: string): Promise<FailureCountView> {
-    const count = await this.prisma.client.run.count({ where: { userId, dryRun: false, finishedAt: { gt: new Date(since) }, ...HAS_FAILURES } });
+    const count = await this.prisma.client.run.count({
+      where: { userId, dryRun: false, finishedAt: { gt: new Date(since) }, ...HAS_FAILURES },
+    });
     return { count };
   }
 
@@ -162,7 +175,7 @@ export class RunsService {
         return {
           runId: run.runId,
           pipelineId: run.pipelineVersion.pipelineId,
-          pipelineName: run.pipelineVersion.pipeline.name,
+          pipelineName: shownPipeline(run.pipelineVersion.pipeline),
           version: run.pipelineVersion.version,
           trigger: run.trigger,
           dryRun: run.dryRun,
@@ -308,7 +321,7 @@ function runSummary(run: RunWithPipeline, costUsd: number): RunSummaryView {
     costUsd,
     runId: run.runId,
     pipelineId: run.pipelineVersion.pipelineId,
-    pipelineName: run.pipelineVersion.pipeline.name,
+    pipelineName: shownPipeline(run.pipelineVersion.pipeline),
     version: run.pipelineVersion.version,
     trigger: run.trigger,
     dryRun: run.dryRun,

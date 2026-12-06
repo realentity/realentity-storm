@@ -5,7 +5,7 @@ import { MorningBrief, type BriefEvent } from "../src/jobs/morning-brief";
 import { createVersion } from "./support/test-steps";
 
 const SIMPLE = (name: string) => `
-name: ${name}
+title: ${name}
 steps:
   - id: tell
     type: notify.telegram
@@ -45,6 +45,10 @@ describe("morning brief", () => {
 
   it("today's calendar, what waits, what failed in the last day; an App's bills aren't its news", async () => {
     const replies = await createVersion(db.client, userId, SIMPLE("Recruiter replies"));
+    // M74-T2d: a pipeline of an App is said with its App's title.
+    const mail = await db.client.app.create({ data: { userId, name: "Mail", acronym: "mail" } });
+    const { pipelineId } = await db.client.pipelineVersion.findUniqueOrThrow({ where: { pipelineVersionId: replies } });
+    await db.client.pipeline.update({ where: { pipelineId }, data: { appId: mail.appId } });
     const jobs = await createVersion(db.client, userId, SIMPLE("Job search"));
     const run = (pipelineVersionId: string, status: "FAILED" | "WAITING_FOR_USER" | "DONE", hoursAgo: number, summary?: string, dryRun = false) =>
       db.client.run.create({ data: { userId, pipelineVersionId, trigger: "schedule", status, summary, dryRun, startedAt: new Date(now.getTime() - hoursAgo * HOUR) } });
@@ -95,9 +99,9 @@ describe("morning brief", () => {
       "Today:",
       "• 10:00 Interview with Acme (Google Meet)",
       "• all day Mum's birthday",
-      "Waiting for you: 2 to approve (Recruiter replies: 2); 1 run(s) need you in the live view",
+      "Waiting for you: 2 to approve (Mail · Recruiter replies: 2); 1 run(s) need you in the live view",
       "Failed in the last day:",
-      "• Recruiter replies: 1 item failed: note #1",
+      "• Mail · Recruiter replies: 1 item failed: note #1",
       "• Job search: dev.bg/search no longer matches the page",
     ]);
     // Today in Sofia: from its midnight (22:00 UTC the day before) to the next.

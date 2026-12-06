@@ -16,7 +16,7 @@ import { pdfWithText } from "./support/pdf";
 jest.setTimeout(60_000);
 
 const CASES = `
-name: Cases
+title: Cases
 types:
   Case:
     key: id

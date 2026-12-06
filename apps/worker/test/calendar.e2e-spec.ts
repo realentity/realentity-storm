@@ -105,7 +105,7 @@ Hi Ana, thanks for applying. Could we meet on Thursday, 12 November at 10:00 Sof
 We'll call you on https://meet.google.com/abc-defg-hij. Best, Maria (Acme)`;
 
 const EVENT = (extra = "") => `
-name: Interview event
+title: Interview event
 steps:
   - id: invite
     type: llm.extract
@@ -286,8 +286,8 @@ describe("M14: calendar and later starts", () => {
   it("guests are targets: a guest the user wrote gets Google's invitation; one the LLM read out of the email can't be a guest", async () => {
     const withGuest = (to: string) =>
       EVENT(`      attendees: [${to}]\n`).replace(
-        "name: Interview event",
-        `name: Interview with ${to}\npolicy: { allowedRecipients: [maria@acme.test] }`,
+        "title: Interview event",
+        `title: Interview with ${to}\npolicy: { allowedRecipients: [maria@acme.test] }`,
       );
     const runId = await runner.start(await createVersion(db.client, userId, withGuest("maria@acme.test"), compiler), { trigger: "manual" });
     await runner.advance(runId);
@@ -378,7 +378,7 @@ describe("M14: calendar and later starts", () => {
     let reminder: Counting;
 
     const SCHEDULE = (after = "7d") => `
-name: Schedule a follow-up
+title: Schedule a follow-up
 steps:
   - id: later
     type: flow.later
@@ -390,7 +390,7 @@ steps:
       cancelOn: { event: email.classified, match: { "message.threadId": "<thread-1@mail.test>" } }
 `;
     const REMINDER = `
-name: Follow-up reminder
+title: Follow-up reminder
 trigger: { on: flow.later }
 steps:
   - id: tell
@@ -398,7 +398,7 @@ steps:
     with: { text: "No answer from {{trigger.data.job.company}}" }
 `;
     const CANCEL = `
-name: Cancel the follow-up
+title: Cancel the follow-up
 steps:
   - id: cancel
     type: flow.cancel

@@ -1,10 +1,10 @@
-import { emailSenders, stepTypeIn, type Prisma, type PrismaClient } from "@realentity/storm-db";
-import { type ProposalView, type TargetView } from "@realentity/storm-shared";
+import { emailSenders, PIPELINE_SHOWN, type Prisma, type PrismaClient, stepTypeIn } from "@realentity/storm-db";
+import { type ProposalView, shownPipeline, type TargetView } from "@realentity/storm-shared";
 
 /** What a proposal view needs besides the proposal: its pipeline, the gate's type, the decision. */
 export const PROPOSAL_INCLUDE = {
   run: {
-    select: { headed: true, pipelineVersion: { select: { pipelineId: true, definition: true, pipeline: { select: { name: true } } } } },
+    select: { headed: true, pipelineVersion: { select: { pipelineId: true, definition: true, pipeline: { select: PIPELINE_SHOWN } } } },
   },
   step: { select: { type: true } },
   decision: true,
@@ -43,7 +43,7 @@ export function proposalView(p: ProposalWithContext, from: Sender = null): Propo
     proposalId: p.proposalId,
     runId: p.runId,
     pipelineId: p.run.pipelineVersion.pipelineId,
-    pipelineName: p.run.pipelineVersion.pipeline.name,
+    pipelineName: shownPipeline(p.run.pipelineVersion.pipeline),
     kind: p.step.type === "gate.review" ? "review" : "act",
     stepKey: p.stepKey,
     stepType: stepTypeOf(p),

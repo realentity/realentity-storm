@@ -5,7 +5,7 @@ import type request from "supertest";
 import { createTestApp, type TestApp } from "./support/test-app";
 
 const V1 = `
-name: Morning digest
+title: Morning digest
 trigger: { schedule: "0 8 * * 1-5" }
 steps:
   - id: summary
@@ -54,7 +54,7 @@ describe("pipelines", () => {
   });
 
   it("refuses to save a source that doesn't compile", async () => {
-    const response = await agent.post("/api/pipelines").send({ source: "name: x\nsteps: []" }).expect(400);
+    const response = await agent.post("/api/pipelines").send({ source: "title: x\nsteps: []" }).expect(400);
     expect(response.body).toMatchObject({ message: "The pipeline doesn't compile" });
   });
 
@@ -143,7 +143,7 @@ describe("pipelines", () => {
 
     it("a pipeline started by an event gets an example of the event in a dry run; a scheduled one gets none", async () => {
       const source = `
-name: Follow-up after an interview email
+title: Follow-up after an interview email
 trigger: { on: email.classified, label: [interview] }
 steps:
   - id: later
@@ -167,7 +167,7 @@ steps:
     it("a dry run takes a real event when there is one: an item of its type, a scheduled start, its last real event", async () => {
       const triggerOf = async (runId: string) => ((await agent.get(`/api/runs/${runId}`).expect(200)).body as { triggerData: Record<string, unknown> }).triggerData;
       const trips = [
-        "name: Trips",
+        "title: Trips",
         "types:",
         "  Trip:",
         "    key: name",
@@ -178,7 +178,7 @@ steps:
       ].join("\n");
       const { appId } = (await agent.post("/api/apps").send({ source: trips }).expect(201)).body as { appId: string };
       try {
-        const changed = ["name: On a trip", "app: trips", "trigger: { on: entity.changed, type: Trip }", "steps:", '  - { id: tell, type: notify.telegram, with: { text: "{{trigger.item.destination}}" } }'].join("\n");
+        const changed = ["title: On a trip", "app: trips", "trigger: { on: entity.changed, type: Trip }", "steps:", '  - { id: tell, type: notify.telegram, with: { text: "{{trigger.item.destination}}" } }'].join("\n");
         // No Trip yet: the example.
         expect(await triggerOf((await dryRun(changed)).run.runId)).toMatchObject({ key: "example", item: {} });
         await db.client.dataEntity.create({ data: { appId, type: "Trip", key: "Lisbon", value: { name: "Lisbon", destination: "Lisbon" }, mine: { notes: "window seat" } } });
@@ -194,7 +194,7 @@ steps:
         expect(await triggerOf(tried.runId)).toEqual(event);
 
         // flow.later: the data a start was scheduled with.
-        const later = ["name: Trip briefing", "trigger: { on: flow.later }", "steps:", '  - { id: tell, type: notify.telegram, with: { text: "{{trigger.data}}" } }'].join("\n");
+        const later = ["title: Trip briefing", "trigger: { on: flow.later }", "steps:", '  - { id: tell, type: notify.telegram, with: { text: "{{trigger.data}}" } }'].join("\n");
         const briefing = (await agent.post("/api/pipelines").send({ source: later }).expect(201)).body as PipelineDetailView;
         await db.client.scheduledStart.create({ data: { userId, pipelineId: briefing.pipelineId, key: "Lisbon", data: { trip: { destination: "Lisbon" } }, fireAt: new Date("2026-12-01T09:00:00Z") } });
         const brief = (await agent.post(`/api/pipelines/${briefing.pipelineId}/runs`).send({ dryRun: true }).expect(202)).body as { runId: string };
@@ -263,7 +263,7 @@ steps:
       await agent.put("/api/kill-switch").send({ engaged: true }).expect(200);
       await agent.post("/api/pipelines/dry-run").send({ source: V1 }).expect(409);
       await agent.put("/api/kill-switch").send({ engaged: false }).expect(200);
-      await agent.post("/api/pipelines/dry-run").send({ source: "name: x\nsteps: []" }).expect(400);
+      await agent.post("/api/pipelines/dry-run").send({ source: "title: x\nsteps: []" }).expect(400);
       expect(await db.client.pipeline.count()).toBe(0);
     });
 

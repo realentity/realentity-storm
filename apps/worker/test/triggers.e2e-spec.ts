@@ -12,7 +12,7 @@ import { MAX_CHAIN_DEPTH, Triggers } from "../src/runner/triggers";
 import { catalog, Counting, createVersion, JOBS } from "./support/test-steps";
 
 const SEARCH = `
-name: Search
+title: Search
 steps:
   - id: search
     type: test.search
@@ -20,7 +20,7 @@ steps:
 `;
 
 const AFTER_SEARCH = `
-name: After search
+title: After search
 trigger: { on: run.finished, pipeline: search }
 steps:
   - id: note
@@ -29,7 +29,7 @@ steps:
 `;
 
 const LOOP = `
-name: Loop
+title: Loop
 trigger: { on: run.finished, pipeline: loop }
 steps:
   - id: note
@@ -38,7 +38,7 @@ steps:
 `;
 
 const HOOK = (auth: string) => `
-name: Hook
+title: Hook
 trigger: { webhook: ${auth} }
 steps:
   - id: note
@@ -47,7 +47,7 @@ steps:
 `;
 
 const REPLY = `
-name: Replies
+title: Replies
 steps:
   - id: search
     type: test.search
@@ -115,6 +115,7 @@ describe("M12: event and webhook triggers", () => {
     for (const name of Object.values(QUEUES)) await queue.boss.offWork(name);
     await db.client.run.deleteMany();
     await db.client.pipeline.deleteMany();
+    await db.client.app.deleteMany();
     await db.client.userSetting.deleteMany();
   });
 
@@ -174,7 +175,7 @@ describe("M12: event and webhook triggers", () => {
     const searchId = randomUUID();
     const holds = async (source: string, pipelines: Record<string, string>) => holding(await enabled(source), pipelines);
     const bound = await holds(AFTER_SEARCH, { search: searchId });
-    await holds(AFTER_SEARCH.replace("name: After search", "name: After search too"), {});
+    await holds(AFTER_SEARCH.replace("title: After search", "title: After search too"), {});
     const event = (pipelineId: string): EventJob => ({
       userId,
       event: "run.finished",
@@ -223,13 +224,13 @@ describe("M12: event and webhook triggers", () => {
 
     const appId = "00000000-0000-4000-8000-0000000000c3";
     const shelf = AppDefinitionSchema.parse({
-      name: "Shelf",
+      title: "Shelf",
       types: { Book: { key: "isbn", fields: { isbn: { type: "text", required: true } } } },
     });
     const watcher = await createVersion(
       db.client,
       userId,
-      `name: Watch books\napp: shelf\ntrigger: { on: entity.changed, type: Book }\nsteps:\n  - id: note\n    type: test.note\n    with: { text: "{{trigger.key}}" }\n`,
+      `title: Watch books\napp: shelf\ntrigger: { on: entity.changed, type: Book }\nsteps:\n  - id: note\n    type: test.note\n    with: { text: "{{trigger.key}}" }\n`,
       undefined,
       { app: shelf },
     );
@@ -351,8 +352,13 @@ describe("M12: event and webhook triggers", () => {
       (call.body.reply_markup as { inline_keyboard: { text: string; callback_data?: string; url?: string }[][] }).inline_keyboard[0];
 
     it("tells a single proposal once, with Approve / Reject / Open bound to its payload", async () => {
-      const one = "name: One reply\nsteps:\n  - id: reply\n    type: test.send\n    with: { to: ana@acme.test, body: Thanks }\n";
-      const runId = await runner.start(await createVersion(db.client, userId, one), { trigger: "manual" });
+      const one = "title: One reply\nsteps:\n  - id: reply\n    type: test.send\n    with: { to: ana@acme.test, body: Thanks }\n";
+      const versionId = await createVersion(db.client, userId, one);
+      // M74-T2d: a pipeline of an App is told with its App's title.
+      const { appId } = await db.client.app.create({ data: { userId, name: "Mail", acronym: "mail" } });
+      const { pipelineId } = await db.client.pipelineVersion.findUniqueOrThrow({ where: { pipelineVersionId: versionId } });
+      await db.client.pipeline.update({ where: { pipelineId }, data: { appId } });
+      const runId = await runner.start(versionId, { trigger: "manual" });
       expect(await handlers.advance(runId)).toBe("WAITING_FOR_USER");
       expect(await handlers.advance(runId)).toBe("WAITING_FOR_USER");
 
@@ -361,6 +367,7 @@ describe("M12: event and webhook triggers", () => {
       const [proposal] = await db.client.proposal.findMany({ where: { runId } });
       expect(proposal.telegramMessageId).toBe(1);
       expect(messages[0].body.text).toContain("approve test.send?\nTarget: ana@acme.test");
+      expect(messages[0].body.text).toContain("Mail · One reply");
       const buttons = buttonsOf(messages[0]);
       expect(buttons.map((b) => b.text)).toEqual(["Approve", "Reject", "Open"]);
       expect(buttons[0].callback_data).toMatch(new RegExp(`^a:${proposal.proposalId}:[0-9a-f]{16}$`));
@@ -403,7 +410,7 @@ describe("M12: event and webhook triggers", () => {
       });
       try {
         const source =
-          "name: Mail reply\nsteps:\n  - id: send\n    type: email.send\n    with: { to: ana@acme.test, subject: Hi, body: Hello }\n";
+          "title: Mail reply\nsteps:\n  - id: send\n    type: email.send\n    with: { to: ana@acme.test, subject: Hi, body: Hello }\n";
         const runId = await runner.start(await createVersion(db.client, userId, source), { trigger: "manual" });
         expect(await handlers.advance(runId)).toBe("WAITING_FOR_USER");
         const [message] = telegram.calls.filter((c) => c.method === "sendMessage");

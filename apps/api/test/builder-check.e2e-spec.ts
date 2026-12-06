@@ -9,7 +9,7 @@ import { createTestApp, type TestApp } from "./support/test-app";
 // M72-T4: what the builder changed is checked with what it affects, as Save checks it: when the message ends, and with
 // its check tool. Errors go back to it once; warnings are the user's. Nothing is written or run.
 
-const READING = `name: Reading list
+const READING = `title: Reading list
 types:
   Book:
     key: url
@@ -21,7 +21,7 @@ types:
 `;
 const WITHOUT_AUTHOR = READING.replace("      author: { type: text }\n", "");
 const COLLECT = {
-  name: "Book feed",
+  title: "Book feed",
   app: "reading_list",
   policy: { allowedDomains: ["books.example.org"] },
   steps: [
@@ -29,9 +29,9 @@ const COLLECT = {
     { id: "save", type: "data.save", with: { items: "{{feed.items}}", type: "Book" } },
   ],
 };
-const BY_AUTHOR = { name: "By author", app: "reading_list", steps: [{ id: "books", type: "data.read", with: { type: "Book", sort: "author" } }] };
+const BY_AUTHOR = { title: "By author", app: "reading_list", steps: [{ id: "books", type: "data.read", with: { type: "Book", sort: "author" } }] };
 /** Another App that reads the books, with their author. */
-const REPORT = `name: Report
+const REPORT = `title: Report
 types:
   Note:
     key: id
@@ -111,7 +111,7 @@ describe("the builder's check", () => {
     await takeName();
     const chat = await plannedChat();
     const withButton = `${READING}pages:\n  - list: Book\n    actions:\n      - { label: Fetch, run: book_feed }\n`;
-    const after = { name: "By author", app: "reading_list", trigger: { on: "run.finished", pipeline: "book_feed" }, steps: [{ id: "read", type: "data.read", with: { type: "Book" } }] };
+    const after = { title: "By author", app: "reading_list", trigger: { on: "run.finished", pipeline: "book_feed" }, steps: [{ id: "read", type: "data.read", with: { type: "Book" } }] };
     llm.answer(create("app", withButton), create("pipeline", COLLECT), create("pipeline", after), say("The App, its feed and what follows it."));
     const built = await send(chat.chatId, "Agreed.");
     expect(answer(built).appProposal?.check).toEqual({ errors: [], warnings: [] });
@@ -144,7 +144,7 @@ describe("the builder's check", () => {
       create("app", READING),
       create("pipeline", TAKEN_FEED),
       say("The App and its feed."),
-      callTools({ name: "remove_part", input: { summary: "Taken", part: "Book feed" } }, { name: "create_part", input: { summary: "The feed", kind: "pipeline", changes: null, part: { ...COLLECT, name: "Reading feed" } } }),
+      callTools({ name: "remove_part", input: { summary: "Taken", part: "Book feed" } }, { name: "create_part", input: { summary: "The feed", kind: "pipeline", changes: null, part: { ...COLLECT, title: "Reading feed" } } }),
       say("The App and its Reading feed."),
     );
     const built = await send(chat.chatId, "Agreed.");
@@ -315,7 +315,7 @@ describe("the builder's check", () => {
       const saved = await pipeline(definition);
       await agent.patch(`/api/pipelines/${saved.pipelineId}`).send({ enabled: true }).expect(200);
     };
-    const list = (name: string, command: string) => ({ ...BY_AUTHOR, name, trigger: { on: "telegram.command", command }, steps: [{ id: "books", type: "data.read", with: { type: "Book" } }] });
+    const list = (name: string, command: string) => ({ ...BY_AUTHOR, title: name, trigger: { on: "telegram.command", command }, steps: [{ id: "books", type: "data.read", with: { type: "Book" } }] });
     await on(list("List books", "books"));
     await on({ ...list("Unrelated", "titles"), app: undefined, steps: COLLECT.steps.slice(0, 1), policy: COLLECT.policy });
 
@@ -336,7 +336,7 @@ describe("the builder's check", () => {
   });
 
   it("a pipeline of no App: checked as its Save does", async () => {
-    const { app: _, ...feed } = { ...COLLECT, name: "Release feed", steps: COLLECT.steps.slice(0, 1) };
+    const { app: _, ...feed } = { ...COLLECT, title: "Release feed", steps: COLLECT.steps.slice(0, 1) };
     const saved = await pipeline(feed);
     const own = await newChat({ pipelineId: saved.pipelineId });
     llm.answer(edit("Release feed", [{ op: "add", at: "description", value: "New releases" }]), say("Described."));

@@ -69,7 +69,7 @@ describe("browser", () => {
     });
   };
 
-  const open = (url: string, extra = "") => `name: Open
+  const open = (url: string, extra = "") => `title: Open
 steps:
   - id: open
     type: browser.open

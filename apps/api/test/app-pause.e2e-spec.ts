@@ -4,7 +4,7 @@ import type request from "supertest";
 import { createTestApp, type TestApp } from "./support/test-app";
 
 const APP = `
-name: Job Search
+title: Job Search
 types:
   Job:
     key: url
@@ -34,7 +34,7 @@ pages:
 `;
 
 const SUBMIT = `
-name: Job submit
+title: Job submit
 app: job_search
 trigger: { on: entity.action, type: Job }
 steps:
@@ -44,7 +44,7 @@ steps:
 `;
 
 const PLAIN = `
-name: Plain
+title: Plain
 steps:
   - id: tell
     type: notify.telegram

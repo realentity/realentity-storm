@@ -4,7 +4,7 @@ import type request from "supertest";
 import { createTestApp, type TestApp } from "./support/test-app";
 
 const APP = `
-name: Lockbox refs
+title: Lockbox refs
 types:
   Project:
     mine: true
@@ -97,7 +97,7 @@ describe("references between an App's types", () => {
 });
 
 const PATHS_APP = `
-name: Lockbox paths
+title: Lockbox paths
 types:
   Project:
     mine: true
@@ -209,7 +209,7 @@ describe("matching refs and lists of refs", () => {
 });
 
 const OWNERS_APP = `
-name: Lockbox owners
+title: Lockbox owners
 types:
   Owner:
     mine: true

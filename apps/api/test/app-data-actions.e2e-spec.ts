@@ -8,7 +8,7 @@ import sharp from "sharp";
 import type request from "supertest";
 import { createTestApp, type TestApp } from "./support/test-app";
 
-const BILLS = `name: Bills
+const BILLS = `title: Bills
 types:
   Bill:
     key: id
@@ -42,7 +42,7 @@ pages:
     fields: [scan]
 `;
 
-const TELL_VAT = `name: Tell vat
+const TELL_VAT = `title: Tell vat
 app: bills
 steps:
   - id: read
@@ -54,7 +54,7 @@ steps:
     with: { text: "{{item.vat}}" }
 `;
 
-const MARK_PAID = `name: Mark paid
+const MARK_PAID = `title: Mark paid
 app: bills
 steps:
   - id: read
@@ -65,7 +65,7 @@ steps:
     with: { items: "{{read.items}}", type: Bill, stage: paid }
 `;
 
-const NOTES = `name: Notes
+const NOTES = `title: Notes
 app: bills
 steps:
   - id: read
@@ -78,7 +78,7 @@ steps:
 
 const PDF = Buffer.from("%PDF-1.4\n% a receipt\n%%EOF\n");
 
-const PLACES = `name: Places
+const PLACES = `title: Places
 types:
   Place:
     key: id
@@ -275,7 +275,7 @@ describe("an App's data actions", () => {
   });
 
   it("is refused for what reads what it deletes, not for the App's own rules: a title, a currency, a ref, its only type", async () => {
-    const shop = `name: Shop
+    const shop = `title: Shop
 types:
   Product:
     key: id
@@ -307,7 +307,7 @@ types:
     }
     expect(await db.client.dataEntity.count({ where: { appId } })).toBe(0);
 
-    const lone = `name: Lone
+    const lone = `title: Lone
 types:
   Note:
     key: id

@@ -65,15 +65,6 @@ export function titleSchema(max: number) {
     .regex(/^[^\n\r\t]*$/, "one line");
 }
 
-/**
- * M74-T2c1: `name:` is read as `title:` until the builder writes `title:` (T2d removes it). Both at once are refused (an
- * unknown key).
- */
-export function titleFromName(value: unknown): unknown {
-  if (typeof value !== "object" || value === null || Array.isArray(value) || !("name" in value) || "title" in value) return value;
-  const { name, ...rest } = value as Record<string, unknown>;
-  return { title: name, ...rest };
-}
 /** "Job": a type's name, by which pipelines write and read it. */
 export const TYPE_NAME = /^[A-Z][A-Za-z0-9]{0,39}$/;
 /** A field of an entity by dotted path ("salary", "company.name"), as M27's columns. */
@@ -940,7 +931,8 @@ const AppObjectSchema = z
     }
     checkPages(app, issue);
   });
-export const AppDefinitionSchema = z.preprocess(titleFromName, AppObjectSchema);
+// M74-T2d: `title:`, as an App is written (`name:` was read as it until then).
+export const AppDefinitionSchema = AppObjectSchema;
 export type AppDefinition = z.output<typeof AppObjectSchema>;
 
 /**

@@ -4,8 +4,15 @@ import { NO_ATTENTION, type StepContext } from "../src/runner/step-executor";
 import { DigestStep } from "../src/steps/digest-step";
 import { createVersion } from "./support/test-steps";
 
+/** M74-T2d: the pipeline of this version put in an App of this title: said with the App's title. */
+async function inApp(db: PrismaConnection, userId: string, pipelineVersionId: string, title: string, acronym: string): Promise<void> {
+  const { appId } = await db.client.app.create({ data: { userId, name: title, acronym } });
+  const { pipelineId } = await db.client.pipelineVersion.findUniqueOrThrow({ where: { pipelineVersionId } });
+  await db.client.pipeline.update({ where: { pipelineId }, data: { appId } });
+}
+
 const SIMPLE = (name: string) => `
-name: ${name}
+title: ${name}
 steps:
   - id: tell
     type: notify.telegram
@@ -25,6 +32,7 @@ describe("notify.digest", () => {
   afterEach(async () => {
     await db.client.run.deleteMany();
     await db.client.pipeline.deleteMany();
+    await db.client.app.deleteMany();
   });
 
   afterAll(async () => {
@@ -34,6 +42,7 @@ describe("notify.digest", () => {
   it("tells what ran, what waits for the user, what failed and what the LLM cost, and sends it", async () => {
     const replies = await createVersion(db.client, userId, SIMPLE("Recruiter replies"));
     const digest = await createVersion(db.client, userId, SIMPLE("Digest"));
+    await inApp(db, userId, replies, "Mail", "mail");
     const now = new Date();
     const run = (pipelineVersionId: string, status: "DONE" | "FAILED" | "WAITING_FOR_USER", hoursAgo: number, summary?: string) =>
       db.client.run.create({
@@ -104,10 +113,10 @@ describe("notify.digest", () => {
     expect(lines.slice(0, -1)).toEqual([
       "Storm · last 24 h",
       "Runs: 4 (1 failed, 2 done, 1 waiting for you)",
-      "Waiting for you: 1 (Recruiter replies: 1)",
+      "Waiting for you: 1 (Mail · Recruiter replies: 1)",
       "Failed:",
-      "• Recruiter replies: fetch: IMAP: connection refused",
-      "• Recruiter replies: 1 item failed: note #1",
+      "• Mail · Recruiter replies: fetch: IMAP: connection refused",
+      "• Mail · Recruiter replies: 1 item failed: note #1",
     ]);
     // The month total depends on the date (2 hours ago may be last month).
     expect(lines[lines.length - 1]).toMatch(/^LLM: \$0\.0123 \(this month \$0\.0[01]\)$/);
@@ -116,6 +125,7 @@ describe("notify.digest", () => {
 
   it("M9-T5: lists the jobs waiting for the user to pick, best first, and recipes that broke", async () => {
     const jobs = await createVersion(db.client, userId, SIMPLE("Daily jobs"));
+    await inApp(db, userId, jobs, "Jobs", "jobs");
     const waiting = await db.client.run.create({ data: { userId, pipelineVersionId: jobs, trigger: "schedule", status: "WAITING_FOR_USER" } });
     const gate = await db.client.step.create({ data: { runId: waiting.runId, stepKey: "shortlist", type: "gate.review", status: "WAITING" } });
     await db.client.proposal.create({
@@ -147,7 +157,7 @@ describe("notify.digest", () => {
       const step = new DigestStep(db.client, { execute: () => Promise.resolve({ sent: true }) });
       const text = await step.compose(userId, 24, "00000000-0000-0000-0000-000000000000");
       expect(text).toContain(
-        "Waiting for you: 1 (Daily jobs: 1)\n• To pick in Daily jobs: 4, best: Senior .NET Developer · Acme (91); Lead .NET Engineer · Gamma (78); Mid .NET Engineer · Beta (62)",
+        "Waiting for you: 1 (Jobs · Daily jobs: 1)\n• To pick in Jobs · Daily jobs: 4, best: Senior .NET Developer · Acme (91); Lead .NET Engineer · Gamma (78); Mid .NET Engineer · Beta (62)",
       );
       // Only the latest version counts: v2 of dev.bg/search replaced the broken v1.
       expect(text).toContain("Broken recipes: dev.bg/remote v1 (Recipes page)");

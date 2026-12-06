@@ -7,7 +7,7 @@ import { PipelinesService } from "../src/pipelines/pipelines.service";
 import { createTestApp, type TestApp } from "./support/test-app";
 
 const OPS = (name: string) => `
-name: ${name}
+title: ${name}
 types:
   Incident:
     key: id
@@ -19,7 +19,7 @@ needs:
 `;
 
 const ISSUE = (app: string) => `
-name: Issue ${app}
+title: Issue ${app}
 app: ${acronymFromTitle(app)}
 steps:
   - id: issue
@@ -188,7 +188,7 @@ describe("bindings", () => {
     it("an App's pipeline waits only for the App's slots it uses: a credential, a setting deep in a body, or none", async () => {
       const app = (await agent.post("/api/apps").send({ source: OPS("Ops five") }).expect(201)).body as AppDetailView;
       const pipeline = async (name: string, step: object) =>
-        ((await agent.post("/api/pipelines").send({ source: JSON.stringify({ name, app: "ops_five", trigger: { schedule: "0 9 * * *" }, steps: [step] }) }).expect(201)).body as PipelineDetailView)
+        ((await agent.post("/api/pipelines").send({ source: JSON.stringify({ title: name, app: "ops_five", trigger: { schedule: "0 9 * * *" }, steps: [step] }) }).expect(201)).body as PipelineDetailView)
           .pipelineId;
       const issue = await pipeline("Issue", {
         id: "issue",
@@ -219,7 +219,7 @@ describe("bindings", () => {
     it("a slot renamed in a new version keeps its binding when it asks for the same", async () => {
       const token = await credential("gh", "API_KEY", ["api.github.com"]);
       const source = (slot: string) => `
-name: Renamed
+title: Renamed
 needs:
   ${slot}: { kind: credential, type: api_key, for: api.github.com }
 steps:

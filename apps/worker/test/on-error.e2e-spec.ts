@@ -8,7 +8,7 @@ import { catalog, Counting, createVersion, JOBS } from "./support/test-steps";
 jest.setTimeout(60_000);
 
 const source = (onError: string) => `
-name: Notes ${onError}
+title: Notes ${onError}
 steps:
   - id: search
     type: test.search
@@ -80,7 +80,7 @@ describe("onError", () => {
 
   it("only with forEach", () => {
     const result = PipelineDefinitionSchema.safeParse({
-      name: "X",
+      title: "X",
       steps: [{ id: "a", type: "test.note", onError: "continue", with: { text: "hi" } }],
     });
     expect(result.error?.issues.map((i) => `${i.path.join(".")}: ${i.message}`)).toEqual([

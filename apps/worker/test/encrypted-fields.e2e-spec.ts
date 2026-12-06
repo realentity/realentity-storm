@@ -15,7 +15,7 @@ import { holding, waiting } from "./support/holding";
 jest.setTimeout(60_000);
 
 const SECRETS = `
-name: Secrets
+title: Secrets
 types:
   Secret:
     key: name

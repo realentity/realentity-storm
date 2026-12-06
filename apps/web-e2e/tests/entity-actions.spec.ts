@@ -7,7 +7,7 @@ test("an entity's form, stage and button; a type of mine added from its list", a
   const name = unique("Jobs");
   const label = `Jobs ${name.split(" ")[1]}`;
   const submit = unique("Job submit");
-  const appSource = `name: ${name}
+  const appSource = `title: ${name}
 types:
   Job:
     key: url
@@ -40,7 +40,7 @@ pages:
   expect(created.status(), await created.text()).toBe(201);
   const submitted = await createPipeline(
     page,
-    `name: ${submit}
+    `title: ${submit}
 app: ${acronymOf(name)}
 trigger: { on: entity.action, type: Job }
 steps:
@@ -52,7 +52,7 @@ steps:
   await chooseForButtons(page, ((await created.json()) as { appId: string }).appId, appSource, { [acronymOf(submit)]: submitted.pipelineId });
   const collect = await createPipeline(
     page,
-    `name: ${unique("Job collect")}
+    `title: ${unique("Job collect")}
 app: ${acronymOf(name)}
 steps:
   - id: save
@@ -102,7 +102,7 @@ test("an entity added by hand next to a pipeline's; a field set over the pipelin
   const name = unique("Tasks");
   const created = await page.request.post("/api/apps", {
     data: {
-      source: `name: ${name}
+      source: `title: ${name}
 types:
   Task:
     key: title
@@ -122,7 +122,7 @@ pages:
   const appId = ((await created.json()) as { appId: string }).appId;
   const collect = await createPipeline(
     page,
-    `name: ${unique("Task collect")}
+    `title: ${unique("Task collect")}
 app: ${acronymOf(name)}
 steps:
   - id: save
@@ -162,7 +162,7 @@ test("an image and a file on an App's form: a thumbnail on the list and the page
   const name = unique("Papers");
   const created = await page.request.post("/api/apps", {
     data: {
-      source: `name: ${name}
+      source: `title: ${name}
 types:
   Paper:
     key: title

@@ -4,7 +4,7 @@ import { acronymOf, createPipeline, startRun, unique } from "./support";
 // M30: an App, its type's entities, a version that would break its pipeline, a type drafted from a dry run
 test("an App keeps its entities, refuses a version that breaks its pipeline, and drafts a type from a source", async ({ page }) => {
   const name = unique("Disks");
-  const app = `name: ${name}
+  const app = `title: ${name}
 icon: cpu
 types:
   Disk:
@@ -28,7 +28,7 @@ types:
 
   const pipeline = await createPipeline(
     page,
-    `name: ${unique("Disk prices")}
+    `title: ${unique("Disk prices")}
 app: ${acronymOf(name)}
 steps:
   - id: save

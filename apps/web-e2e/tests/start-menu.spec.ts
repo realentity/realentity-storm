@@ -7,7 +7,7 @@ test("the Start menu opens an App found by typing, and pins it to the sidebar", 
   const label = `Books ${name.split(" ")[1]}`;
   const created = await page.request.post("/api/apps", {
     data: {
-      source: `name: ${name}
+      source: `title: ${name}
 icon: book
 types:
   Book:

@@ -9,7 +9,7 @@ const SEALED = {
 };
 
 type Fields = Record<string, object>;
-const app = (types: Record<string, object>, more: object = {}) => AppDefinitionSchema.parse({ name: "Tasks", types, ...more });
+const app = (types: Record<string, object>, more: object = {}) => AppDefinitionSchema.parse({ title: "Tasks", types, ...more });
 /** A type of these fields, besides its key. */
 const type = (fields: Fields = {}, more: object = {}) => ({ key: "name", fields: { name: { type: "text" }, ...fields }, ...more });
 const task = (fields: Fields = {}, more: object = {}) => app({ Task: type(fields, more), Other: type() });

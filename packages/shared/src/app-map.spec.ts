@@ -73,7 +73,7 @@ describe("an App's map (M37-T4)", () => {
     expect(map.edges).toEqual(expect.arrayContaining([{ from: "use:Bill", to: "pipeline:r", kind: "reads" }]));
     expect(appMap(papers, [report], {}).uses).toEqual([{ id: "use:Bill", use: "Bill", label: "Bill", detail: "not chosen yet" }]);
 
-    const expenses = checkAppSource(`name: Expenses
+    const expenses = checkAppSource(`title: Expenses
 types:
   Expense:
     key: id

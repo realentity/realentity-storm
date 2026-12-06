@@ -3,7 +3,7 @@ import { setPageProperty } from "./app-page-designer";
 import { checkAppSource } from "./app-source";
 
 // M65-T6: the designer's edits of a list field's options, a page's sources and its controls.
-const SOURCE = `name: Notes
+const SOURCE = `title: Notes
 types:
   Memo:
     key: id

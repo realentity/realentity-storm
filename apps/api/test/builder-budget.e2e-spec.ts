@@ -8,7 +8,7 @@ import { createTestApp, type TestApp } from "./support/test-app";
 // M72-T5: what a builder message and a chat may cost. At a limit, and when a call fails, the builder stops, keeps what
 // it built and asks. A model without a price has a limit in tokens.
 
-const READING = `name: Reading list
+const READING = `title: Reading list
 types:
   Book:
     key: url
@@ -18,7 +18,7 @@ types:
       title: { type: text, required: true }
 `;
 const COLLECT = {
-  name: "Book feed",
+  title: "Book feed",
   app: "reading_list",
   policy: { allowedDomains: ["books.example.org"] },
   steps: [
@@ -26,7 +26,7 @@ const COLLECT = {
     { id: "save", type: "data.save", with: { items: "{{feed.items}}", type: "Book" } },
   ],
 };
-const { app: _, ...FEED } = { ...COLLECT, name: "Release feed", steps: COLLECT.steps.slice(0, 1) };
+const { app: _, ...FEED } = { ...COLLECT, title: "Release feed", steps: COLLECT.steps.slice(0, 1) };
 
 const create = (kind: "app" | "pipeline", part: unknown, changes: string | null = null) => callTools({ name: "create_part", input: { summary: "A part", kind, changes, part } });
 const read = () => callTools({ name: "list_runs", input: {} });

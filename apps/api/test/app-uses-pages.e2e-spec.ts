@@ -5,7 +5,7 @@ import { createTestApp, type TestApp } from "./support/test-app";
 
 /** An App that keeps bills, named by their issuer; `name` and `type` to make another one. */
 const BILLS = (name = "Bills", type = "Bill") => `
-name: ${name}
+title: ${name}
 types:
   ${type}:
     key: billKey
@@ -20,7 +20,7 @@ types:
 
 /** An App of my expenses, each pointing at one of my bills (another App's), its list with sources of them. */
 const EXPENSES = (fields = "[billKey, issuer, dueDate]") => `
-name: Expenses
+title: Expenses
 types:
   Expense:
     key: id

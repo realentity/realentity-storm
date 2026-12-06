@@ -18,7 +18,7 @@ jest.setTimeout(60_000);
 const SECRET = "ghp_s3cret-value-1234";
 
 const APP = `
-name: Deploy secrets
+title: Deploy secrets
 types:
   Secret:
     key: name
@@ -28,7 +28,7 @@ types:
 `;
 
 const PIPELINE = (port: number) => `
-name: Sync secrets
+title: Sync secrets
 app: deploy_secrets
 policy: { allowedDomains: [api.test] }
 steps:
@@ -173,7 +173,7 @@ describe("encrypted fields sent by http.request", () => {
       },
     });
     const source = `
-name: Sync to GitHub
+title: Sync to GitHub
 app: deploy_secrets
 policy: { allowedDomains: [api.test] }
 steps:

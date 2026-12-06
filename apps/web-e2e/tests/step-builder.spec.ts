@@ -169,7 +169,7 @@ test("every step in the catalog gets a form with each of its inputs", async ({ p
     type: string;
     input: { properties?: Record<string, unknown> };
   }[];
-  const source = `name: All steps\nsteps:\n${steps.map((s, i) => `  - id: s${i}\n    type: ${s.type}\n`).join("")}`;
+  const source = `title: All steps\nsteps:\n${steps.map((s, i) => `  - id: s${i}\n    type: ${s.type}\n`).join("")}`;
   await page.goto("/pipelines/new");
   await page.getByTestId("pipeline-tab-yaml").click();
   await page.getByTestId("pipeline-source").fill(source);
@@ -188,7 +188,7 @@ test("every step in the catalog gets a form with each of its inputs", async ({ p
 test("try up to a step: its output on its card, nothing after it, its fields in the picker", async ({ page }) => {
   await page.goto("/pipelines/new");
   await page.getByTestId("pipeline-tab-yaml").click();
-  await page.getByTestId("pipeline-source").fill(`name: ${unique("Try")}
+  await page.getByTestId("pipeline-source").fill(`title: ${unique("Try")}
 steps:
   - id: shape
     type: data.map

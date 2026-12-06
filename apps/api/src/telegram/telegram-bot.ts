@@ -8,13 +8,14 @@ import {
   proposalMessage,
   sendTelegramMessage,
   sendTelegramTyping,
-  telegramConfig,
   type ServerEnv,
+  shownPipeline,
   type TargetView,
+  telegramConfig,
   type TelegramMessage,
 } from "@realentity/storm-shared";
 import { batchHash } from "@realentity/storm-crypto";
-import { apps as appResources, pipelines as pipelineResources } from "@realentity/storm-db";
+import { apps as appResources, PIPELINE_SHOWN, pipelines as pipelineResources } from "@realentity/storm-db";
 import { HttpException, Inject, Injectable, Logger } from "@nestjs/common";
 import { z } from "zod";
 import { SERVER_ENV } from "../config/server-env";
@@ -251,25 +252,33 @@ export class TelegramBot {
       {
         where: { currentVersionId: { not: null } },
         orderBy: { name: "asc" },
+        include: { app: { select: { name: true } } },
       },
     );
+    // M74-T2d: each as people see it, with its App's title ("Tables · Growth").
+    const listed = () => pipelines.map((p) => shownPipeline(p)).join(", ") || "none yet";
     const wanted = name.trim().toLowerCase();
     if (!wanted) {
-      await this.tell(`${command} <pipeline>. Pipelines: ${pipelines.map((p) => p.name).join(", ") || "none yet"}`);
+      await this.tell(`${command} <pipeline>. Pipelines: ${listed()}`);
       return null;
     }
-    const exact = pipelines.filter((p) => p.name.toLowerCase() === wanted);
+    const exact = pipelines.filter((p) => p.name.toLowerCase() === wanted || shownPipeline(p).toLowerCase() === wanted);
     // M74-T2c2: or by its acronym (`app/pipeline` for one in an App), as a text names it.
-    const apps = new Map((await appResources.list(this.prisma.client, { userId }, { select: { appId: true, acronym: true } })).map((a) => [a.appId, a.acronym]));
+    const apps = new Map(
+      (await appResources.list(this.prisma.client, { userId }, { select: { appId: true, acronym: true } })).map((a) => [
+        a.appId,
+        a.acronym,
+      ]),
+    );
     const byAcronym = pipelines.filter((p) => p.acronym === wanted || (p.appId !== null && `${apps.get(p.appId)}/${p.acronym}` === wanted));
     const named = exact.length ? exact : byAcronym;
     const found = named.length ? named : pipelines.filter((p) => p.name.toLowerCase().startsWith(wanted));
     if (found.length !== 1) {
-      const which = found.length ? `"${name}" could be: ${found.map((p) => p.name).join(", ")}` : `No pipeline "${name}"`;
-      await this.tell(`${which}. Pipelines: ${pipelines.map((p) => p.name).join(", ") || "none yet"}`);
+      const which = found.length ? `"${name}" could be: ${found.map((p) => shownPipeline(p)).join(", ")}` : `No pipeline "${name}"`;
+      await this.tell(`${which}. Pipelines: ${listed()}`);
       return null;
     }
-    return found[0];
+    return { pipelineId: found[0].pipelineId, name: shownPipeline(found[0]) };
   }
 
   private async run(userId: string, name: string): Promise<void> {
@@ -293,7 +302,7 @@ export class TelegramBot {
         where: { userId },
         orderBy: { startedAt: "desc" },
         take: 5,
-        include: { pipelineVersion: { select: { pipeline: { select: { name: true } } } } },
+        include: { pipelineVersion: { select: { pipeline: { select: PIPELINE_SHOWN } } } },
       }),
     ]);
     const lines = [
@@ -302,7 +311,7 @@ export class TelegramBot {
       ...(recent.length ? ["", "Last runs:"] : []),
       ...recent.map(
         (r) =>
-          `• ${r.pipelineVersion.pipeline.name}: ${r.status} (${r.trigger}, ${r.startedAt.toISOString().slice(0, 16).replace("T", " ")} UTC)`,
+          `• ${shownPipeline(r.pipelineVersion.pipeline)}: ${r.status} (${r.trigger}, ${r.startedAt.toISOString().slice(0, 16).replace("T", " ")} UTC)`,
       ),
     ];
     await this.say({ text: lines.join("\n"), buttons: this.open("/", "Open Storm") });

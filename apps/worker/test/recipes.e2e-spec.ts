@@ -144,7 +144,7 @@ describe("recipes and job postings", () => {
     throw new Error(`Timed out waiting for ${what}`);
   };
 
-  const SEARCH = (query = "net", timeoutSeconds = 30) => `name: Jobs
+  const SEARCH = (query = "net", timeoutSeconds = 30) => `title: Jobs
 steps:
   - id: search
     type: browser.extract
@@ -238,7 +238,7 @@ steps:
 
   it("browser.details skips links off the site, and fails saying so when no page has the detail fields", async () => {
     await saveRecipe({ ...boardRecipe(), detail: { link: "url", fields: { description: { selector: ".description", required: true } } } });
-    const details = (items: string) => `name: Details
+    const details = (items: string) => `title: Details
 steps:
   - id: more
     type: browser.details
@@ -426,7 +426,7 @@ steps:
   });
 
   describe("M9-T2: teach mode", () => {
-    const TEACH = () => `name: Teach
+    const TEACH = () => `title: Teach
 steps:
   - id: teach
     type: browser.teach

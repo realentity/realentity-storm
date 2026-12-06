@@ -7,7 +7,7 @@ import { ExecutorRegistry } from "../src/runner/step-executor";
 import { Counting, createVersion } from "./support/test-steps";
 
 const APP = (name: string) => `
-name: ${name}
+title: ${name}
 types:
   Incident:
     key: id
@@ -17,7 +17,7 @@ needs:
 `;
 
 const TELL = (app: string) => `
-name: Tell ${app}
+title: Tell ${app}
 app: ${acronymFromTitle(app)}
 steps:
   - id: tell

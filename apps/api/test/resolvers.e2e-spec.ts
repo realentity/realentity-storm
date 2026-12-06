@@ -34,7 +34,7 @@ describe("the resolvers of Apps and pipelines: only the owner's (M74)", () => {
       db.client,
       owner,
       { kind: "app", id: app.id },
-      { version: 1, definition: { name }, source: `name: ${name}\n` },
+      { version: 1, definition: { title: name }, source: `title: ${name}\n` },
     );
     return apps.update(db.client, owner, { kind: "app", id: app.id }, { currentVersionId: version.appVersionId });
   };
@@ -44,7 +44,7 @@ describe("the resolvers of Apps and pipelines: only the owner's (M74)", () => {
       db.client,
       owner,
       { kind: "pipeline", id: pipeline.id },
-      { version: 1, definition: { name }, policy: {} },
+      { version: 1, definition: { title: name }, policy: {} },
     );
     return pipelines.update(db.client, owner, { kind: "pipeline", id: pipeline.id }, { currentVersionId: version.pipelineVersionId });
   };

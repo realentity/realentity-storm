@@ -1,5 +1,5 @@
-import { type ScheduledStart } from "@realentity/storm-db";
-import { type ScheduledStartView } from "@realentity/storm-shared";
+import { PIPELINE_SHOWN, type ScheduledStart } from "@realentity/storm-db";
+import { type ScheduledStartView, shownPipeline } from "@realentity/storm-shared";
 import { Controller, Delete, Get, HttpCode, NotFoundException, Param, ParseUUIDPipe, Query } from "@nestjs/common";
 import { CurrentUser, type AuthenticatedUser } from "../auth/public.decorator";
 import { PrismaService } from "../database/prisma.service";
@@ -13,10 +13,13 @@ export class ScheduledStartsController {
   constructor(private readonly prisma: PrismaService) {}
 
   @Get()
-  async list(@CurrentUser() user: AuthenticatedUser, @Query("pipelineId", new ParseUUIDPipe({ optional: true })) pipelineId?: string): Promise<ScheduledStartView[]> {
+  async list(
+    @CurrentUser() user: AuthenticatedUser,
+    @Query("pipelineId", new ParseUUIDPipe({ optional: true })) pipelineId?: string,
+  ): Promise<ScheduledStartView[]> {
     const rows = await this.prisma.client.scheduledStart.findMany({
       where: { userId: user.userId, ...(pipelineId ? { pipelineId } : {}) },
-      include: { pipeline: { select: { name: true } } },
+      include: { pipeline: { select: PIPELINE_SHOWN } },
       orderBy: [{ status: "asc" }, { fireAt: "desc" }],
       take: LISTED,
     });
@@ -38,7 +41,7 @@ function view(row: ScheduledStart & { pipeline: { name: string } }): ScheduledSt
   return {
     scheduledStartId: row.scheduledStartId,
     pipelineId: row.pipelineId,
-    pipeline: row.pipeline.name,
+    pipeline: shownPipeline(row.pipeline),
     key: row.key,
     fireAt: row.fireAt.toISOString(),
     status: row.status,

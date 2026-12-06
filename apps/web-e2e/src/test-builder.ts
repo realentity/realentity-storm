@@ -114,8 +114,8 @@ function answer(request: SentRequest) {
     const agreed = texts.map((t) => /\bagreed: propose it(?: as ([^.]+))?/i.exec(t)).filter((m) => m !== null);
     const nameNow = agreed.slice(0, -1).reduce((name, m) => m[1]?.trim() ?? name, named);
     const to = agreed.at(-1)![1]?.trim() ?? nameNow;
-    // Its pipelines keep their names, in the App under its new one.
-    const pipelines = chatApp(nameNow, named).pipelines.map((p) => ({ ...(p as object), app: to }));
+    // Its pipelines keep their titles, in the App by its acronym (its first name's, which a rename keeps).
+    const { pipelines } = chatApp(nameNow, named);
     const input = { ...chatApp(to, named), pipelines, changes: agreed.length > 1 ? nameNow : null };
     return Promise.resolve({ content: [{ type: "tool_use", id: "toolu_run_app", name: "propose_app", input }], stopReason: "tool_use", usage });
   }
@@ -140,26 +140,24 @@ function answer(request: SentRequest) {
     return Promise.resolve({ content: [{ type: "text", text: "Which place should I add?" }], stopReason: "end_turn", usage });
   }
   // M72-T4: the change made at its place with edit_part, on the pipeline as shown (the editor's draft first).
-  // M74-T2c1: the pipeline as shown says `title:` (one written before, `name:`).
-  const parsed = parse(shown) as { title?: string; name?: string; steps: { id: string; with: Record<string, unknown> }[] };
-  const pipeline = { ...parsed, name: parsed.title ?? parsed.name ?? "" };
+  const pipeline = parse(shown) as { title: string; steps: { id: string; with: Record<string, unknown> }[] };
   const search = pipeline.steps.find((s) => s.id === "search");
   const edits = search ? [{ op: "set", at: "steps.search.with.query", value: `${String(search.with.query)} ${place}` }] : [];
   if (search && /, as planned$/i.test(texts.at(-1) ?? "")) {
-    const touches = [{ part: pipeline.name, at: ["steps.search.with.query"] }];
+    const touches = [{ part: pipeline.title, at: ["steps.search.with.query"] }];
     const plan = { summary: `Searches in ${place} too.`, pipelines: [], changes: [`search in ${place} too`], touches };
     const all = [...edits, { op: "add", at: "description", value: `Searches in ${place}` }];
     return Promise.resolve({
       content: [
         { type: "tool_use", id: "toolu_plan", name: "state_plan", input: plan },
-        { type: "tool_use", id: "toolu_planned", name: "edit_part", input: { summary: `Also search in ${place}`, part: pipeline.name, edits: all } },
+        { type: "tool_use", id: "toolu_planned", name: "edit_part", input: { summary: `Also search in ${place}`, part: pipeline.title, edits: all } },
       ],
       stopReason: "tool_use",
       usage,
     });
   }
   return Promise.resolve({
-    content: [{ type: "tool_use", id: "toolu_e2e", name: "edit_part", input: { summary: `Also search in ${place}`, part: pipeline.name, edits } }],
+    content: [{ type: "tool_use", id: "toolu_e2e", name: "edit_part", input: { summary: `Also search in ${place}`, part: pipeline.title, edits } }],
     stopReason: "tool_use",
     usage,
   });

@@ -192,9 +192,6 @@ function usesOf(app: AppDefinition): string[] {
     .sort();
 }
 
-/** A pipeline's name without its App's ("Releases · Watch" is "Watch"): an App's pipelines may be named either way. */
-const shortName = (name: string) => name.replace(/^.+? · /, "");
-
 /**
  * Steps of the proposal that stand in for one of the example's, the same design (by step type: the one it stands in
  * for). A reply drafted in its thread where the example writes the text itself; not the other way round, since a draft
@@ -232,7 +229,7 @@ function triggerShape(
   if (trigger === "manual" || !("on" in trigger)) return trigger;
   const { description: _, ...shown } = trigger as typeof trigger & { description?: string };
   if (shown.on === "run.finished")
-    return { ...shown, pipeline: shortName(Object.hasOwn(titles, shown.pipeline) ? titles[shown.pipeline] : shown.pipeline) };
+    return { ...shown, pipeline: Object.hasOwn(titles, shown.pipeline) ? titles[shown.pipeline] : shown.pipeline };
   if (shown.on === "entity.changed" && shown.field) {
     const type = app?.types[shown.type];
     const kind = type?.stages?.field === shown.field ? "stage" : type?.fields[shown.field]?.type;

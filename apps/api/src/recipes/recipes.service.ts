@@ -118,7 +118,7 @@ export class RecipesService {
     const pipelineName = `Teach ${name}`;
     // JSON is YAML: the compiler checks it like any pipeline (the url on the recipe's site is checked by the step).
     const source = JSON.stringify({
-      name: pipelineName,
+      title: pipelineName,
       description: `Teach mode for the recipe ${name}: you show the list in the live browser, then check what it reads.`,
       steps: [
         {
@@ -143,7 +143,7 @@ export class RecipesService {
     if (!latest) throw new NotFoundException(`There is no recipe ${name}`);
     const pipelineName = `Try ${name}`;
     const source = JSON.stringify({
-      name: pipelineName,
+      title: pipelineName,
       description: `Tries the recipe ${name} from its page: a dry run that reads the list and changes nothing.`,
       steps: [
         { id: "read", type: "browser.extract", with: { recipes: [name], params: body.params, maxItems: body.maxItems } },

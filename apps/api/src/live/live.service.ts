@@ -1,5 +1,12 @@
-import { Integrations, pipelines } from "@realentity/storm-db";
-import { type CompiledDefinition, type LiveView, type LiveWindow, type ServerEnv, type TakeoverView } from "@realentity/storm-shared";
+import { Integrations, PIPELINE_SHOWN, pipelines } from "@realentity/storm-db";
+import {
+  type CompiledDefinition,
+  type LiveView,
+  type LiveWindow,
+  type ServerEnv,
+  shownPipeline,
+  type TakeoverView,
+} from "@realentity/storm-shared";
 import { StepCatalog } from "@realentity/storm-steps";
 import { ConflictException, Inject, Injectable, NotFoundException } from "@nestjs/common";
 import { createReadStream, type ReadStream } from "node:fs";
@@ -57,8 +64,16 @@ export class LiveService {
    */
   private async window(userId: string, runId: string, pipelineVersionId: string, active: boolean, control: boolean): Promise<LiveWindow> {
     const [running, screenshot] = await Promise.all([
-      this.prisma.client.step.findFirst({ where: { runId, status: "RUNNING" }, orderBy: { startedAt: "desc" }, select: { stepKey: true, type: true } }),
-      this.prisma.client.artifact.findFirst({ where: { runId, kind: "screenshot" }, orderBy: { dateCreated: "desc" }, select: { artifactId: true } }),
+      this.prisma.client.step.findFirst({
+        where: { runId, status: "RUNNING" },
+        orderBy: { startedAt: "desc" },
+        select: { stepKey: true, type: true },
+      }),
+      this.prisma.client.artifact.findFirst({
+        where: { runId, kind: "screenshot" },
+        orderBy: { dateCreated: "desc" },
+        select: { artifactId: true },
+      }),
     ]);
     let open = active && control;
     if (active && running && !open) {
@@ -95,14 +110,14 @@ export class LiveService {
   async waiting(userId: string): Promise<TakeoverListItem[]> {
     const takeovers = await this.prisma.client.takeover.findMany({
       where: { status: { in: [...WAITING] }, run: { userId } },
-      include: { run: { include: { pipelineVersion: { include: { pipeline: { select: { name: true } } } } } } },
+      include: { run: { include: { pipelineVersion: { include: { pipeline: { select: PIPELINE_SHOWN } } } } } },
       orderBy: { requestedAt: "asc" },
     });
     const { takeoverTimeoutMinutes } = await this.integrations.runLimits(userId);
     return takeovers.map((t) => ({
       ...takeoverView(t, takeoverTimeoutMinutes),
       runId: t.runId,
-      pipelineName: t.run.pipelineVersion.pipeline.name,
+      pipelineName: shownPipeline(t.run.pipelineVersion.pipeline),
     }));
   }
 

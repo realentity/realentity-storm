@@ -17,14 +17,14 @@ import { createTestApp, type TestApp } from "./support/test-app";
 
 const YEAR = "      year: { type: number }\n";
 const AUTHOR = "      author: { type: text }\n";
-const appSource = (name: string, fields = "", run = "") => `name: ${name}
+const appSource = (name: string, fields = "", run = "") => `title: ${name}
 types:
   Book:
     key: title
     fields:
       title: { type: text, required: true }
 ${fields}${run ? `pages:\n  - list: Book\n    actions:\n      - { label: Start, run: ${run} }\n` : ""}`;
-const pipelineSource = (name: string, app: string | null, text = "First", more = "") => `name: ${name}
+const pipelineSource = (name: string, app: string | null, text = "First", more = "") => `title: ${name}
 ${app ? `app: ${acronymFromTitle(app)}\n` : ""}${more}steps:
   - id: tell
     type: notify.telegram

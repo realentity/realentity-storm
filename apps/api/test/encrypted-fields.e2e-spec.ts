@@ -5,7 +5,7 @@ import type request from "supertest";
 import { createTestApp, type TestApp } from "./support/test-app";
 
 const APP = (valueField: string) => `
-name: Deploy
+title: Deploy
 types:
   Secret:
     key: name

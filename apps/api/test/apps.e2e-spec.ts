@@ -14,7 +14,7 @@ import type request from "supertest";
 import { createTestApp, type TestApp } from "./support/test-app";
 
 const APP = `
-name: Job Search
+title: Job Search
 icon: briefcase
 types:
   Job:
@@ -30,7 +30,7 @@ types:
 `;
 
 const DISCOVERY = `
-name: Job discovery
+title: Job discovery
 app: job_search
 policy: { allowedDomains: [jobs.example.com] }
 steps:
@@ -81,7 +81,7 @@ describe("apps", () => {
     const app = await createApp();
     expect(app).toMatchObject({ name: "Job Search", icon: "briefcase", version: 1, types: [{ name: "Job", entities: 0 }], pipelines: [] });
     // M74-T2c1: with the acronym it was given, written in after its title.
-    expect(app.source).toBe(APP.replace("name: Job Search\n", "name: Job Search\nacronym: job_search\n"));
+    expect(app.source).toBe(APP.replace("title: Job Search\n", "title: Job Search\nacronym: job_search\n"));
 
     await agent.post("/api/pipelines").send({ source: DISCOVERY }).expect(201);
     const next = (
@@ -104,11 +104,11 @@ describe("apps", () => {
     // M74-T2c1: a title may repeat (another acronym is made); an acronym taken may not.
     const twin = (await agent.post("/api/apps").send({ source: APP }).expect(201)).body as AppDetailView;
     expect(twin.acronym).toBe("job_search_2");
-    await agent.post("/api/apps").send({ source: APP.replace("name: Job Search\n", "name: Job Search\nacronym: job_search\n") }).expect(409);
+    await agent.post("/api/apps").send({ source: APP.replace("title: Job Search\n", "title: Job Search\nacronym: job_search\n") }).expect(409);
     await agent.delete(`/api/apps/${twin.appId}`).expect(204);
     const invalid = await agent
       .post("/api/apps")
-      .send({ source: "name: Bad\ntypes:\n  Job: { key: id, fields: { url: { type: url } } }" })
+      .send({ source: "title: Bad\ntypes:\n  Job: { key: id, fields: { url: { type: url } } }" })
       .expect(400);
     expect((invalid.body as AppSaveRefusal).errors).toEqual([{ path: "types.Job.key", message: '"id" is not one of the fields', line: 3 }]);
   });
@@ -190,7 +190,7 @@ describe("apps", () => {
     const renamed = (
       await agent
         .put(`/api/apps/${app.appId}`)
-        .send({ source: APP.replace("name: Job Search", "name: Jobs") })
+        .send({ source: APP.replace("title: Job Search", "title: Jobs") })
         .expect(200)
     ).body as AppDetailView;
     expect(renamed).toMatchObject({ name: "Jobs", version: 2, pipelines: [expect.objectContaining({ pipelineId: pipeline.pipelineId })] });
@@ -208,7 +208,7 @@ describe("apps", () => {
     const alone = (
       await agent
         .post("/api/pipelines")
-        .send({ source: "name: Alone\nsteps:\n  - id: tell\n    type: notify.telegram\n    with: { text: Hi }\n" })
+        .send({ source: "title: Alone\nsteps:\n  - id: tell\n    type: notify.telegram\n    with: { text: Hi }\n" })
         .expect(201)
     ).body as PipelineDetailView;
     expect(alone.app).toBeNull();
@@ -227,7 +227,7 @@ describe("apps", () => {
       ).body as AppCheckView;
 
     // Not YAML: its line.
-    const broken = await check("name: Bills\ntypes:\n  Bill: { key: id\n");
+    const broken = await check("title: Bills\ntypes:\n  Bill: { key: id\n");
     expect(broken.ok).toBe(false);
     expect(broken.errors[0]).toMatchObject({ path: "" });
     expect(broken.errors[0].line).toBeGreaterThanOrEqual(3);
@@ -317,7 +317,7 @@ describe("apps", () => {
     expect(sample.list.rows[0].value.currency).toBe("EUR");
 
     await agent.post("/api/apps/preview").send({ source: draft, type: "Nope" }).expect(404);
-    await agent.post("/api/apps/preview").send({ source: "name: x\n", type: "Job" }).expect(400);
+    await agent.post("/api/apps/preview").send({ source: "title: x\n", type: "Job" }).expect(400);
     await agent.post("/api/apps/preview").send({ source: draft, type: "Job", appId: "00000000-0000-4000-8000-000000000000" }).expect(404);
     expect(await db.client.appVersion.count({ where: { appId: app.appId } })).toBe(1);
   });
@@ -359,7 +359,7 @@ describe("apps", () => {
     const pipeline = (
       await agent
         .post("/api/pipelines")
-        .send({ source: "name: Feed\nsteps:\n  - { id: tell, type: notify.telegram, with: { text: hi } }" })
+        .send({ source: "title: Feed\nsteps:\n  - { id: tell, type: notify.telegram, with: { text: hi } }" })
         .expect(201)
     ).body as PipelineDetailView;
     const run = await db.client.run.create({

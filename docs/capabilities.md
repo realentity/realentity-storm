@@ -55,7 +55,8 @@ steps:
 
 A pipeline's **title** is what you read and may change; titles may repeat. Its **acronym** (`snake_case`, unique among
 your pipelines) is its key: left out, Storm makes one from the title when it is first saved and writes it in; a save
-with another one is refused. (`name:` is still read as `title:`.)
+with another one is refused. Outside its App (runs, the inbox, Telegram) it is shown under its App's title too:
+"Tables · Growth".
 
 ### 2.1 References
 
@@ -472,8 +473,7 @@ A pipeline's key is its acronym (`compare-favorites` is read as `compare_favorit
 id. `app:` also takes the App's `needs` (its slots, §2.6). The App's acronym (`acronym:` under `app:`, else made from
 its title) is written into the App, and its pipelines belong to it by it; a copy gets a free one (`lockbox_2`). A pipeline's
 acronym is free among all of your pipelines, so one taken already gets a free one (`sync_2`) and what in the file names
-it follows; one that replaces a pipeline of yours keeps that one's. A pipeline is saved under its own `title` (M74-T2c3: titles may repeat; a
-file from before with `fullTitle` has that as its title).
+it follows; one that replaces a pipeline of yours keeps that one's. A pipeline is saved under its own `title` (titles may repeat).
 
 **Naming another pipeline.** A reference (a button's `run:`, `run.finished`'s and `flow.later`'s `pipeline`) is a
 pipeline's acronym: bare, it is one of the same App (else one of no App; a pipeline of no App names only those); `app/pipeline` names another App's (`bills/due_soon`). Acronyms never change, so a new

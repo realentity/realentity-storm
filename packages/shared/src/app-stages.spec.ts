@@ -11,7 +11,7 @@ import {
 } from "./app-stages";
 import { checkAppSource } from "./app-source";
 
-const SOURCE = `name: Jobs
+const SOURCE = `title: Jobs
 types:
   Job:
     key: url
