@@ -136,7 +136,7 @@ describe("facts about the user", () => {
     await db.close();
   });
 
-  const APPLY = (name = "Apply") => `name: ${name}
+  const APPLY = (name = "Apply") => `title: ${name}
 policy: { allowedDomains: [ats.localhost] }
 steps:
   - id: map

@@ -1,7 +1,6 @@
 import { isMap, isScalar, isSeq, parse } from "yaml";
 import { z } from "zod";
 import { appAcronym, readPipelineRef } from "./app";
-import { titleKeyOf } from "./app-designer";
 import { editAppSource } from "./app-source";
 import { acronymFromTitle, freeAcronym } from "./storm-signature";
 import { type BundleDocument } from "./bundle";
@@ -155,7 +154,6 @@ export function freeNames(documents: BundleDocument[], taken: { apps: string[]; 
         if (to && isScalar(value)) value.value = to;
       };
       const root = doc.contents;
-      titleKeyOf(doc);
       if (document.kind === "app") set(root, "title", renamed(apps));
       if (document.kind === "pipeline") {
         set(root, "app", renamed(acronyms));

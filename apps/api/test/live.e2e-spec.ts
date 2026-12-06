@@ -31,7 +31,7 @@ describe("live view and takeover", () => {
     const pipeline = await db.client.pipeline.create({ data: { userId, name: "Account", acronym: acronymFromTitle("Account")! } });
     versionId = (
       await db.client.pipelineVersion.create({
-        data: { pipelineId: pipeline.pipelineId, version: 1, definition: { name: "Account", steps: [] }, policy: {}, savedAt: new Date() },
+        data: { pipelineId: pipeline.pipelineId, version: 1, definition: { title: "Account", steps: [] }, policy: {}, savedAt: new Date() },
       })
     ).pipelineVersionId;
   });
@@ -88,7 +88,7 @@ describe("live view and takeover", () => {
       { id: "quiet", type: "browser.open", with: { url: "https://jobs.bg/" } },
     ];
     const version = await db.client.pipelineVersion.create({
-      data: { pipelineId: pipeline.pipelineId, version: 1, definition: { name: "Watch", steps }, policy: {}, savedAt: new Date() },
+      data: { pipelineId: pipeline.pipelineId, version: 1, definition: { title: "Watch", steps }, policy: {}, savedAt: new Date() },
     });
     const { runId } = await db.client.run.create({ data: { userId, pipelineVersionId: version.pipelineVersionId, trigger: "manual", status: "RUNNING", headed: true } });
     const step = (stepKey: string, type: string) => db.client.step.create({ data: { runId, stepKey, type, status: "RUNNING", startedAt: new Date() } });

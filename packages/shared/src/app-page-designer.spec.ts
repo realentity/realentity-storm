@@ -2,7 +2,7 @@ import { exampleYaml } from "./example-files";
 import { addPage, moveListPage, removePage, setPageProperty } from "./app-page-designer";
 import { checkAppSource } from "./app-source";
 
-const SOURCE = `name: Bills
+const SOURCE = `title: Bills
 types:
   Bill:
     key: id

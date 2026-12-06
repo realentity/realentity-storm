@@ -23,11 +23,11 @@ const BOOK = {
     author: { type: "text" },
   },
 };
-const READING = { name: "Reading list", icon: "book", types: { Book: BOOK } };
+const READING = { title: "Reading list", icon: "book", types: { Book: BOOK } };
 /** The App with one field more. */
 const withField = (field: string, app = READING) => ({ ...app, types: { Book: { ...app.types.Book, fields: { ...app.types.Book.fields, [field]: { type: "text" } } } } });
 const COLLECT = {
-  name: "Book feed",
+  title: "Book feed",
   app: "reading_list",
   policy: { allowedDomains: ["books.example.org"] },
   steps: [
@@ -93,10 +93,10 @@ describe("App drafts (M72-T2)", () => {
   };
 
   // M72-T10 (references by id): the App is saved ahead of its pipelines; what they name of each other is bound among them.
-  // M74-T2c2: the model names them by title until T2d; the builder writes their acronyms.
+  // M74-T2c2: by their acronyms.
   it("Save all binds the App's buttons and its pipelines' triggers to the pipelines it saves, by id", async () => {
-    const withButton = { ...READING, pages: [{ list: "Book", actions: [{ label: "Fetch", run: "Book feed" }] }] };
-    const after = { name: "After the feed", app: "reading_list", trigger: { on: "run.finished", pipeline: "Book feed" }, steps: [{ id: "read", type: "data.read", with: { type: "Book" } }] };
+    const withButton = { ...READING, pages: [{ list: "Book", actions: [{ label: "Fetch", run: "book_feed" }] }] };
+    const after = { title: "After the feed", app: "reading_list", trigger: { on: "run.finished", pipeline: "book_feed" }, steps: [{ id: "read", type: "data.read", with: { type: "Book" } }] };
     llm.answer(proposeApp(withButton, [after, COLLECT]), say("Here it is."));
     const chat = await send((await briefedChat()).chatId, "Keep my books.");
     await saveApp(chat).expect(201);
@@ -227,9 +227,9 @@ describe("App drafts (M72-T2)", () => {
     const [open] = await drafts();
 
     // Refused: an App that doesn't hold, and one under another name (a new App's draft is found by its name).
-    const broken = await agent.post(`/api/app-drafts/${open.draftId}/versions`).send({ source: "name: Reading list\ntypes: {}\n" }).expect(400);
+    const broken = await agent.post(`/api/app-drafts/${open.draftId}/versions`).send({ source: "title: Reading list\ntypes: {}\n" }).expect(400);
     expect((broken.body as { message: string }).message).toBe("The App doesn't hold together");
-    const renamed = await agent.post(`/api/app-drafts/${open.draftId}/versions`).send({ source: JSON.stringify({ ...READING, name: "Books" }) }).expect(400);
+    const renamed = await agent.post(`/api/app-drafts/${open.draftId}/versions`).send({ source: JSON.stringify({ ...READING, title: "Books" }) }).expect(400);
     expect((renamed.body as { message: string }).message).toContain(`A draft keeps its App's name ("Reading list")`);
 
     const byHand = (await agent.post(`/api/app-drafts/${open.draftId}/versions`).send({ source: JSON.stringify(withField("isbn")) }).expect(201)).body as AppDraftView;
@@ -274,7 +274,7 @@ describe("App drafts (M72-T2)", () => {
   });
 
   it("a field renamed with the pipeline that uses it: saved together, though the saved pipeline alone would break", async () => {
-    const list = { name: "By author", app: "reading_list", steps: [{ id: "books", type: "data.read", with: { type: "Book", sort: "author" } }] };
+    const list = { title: "By author", app: "reading_list", steps: [{ id: "books", type: "data.read", with: { type: "Book", sort: "author" } }] };
     llm.answer(proposeApp(READING, [list]), say("Here it is."));
     await saveApp(await send((await briefedChat()).chatId, "List my books.")).expect(201);
     const { appId } = await db.client.app.findFirstOrThrow({ where: { userId, name: "Reading list" } });
@@ -417,7 +417,7 @@ describe("App drafts (M72-T2)", () => {
 
   // M74-T2c1: titles may repeat; what is replaced is decided by id only.
   it("never replaces another App's pipeline of the same title: this App's is a new one beside it", async () => {
-    await agent.post("/api/apps").send({ source: JSON.stringify({ ...READING, name: "Other list" }) }).expect(201);
+    await agent.post("/api/apps").send({ source: JSON.stringify({ ...READING, title: "Other list" }) }).expect(201);
     const theirs = (await agent.post("/api/pipelines").send({ source: JSON.stringify({ ...COLLECT, app: "other_list" }) }).expect(201)).body as { pipelineId: string };
     llm.answer(proposeApp(READING, [COLLECT]), say("Here it is."));
     const proposed = await send((await briefedChat()).chatId, "Keep my books.");
@@ -437,7 +437,7 @@ describe("App drafts (M72-T2)", () => {
     llm.answer(changeApp({ ...READING, types: { Book: { ...BOOK, fields: { ...fields, writer: author } } } }, [{ ...COLLECT, description: "New books" }]), say("Renamed."));
     const changed = await send((await newChat({ appId })).chatId, "Call the author the writer.");
     // Saved by hand since, and it uses the field.
-    const list = { name: "By author", app: "reading_list", steps: [{ id: "books", type: "data.read", with: { type: "Book", sort: "author" } }] };
+    const list = { title: "By author", app: "reading_list", steps: [{ id: "books", type: "data.read", with: { type: "Book", sort: "author" } }] };
     await agent.post("/api/pipelines").send({ source: JSON.stringify(list) }).expect(201);
     const refused = await saveApp(changed).expect(409);
     expect((refused.body as { message: string }).message).toContain('It would break "By author"');
@@ -448,7 +448,7 @@ describe("App drafts (M72-T2)", () => {
 
   describe("an App renamed while its draft is open", () => {
     const rename = (appId: string, app: object = READING) =>
-      agent.put(`/api/apps/${appId}`).send({ source: JSON.stringify({ ...app, name: "My books" }) }).expect(200);
+      agent.put(`/api/apps/${appId}`).send({ source: JSON.stringify({ ...app, title: "My books" }) }).expect(200);
     const apps = async () => (await db.client.app.findMany({ where: { userId } })).map((a) => [a.appId, a.name]);
     const outcome = (response: { status: number; body: unknown }) => ({ status: response.status, message: (response.body as { message?: string }).message });
 
@@ -468,7 +468,7 @@ describe("App drafts (M72-T2)", () => {
 
     it("saved from the Apps page with a pipeline changed: still that App's pipeline; one the draft didn't change gets no version", async () => {
       const appId = await savedApp();
-      const other = { ...COLLECT, name: "Book feed 2" };
+      const other = { ...COLLECT, title: "Book feed 2" };
       await agent.post("/api/pipelines").send({ source: JSON.stringify(other) }).expect(201);
       llm.answer(changeApp(withField("year"), [{ ...COLLECT, description: "New books" }, other]), say("Added."));
       await send((await newChat({ appId })).chatId, "Add the year.");
@@ -509,7 +509,7 @@ describe("App drafts (M72-T2)", () => {
       const [open] = await drafts();
       const versions = `/api/app-drafts/${open.draftId}/versions`;
       await agent.post(versions).send({ source: JSON.stringify(withField("isbn")) }).expect(400);
-      await agent.post(versions).send({ source: JSON.stringify({ ...withField("isbn"), name: "My books" }) }).expect(201);
+      await agent.post(versions).send({ source: JSON.stringify({ ...withField("isbn"), title: "My books" }) }).expect(201);
     });
   });
 
@@ -524,7 +524,7 @@ describe("App drafts (M72-T2)", () => {
     const later = await newChat({ appId });
     llm.answer(changeApp(withField("pages"), [{ ...COLLECT, description: "New books" }], "The pages"), say("Added."));
     await send(later.chatId, "Add the pages.");
-    llm.answer(proposeApp({ ...READING, name: "Films", types: { Film: BOOK } }, [], "Films"), say("Here."));
+    llm.answer(proposeApp({ ...READING, title: "Films", types: { Film: BOOK } }, [], "Films"), say("Here."));
     const films = await send((await briefedChat()).chatId, "And my films.");
 
     // As it was before drafts: the proposals on the messages only.

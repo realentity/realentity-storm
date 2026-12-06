@@ -11,7 +11,7 @@ import { holding, waiting } from "./support/holding";
 import { createTestApp, type TestApp } from "./support/test-app";
 
 const NOTE = "      note: { type: text, mine: true }\n";
-const PAPERS = `name: Papers
+const PAPERS = `title: Papers
 types:
   Paper:
     key: title
@@ -134,7 +134,7 @@ describe("an App saved while its data changes", () => {
   });
 
   it("changes of the data run beside each other; another App's, and what isn't the data, never wait", async () => {
-    const named = PAPERS.replace("name: Papers", "name: Others");
+    const named = PAPERS.replace("title: Papers", "title: Others");
     const other = ((await agent.post("/api/apps").send({ source: named }).expect(201)).body as AppDetailView).appId;
     const change = await holding(db.client, shared);
     expect((await setValues({ note: "Beside" })).status).toBe(200);

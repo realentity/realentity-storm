@@ -4,12 +4,12 @@ import type request from "supertest";
 import { createTestApp, type TestApp } from "./support/test-app";
 
 const app = (name: string) => ({
-  name,
+  title: name,
   icon: "book",
   types: { Book: { key: "url", title: "title", fields: { url: { type: "url", required: true }, title: { type: "text", required: true } } } },
 });
 const feed = (name: string, appName?: string) => ({
-  name,
+  title: name,
   ...(appName ? { app: acronymFromTitle(appName)! } : {}),
   policy: { allowedDomains: ["books.example.org"] },
   steps: [

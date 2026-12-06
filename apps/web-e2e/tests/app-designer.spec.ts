@@ -91,7 +91,7 @@ test("the designer leaves the types alone while the YAML has errors", async ({ p
   await page.goto("/apps/new");
   await page.getByTestId("start-empty").click();
   await page.getByTestId("tab-yaml").click();
-  await page.getByTestId("app-source").fill("name: Broken\ntypes:\n  Item: { key: name\n");
+  await page.getByTestId("app-source").fill("title: Broken\ntypes:\n  Item: { key: name\n");
   await page.getByTestId("tab-types").click();
   await expect(page.getByTestId("types-tab")).toContainText("fix them on the YAML tab");
   await expect(page.getByTestId("add-field")).toHaveCount(0);
@@ -301,7 +301,7 @@ test("a type from a pasted sample: rows kept, renamed, into a new type and an ex
 test("imports an App with its pipeline from a YAML file, and exports it back", async ({ page }) => {
   const name = unique("Shelf");
   const app = `# books on the shelf
-name: ${name}
+title: ${name}
 icon: book
 types:
   Book:
@@ -310,7 +310,7 @@ types:
       isbn: { type: text, required: true }
       title: { type: text }
 `;
-  const pipeline = (pipelineName: string) => `name: ${pipelineName}
+  const pipeline = (pipelineName: string) => `title: ${pipelineName}
 app: ${acronymOf(name)}
 steps:
   - id: save
@@ -369,7 +369,7 @@ steps:
 // M37-E2: the preview is the page saved: what is dragged and clicked on it is on the App's list after Save
 test("the page's preview, with its entities: a column dragged, a sort and a group clicked, as saved", async ({ page }) => {
   const name = unique("Drives");
-  const app = `name: ${name}
+  const app = `title: ${name}
 types:
   Drive:
     key: id
@@ -393,7 +393,7 @@ types:
 
   const pipeline = await createPipeline(
     page,
-    `name: ${unique("Drives in")}
+    `title: ${unique("Drives in")}
 app: ${acronymOf(name)}
 steps:
   - id: save
@@ -530,7 +530,7 @@ test("the designer sets a list of text's options, and a list page's chips, contr
   await page.goto("/apps/new");
   await page.getByTestId("start-empty").click();
   await page.getByTestId("tab-yaml").click();
-  await page.getByTestId("app-source").fill(`name: ${name}
+  await page.getByTestId("app-source").fill(`title: ${name}
 types:
   Memo:
     key: id
@@ -653,14 +653,14 @@ test("a first App and pipeline say where to start and what each tab holds", asyn
 
   await page.goto("/pipelines/new");
   await page.getByTestId("pipeline-tab-yaml").click();
-  await page.getByTestId("pipeline-source").fill("name: Empty\nsteps: []\n");
+  await page.getByTestId("pipeline-source").fill("title: Empty\nsteps: []\n");
   await page.getByTestId("pipeline-tab-cards").click();
   await expect(page.getByTestId("no-steps")).toContainText("No steps yet");
   await expect(page.getByTestId("tab-intro")).toContainText("same pipeline");
 });
 
 // M72-T7e: a save never changes data: one that the data doesn't allow says why, and changes nothing
-const SHELF = (name: string, fields: string, states = "[new, read, done]") => `name: ${name}
+const SHELF = (name: string, fields: string, states = "[new, read, done]") => `title: ${name}
 types:
   Book:
     key: id

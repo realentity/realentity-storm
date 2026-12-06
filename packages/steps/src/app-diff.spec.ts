@@ -10,7 +10,7 @@ const TASK = {
   stages: { field: "status", initial: "new", states: ["new", "doing", "done"], moves: [{ from: "new", to: ["doing"] }, { from: "doing", to: ["done"] }] },
   fields: { name: { type: "text", required: true }, notes: { type: "longtext" }, due: { type: "date" } },
 };
-const app = (type: object = {}, extra: object = {}) => AppDefinitionSchema.parse({ name: "Tasks", types: { Task: { ...TASK, ...type } }, ...extra });
+const app = (type: object = {}, extra: object = {}) => AppDefinitionSchema.parse({ title: "Tasks", types: { Task: { ...TASK, ...type } }, ...extra });
 
 /** Every place in a value, as a path to it. */
 function places(value: unknown, path: (string | number)[] = []): (string | number)[][] {
@@ -42,7 +42,7 @@ describe("what changed between two versions of an App", () => {
     expect(stages({ label: "Where it is" })).toEqual(["Task stage label: none → Where it is"]);
     expect(stages({ moves: [...TASK.stages.moves, { from: "done", to: ["new"] }] })).toEqual(["Task moves between stages changed"]);
     const { stages: _, ...plain } = TASK;
-    const unstaged = AppDefinitionSchema.parse({ name: "Tasks", types: { Task: plain } });
+    const unstaged = AppDefinitionSchema.parse({ title: "Tasks", types: { Task: plain } });
     expect(diffApps(app(), unstaged)).toEqual(["Task stages removed (new, doing, done)"]);
     expect(diffApps(unstaged, app())).toEqual(["Task stages added (new, doing, done)"]);
   });
@@ -63,7 +63,7 @@ describe("what changed between two versions of an App", () => {
     // A field added or removed leaves the others in their order.
     expect(diffApps(app(), app({ fields: { name, extra: { type: "text" }, due } }))).toEqual(["Task.notes removed", "Task.extra added (text)"]);
     const other = { key: "name", fields: { name: { type: "text", required: true } } };
-    const types = (...of: [string, object][]) => AppDefinitionSchema.parse({ name: "Tasks", types: Object.fromEntries(of) });
+    const types = (...of: [string, object][]) => AppDefinitionSchema.parse({ title: "Tasks", types: Object.fromEntries(of) });
     expect(diffApps(types(["Task", TASK], ["Tag", other]), types(["Tag", other], ["Task", TASK]))).toEqual(["types in another order"]);
     const pages = [{ list: "Task", columns: ["name"] }, { view: "Task" }];
     expect(diffApps(app({}, { pages }), app({}, { pages: [...pages].reverse() }))).toEqual(["pages in another order"]);

@@ -65,7 +65,7 @@ const INBOX: StepDefinition = {
 };
 
 const UPKEEP = `
-name: Orion upkeep
+title: Orion upkeep
 steps:
   - id: inbox
     type: test.inbox
@@ -181,7 +181,7 @@ describe("topic.extract and topic.apply", () => {
       ]),
     );
     const source = `
-name: Orion upkeep, dry
+title: Orion upkeep, dry
 steps:
   - id: inbox
     type: test.inbox

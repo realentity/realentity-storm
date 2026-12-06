@@ -15,7 +15,7 @@ import { holding, waiting } from "./support/holding";
 
 jest.setTimeout(60_000);
 
-const PAPERS = `name: Papers
+const PAPERS = `title: Papers
 types:
   Paper:
     key: title

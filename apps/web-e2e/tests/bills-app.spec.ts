@@ -23,7 +23,7 @@ test("the Bills App's list: months, totals, unpaid, due badges and paid on the r
     `{ billKey: "${key}", issuer: ${issuer}, issuerKey: ${issuer.toLowerCase()}.test, amount: ${amount}, currency: BGN, dueDate: "${dueDate}", month: "${month}-01", from: "billing@x.test", subject: Bill, messageId: "<${key}>" }`;
   const reader = await createPipeline(
     page,
-    `name: ${unique("Bill reader")}
+    `title: ${unique("Bill reader")}
 app: ${acronymOf(name)}
 steps:
   - id: save

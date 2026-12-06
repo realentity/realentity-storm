@@ -1,6 +1,6 @@
 import { Document, isMap, isScalar, isSeq, LineCounter, parseAllDocuments, parseDocument, type Pair, type YAMLMap } from "yaml";
 import { z } from "zod";
-import { AcronymSchema, titleFromName, type AppIssue } from "./app";
+import { AcronymSchema, type AppIssue } from "./app";
 import { lineAt, plainIssues } from "./app-source";
 import { type BundleDocument } from "./bundle";
 import { ExampleNeedSchema, type ExampleNeed } from "./examples";
@@ -20,48 +20,33 @@ import { acronymFromTitle, freeAcronym } from "./storm-signature";
  *     sync: { title: Sync, trigger: ..., steps: [...] }   # saved as "Sync", in Lockbox
  *
  * M74-T2c1: the App's acronym is written into its document (the file's, else made from its title) and each pipeline's
- * `app:` is it. `name:` is read as `title:` until T2d. M74-T2c2: a pipeline's key is its acronym (`compare-favorites`
- * read as `compare_favorites`), and what the file names a pipeline by (a button's `run:`, run.finished's and
- * flow.later's `pipeline`) is its key. M74-T2c3: a pipeline is saved under its own title, which may repeat; one written
- * with `fullTitle:` or `fullName:` (a file from before) has that as its title.
+ * `app:` is it. M74-T2c2: a pipeline's key is its acronym (`compare-favorites` read as `compare_favorites`), and what
+ * the file names a pipeline by (a button's `run:`, run.finished's and flow.later's `pipeline`) is its key. M74-T2c3: a
+ * pipeline is saved under its own title, which may repeat. M74-T2d: `title:`, never `name:`.
  */
 
 /** What moves under `app:`; the rest of an App's YAML stays at the top of the file. */
-const APP_KEYS = new Set(["name", "title", "acronym", "description", "icon", "needs"]);
+const APP_KEYS = new Set(["title", "acronym", "description", "icon", "needs"]);
 const PIPELINE_KEY = /^[a-z][A-Za-z0-9_-]{0,63}$/;
 const PIPELINE_TITLE = z.string({ error: "a pipeline has a title" }).trim().min(1, "a pipeline has a title").max(100);
 
-/** M74-T2c1: `name:` read as `title:`; M74-T2c3: `fullTitle:`/`fullName:` (a file from before) as well. */
-function titlesFromNames(value: unknown): unknown {
-  if (typeof value !== "object" || value === null || Array.isArray(value)) return value;
-  const { fullName, fullTitle, ...rest } = titleFromName(value) as Record<string, unknown>;
-  const full = fullTitle ?? fullName;
-  return full === undefined || "title" in rest ? rest : { title: full, ...rest };
-}
-
-const PackagePipelineSchema = z.preprocess(
-  titlesFromNames,
-  z
-    .looseObject({ title: PIPELINE_TITLE })
-    .refine((p) => !("app" in p), "a pipeline here belongs to this App: leave out its app"),
-);
+const PackagePipelineSchema = z
+  .looseObject({ title: PIPELINE_TITLE })
+  .refine((p) => !("app" in p), "a pipeline here belongs to this App: leave out its app");
 
 const AppPackageSchema = z
   .object({
     // The other fields are the App's own, checked as an App.
-    app: z.preprocess(
-      titleFromName,
-      z.looseObject({
-        title: z.string().trim().min(1),
-        acronym: AcronymSchema.optional(),
-        /** What to set up before its pipelines can run: the checklist on its page. */
-        setup: z.array(ExampleNeedSchema).max(10).optional(),
-        /** What the gallery says of it; default: its description. */
-        summary: z.string().trim().min(1).max(300).optional(),
-        /** First in the gallery: needs nothing set up. */
-        starter: z.boolean().optional(),
-      }),
-    ),
+    app: z.looseObject({
+      title: z.string().trim().min(1),
+      acronym: AcronymSchema.optional(),
+      /** What to set up before its pipelines can run: the checklist on its page. */
+      setup: z.array(ExampleNeedSchema).max(10).optional(),
+      /** What the gallery says of it; default: its description. */
+      summary: z.string().trim().min(1).max(300).optional(),
+      /** First in the gallery: needs nothing set up. */
+      starter: z.boolean().optional(),
+    }),
     types: z.unknown(),
     pages: z.unknown().optional(),
     /** M66: other Apps' types it reads; checked as the App's own. */
@@ -112,13 +97,14 @@ export function readAppPackage(text: string, appName?: string, appAcronym?: stri
   const pipelines = Object.entries(checked.data.pipelines ?? {});
   const names = new Map(pipelines.map(([key, p]) => [key, p.title]));
   // M74-T2c2: each pipeline's acronym, as written, else made from its key: what the file's references to it become.
-  const acronyms = new Map(pipelines.map(([key, p]) => [key, typeof p.acronym === "string" ? p.acronym : (acronymFromTitle(key) ?? "pipeline")]));
+  const acronyms = new Map(
+    pipelines.map(([key, p]) => [key, typeof p.acronym === "string" ? p.acronym : (acronymFromTitle(key) ?? "pipeline")]),
+  );
 
   const flat = parseDocument(text);
   const root = flat.contents as YAMLMap;
   const head = root.get("app", true) as unknown as YAMLMap;
   const written = root.get("pipelines", true);
-  renameKey(head, "name", "title");
   head.set("title", name);
   setAfter(flat, head, "acronym", acronym, "title");
   head.delete("setup");
@@ -143,10 +129,14 @@ export function readAppPackage(text: string, appName?: string, appAcronym?: stri
   for (const pair of isMap(written) ? written.items : []) {
     const key = keyOfPair(pair);
     const node = pair.value as YAMLMap;
-    for (const old of ["name", "fullName", "title", "fullTitle", "acronym"]) node.delete(old);
+    for (const old of ["title", "acronym"]) node.delete(old);
     const document = new Document();
     document.contents = node;
-    node.items.unshift(document.createPair("title", names.get(key)), document.createPair("acronym", acronyms.get(key)), document.createPair("app", acronym));
+    node.items.unshift(
+      document.createPair("title", names.get(key)),
+      document.createPair("acronym", acronyms.get(key)),
+      document.createPair("app", acronym),
+    );
     renameReferences(node, acronyms);
     const line = lineAt(original, lines, ["pipelines", key]) ?? 1;
     documents.push({ kind: "pipeline", key, name: names.get(key), source: document.toString({ lineWidth: 0 }), line, lineOf: () => line });
@@ -158,11 +148,9 @@ export function readAppPackage(text: string, appName?: string, appAcronym?: stri
 export function toAppPackage(appSource: string, pipelineSources: string[], setup?: ExampleNeed[] | null): string {
   const document = parseDocument(appSource);
   const root = document.contents as YAMLMap;
-  renameKey(root, "name", "title");
   const used = new Set<string>();
   const parsed = pipelineSources.map((source) => {
     const node = parseDocument(source).contents as YAMLMap;
-    renameKey(node, "name", "title");
     const title = String(node.get("title"));
     // M74-T2c2: keyed by its acronym, what the App's references name it by.
     const acronym = node.get("acronym");
@@ -191,13 +179,6 @@ export function toAppPackage(appSource: string, pipelineSources: string[], setup
   keepFirstComment(app.items[0], appPair);
   root.items = [appPair, ...rest, ...(parsed.length > 0 ? [document.createPair("pipelines", pipelines)] : [])];
   return document.toString({ lineWidth: 0 });
-}
-
-/** M74-T2c1: an old key (`name:`) under its new one (`title:`), where it is; nothing when the new one is there. */
-function renameKey(map: YAMLMap, from: string, to: string): void {
-  if (map.has(to)) return;
-  const pair = map.items.find((p) => keyOfPair(p) === from);
-  if (pair && isScalar(pair.key)) pair.key.value = to;
 }
 
 /** A key set where it is, or added after `after` (else first). */
@@ -246,4 +227,3 @@ function renameReferences(node: YAMLMap, names: Map<string, string | undefined>)
   if (!isSeq(steps)) return;
   for (const step of steps.items) if (isMap(step) && step.get("type") === "flow.later") rename(step.get("with", true), "pipeline", names);
 }
-

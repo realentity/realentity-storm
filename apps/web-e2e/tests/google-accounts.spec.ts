@@ -31,7 +31,7 @@ test("Google accounts: listed in Settings, one the default; a calendar step's sl
     // Only the account allowing the calendar fits the calendar step's slot.
     const pipeline = await createPipeline(
       page,
-      `name: ${unique("Work calendar")}
+      `title: ${unique("Work calendar")}
 steps:
   - id: today
     type: calendar.find

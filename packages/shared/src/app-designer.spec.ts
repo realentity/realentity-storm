@@ -14,7 +14,7 @@ import {
 import { checkAppSource } from "./app-source";
 
 const SOURCE = `# my bills
-name: Bills
+title: Bills
 types:
   Bill:
     key: billKey                  # one per bill
@@ -152,15 +152,15 @@ describe("the App designer's edits (M35-T2)", () => {
 
   it("sets the App's title, acronym, description and icon, a new one after the title; a `name:` becomes its title, where it is (M74)", () => {
     let edited = setAppProperty(SOURCE, "title", "Invoices");
-    expect(edited).toBe(SOURCE.replace("name: Bills\n", "title: Invoices\n"));
+    expect(edited).toBe(SOURCE.replace("title: Bills\n", "title: Invoices\n"));
     edited = setAppProperty(edited, "icon", "receipt");
-    expect(edited).toBe(SOURCE.replace("name: Bills\n", "title: Invoices\nicon: receipt\n"));
+    expect(edited).toBe(SOURCE.replace("title: Bills\n", "title: Invoices\nicon: receipt\n"));
     edited = setAppProperty(edited, "description", "What I pay");
-    expect(edited).toBe(SOURCE.replace("name: Bills\n", "title: Invoices\ndescription: What I pay\nicon: receipt\n"));
+    expect(edited).toBe(SOURCE.replace("title: Bills\n", "title: Invoices\ndescription: What I pay\nicon: receipt\n"));
     edited = setAppProperty(edited, "acronym", "bills");
-    expect(edited).toBe(SOURCE.replace("name: Bills\n", "title: Invoices\nacronym: bills\ndescription: What I pay\nicon: receipt\n"));
+    expect(edited).toBe(SOURCE.replace("title: Bills\n", "title: Invoices\nacronym: bills\ndescription: What I pay\nicon: receipt\n"));
     expect(setAppProperty(edited, "description", "")).toBe(
-      SOURCE.replace("name: Bills\n", "title: Invoices\nacronym: bills\nicon: receipt\n"),
+      SOURCE.replace("title: Bills\n", "title: Invoices\nacronym: bills\nicon: receipt\n"),
     );
     valid(edited);
   });
@@ -199,7 +199,7 @@ describe("a type from a sample (M35-T4)", () => {
 
 // M72-T10: a button's pipeline picked in the designer
 describe("setButtonRuns", () => {
-  const app = `name: Shelf
+  const app = `title: Shelf
 types:
   Book:
     key: title
@@ -224,6 +224,6 @@ pages:
 
   it("an App without buttons, or none naming it, is left as it is", () => {
     expect(setButtonRuns(app, "Nothing", "Books in")).toBe(app);
-    expect(setButtonRuns("name: Shelf\n", "Fetch books", "Books in")).toBe("name: Shelf\n");
+    expect(setButtonRuns("title: Shelf\n", "Fetch books", "Books in")).toBe("title: Shelf\n");
   });
 });

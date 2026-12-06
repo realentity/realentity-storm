@@ -110,7 +110,7 @@ describe("browser agent", () => {
 
   const sha = (content: Buffer) => createHash("sha256").update(content).digest("hex");
   const posting = () => sites.url("careers", "/jobs/3");
-  const PIPELINE = (maxActions = 15, policy = "careers.localhost") => `name: Agent apply
+  const PIPELINE = (maxActions = 15, policy = "careers.localhost") => `title: Agent apply
 policy: { allowedDomains: [${policy}] }
 steps:
   - id: agent

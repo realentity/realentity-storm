@@ -28,7 +28,7 @@ function example(id: string): { pipelines: CompiledDefinition[]; written: string
 describe("setupOf (M67-T7)", () => {
   it("says what the steps need, once each, with the pipelines that need it", () => {
     const inquiries = compiled({
-      name: "Clients · Inquiries",
+      title: "Clients · Inquiries",
       trigger: { schedule: "*/15 * * * *", tz: "Europe/Sofia" },
       steps: [
         { id: "fetch", type: "email.fetch", with: { sinceDays: 7 } },
@@ -37,7 +37,7 @@ describe("setupOf (M67-T7)", () => {
       ],
     });
     const task = compiled({
-      name: "Clients · Task",
+      title: "Clients · Task",
       trigger: { on: "telegram.command", command: "task" },
       steps: [{ id: "jobs", type: "browser.extract", with: { recipes: ["jobs.example.com/search", "{{setting.board}}"] } }],
     });
@@ -51,8 +51,8 @@ describe("setupOf (M67-T7)", () => {
   });
 
   it("nothing for a pipeline that needs nothing set up; more than three pipelines are counted", () => {
-    const plain = (name: string) => compiled({ name, steps: [{ id: "tell", type: "notify.telegram", with: { text: "Hi" } }] });
-    expect(setupOf([compiled({ name: "Quiet", steps: [{ id: "map", type: "data.map", with: { from: [], expression: "$" } }] })])).toEqual([]);
+    const plain = (name: string) => compiled({ title: name, steps: [{ id: "tell", type: "notify.telegram", with: { text: "Hi" } }] });
+    expect(setupOf([compiled({ title: "Quiet", steps: [{ id: "map", type: "data.map", with: { from: [], expression: "$" } }] })])).toEqual([]);
     expect(setupOf(["A", "B", "C", "D"].map(plain))).toEqual([{ kind: "telegram", label: "Telegram, for 4 of its pipelines" }]);
   });
 

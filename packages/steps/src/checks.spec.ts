@@ -32,7 +32,7 @@ describe("checks (M47)", () => {
   it("takes an address written in the pipeline (public only, at run time) or a field of mine; nothing else", () => {
     const check = (url: string, extra: object[] = [], forEach?: string) =>
       compiler.compile(
-        { name: "P", app: "server_ops", steps: [...extra, { id: "check", type: "http.check", ...(forEach ? { forEach } : {}), with: { url } }] },
+        { title: "P", app: "server_ops", steps: [...extra, { id: "check", type: "http.check", ...(forEach ? { forEach } : {}), with: { url } }] },
         { app: serverOps },
       );
     const written = ok(check("https://status.example.org/health"));
@@ -53,7 +53,7 @@ describe("checks (M47)", () => {
 
   it("takes {{trigger.item}}'s field of mine; never a webhook's body", () => {
     const run = (trigger: object, host: string) =>
-      compiler.compile({ name: "P", app: "server_ops", trigger, steps: [{ id: "check", type: "net.check", with: { host, kind: "tcp", port: 443 } }] }, { app: serverOps });
+      compiler.compile({ title: "P", app: "server_ops", trigger, steps: [{ id: "check", type: "net.check", with: { host, kind: "tcp", port: 443 } }] }, { app: serverOps });
     expect(ok(run({ on: "entity.action", type: "Monitor" }, "{{trigger.item.host}}")).policy.privateHosts).toEqual(["check"]);
     expect(errorsOf(run({ webhook: "token" }, "{{trigger.body.host}}"))).toEqual([`steps[0].with.host: {{trigger.body.host}} isn't a field of mine: ${WHY}`]);
     expect(errorsOf(run({ on: "entity.changed", type: "Incident" }, "{{trigger.item.subject}}"))).toEqual([
@@ -67,7 +67,7 @@ describe("an address of mine to read (M59-T6)", () => {
   const newsletter = AppDefinitionSchema.parse(parseYaml(exampleYaml("apps/newsletter.yaml")));
   const fetch = (url: string, extra: object[], forEach?: string) =>
     compiler.compile(
-      { name: "P", app: "newsletter", steps: [...extra, { id: "feeds", type: "http.fetch", ...(forEach ? { forEach } : {}), with: { url } }] },
+      { title: "P", app: "newsletter", steps: [...extra, { id: "feeds", type: "http.fetch", ...(forEach ? { forEach } : {}), with: { url } }] },
       { app: newsletter },
     );
 
@@ -94,7 +94,7 @@ describe("a shop's page of mine to read (M71)", () => {
   const read = (type: string, url: string) =>
     compiler.compile(
       {
-        name: "P",
+        title: "P",
         app: "prices",
         steps: [
           { id: "shops", type: "data.read", with: { type } },

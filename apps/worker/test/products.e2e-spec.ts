@@ -101,7 +101,7 @@ function exceptLoopback(): BlockList {
 }
 
 const WATCH = (url: string) => `
-name: Jacket watch
+title: Jacket watch
 policy: { allowedDomains: [shop.localhost] }
 steps:
   - id: product

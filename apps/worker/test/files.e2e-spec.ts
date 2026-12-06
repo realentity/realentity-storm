@@ -87,7 +87,7 @@ describe("file steps", () => {
   const step = (runId: string, stepKey: string) => db.client.step.findFirstOrThrow({ where: { runId, stepKey } });
 
   it("browser.download keeps an allowed file (the address, or what a click downloads) and file.read gives its text", async () => {
-    const { runId, status } = await run(`name: Notes
+    const { runId, status } = await run(`title: Notes
 steps:
   - id: direct
     type: browser.download
@@ -106,7 +106,7 @@ steps:
   });
 
   it("a download whose content isn't what its name says is deleted, and the step fails saying so", async () => {
-    const { runId, status } = await run(`name: Disguised
+    const { runId, status } = await run(`title: Disguised
 steps:
   - id: get
     type: browser.download
@@ -118,7 +118,7 @@ steps:
   });
 
   it("M11-T5: browser.upload sends the approved document only after Act, and file.read reads a PDF's text", async () => {
-    const source = `name: Upload CV
+    const source = `title: Upload CV
 policy: { allowedDomains: [ats.localhost] }
 steps:
   - id: cv

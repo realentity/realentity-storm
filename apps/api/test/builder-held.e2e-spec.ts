@@ -7,7 +7,7 @@ import { createTestApp, type TestApp } from "./support/test-app";
 // M72-T6: what the builder changes is held to its plan, in code: the places its changes may touch in the parts that are
 // there, the new parts and a new App's types by name. What is beyond it goes back once, then is shown as not in the plan.
 
-const READING = `name: Reading list
+const READING = `title: Reading list
 types:
   Book:
     key: url
@@ -21,7 +21,7 @@ pages:
   - { list: Book, columns: [title, author] }
 `;
 const COLLECT = {
-  name: "Book feed",
+  title: "Book feed",
   app: "reading_list",
   policy: { allowedDomains: ["books.example.org"] },
   steps: [
@@ -31,7 +31,7 @@ const COLLECT = {
 };
 /** A pipeline that sends, so the compiler puts its gate in. */
 const replies = (mailbox: string) => ({
-  name: "Replies",
+  title: "Replies",
   steps: [
     { id: "fetch", type: "email.fetch", with: { mailbox } },
     { id: "draft", type: "email.draftReply", forEach: "{{fetch.messages}}", with: { message: "{{item}}", instruction: "Briefly" } },
@@ -186,9 +186,9 @@ describe("the builder held to its plan", () => {
     llm.answer(callTools(changing(inReading(YEAR)), editing("Reading list", ADD_YEAR), editing("Book feed", url)), say("Both."), say("Both."));
     expect(checkOf(await send(chatId, "Add the year."))?.beyond).toEqual(['"Book feed": steps.feed.with.url changed']);
 
-    const second = { ...COLLECT, name: "Second feed" };
+    const second = { ...COLLECT, title: "Second feed" };
     const planned = changing([{ part: "Book feed", at: ["description"] }], { pipelines: [{ name: "second feed", trigger: "every day", does: "reads it" }] });
-    llm.answer(callTools(planned, editing("Book feed", { op: "add", at: "description", value: "New books" })), create("pipeline", second), create("pipeline", { ...second, name: "Third feed" }), say("All."), say("All."));
+    llm.answer(callTools(planned, editing("Book feed", { op: "add", at: "description", value: "New books" })), create("pipeline", second), create("pipeline", { ...second, title: "Third feed" }), say("All."), say("All."));
     expect(checkOf(await send(chatId, "Describe the feed, and add a second one."))?.beyond).toEqual(['the new pipeline "Third feed"']);
   });
 
@@ -205,9 +205,9 @@ describe("the builder held to its plan", () => {
     expect(checkOf(await send(chatId, "Reply in English."))?.beyond).toEqual(['"Replies": steps.fetch.with.mailbox changed']);
 
     // Its chat's pipeline under another name is still that one, not a new part.
-    llm.answer(callTools(planned("name"), written({ ...replies("Archive"), name: "Answers" })), say("Renamed."));
+    llm.answer(callTools(planned("title"), written({ ...replies("Archive"), title: "Answers" })), say("Renamed."));
     expect(checkOf(await send(chatId, "Call it Answers."))).toEqual(CLEAN);
-    llm.answer(callTools(planned("steps.draft"), written({ ...replies("Archive"), name: "My answers" })), say("Renamed."), say("Renamed."));
+    llm.answer(callTools(planned("steps.draft"), written({ ...replies("Archive"), title: "My answers" })), say("Renamed."), say("Renamed."));
     expect(checkOf(await send(chatId, "Reply in English."))?.beyond).toEqual(['"My answers": title changed']);
   });
 
@@ -221,7 +221,7 @@ describe("the builder held to its plan", () => {
   });
 
   describe("a new idea, built after its answer", () => {
-    const FEED = { ...COLLECT, name: "Reading list · Book feed" };
+    const FEED = { ...COLLECT, title: "Book feed" };
     const planned = async () => {
       const { chatId } = await newChat();
       llm.first(...statePlan(planFor({ name: "Reading list", types: ["book"] }, "Book feed")));
@@ -230,22 +230,22 @@ describe("the builder held to its plan", () => {
       return chatId;
     };
 
-    it("what the plan names, its pipelines with their App's name too: nothing said, whatever their fields", async () => {
+    it("what the plan names: nothing said, whatever their fields", async () => {
       const chatId = await planned();
       llm.answer(create("app", READING), create("pipeline", FEED), say("Built."));
       expect(checkOf(await send(chatId, "Agreed."))).toEqual(CLEAN);
       expect(llm.requests).toHaveLength(3);
       // It is built: what is asked for later isn't held to it.
-      llm.answer(create("pipeline", { ...COLLECT, name: "Second feed" }), say("A second one."));
+      llm.answer(create("pipeline", { ...COLLECT, title: "Second feed" }), say("A second one."));
       expect(checkOf(await send(chatId, "And a second feed."))).toEqual(CLEAN);
     });
 
     it("a type, a pipeline or an App it doesn't name is said; a failed attempt leaves the plan to build", async () => {
       const chatId = await planned();
-      llm.answer(create("app", "name: Reading list"), say("I couldn't."));
+      llm.answer(create("app", "title: Reading list"), say("I couldn't."));
       await send(chatId, "Agreed.");
       const more = READING.replace("pages:\n", "  Author:\n    key: name\n    fields: { name: { type: text } }\npages:\n");
-      llm.answer(create("app", more), create("pipeline", { ...COLLECT, name: "Second feed" }), say("Built."), say("Built."));
+      llm.answer(create("app", more), create("pipeline", { ...COLLECT, title: "Second feed" }), say("Built."), say("Built."));
       expect(checkOf(await send(chatId, "Try again."))?.beyond).toEqual(['"Reading list": the type Author', 'the new pipeline "Second feed"']);
 
       const other = await planned();

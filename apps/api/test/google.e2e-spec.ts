@@ -186,7 +186,7 @@ describe("Google Calendar connection", () => {
     ]);
 
     // A pipeline's google slot (a calendar step's account): offered the accounts allowing the calendar, chosen by id.
-    const source = "name: Work calendar\nsteps:\n  - id: today\n    type: calendar.find\n    with: { account: work }\n";
+    const source = "title: Work calendar\nsteps:\n  - id: today\n    type: calendar.find\n    with: { account: work }\n";
     const pipeline = (await agent.post("/api/pipelines").send({ source }).expect(201)).body as { pipelineId: string };
     const bindings = `/api/pipelines/${pipeline.pipelineId}/bindings`;
     const [slot] = (await agent.get(bindings).expect(200)).body as BindingView[];
@@ -215,7 +215,7 @@ describe("Google Calendar connection", () => {
   });
 
   it("the review screen warns about calendar steps until Google Calendar is connected", async () => {
-    const source = "name: Today\nsteps:\n  - id: today\n    type: calendar.find\n    with: { durationMinutes: 60 }\n";
+    const source = "title: Today\nsteps:\n  - id: today\n    type: calendar.find\n    with: { durationMinutes: 60 }\n";
     const compiled = (await agent.post("/api/pipelines/compile").send({ source }).expect(200)).body as {
       result: { ok: boolean; warnings: { message: string }[] };
     };

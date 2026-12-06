@@ -8,7 +8,7 @@ import { createTestApp, type TestApp } from "./support/test-app";
 
 /** A reading list, as the builder would propose it: the App, and the pipeline that fills it. */
 const READING = {
-  name: "Reading list",
+  title: "Reading list",
   icon: "book",
   types: {
     Book: {
@@ -33,7 +33,7 @@ const READING = {
   },
 };
 const COLLECT = {
-  name: "Book feed",
+  title: "Book feed",
   app: "reading_list",
   policy: { allowedDomains: ["books.example.org"] },
   steps: [
@@ -181,14 +181,14 @@ describe("the builder and Apps", () => {
     const joined = await send(chat.chatId, "Now fill it from the feed.");
     const second = joined.messages.at(-1)!;
     expect(second.proposal).toBeNull();
-    expect(second.appProposal).toMatchObject({ app: { name: "Reading list" }, pipelines: [{ name: COLLECT.name }], changedSince: [`pipeline "${COLLECT.name}" added`] });
+    expect(second.appProposal).toMatchObject({ app: { name: "Reading list" }, pipelines: [{ name: COLLECT.title }], changedSince: [`pipeline "${COLLECT.title}" added`] });
     expect(joined.messages.filter((m) => m.appProposal).map((m) => m.appProposal!.status)).toEqual(["superseded", "open"]);
 
     // The App changed, its pipeline left out: it stays, checked against the App as it is now.
     const withIsbn = { ...READING, types: { Book: { ...READING.types.Book, fields: { ...READING.types.Book.fields, isbn: { type: "text" } } } } };
     llm.answer(proposeApp(withIsbn, [], "An ISBN too", "Reading list"), say("Added."));
     const third = (await send(chat.chatId, "Keep the ISBN too.")).messages.at(-1)!.appProposal!;
-    expect(third.pipelines.map((p) => p.name)).toEqual([COLLECT.name]);
+    expect(third.pipelines.map((p) => p.name)).toEqual([COLLECT.title]);
     expect(third.changedSince).toEqual([expect.stringMatching(/isbn/)]);
     expect(toolResults(llm.last)[0].content).toContain("Changed since the draft's last version:");
 
@@ -196,21 +196,21 @@ describe("the builder and Apps", () => {
     const noBook = { ...READING, types: { Novel: READING.types.Book } };
     llm.answer(proposeApp(noBook, [], undefined, "Reading list"), say("Hmm."));
     await send(chat.chatId, "Call them novels.");
-    expect(toolResults(llm.requests.at(-1)!)[0]).toMatchObject({ is_error: true, content: expect.stringContaining(`"${COLLECT.name}" (proposed before)`) as unknown });
+    expect(toolResults(llm.requests.at(-1)!)[0]).toMatchObject({ is_error: true, content: expect.stringContaining(`"${COLLECT.title}" (proposed before)`) as unknown });
 
     // Saved: the App and the pipeline it kept, together.
     const open = (await agent.get(`/api/builder/chats/${chat.chatId}`).expect(200)).body as BuilderChatView;
     const latest = open.messages.filter((m) => m.appProposal?.status === "open").at(-1)!;
     const saved = (await agent.post(`/api/builder/chats/${chat.chatId}/messages/${latest.messageId}/save-app`).expect(201)).body as BuilderChatView;
     expect(saved.appId).not.toBeNull();
-    expect(await db.client.pipeline.count({ where: { userId, name: COLLECT.name } })).toBe(1);
+    expect(await db.client.pipeline.count({ where: { userId, name: COLLECT.title } })).toBe(1);
   });
 
   // M70-T4 (found by the eval: Hiring lost its pipeline): two proposals in one turn, the second builds on the first
   it("in one turn: the App with its pipeline, then the App alone, then a pipeline: the pipelines proposed earlier in the turn stay", async () => {
     const chat = await briefedChat();
     const withIsbn = { ...READING, types: { Book: { ...READING.types.Book, fields: { ...READING.types.Book.fields, isbn: { type: "text" } } } } };
-    const second = { ...COLLECT, name: "Second feed" };
+    const second = { ...COLLECT, title: "Second feed" };
     llm.answer(
       proposeApp(READING, [COLLECT]),
       proposeApp(withIsbn, [], "An ISBN too", "Reading list"),
@@ -218,7 +218,7 @@ describe("the builder and Apps", () => {
       say("All three."),
     );
     const proposal = (await send(chat.chatId, "Agreed.")).messages.at(-1)!.appProposal!;
-    expect(proposal.pipelines.map((p) => p.name).sort()).toEqual([COLLECT.name, second.name]);
+    expect(proposal.pipelines.map((p) => p.name).sort()).toEqual([COLLECT.title, second.title]);
     expect(proposal.app.source).toContain("isbn");
     // Nothing was proposed before this turn, so there is nothing to have changed since.
     expect(proposal.changedSince).toBeNull();
@@ -235,7 +235,7 @@ describe("the builder and Apps", () => {
 
     llm.answer(callTools({ name: "propose_pipeline", input: { summary: "The feed", changes: null, pipeline: COLLECT } }), say("Now the feed."));
     const next = (await send(chat.chatId, "Go on.")).messages.at(-1)!;
-    expect(next.appProposal).toMatchObject({ pipelines: [{ name: COLLECT.name }], changedSince: [`pipeline "${COLLECT.name}" added`] });
+    expect(next.appProposal).toMatchObject({ pipelines: [{ name: COLLECT.title }], changedSince: [`pipeline "${COLLECT.title}" added`] });
   });
 
   // M70-T3: the builder looks up the examples and the user's Apps, whole, instead of guessing or making a second one
@@ -258,7 +258,7 @@ describe("the builder and Apps", () => {
     expect(example.content).toContain("\npipelines:\n");
     expect(missing).toMatchObject({ is_error: true, content: "No such example: list_examples gives their ids." });
     expect(app.content).toContain("\"rating\":{\"type\":\"number\",\"mine\":true}");
-    expect(app.content).toContain(`\n---\ntitle: ${COLLECT.name}`);
+    expect(app.content).toContain(`\n---\ntitle: ${COLLECT.title}`);
     expect(none).toMatchObject({ is_error: true, content: "The user has no App of that name: <apps> lists theirs." });
   });
 

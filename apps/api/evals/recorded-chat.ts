@@ -75,8 +75,7 @@ export class RecordedChat implements LlmChat {
 function nameIn(source: string): string | null {
   try {
     const value: unknown = parse(source);
-    // M74-T2c1: its title (`name:` until T2d).
-    const name = value && typeof value === "object" ? ((value as { title?: unknown; name?: unknown }).title ?? (value as { name?: unknown }).name) : undefined;
+    const name = value && typeof value === "object" ? (value as { title?: unknown }).title : undefined;
     return typeof name === "string" ? name.trim() : null;
   } catch {
     return null;

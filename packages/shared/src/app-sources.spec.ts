@@ -6,7 +6,7 @@ import { type ViewRow } from "./view";
 // M65-T3/T4: a page's sources and its filters by type.
 const app = (pages: unknown[] = []): AppDefinition =>
   AppDefinitionSchema.parse({
-    name: "Notes",
+    title: "Notes",
     icon: "bookmark",
     types: {
       Memo: {

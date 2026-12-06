@@ -11,7 +11,7 @@ import { PrismaService } from "../src/database/prisma.service";
 import { holding, waiting } from "./support/holding";
 import { createTestApp, type TestApp } from "./support/test-app";
 
-const BILLS = `name: Bills
+const BILLS = `title: Bills
 types:
   Bill:
     key: id
@@ -105,7 +105,7 @@ describe("an App saved, and its data with it", () => {
     await item("b", {}, { stage: "sent", stageDates: { sent: "2026-11-01T00:00:00.000Z" }, removedAt: new Date() });
     const scan = await upload();
     await setValues("b", { scan: scan.id, token: "secret" });
-    const other = ((await agent.post("/api/apps").send({ source: BILLS.replace("name: Bills", "name: Others") }).expect(201)).body as AppDetailView).appId;
+    const other = ((await agent.post("/api/apps").send({ source: BILLS.replace("title: Bills", "title: Others") }).expect(201)).body as AppDetailView).appId;
     await db.client.dataEntity.create({ data: { appId: other, type: "Bill", key: "a", value: { id: "a", vat: "1" } } });
     const told = jest.spyOn(JobQueue.prototype, "enqueueEvent");
 
@@ -161,7 +161,7 @@ describe("an App saved, and its data with it", () => {
 
   it("an import is checked the same: a problem of its App, none of the file saved; a copy isn't about that data", async () => {
     await item("a", { vat: "1" });
-    const pipeline = "name: Add bills\napp: bills\nsteps:\n  - id: save\n    type: data.save\n    with:\n      type: Bill\n      items:\n        - { id: x }\n";
+    const pipeline = "title: Add bills\napp: bills\nsteps:\n  - id: save\n    type: data.save\n    with:\n      type: Bill\n      items:\n        - { id: x }\n";
     const text = `${without(BILLS, "vat")}---\n${pipeline}`;
     const [before, versions] = [await data(), await saved()];
     const check = async (mode: string) => (await agent.post("/api/bundles/check").send({ text, mode }).expect(201)).body as BundleCheckView;
@@ -279,7 +279,7 @@ describe("an App saved, and its data with it", () => {
     });
 
     it("a deletion that fails leaves the App, its files, and, uninstalled, its pipelines", async () => {
-      const pipeline = `name: Add bills\napp: bills\nsteps:\n  - id: save\n    type: data.save\n    with:\n      type: Bill\n      items:\n        - { id: x }\n`;
+      const pipeline = `title: Add bills\napp: bills\nsteps:\n  - id: save\n    type: data.save\n    with:\n      type: Bill\n      items:\n        - { id: x }\n`;
       await agent.post("/api/pipelines").send({ source: pipeline }).expect(201);
       await item("a");
       const scan = await upload();

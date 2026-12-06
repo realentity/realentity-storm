@@ -7,7 +7,7 @@ import { ReadStep } from "../src/steps/entity-steps";
 import { catalog } from "./support/test-steps";
 
 const APPLICATIONS = AppDefinitionSchema.parse({
-  name: "Applications",
+  title: "Applications",
   types: {
     Job: {
       key: "url",

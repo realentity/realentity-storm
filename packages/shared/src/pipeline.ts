@@ -1,6 +1,6 @@
 import { defaultTimeZone, isTimeZone } from "./time-zone";
 import { z } from "zod";
-import { AcronymSchema, ENTITY_FIELD, PipelineRefSchema, titleFromName, titleSchema, TYPE_NAME } from "./app";
+import { AcronymSchema, ENTITY_FIELD, PipelineRefSchema, titleSchema, TYPE_NAME } from "./app";
 import { HOST_PATTERN } from "./credentials";
 import { NeedsSchema } from "./needs";
 
@@ -256,7 +256,8 @@ const PipelineObjectSchema = z
     needs: NeedsSchema.optional().describe("the credentials and settings it needs, by slot ({{cred:github}}, {{setting.repository}}); the user chooses which fill them"),
   })
   .strict();
-export const PipelineDefinitionSchema = z.preprocess(titleFromName, PipelineObjectSchema);
+// M74-T2d: `title:`, as a pipeline is written (`name:` was read as it until then).
+export const PipelineDefinitionSchema = PipelineObjectSchema;
 export type PipelineDefinition = z.infer<typeof PipelineObjectSchema>;
 
 /** A step after compilation: defaults applied, and marked when the compiler inserted it (gates). */
@@ -329,3 +330,11 @@ export interface CompileIssue {
 
 export type CompileResult =
   { ok: true; definition: CompiledDefinition; policy: CompiledPolicy; warnings: CompileIssue[] } | { ok: false; errors: CompileIssue[] };
+
+/**
+ * M74-T2d: a pipeline as people see it outside its App: under its App's title, then its own ("Tables · Growth"); one of
+ * no App by its own. Its title alone may repeat (in two Apps): shown so, it doesn't.
+ */
+export function shownPipeline(pipeline: { name: string; app?: { name: string } | null }): string {
+  return pipeline.app ? `${pipeline.app.name} · ${pipeline.name}` : pipeline.name;
+}

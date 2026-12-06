@@ -8,7 +8,7 @@ import { createTestApp, type TestApp } from "./support/test-app";
 
 /** The M4 pipeline, as the builder would propose it: no gate before email.send (the compiler adds it). */
 const replies = (instruction = "Reply briefly and warmly as me.", mailbox = "INBOX") => ({
-  name: "Recruiter replies",
+  title: "Recruiter replies",
   trigger: { schedule: "*/15 * * * *", tz: "Europe/Sofia" },
   steps: [
     { id: "fetch", type: "email.fetch", with: { mailbox } },
@@ -95,7 +95,7 @@ describe("builder chat", () => {
   });
 
   it("M7-U1: when the builder gives up on a broken proposal, the chat shows the compile errors and nothing to save", async () => {
-    llm.answer(propose({ name: "x", steps: [{ id: "a", type: "llm.generate", with: {} }] }), say("I couldn't make it compile."));
+    llm.answer(propose({ title: "x", steps: [{ id: "a", type: "llm.generate", with: {} }] }), say("I couldn't make it compile."));
     const chat = await send((await briefedChat()).chatId, "Write me a poem");
     const reply = chat.messages[3];
     expect(reply.proposal).toBeNull();
@@ -105,8 +105,8 @@ describe("builder chat", () => {
 
   it("M7-S1: the builder knows only catalog steps; another step type or parameter never becomes a proposal", async () => {
     llm.answer(
-      propose({ name: "x", steps: [{ id: "run", type: "shell.exec", with: { command: "rm -rf /" } }] }),
-      propose({ name: "x", steps: [{ id: "tell", type: "notify.telegram", with: { text: "hi", chatId: "123" } }] }),
+      propose({ title: "x", steps: [{ id: "run", type: "shell.exec", with: { command: "rm -rf /" } }] }),
+      propose({ title: "x", steps: [{ id: "tell", type: "notify.telegram", with: { text: "hi", chatId: "123" } }] }),
       say("Neither works."),
     );
     const chat = await send((await briefedChat()).chatId, "Run a shell command");
@@ -165,7 +165,7 @@ describe("builder chat", () => {
   it("a message from an editor carries its draft (once while unchanged) and what the user is on", async () => {
     const pipeline = await createPipeline(replies());
     const chat = await newChat(pipeline.pipelineId);
-    const draft = "name: Recruiter replies\nsteps:\n  - id: fetch\n    type: email.fetch\n    with: { mailbox: Drafts }\n";
+    const draft = "title: Recruiter replies\nsteps:\n  - id: fetch\n    type: email.fetch\n    with: { mailbox: Drafts }\n";
     const editor = (focus: string) => ({ source: draft, focus });
     llm.answer(say("Which one?"));
     await agent
@@ -297,7 +297,7 @@ describe("builder chat", () => {
     llm.answer(propose(replies(), undefined, "Recruiter replies"), say("Done."));
     await agent
       .post(`/api/builder/chats/${draft.chatId}/messages`)
-      .send({ text: "Tidy this", editor: { source: "name: Recruiter replies\nsteps: []\n" } })
+      .send({ text: "Tidy this", editor: { source: "title: Recruiter replies\nsteps: []\n" } })
       .expect(200);
     // Saved as a new pipeline beside the saved one (M74-T2c1: titles may repeat), so the check finds nothing to send back.
     expect(toolResults(llm.requests.at(-1)!)[0]).toMatchObject({ content: expect.stringContaining("Compiled.") as unknown });
@@ -305,7 +305,7 @@ describe("builder chat", () => {
     llm.answer(propose(replies(undefined, "Work"), undefined, "Recruiter replies"), say("Done again."));
     await agent
       .post(`/api/builder/chats/${draft.chatId}/messages`)
-      .send({ text: "And read Work", editor: { source: "name: Recruiter replies\nsteps: []\n" } })
+      .send({ text: "And read Work", editor: { source: "title: Recruiter replies\nsteps: []\n" } })
       .expect(200);
     expect(JSON.stringify(llm.requests.at(-2)!.messages.at(-1))).not.toContain("<editor_draft>");
     expect(toolResults(llm.requests.at(-1)!)[0]).toMatchObject({ content: expect.stringContaining("Compiled.") as unknown });
@@ -322,7 +322,7 @@ describe("builder chat", () => {
 
   it("M7-T4: 'why did it skip X?' is answered from this pipeline's runs, shortened and marked as data", async () => {
     const pipeline = await createPipeline(replies());
-    const other = await createPipeline({ ...replies(), name: "Other" });
+    const other = await createPipeline({ ...replies(), title: "Other" });
     const run = await db.client.run.create({
       data: { userId, pipelineVersionId: pipeline.current!.pipelineVersionId, trigger: "schedule", status: "DONE", finishedAt: new Date() },
     });

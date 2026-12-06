@@ -8,7 +8,7 @@ import type request from "supertest";
 import { createTestApp, type TestApp } from "./support/test-app";
 
 const PAPERS = `
-name: Papers
+title: Papers
 types:
   Paper:
     key: title

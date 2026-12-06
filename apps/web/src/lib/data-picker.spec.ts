@@ -53,7 +53,7 @@ const CATALOG: StepTypeView[] = [
 ];
 
 const APP = AppDefinitionSchema.parse({
-  name: "People",
+  title: "People",
   types: {
     Contact: { key: "email", mine: true, fields: { email: { type: "email", required: true }, age: { type: "number" } } },
     Lead: { key: "email", fields: { email: { type: "email", required: true } } },
@@ -75,7 +75,7 @@ const context = (source: string): PickerContext => ({
 
 const refs = (ctx: PickerContext, index: number, input: string) => offersFor(ctx, index, input).map((o) => o.reference);
 
-const PIPELINE = `name: P
+const PIPELINE = `title: P
 app: People
 trigger: { on: email.classified }
 steps:

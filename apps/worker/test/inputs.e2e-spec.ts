@@ -342,7 +342,7 @@ describe("M13: inputs without a browser and change detection", () => {
 });
 
 const RELEASES = (url: string) => `
-name: Releases
+title: Releases
 policy: { allowedDomains: [feeds.test] }
 steps:
   - id: fetch

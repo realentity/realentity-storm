@@ -1,4 +1,5 @@
-import { llmSpendSince, type PrismaClient } from "@realentity/storm-db";
+import { shownPipeline } from "@realentity/storm-shared";
+import { llmSpendSince, PIPELINE_SHOWN, type PrismaClient } from "@realentity/storm-db";
 import { type StepContext, type StepExecutor } from "../runner/step-executor";
 import { RunControls } from "../runner/run-controls";
 
@@ -40,12 +41,18 @@ export class DigestStep implements StepExecutor {
   }
 
   /** The digest's text; `ownRunId`: the run sending it, left out of its runs. */
-  async compose(userId: string, hours: number, ownRunId: string | null, now = new Date(), title = `Storm · last ${hours} h`): Promise<string> {
+  async compose(
+    userId: string,
+    hours: number,
+    ownRunId: string | null,
+    now = new Date(),
+    title = `Storm · last ${hours} h`,
+  ): Promise<string> {
     const since = new Date(now.getTime() - hours * 60 * 60 * 1000);
     const runs = await this.prisma.run.findMany({
       where: { userId, startedAt: { gte: since }, ...(ownRunId ? { runId: { not: ownRunId } } : {}) },
       include: {
-        pipelineVersion: { select: { pipeline: { select: { name: true } } } },
+        pipelineVersion: { select: { pipeline: { select: PIPELINE_SHOWN } } },
         steps: { where: { status: "FAILED" }, select: { stepKey: true, error: true }, take: 1 },
       },
       orderBy: { startedAt: "asc" },
@@ -55,7 +62,7 @@ export class DigestStep implements StepExecutor {
       select: {
         originalPayload: true,
         step: { select: { type: true } },
-        run: { select: { pipelineVersion: { select: { pipeline: { select: { name: true } } } } } },
+        run: { select: { pipelineVersion: { select: { pipeline: { select: PIPELINE_SHOWN } } } } },
       },
       orderBy: { dateCreated: "asc" },
     });
@@ -72,13 +79,16 @@ export class DigestStep implements StepExecutor {
     if (waiting.length > 0) {
       const byPipeline = new Map<string, number>();
       for (const p of waiting)
-        byPipeline.set(p.run.pipelineVersion.pipeline.name, (byPipeline.get(p.run.pipelineVersion.pipeline.name) ?? 0) + 1);
+        byPipeline.set(
+          shownPipeline(p.run.pipelineVersion.pipeline),
+          (byPipeline.get(shownPipeline(p.run.pipelineVersion.pipeline)) ?? 0) + 1,
+        );
       lines.push(`Waiting for you: ${waiting.length} (${[...byPipeline].map(([name, n]) => `${name}: ${n}`).join(", ")})`);
       for (const review of waiting.filter((p) => p.step.type === "gate.review")) {
         const items = ((review.originalPayload as { items?: unknown[] }).items ?? []).filter(isRecord);
         const best = [...items].sort((a, b) => scoreOf(b) - scoreOf(a)).slice(0, TOP_TO_PICK);
         lines.push(
-          `• To pick in ${review.run.pipelineVersion.pipeline.name}: ${items.length}${best.length ? `, best: ${best.map(label).join("; ")}` : ""}`,
+          `• To pick in ${shownPipeline(review.run.pipelineVersion.pipeline)}: ${items.length}${best.length ? `, best: ${best.map(label).join("; ")}` : ""}`,
         );
       }
     } else {
@@ -92,7 +102,7 @@ export class DigestStep implements StepExecutor {
       for (const run of failed.slice(0, MAX_FAILURES)) {
         const step = run.steps[0];
         const why = run.summary ?? (step ? `${step.stepKey}: ${step.error ?? "failed"}` : "failed");
-        lines.push(`• ${run.pipelineVersion.pipeline.name}: ${why.slice(0, 200)}`);
+        lines.push(`• ${shownPipeline(run.pipelineVersion.pipeline)}: ${why.slice(0, 200)}`);
       }
       if (failed.length > MAX_FAILURES) lines.push(`• … and ${failed.length - MAX_FAILURES} more`);
     }

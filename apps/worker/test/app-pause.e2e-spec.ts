@@ -17,7 +17,7 @@ import { catalog, Counting, createVersion } from "./support/test-steps";
 jest.setTimeout(60_000);
 
 const SHELF = `
-name: Shelf
+title: Shelf
 types:
   Book:
     key: isbn
@@ -27,7 +27,7 @@ types:
 `;
 
 const pipeline = (name: string, trigger: string, app = "app: shelf\n") =>
-  `name: ${name}\n${app}trigger: ${trigger}\nsteps:\n  - id: note\n    type: test.note\n    with: { text: "x" }\n`;
+  `title: ${name}\n${app}trigger: ${trigger}\nsteps:\n  - id: note\n    type: test.note\n    with: { text: "x" }\n`;
 
 // M72-T7e: a paused App: none of its pipelines starts, however triggered; only runs from before change its data
 describe("a paused App in the worker", () => {
@@ -40,7 +40,7 @@ describe("a paused App in the worker", () => {
   let later: LaterStarts;
   let appId: string;
   const keys = KeyRing.fromEnv(process.env);
-  const shelf = AppDefinitionSchema.parse({ name: "Shelf", types: { Book: { key: "isbn", fields: { isbn: { type: "text", required: true }, title: { type: "text" } } } } });
+  const shelf = AppDefinitionSchema.parse({ title: "Shelf", types: { Book: { key: "isbn", fields: { isbn: { type: "text", required: true }, title: { type: "text" } } } } });
 
   beforeAll(async () => {
     db = createPrismaConnection();

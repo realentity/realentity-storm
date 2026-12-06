@@ -95,11 +95,11 @@ describe("examples", () => {
     const other = (
       await agent
         .post("/api/apps")
-        .send({ source: "name: Plain\ntypes:\n  Item:\n    key: name\n    fields:\n      name: { type: text, required: true }\n" })
+        .send({ source: "title: Plain\ntypes:\n  Item:\n    key: name\n    fields:\n      name: { type: text, required: true }\n" })
         .expect(201)
     ).body as { appId: string };
     expect((await agent.get(`/api/examples/apps/${other.appId}/checklist`).expect(200)).body).toEqual({ example: null, items: [], done: true });
-    const news = ["name: Plain · News", "app: plain", "trigger: manual", "steps:", "  - { id: tell, type: notify.telegram, with: { text: Hi } }"].join("\n");
+    const news = ["title: Plain · News", "app: plain", "trigger: manual", "steps:", "  - { id: tell, type: notify.telegram, with: { text: Hi } }"].join("\n");
     const created = (await agent.post("/api/pipelines").send({ source: news }).expect(201)).body as { pipelineId: string };
     expect(((await agent.get(`/api/examples/apps/${other.appId}/checklist`).expect(200)).body as ChecklistView).items).toEqual([
       { label: 'Telegram, for "News"', done: setup.telegram, link: null, note: "Set on the server (.env)" },
@@ -157,7 +157,7 @@ describe("examples: a refused mail password", () => {
     expect(await setup()).toMatchObject({ email: true, emailProblem: null });
 
     const { userId } = await db.client.user.findUniqueOrThrow({ where: { email: TestEnvironment.ADMIN_EMAIL } });
-    const source = ["name: Mail", "steps:", "  - { id: tell, type: notify.telegram, with: { text: hi } }"].join("\n");
+    const source = ["title: Mail", "steps:", "  - { id: tell, type: notify.telegram, with: { text: hi } }"].join("\n");
     const pipeline = (await agent.post("/api/pipelines").send({ source }).expect(201)).body as { current: { pipelineVersionId: string } };
     const read = async (status: "DONE" | "FAILED", at: string) => {
       const run = await db.client.run.create({

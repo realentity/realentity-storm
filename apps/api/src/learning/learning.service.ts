@@ -1,4 +1,4 @@
-import { Integrations, pipelines as pipelineResources, type Prisma } from "@realentity/storm-db";
+import { Integrations, PIPELINE_SHOWN, pipelines as pipelineResources, type Prisma } from "@realentity/storm-db";
 import { JobQueue } from "@realentity/storm-queue";
 import {
   type CreateRuleRequest,
@@ -6,6 +6,7 @@ import {
   type PipelineSuggestionView,
   type ReflectionView,
   type RuleView,
+  shownPipeline,
   type SuggestionStatusName,
   type UpdateRuleRequest,
 } from "@realentity/storm-shared";
@@ -37,7 +38,7 @@ export class LearningService {
       db.rule.findMany({ where: { userId }, orderBy: [{ dateCreated: "desc" }] }),
       db.pipelineSuggestion.findMany({
         where: { userId, status: "OPEN" },
-        include: { pipeline: { select: { name: true } } },
+        include: { pipeline: { select: PIPELINE_SHOWN } },
         orderBy: { dateCreated: "desc" },
       }),
       db.reflection.findMany({ where: { userId }, orderBy: { startedAt: "desc" }, take: RECENT_REFLECTIONS }),
@@ -50,7 +51,7 @@ export class LearningService {
       suggestions: suggestions.map((s): PipelineSuggestionView => ({
         suggestionId: s.suggestionId,
         pipelineId: s.pipelineId,
-        pipelineName: s.pipeline.name,
+        pipelineName: shownPipeline(s.pipeline),
         text: s.text,
         rationale: s.rationale,
         status: s.status,

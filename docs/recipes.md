@@ -145,7 +145,7 @@ Import it as `jobs.example.com/search` and **Try** it with `category` = `net`: t
 addresses in `url` (an `href` is made absolute). Then a pipeline:
 
 ```yaml
-name: .NET and Java jobs
+title: .NET and Java jobs
 trigger: { schedule: "0 8 * * 1-5" }
 policy:
   allowedDomains: [jobs.example.com]

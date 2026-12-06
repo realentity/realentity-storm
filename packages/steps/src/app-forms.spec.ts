@@ -16,7 +16,7 @@ const STAGES = {
 };
 
 const jobSearch = AppDefinitionSchema.parse({
-  name: "Job Search",
+  title: "Job Search",
   types: {
     Job: {
       key: "url",
@@ -54,7 +54,7 @@ function errorsOf(result: CompileResult): string[] {
   return result.errors.map((e) => `${e.path}: ${e.message}`);
 }
 
-const inApp = (steps: object[], extra: object = {}) => ({ name: "P", app: "job_search", steps, ...extra });
+const inApp = (steps: object[], extra: object = {}) => ({ title: "P", app: "job_search", steps, ...extra });
 
 // M32-U1
 describe("forms, stages and buttons (M32)", () => {
@@ -74,7 +74,7 @@ describe("forms, stages and buttons (M32)", () => {
 
   it("refuses stages, forms and buttons that can't work", () => {
     const result = AppDefinitionSchema.safeParse({
-      name: "Bad",
+      title: "Bad",
       types: {
         Job: {
           key: "url",
@@ -264,7 +264,7 @@ describe("forms, stages and buttons (M32)", () => {
 // M45-U1, M45-S1
 describe("entities kept by me and pipelines together (M45)", () => {
   const tasks = AppDefinitionSchema.parse({
-    name: "Tasks",
+    title: "Tasks",
     types: {
       Task: {
         key: "title",
@@ -312,7 +312,7 @@ describe("entities kept by me and pipelines together (M45)", () => {
     const save = (complete: boolean) =>
       compiler.compile(
         {
-          name: "P",
+          title: "P",
           app: "tasks",
           steps: [
             { id: "save", type: "data.save", with: { items: [{ title: "Renew the passport" }], type: "Task", complete } },
@@ -328,7 +328,7 @@ describe("entities kept by me and pipelines together (M45)", () => {
       errorsOf(
         compiler.compile(
           {
-            name: "P",
+            title: "P",
             app: "tasks",
             steps: [
               { id: "read", type: "data.read", with: { type: "Task" } },
@@ -347,7 +347,7 @@ describe("entities kept by me and pipelines together (M45)", () => {
 // M46-U1: a file or an image is held as a reference; a pipeline gives one file.keep kept
 describe("files and images (M46)", () => {
   const papers = AppDefinitionSchema.parse({
-    name: "Papers",
+    title: "Papers",
     types: { Paper: { key: "title", fields: { title: { type: "text", required: true }, scan: { type: "image" }, receipt: { type: "file" } } } },
     pages: [{ list: "Paper", add: true }, { form: "Paper", fields: ["scan", "receipt"] }],
   });
@@ -376,7 +376,7 @@ describe("files and images (M46)", () => {
     ok(
       compiler.compile(
         {
-          name: "Receipts",
+          title: "Receipts",
           app: "papers",
           trigger: { schedule: "0 8 * * *" },
           steps: [
@@ -391,7 +391,7 @@ describe("files and images (M46)", () => {
     ok(
       compiler.compile(
         {
-          name: "Read a paper",
+          title: "Read a paper",
           app: "papers",
           trigger: { on: "entity.changed", type: "Paper" },
           steps: [{ id: "read", type: "llm.extract", with: { files: ["{{trigger.item.scan}}"], fields: { merchant: "the shop" } } }],
@@ -403,13 +403,13 @@ describe("files and images (M46)", () => {
 
   it("keeps a file only into a file field of the App's types that pipelines write", () => {
     const keep = (type: string, field: string, app = papers) =>
-      compiler.compile({ name: "P", app: "papers", steps: [{ id: "keep", type: "file.keep", with: { type, field, artifact: id } }] }, { app });
+      compiler.compile({ title: "P", app: "papers", steps: [{ id: "keep", type: "file.keep", with: { type, field, artifact: id } }] }, { app });
     ok(keep("Paper", "scan"));
     expect(errorsOf(keep("Paper", "title"))).toEqual(["steps[0].with.field: Paper.title isn't a file or an image (those: scan, receipt)"]);
     expect(errorsOf(keep("Note", "scan"))).toEqual(['steps[0].with.type: "Papers" has no type "Note" (types: Paper)']);
     const mine = AppDefinitionSchema.parse({ ...papers, types: { Paper: { ...papers.types.Paper, fields: { ...papers.types.Paper.fields, scan: { type: "image", mine: true } } } } });
     expect(errorsOf(keep("Paper", "scan", mine))).toEqual(["steps[0].with.field: Paper.scan is mine: a pipeline can't write it"]);
-    expect(errorsOf(compiler.compile({ name: "P", steps: [{ id: "keep", type: "file.keep", with: { type: "Paper", field: "scan", artifact: id } }] }))).toEqual([
+    expect(errorsOf(compiler.compile({ title: "P", steps: [{ id: "keep", type: "file.keep", with: { type: "Paper", field: "scan", artifact: id } }] }))).toEqual([
       "steps[0].with.type: files belong to an App: say which with `app:` at the top of the pipeline",
     ]);
   });
@@ -418,7 +418,7 @@ describe("files and images (M46)", () => {
 // M48: a key Storm makes
 describe("auto keys (M48)", () => {
   const todo = AppDefinitionSchema.parse({
-    name: "Todo",
+    title: "Todo",
     types: { Task: { key: "id", title: "title", fields: { id: { type: "text", auto: true }, title: { type: "text", required: true } } } },
     pages: [{ list: "Task", add: true }, { form: "Task", fields: ["title"] }],
   });
@@ -433,7 +433,7 @@ describe("auto keys (M48)", () => {
 
   it("is only the key, and text", () => {
     const issues = (fields: object, key = "id") =>
-      AppDefinitionSchema.safeParse({ name: "Bad", types: { Task: { key, fields } } }).error?.issues.map((i) => `${i.path.join(".")}: ${i.message}`);
+      AppDefinitionSchema.safeParse({ title: "Bad", types: { Task: { key, fields } } }).error?.issues.map((i) => `${i.path.join(".")}: ${i.message}`);
     expect(issues({ id: { type: "number", auto: true } })).toEqual(["types.Task.fields.id.auto: a key Storm makes is text"]);
     expect(issues({ id: { type: "text" }, title: { type: "text", auto: true } })).toEqual(["types.Task.fields.title.auto: only the key is made by Storm"]);
   });

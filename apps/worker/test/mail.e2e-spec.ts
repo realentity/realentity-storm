@@ -42,7 +42,7 @@ class FakeLlm implements LlmClient {
 }
 
 const REPLIES = `
-name: Recruiter replies
+title: Recruiter replies
 steps:
   - id: fetch
     type: email.fetch

@@ -7,7 +7,7 @@ async function emptyCalendar(page: Page) {
   const label = `Plans ${name.split(" ")[1]}`;
   const created = await page.request.post("/api/apps", {
     data: {
-      source: `name: ${name}
+      source: `title: ${name}
 types:
   Plan:
     key: id
@@ -28,7 +28,7 @@ pages:
   const save = async (...days: string[]) => {
     const pipeline = await createPipeline(
       page,
-      `name: ${unique("Plan reader")}
+      `title: ${unique("Plan reader")}
 app: ${acronymOf(name)}
 steps:
   - id: save
@@ -85,7 +85,7 @@ test("a list filters by chips, a calendar day and buttons, and opens from its li
   const label = `Notes ${name.split(" ")[1]}`;
   const created = await page.request.post("/api/apps", {
     data: {
-      source: `name: ${name}
+      source: `title: ${name}
 icon: bookmark
 types:
   Note:
@@ -115,7 +115,7 @@ pages:
   expect(created.status(), await created.text()).toBe(201);
   const pipeline = await createPipeline(
     page,
-    `name: ${unique("Note reader")}
+    `title: ${unique("Note reader")}
 app: ${acronymOf(name)}
 steps:
   - id: save
@@ -194,7 +194,7 @@ test("tags typed on the form are saved as a list; the list groups a task under e
   const name = unique("Chores");
   const created = await page.request.post("/api/apps", {
     data: {
-      source: `name: ${name}
+      source: `title: ${name}
 types:
   Task:
     key: id

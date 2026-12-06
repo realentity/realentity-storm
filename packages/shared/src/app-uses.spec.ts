@@ -4,12 +4,12 @@ import { viewPageOf } from "./app-pages";
 import { readAppPackage, toAppPackage } from "./app-package";
 
 const app = (uses: unknown, types: Record<string, unknown> = { Expense: { key: "id", fields: { id: { type: "text" } } } }) =>
-  AppDefinitionSchema.safeParse({ name: "Report", types, uses });
+  AppDefinitionSchema.safeParse({ title: "Report", types, uses });
 const issues = (result: ReturnType<typeof app>) => (result.success ? [] : result.error.issues.map((i) => `${i.path.join(".")}: ${i.message}`));
 
 const BILL = AppDefinitionSchema.parse(
   parseYaml(`
-name: Bills
+title: Bills
 types:
   Bill:
     mine: true
@@ -51,7 +51,7 @@ describe("an App's uses (M66)", () => {
   it("M66-T6: a field under mine: fits only where it is mine (a field of mine, or a type of mine), and only one it reads", () => {
     const contacts = AppDefinitionSchema.parse(
       parseYaml(`
-name: Contacts
+title: Contacts
 types:
   Person:
     key: id
@@ -92,7 +92,7 @@ types:
   it("a page's source reads a use by the fields it declares only; a related list doesn't group by a ref to one", () => {
     const withSources = (sources: Record<string, unknown>, extra: unknown[] = []) =>
       AppDefinitionSchema.safeParse({
-        name: "Report",
+        title: "Report",
         types: { Expense: { key: "id", fields: { id: { type: "text" }, bill: { type: "ref", to: "Bill" } } }, Note: { key: "id", fields: { id: { type: "text" }, expense: { type: "ref", to: "Expense" }, bill: { type: "ref", to: "Bill" } } } },
         uses: { Bill: { from: { app: "bills", type: "Bill" }, fields: ["billKey", "issuer", "dueDate"] } },
         pages: [{ list: "Expense", sources }, ...extra],
@@ -129,7 +129,7 @@ types:
   it("identified: a use a ref points at, or a page lists without its id and label, needs the chosen type's key and title", () => {
     const definition = (types: Record<string, unknown>, sources: Record<string, unknown> = {}) =>
       AppDefinitionSchema.parse({
-        name: "Report",
+        title: "Report",
         types,
         uses: {
           Bill: { from: { app: "bills", type: "Bill" }, fields: ["issuer"] },
@@ -140,7 +140,7 @@ types:
     const plain = { Expense: { key: "id", fields: { id: { type: "text" } } } };
     expect(identifiedUses(definition(plain))).toEqual(new Set());
     // No uses, a view page, a list without sources: none.
-    expect(identifiedUses(AppDefinitionSchema.parse({ name: "Plain", types: plain, pages: [{ view: "Expense" }, { list: "Expense" }] }))).toEqual(new Set());
+    expect(identifiedUses(AppDefinitionSchema.parse({ title: "Plain", types: plain, pages: [{ view: "Expense" }, { list: "Expense" }] }))).toEqual(new Set());
     expect(identifiedUses(definition({ Expense: { key: "id", fields: { id: { type: "text" }, bill: { type: "ref", to: "Bill" } } } }))).toEqual(new Set(["Bill"]));
     expect(identifiedUses(definition(plain, { a: { from: "Bill" }, b: { from: "Payment", id: "issuer", display: "issuer" }, c: { from: "Payment", distinct: "issuer" } }))).toEqual(
       new Set(["Bill"]),
@@ -159,7 +159,7 @@ types:
   it("the chosen type as a use reads it: its declared fields, its stages only with their field; an entity's declared fields at their paths", () => {
     const staged = AppDefinitionSchema.parse(
       parseYaml(`
-name: Bills
+title: Bills
 types:
   Bill:
     key: billKey
@@ -181,7 +181,7 @@ types:
 
   it("a form's ref to a use says so, for its choices", () => {
     const definition = AppDefinitionSchema.parse({
-      name: "Report",
+      title: "Report",
       types: { Expense: { key: "id", mine: true, fields: { id: { type: "text" }, bill: { type: "ref", to: "Bill" }, note: { type: "ref", to: "Expense" } } } },
       uses: { Bill: { from: { app: "bills", type: "Bill" }, fields: ["billKey"] } },
     });
@@ -193,7 +193,7 @@ types:
 
   it("stays in an App file, at its top, as types and pages do", () => {
     const read = readAppPackage(`app:
-  name: Report
+  title: Report
 types:
   Expense:
     key: id
@@ -208,7 +208,7 @@ uses:
     expect(AppDefinitionSchema.parse(parseYaml(source)).uses).toEqual({ Bill: { from: { app: "bills", type: "Bill" }, fields: ["issuer"] } });
 
     // Exported with its pipelines and read back: the use is still there, as written.
-    const exported = toAppPackage(source, ["name: Report · Sum\napp: Report\nsteps: []\n"]);
+    const exported = toAppPackage(source, ["title: Report · Sum\napp: Report\nsteps: []\n"]);
     expect(exported).toContain("uses:\n  Bill:\n    from: { app: bills, type: Bill }\n    fields: [ issuer ]\n");
     const again = readAppPackage(exported);
     expect(again.errors).toEqual([]);

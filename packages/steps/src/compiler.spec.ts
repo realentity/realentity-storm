@@ -51,14 +51,14 @@ function errorsOf(result: CompileResult): string[] {
   return result.errors.map((e) => `${e.path}: ${e.message}`);
 }
 
-const pipeline = (steps: object[], extra: object = {}): object => ({ name: "Test", steps, ...extra });
+const pipeline = (steps: object[], extra: object = {}): object => ({ title: "Test", steps, ...extra });
 const ids = (definition: CompiledDefinition): string[] => definition.steps.map((s) => s.id);
 
 describe("PipelineCompiler", () => {
   it("compiles the README job-search pipeline from YAML, inserting no gate where one is authored", () => {
     const result = ok(
       compiler.compileText(`
-name: Daily .NET job search
+title: Daily .NET job search
 trigger: { schedule: "0 8 * * 1-5", tz: Europe/Sofia }
 steps:
   - id: search
@@ -109,7 +109,7 @@ limits:
     it("compiles a list read with a recipe, its new items' own pages read for more (docs/capabilities.md, browser.details)", () => {
       ok(
         compiler.compileText(`
-name: Jobs with descriptions
+title: Jobs with descriptions
 steps:
   - id: search
     type: browser.extract
@@ -129,7 +129,7 @@ steps:
 
     it("compiles the walkthrough's pipeline (docs/recipes.md)", () => {
       const guide = readFileSync(join(__dirname, "../../../docs/recipes.md"), "utf8");
-      const pipelines = [...guide.matchAll(/```yaml\r?\n(name:[\s\S]*?)```/g)].map((match) => match[1]);
+      const pipelines = [...guide.matchAll(/```yaml\r?\n(title:[\s\S]*?)```/g)].map((match) => match[1]);
       expect(pipelines).toHaveLength(1);
       ok(compiler.compileText(pipelines[0]));
     });
@@ -165,7 +165,7 @@ steps:
     it("rejects unknown top-level keys, bad ids, bad triggers and limits", () => {
       const errors = errorsOf(
         compiler.compile({
-          name: "x",
+          title: "x",
           run: "now",
           trigger: { schedule: "every day", tz: "Mars/Olympus" },
           steps: [{ id: "Bad.Id", type: "llm.generate", with: { instruction: "x" } }],
@@ -362,7 +362,7 @@ steps:
   it("checks a value's literal parts even when another part of it is a reference; only those wait for the run", () => {
     const fetch = (query: Record<string, unknown>) =>
       compiler.compile({
-        name: "Geo",
+        title: "Geo",
         trigger: { on: "flow.later" },
         policy: { allowedDomains: ["geo.example.org"] },
         steps: [{ id: "geo", type: "http.fetch", with: { url: "https://geo.example.org/search", query } }],
@@ -457,7 +457,7 @@ steps:
   // M4-T4, M4-S2 (compile time)
   describe("email", () => {
     const REPLIES = (to: string) => `
-name: Recruiter replies
+title: Recruiter replies
 trigger: { schedule: "*/15 * * * *", tz: Europe/Sofia }
 steps:
   - id: fetch

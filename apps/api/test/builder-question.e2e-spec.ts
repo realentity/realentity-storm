@@ -7,7 +7,7 @@ import { createTestApp, type TestApp } from "./support/test-app";
 // M72-T9: a chat started as a question about a pipeline's runs only reads: what would change something (a plan, a
 // build, a part) is refused in code, whatever the model is asked; it is said to be a question, once while it is shown.
 
-const NEWS = { name: "News", steps: [{ id: "tell", type: "notify.telegram", with: { text: "The news" } }] };
+const NEWS = { title: "News", steps: [{ id: "tell", type: "notify.telegram", with: { text: "The news" } }] };
 
 describe("a question about runs", () => {
   let api: TestApp;
@@ -46,7 +46,7 @@ describe("a question about runs", () => {
       callTools(
         { name: "list_runs", input: {} },
         { name: "state_plan", input: planFor(null, "News") },
-        { name: "create_part", input: { summary: "More news", kind: "pipeline", changes: null, part: { ...NEWS, name: "More news" } } },
+        { name: "create_part", input: { summary: "More news", kind: "pipeline", changes: null, part: { ...NEWS, title: "More news" } } },
         { name: "edit_part", input: { summary: "Other news", part: "News", edits: [{ op: "set", at: "steps.tell.with.text", value: "Other news" }] } },
         { name: "build", input: { parts: ["News"] } },
       ),

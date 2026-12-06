@@ -290,3 +290,6 @@ export const pipelines = {
     },
   },
 };
+
+/** M74-T2d: what `shownPipeline` (storm-shared) shows a pipeline by: its title and its App's. */
+export const PIPELINE_SHOWN = { name: true, app: { select: { name: true } } } as const;

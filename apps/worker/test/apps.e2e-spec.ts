@@ -11,7 +11,7 @@ import { ReadStep } from "../src/steps/entity-steps";
 import { catalog, Counting, createVersion } from "./support/test-steps";
 
 const JOB_SEARCH: AppDefinition = AppDefinitionSchema.parse({
-  name: "Job Search",
+  title: "Job Search",
   types: {
     Job: {
       key: "url",
@@ -225,7 +225,7 @@ describe("M30: entities", () => {
     });
 
     const watcher = (name: string, app: string, field?: string) => `
-name: ${name}
+title: ${name}
 app: ${app}
 trigger: { on: entity.changed, type: Job${field ? `, field: ${field}` : ""} }
 steps:

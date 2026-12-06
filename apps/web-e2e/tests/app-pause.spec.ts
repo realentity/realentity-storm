@@ -7,7 +7,7 @@ test("an App paused on its page says so on each of its pages and holds its data;
   const name = unique("Notes");
   const created = await page.request.post("/api/apps", {
     data: {
-      source: `name: ${name}
+      source: `title: ${name}
 types:
   Note:
     mine: true

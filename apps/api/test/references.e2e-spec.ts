@@ -3,7 +3,7 @@ import { definitionToSource, type PipelineDetailView } from "@realentity/storm-s
 import type request from "supertest";
 import { createTestApp, type TestApp } from "./support/test-app";
 
-const APP = (name = "Shelf") => `name: ${name}
+const APP = (name = "Shelf") => `title: ${name}
 types:
   Book:
     key: isbn
@@ -13,7 +13,7 @@ types:
 `;
 
 /** `app`: the App's acronym (M74-T2c1). */
-const SAVER = (name = "Books in", app = "shelf") => `name: ${name}
+const SAVER = (name = "Books in", app = "shelf") => `title: ${name}
 app: ${app}
 steps:
   - id: save
@@ -24,7 +24,7 @@ steps:
         - { isbn: "978-0", title: Dune }
 `;
 
-const PLAIN = (name: string) => `name: ${name}
+const PLAIN = (name: string) => `title: ${name}
 steps:
   - id: note
     type: llm.generate
@@ -71,9 +71,9 @@ describe("references", () => {
     const app = (await agent.post("/api/apps").send({ source: APP() }).expect(201)).body as { appId: string };
     const saver = await create(SAVER());
     const later = await create(
-      `name: Later\ntrigger: { on: flow.later }\nsteps:\n  - id: note\n    type: llm.generate\n    with: { instruction: "Say hi" }\n`,
+      `title: Later\ntrigger: { on: flow.later }\nsteps:\n  - id: note\n    type: llm.generate\n    with: { instruction: "Say hi" }\n`,
     );
-    const after = await create(`name: After
+    const after = await create(`title: After
 app: shelf
 trigger: { on: run.finished, pipeline: books_in }
 steps:
@@ -96,7 +96,7 @@ steps:
       await agent
         .post("/api/pipelines/compile")
         .send({
-          source: `name: Waits\ntrigger: { on: run.finished, pipeline: not_yet }\nsteps:\n  - id: note\n    type: llm.generate\n    with: { instruction: "Say hi" }\n`,
+          source: `title: Waits\ntrigger: { on: run.finished, pipeline: not_yet }\nsteps:\n  - id: note\n    type: llm.generate\n    with: { instruction: "Say hi" }\n`,
         })
         .expect(200)
     ).body as { result: { ok: boolean; warnings: { message: string }[] } };
@@ -117,7 +117,7 @@ steps:
     // M74-T2c2: a title is no reference.
     const titled = (await agent
       .post("/api/pipelines/compile")
-      .send({ source: `name: Waits\ntrigger: { on: run.finished, pipeline: Books in }\nsteps:\n  - id: note\n    type: llm.generate\n    with: { instruction: "Say hi" }\n` })
+      .send({ source: `title: Waits\ntrigger: { on: run.finished, pipeline: Books in }\nsteps:\n  - id: note\n    type: llm.generate\n    with: { instruction: "Say hi" }\n` })
       .expect(200)).body as { result: { ok: boolean; errors: { path: string; message: string }[] } };
     expect(titled.result).toMatchObject({ ok: false, errors: [{ path: "trigger.pipeline", message: expect.stringContaining("a pipeline's acronym") as unknown }] });
   });
@@ -164,7 +164,7 @@ steps:
     const app = (await agent.post("/api/apps").send({ source: APP() }).expect(201)).body as { appId: string };
     const saver = await create(SAVER());
     const after = await create(
-      `name: After\napp: shelf\ntrigger: { on: run.finished, pipeline: books_in }\nsteps:\n  - id: note\n    type: llm.generate\n    with: { instruction: "Say hi" }\n`,
+      `title: After\napp: shelf\ntrigger: { on: run.finished, pipeline: books_in }\nsteps:\n  - id: note\n    type: llm.generate\n    with: { instruction: "Say hi" }\n`,
     );
     const withButton = APP().replace(
       "      title: { type: text }\n",
@@ -173,7 +173,7 @@ steps:
     await agent.put(`/api/apps/${app.appId}`).send({ source: withButton }).expect(200);
     await agent
       .put(`/api/apps/${app.appId}`)
-      .send({ source: withButton.replace("name: Shelf", "name: Library") })
+      .send({ source: withButton.replace("title: Shelf", "title: Library") })
       .expect(200);
     await agent
       .post(`/api/pipelines/${saver.pipelineId}/versions`)

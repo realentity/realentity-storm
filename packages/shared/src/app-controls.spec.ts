@@ -23,10 +23,10 @@ const SOURCES = {
   memos: { from: "Memo", sort: "title" },
 };
 
-const app = (pages: unknown[]): AppDefinition => AppDefinitionSchema.parse({ name: "Notes", icon: "bookmark", types: TYPES, pages });
+const app = (pages: unknown[]): AppDefinition => AppDefinitionSchema.parse({ title: "Notes", icon: "bookmark", types: TYPES, pages });
 
 const problems = (page: Record<string, unknown>): string[] => {
-  const result = AppDefinitionSchema.safeParse({ name: "Notes", icon: "bookmark", types: TYPES, pages: [{ list: "Memo", sources: SOURCES, ...page }] });
+  const result = AppDefinitionSchema.safeParse({ title: "Notes", icon: "bookmark", types: TYPES, pages: [{ list: "Memo", sources: SOURCES, ...page }] });
   return result.success ? [] : result.error.issues.map((i) => `${i.path.join(".")}: ${i.message}`);
 };
 

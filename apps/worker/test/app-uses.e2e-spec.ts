@@ -13,7 +13,7 @@ import { EmailSendStep } from "../src/steps/email-steps";
 import { catalog, createVersion } from "./support/test-steps";
 
 const BILLS = `
-name: Bills
+title: Bills
 types:
   Bill:
     key: billKey
@@ -33,7 +33,7 @@ types:
 `;
 
 const REPORT = `
-name: Report
+title: Report
 types:
   Expense:
     key: id
@@ -132,7 +132,7 @@ describe("data.read through a use (M66)", () => {
 
   it("a dotted field at its path; sorted by when first seen; removed entities only when asked", async () => {
     const nested = BILLS.replace("      account: { type: text }\n", "      account: { type: text }\n      contact.email: { type: email }\n      contact.phone: { type: text }\n");
-    const other = await app(nested.replace("name: Bills", "name: Nested bills"));
+    const other = await app(nested.replace("title: Bills", "title: Nested bills"));
     await db.client.app.update({ where: { appId: reportId }, data: {} });
     const version = await db.client.appVersion.create({
       data: { appId: reportId, version: 2, definition: {}, source: REPORT.replace("fields: [issuer, amount, dueDate, status, note]", "fields: [issuer, contact.email]") },
@@ -167,7 +167,7 @@ describe("data.read through a use (M66)", () => {
   });
 
   it("reads only the App chosen, not another App with the same name of type", async () => {
-    const home = await app(BILLS.replace("name: Bills", "name: Home bills"));
+    const home = await app(BILLS.replace("title: Bills", "title: Home bills"));
     await bill(home, "rent-11", { issuer: "Landlord", amount: 600, dueDate: "2026-11-01" }, "due");
     await choose(home);
     expect((await read()).items.map((i) => i.issuer)).toEqual(["Landlord"]);
@@ -178,7 +178,7 @@ describe("data.read through a use (M66)", () => {
     await db.client.app.delete({ where: { appId: billsId } });
     await expect(read()).rejects.toThrow("Bill isn't chosen yet");
 
-    const home = await app(BILLS.replace("name: Bills", "name: Household").replace("  Bill:", "  Payment:"));
+    const home = await app(BILLS.replace("title: Bills", "title: Household").replace("  Bill:", "  Payment:"));
     await db.client.dataEntity.create({ data: { appId: home, type: "Payment", key: "rent-11", value: { billKey: "rent-11", issuer: "Landlord", amount: 600, dueDate: "2026-11-01" }, stage: "due" } });
     // Its other types' rows, with the same fields, aren't read.
     await db.client.dataEntity.create({ data: { appId: home, type: "Bill", key: "x", value: { billKey: "x", issuer: "Not this", amount: 1 }, stage: "due" } });
@@ -230,7 +230,7 @@ describe("data.read through a use (M66)", () => {
     const versionId = await createVersion(
       db.client,
       userId,
-      `name: Report · Ask
+      `title: Report · Ask
 app: report
 steps:
   - id: bills
@@ -274,7 +274,7 @@ steps:
     const versionId = await createVersion(
       db.client,
       userId,
-      `name: Report · Month
+      `title: Report · Month
 app: report
 steps:
   - id: bills

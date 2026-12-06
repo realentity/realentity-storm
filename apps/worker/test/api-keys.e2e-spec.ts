@@ -160,7 +160,7 @@ describe("M29: http.fetch with an API key", () => {
       db.client,
       userId,
       `
-name: Me
+title: Me
 policy: { allowedDomains: [api.test] }
 steps:
   - id: me

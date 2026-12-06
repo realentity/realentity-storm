@@ -11,14 +11,14 @@ import { createTestApp, type TestApp } from "./support/test-app";
 
 const YEAR = "      year: { type: number }\n";
 const MORE = `${YEAR}      author: { type: text }\n`;
-const appSource = (name: string, fields = YEAR) => `name: ${name}
+const appSource = (name: string, fields = YEAR) => `title: ${name}
 types:
   Book:
     key: title
     fields:
       title: { type: text, required: true }
 ${fields}`;
-const pipelineSource = (name: string, app: string | null, text = "First", type = "Book") => `name: ${name}
+const pipelineSource = (name: string, app: string | null, text = "First", type = "Book") => `title: ${name}
 ${app ? `app: ${acronymFromTitle(app)}\n` : ""}steps:
 ${app ? `  - id: read\n    type: data.read\n    with: { type: ${type} }\n` : ""}  - id: tell
     type: notify.telegram

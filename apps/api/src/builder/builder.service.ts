@@ -1,6 +1,6 @@
 import { type ExampleLookups } from "./example-lookups";
 import { Prisma, type BuilderChat, type BuilderMessage } from "@realentity/storm-db";
-import { apps as appResources, Integrations, pipelines as pipelineResources } from "@realentity/storm-db";
+import { apps as appResources, Integrations, PIPELINE_SHOWN, pipelines as pipelineResources } from "@realentity/storm-db";
 import { hasCost, ModelRouter, type ChatMessage, type LlmChat, type LlmUsage } from "@realentity/storm-llm";
 import {
   definitionToSource,
@@ -29,7 +29,7 @@ import {
   BUILDER_MESSAGE_MAX_USD,
 } from "@realentity/storm-shared";
 import { diffApps, diffDefinitions, RecipeSchema, setupOf } from "@realentity/storm-steps";
-import { readAppSource, sameTitle, type AppDraftIds, type AppProposalView } from "@realentity/storm-shared";
+import { readAppSource, sameTitle, shownPipeline, type AppDraftIds, type AppProposalView } from "@realentity/storm-shared";
 import { AppsService } from "../apps/apps.service";
 import { BadRequestException, ConflictException, Inject, Injectable, Logger, NotFoundException, ServiceUnavailableException } from "@nestjs/common";
 import { PrismaService } from "../database/prisma.service";
@@ -147,7 +147,8 @@ export class BuilderService {
     const chat = await this.findChat(userId, chatId);
     const [messages, pipeline, suggestions] = await Promise.all([
       this.prisma.client.builderMessage.findMany({ where: { builderChatId: chatId }, orderBy: { dateCreated: "asc" } }),
-      chat.pipelineId ? pipelineResources.tryGet(this.prisma.client, { userId }, { kind: "pipeline", id: chat.pipelineId }) : null,
+      // M74-T2d: shown with its App's title.
+      chat.pipelineId ? pipelineResources.tryGet(this.prisma.client, { userId }, { kind: "pipeline", id: chat.pipelineId }, { select: PIPELINE_SHOWN }) : null,
       chat.pipelineId
         ? this.prisma.client.pipelineSuggestion.findMany({
             where: { userId, pipelineId: chat.pipelineId, status: "OPEN" },
@@ -166,7 +167,7 @@ export class BuilderService {
         chat,
         messages.find((m) => m.role === "user"),
       ),
-      pipelineName: pipeline?.name ?? null,
+      pipelineName: pipeline ? shownPipeline(pipeline) : null,
       currentVersion: version?.version ?? null,
       tokensUsed: chat.tokensUsed,
       tokenCap: limits.chatTokens,
@@ -179,7 +180,7 @@ export class BuilderService {
       suggestions: suggestions.map((s) => ({
         suggestionId: s.suggestionId,
         pipelineId: s.pipelineId,
-        pipelineName: pipeline?.name ?? "",
+        pipelineName: pipeline ? shownPipeline(pipeline) : "",
         text: s.text,
         rationale: s.rationale,
         status: s.status,

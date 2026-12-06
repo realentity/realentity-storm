@@ -31,7 +31,7 @@ describe("example trigger data for dry runs", () => {
   // Try with what is real: its last event, a start scheduled for it, an item of the type it watches
   describe("with what is real", () => {
     const TRIPS = [
-      "name: Trips",
+      "title: Trips",
       "types:",
       "  Trip:",
       "    key: name",

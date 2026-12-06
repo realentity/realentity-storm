@@ -9,7 +9,7 @@ import { createTestApp, type TestApp } from "./support/test-app";
 // chat stands (its plan with what was decided, and how far its parts are), not the whole transcript. What depends on all
 // of it is worked out from all of it.
 
-const NEWS = { name: "Weekly news", steps: [{ id: "tell", type: "notify.telegram", with: { text: "The news" } }] };
+const NEWS = { title: "Weekly news", steps: [{ id: "tell", type: "notify.telegram", with: { text: "The news" } }] };
 
 describe("a chat continued", () => {
   let api: TestApp;

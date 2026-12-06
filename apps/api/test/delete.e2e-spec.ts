@@ -4,7 +4,7 @@ import { TestEnvironment } from "@realentity/storm-testing";
 import type request from "supertest";
 import { createTestApp, type TestApp } from "./support/test-app";
 
-const APP = (buttons = false) => `name: Shelf
+const APP = (buttons = false) => `title: Shelf
 types:
   Book:
     key: isbn
@@ -13,7 +13,7 @@ types:
       title: { type: text }
 ${buttons ? "pages:\n  - list: Book\n    actions:\n      - { label: Fetch, run: books_in }\n" : ""}`;
 
-const SAVER = `name: Books in
+const SAVER = `title: Books in
 app: shelf
 steps:
   - id: save
@@ -110,11 +110,11 @@ describe("deleting Apps and pipelines", () => {
     await db.client.run.update({ where: { runId: going.runId }, data: { status: "DONE" } });
 
     // Another App's button starts it (M74-T2c2: named as app/pipeline): refused, saying which.
-    const other = (await agent.post("/api/apps").send({ source: APP(true).replace("name: Shelf", "name: Library").replace("run: books_in", "run: shelf/books_in") }).expect(201))
+    const other = (await agent.post("/api/apps").send({ source: APP(true).replace("title: Shelf", "title: Library").replace("run: books_in", "run: shelf/books_in") }).expect(201))
       .body as AppDetailView;
     const started = await agent.post(`/api/apps/${app.appId}/uninstall`).expect(409);
     expect((started.body as { message: string }).message).toBe('a button of "Library" starts "Books in": change it first');
-    await agent.put(`/api/apps/${other.appId}`).send({ source: APP().replace("name: Shelf", "name: Library") }).expect(200);
+    await agent.put(`/api/apps/${other.appId}`).send({ source: APP().replace("title: Shelf", "title: Library") }).expect(200);
 
     await agent.post(`/api/apps/${app.appId}/uninstall`).expect(204);
     expect(await db.client.app.count({ where: { appId: app.appId } })).toBe(0);

@@ -118,7 +118,7 @@ describe("application forms", () => {
   const sha = (content: Buffer) => createHash("sha256").update(content).digest("hex");
 
   const postingUrl = () => sites.url("ats", "/jobs/7");
-  const APPLY = (extra = "", policy = "ats.localhost") => `name: Apply
+  const APPLY = (extra = "", policy = "ats.localhost") => `title: Apply
 policy: { allowedDomains: [${policy}] }
 steps:
   - id: map
@@ -188,7 +188,7 @@ ${extra}`;
 
   // M59-T2: a form for anything else (a tender, a grant call): what it applies for is `about`, its file a `document`
   it("M59-T2: a form for a call, not a job: `about` for the answers, `document` attached", async () => {
-    const source = `name: Apply for a call
+    const source = `title: Apply for a call
 policy: { allowedDomains: [ats.localhost] }
 steps:
   - id: map

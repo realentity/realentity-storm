@@ -1,15 +1,16 @@
 import { SealKeys, seal } from "@realentity/storm-crypto";
-import { Integrations } from "@realentity/storm-db";
+import { Integrations, PIPELINE_SHOWN } from "@realentity/storm-db";
 import {
   CALENDAR_SCOPE,
   DRIVE_SCOPE,
   emailOfIdToken,
   exchangeGoogleCode,
-  googleAuthUrl,
   type GoogleAccountView,
+  googleAuthUrl,
   type GoogleClient,
   type GoogleStatusView,
   type ServerEnv,
+  shownPipeline,
 } from "@realentity/storm-shared";
 import { BadRequestException, Inject, Injectable, Logger, NotFoundException } from "@nestjs/common";
 import { createHash, randomBytes, randomUUID } from "node:crypto";
@@ -52,7 +53,7 @@ export class GoogleService {
     const rows = await this.prisma.client.googleAccount.findMany({ where: { userId }, orderBy: [{ isDefault: "desc" }, { email: "asc" }] });
     const bindings = await this.prisma.client.binding.findMany({
       where: { googleAccountId: { in: rows.map((r) => r.googleAccountId) } },
-      include: { pipeline: { select: { name: true } }, app: { select: { name: true } } },
+      include: { pipeline: { select: PIPELINE_SHOWN }, app: { select: { name: true } } },
       orderBy: { slot: "asc" },
     });
     const accounts: GoogleAccountView[] = rows.map((row) => ({
@@ -69,7 +70,7 @@ export class GoogleService {
         .filter((b) => b.googleAccountId === row.googleAccountId)
         .map((b) =>
           b.pipelineId
-            ? { owner: "pipeline" as const, id: b.pipelineId, name: b.pipeline?.name ?? "", slot: b.slot }
+            ? { owner: "pipeline" as const, id: b.pipelineId, name: b.pipeline ? shownPipeline(b.pipeline) : "", slot: b.slot }
             : { owner: "app" as const, id: b.appId ?? "", name: b.app?.name ?? "", slot: b.slot },
         ),
     }));
@@ -107,7 +108,8 @@ export class GoogleService {
   async callback(origin: string, query: { code?: string; state?: string; error?: string }): Promise<string> {
     const pending = query.state ? this.pending.get(query.state) : undefined;
     if (query.state) this.pending.delete(query.state);
-    if (!pending || pending.expiresAt < Date.now()) return back("/settings/google", "the sign-in expired or wasn't started here: connect again");
+    if (!pending || pending.expiresAt < Date.now())
+      return back("/settings/google", "the sign-in expired or wasn't started here: connect again");
     const { userId } = pending;
     if (query.error)
       return back(pending.returnTo, query.error === "access_denied" ? "you didn't allow access" : `Google said ${query.error}`);

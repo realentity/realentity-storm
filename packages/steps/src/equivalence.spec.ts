@@ -242,6 +242,9 @@ describe("the builder's eval: equivalent to an example (M67)", () => {
     expect(pipelineDifferences(onRun, byItsTitle, catalog, titles)).toEqual([]);
     expect(pipelineDifferences(onRun, byItsTitle, catalog)).toEqual([expect.stringMatching(/^trigger: /)]);
     expect(pipelineDifferences(onRun, { ...onRun, trigger: { ...trigger, pipeline: "another" } }, catalog, titles)).toEqual([expect.stringMatching(/^trigger: /)]);
+    // M74-T2d: a title said with its App's ("Releases · Watch") is another title.
+    const withApp = { ...titles, actualTitles: { watch: `Releases · ${watch.title}` } };
+    expect(pipelineDifferences(onRun, byItsTitle, catalog, withApp)).toEqual([expect.stringMatching(/^trigger: /)]);
   });
 });
 

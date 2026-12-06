@@ -7,7 +7,7 @@ test("a paused App's field values are deleted from its page after a look at what
   const name = unique("Notes");
   const created = await page.request.post("/api/apps", {
     data: {
-      source: `name: ${name}
+      source: `title: ${name}
 types:
   Note:
     mine: true
@@ -48,7 +48,7 @@ test("a paused App's field is copied to another from its page, skipping an item 
   const name = unique("Places");
   const created = await page.request.post("/api/apps", {
     data: {
-      source: `name: ${name}
+      source: `title: ${name}
 types:
   Place:
     mine: true

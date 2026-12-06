@@ -18,7 +18,7 @@ test("a pipeline's needs: chosen on its page, one credential added in place, swi
   const name = unique("Open issue");
   const pipeline = await createPipeline(
     page,
-    `name: ${name}
+    `title: ${name}
 trigger: { schedule: "0 9 * * 1" }
 needs:
   api: { kind: credential, type: api_key, for: ${host}, label: "The tracker's API" }
@@ -83,12 +83,12 @@ test("a pipeline's own slot moved to its App: shown as the App's, set on the App
   const id = Date.now().toString(36);
   const app = unique("Status board");
   const created = await page.request.post("/api/apps", {
-    data: { source: `name: ${app}\ntypes:\n  Check:\n    key: id\n    fields: { id: { type: text } }\n` },
+    data: { source: `title: ${app}\ntypes:\n  Check:\n    key: id\n    fields: { id: { type: text } }\n` },
   });
   expect(created.status(), await created.text()).toBe(201);
   const pipeline = await createPipeline(
     page,
-    `name: ${unique("Status feed")}
+    `title: ${unique("Status feed")}
 app: ${acronymOf(app)}
 steps:
   - id: feed
@@ -117,17 +117,17 @@ test("an App's slot only on the pipelines that use it: one that doesn't switches
   const app = unique("Watch");
   const created = await page.request.post("/api/apps", {
     data: {
-      source: `name: ${app}\ntypes:\n  Check:\n    key: id\n    fields: { id: { type: text } }\nneeds:\n  database: { kind: credential, type: database, for: ${host}, label: "The database to check" }\n`,
+      source: `title: ${app}\ntypes:\n  Check:\n    key: id\n    fields: { id: { type: text } }\nneeds:\n  database: { kind: credential, type: database, for: ${host}, label: "The database to check" }\n`,
     },
   });
   expect(created.status(), await created.text()).toBe(201);
   const ping = await createPipeline(
     page,
-    `name: ${unique("Ping")}\napp: ${acronymOf(app)}\ntrigger: { schedule: "0 9 * * 1" }\nsteps:\n  - id: tell\n    type: notify.telegram\n    with: { text: "Still here" }\n`,
+    `title: ${unique("Ping")}\napp: ${acronymOf(app)}\ntrigger: { schedule: "0 9 * * 1" }\nsteps:\n  - id: tell\n    type: notify.telegram\n    with: { text: "Still here" }\n`,
   );
   const count = await createPipeline(
     page,
-    `name: ${unique("Count")}\napp: ${acronymOf(app)}\ntrigger: { schedule: "0 9 * * 1" }\nsteps:\n  - id: rows\n    type: db.query\n    with: { connection: "{{cred:database}}", sql: "SELECT 1 AS n" }\n`,
+    `title: ${unique("Count")}\napp: ${acronymOf(app)}\ntrigger: { schedule: "0 9 * * 1" }\nsteps:\n  - id: rows\n    type: db.query\n    with: { connection: "{{cred:database}}", sql: "SELECT 1 AS n" }\n`,
   );
 
   await page.goto(`/pipelines/${ping.pipelineId}`);
@@ -157,7 +157,7 @@ test("a credential chosen on a step's card fills its slot when the pipeline is s
   const credentialId = await credential(`cards-token-${id}`);
   const pipeline = await createPipeline(
     page,
-    `name: ${unique("Cards token")}
+    `title: ${unique("Cards token")}
 policy: { allowedDomains: [${host}] }
 steps:
   - id: fetch

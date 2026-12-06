@@ -10,7 +10,7 @@ import type request from "supertest";
 import { PipelinesService } from "../src/pipelines/pipelines.service";
 import { createTestApp, type TestApp } from "./support/test-app";
 
-const appSource = (name: string, type = "Book") => `name: ${name}
+const appSource = (name: string, type = "Book") => `title: ${name}
 icon: book
 types:
   ${type}:
@@ -19,7 +19,7 @@ types:
       title: { type: text, required: true }
 `;
 /** `app`: the App's acronym (M74-T2c1). */
-const pipelineSource = (app: string | null, text = "First", name = "Book feed") => `name: ${name}
+const pipelineSource = (app: string | null, text = "First", name = "Book feed") => `title: ${name}
 ${app ? `app: ${app}\n` : ""}steps:
   - id: tell
     type: notify.telegram
@@ -176,7 +176,7 @@ describe("a pipeline's App, by id", () => {
 
   it("moving a slot to the App after the App was renamed keeps it in the App", async () => {
     const ops = await newApp(appSource("Ops"));
-    const source = `name: Status
+    const source = `title: Status
 app: ops
 steps:
   - id: feed

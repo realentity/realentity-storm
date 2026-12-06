@@ -40,7 +40,7 @@ describe("topic upkeep", () => {
     // Another pipeline isn't one.
     await agent
       .post("/api/pipelines")
-      .send({ source: "name: Other\nsteps:\n  - id: t\n    type: notify.telegram\n    with: { text: hi }\n" })
+      .send({ source: "title: Other\nsteps:\n  - id: t\n    type: notify.telegram\n    with: { text: hi }\n" })
       .expect(201);
     expect((await status()).pipeline).toBeNull();
 

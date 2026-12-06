@@ -28,7 +28,7 @@ test("an application form at its gate: a field edited, a cover letter attached, 
   const pipeline = await createPipeline(
     page,
     JSON.stringify({
-      name,
+      title: name,
       policy: { allowedDomains: ["ats.example.org"] },
       steps: [
         {
@@ -93,7 +93,7 @@ test("the agent's actions at the gate: a typed value edited, and Act repeats exa
   const pipeline = await createPipeline(
     page,
     JSON.stringify({
-      name,
+      title: name,
       policy: { allowedDomains: ["careers.example.org"] },
       steps: [
         {

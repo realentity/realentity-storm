@@ -5,7 +5,7 @@ import { acronymOf, unique } from "./support";
 test("an App's use of another App's type: filled by the App it names, another chosen or cleared on its page", async ({ page }) => {
   const bills = unique("Bills");
   const home = unique("Home bills");
-  const bill = (name: string) => `name: ${name}
+  const bill = (name: string) => `title: ${name}
 types:
   Bill:
     key: billKey
@@ -21,7 +21,7 @@ types:
   };
   const billsId = await create(bill(bills));
   await create(bill(home));
-  const report = await create(`name: ${unique("Report")}
+  const report = await create(`title: ${unique("Report")}
 types:
   Expense:
     key: id
@@ -64,7 +64,7 @@ uses:
   await expect(page.getByTestId("use-source-Bill").locator("option:checked")).toHaveText(`${household} › Payment`);
 
   // An optional use, not chosen: said so, and nothing waits for it.
-  const optional = await create(`name: ${unique("Expenses")}
+  const optional = await create(`title: ${unique("Expenses")}
 types:
   Expense:
     key: id
@@ -93,7 +93,7 @@ test("a ref to another App's type: picked among the chosen App's bills on a form
     return (await created.json()) as { appId: string };
   };
   const { appId: billsId } = await post("/api/apps", {
-    source: `name: ${bills}
+    source: `title: ${bills}
 types:
   Bill:
     mine: true
@@ -108,7 +108,7 @@ types:
   await post(`/api/apps/${billsId}/pages/Bill`, { values: { billKey: "power-11", issuer: "Power Co", account: "BG00 1111" } });
   await post(`/api/apps/${billsId}/pages/Bill`, { values: { billKey: "water-11", issuer: "Water Co", account: "BG00 2222" } });
   const { appId } = await post("/api/apps", {
-    source: `name: ${unique("Expenses")}
+    source: `title: ${unique("Expenses")}
 types:
   Expense:
     mine: true
@@ -151,7 +151,7 @@ test("the App others read: Save asks when a change breaks their use; Delete name
     expect(created.status(), await created.text()).toBe(201);
     return ((await created.json()) as { appId: string }).appId;
   };
-  const source = `name: ${bills}
+  const source = `title: ${bills}
 types:
   Bill:
     key: billKey
@@ -162,7 +162,7 @@ types:
 `;
   const billsId = await create(source);
   const report = unique("Report");
-  const reportId = await create(`name: ${report}
+  const reportId = await create(`title: ${report}
 types:
   Expense:
     key: id

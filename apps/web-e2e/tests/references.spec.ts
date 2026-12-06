@@ -12,7 +12,7 @@ async function commit(box: Locator, value: string) {
 test("an App and its pipeline given new titles: what names them by acronym is untouched; its run, editor and button still work", async ({ page }) => {
   const appName = unique("Shelf");
   const pipelineName = unique("Books in");
-  const app = `name: ${appName}
+  const app = `title: ${appName}
 types:
   Book:
     key: isbn
@@ -26,7 +26,7 @@ pages:
 `;
   const saved = await page.request.post("/api/bundles", {
     data: {
-      text: `${app}---\nname: ${pipelineName}\napp: ${acronymOf(appName)}\nsteps:\n  - id: save\n    type: data.save\n    with:\n      type: Book\n      items:\n        - { isbn: "978-0", title: Dune }\n`,
+      text: `${app}---\ntitle: ${pipelineName}\napp: ${acronymOf(appName)}\nsteps:\n  - id: save\n    type: data.save\n    with:\n      type: Book\n      items:\n        - { isbn: "978-0", title: Dune }\n`,
     },
   });
   expect(saved.ok(), await saved.text()).toBe(true);

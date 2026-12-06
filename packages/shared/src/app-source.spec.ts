@@ -1,7 +1,7 @@
 import { checkAppSource, editAppSource, tabOf } from "./app-source";
 
 const SOURCE = `# my bills
-name: Bills
+title: Bills
 icon: receipt
 types:
   Bill:
@@ -43,7 +43,7 @@ describe("checkAppSource (M35-T1)", () => {
   });
 
   it("gives a YAML error its line", () => {
-    const { definition, errors } = checkAppSource("name: Bills\ntypes:\n  Bill: { key: id\n");
+    const { definition, errors } = checkAppSource("title: Bills\ntypes:\n  Bill: { key: id\n");
     expect(definition).toBeNull();
     expect(errors[0].path).toBe("");
     expect(errors[0].line).toBeGreaterThanOrEqual(3);
