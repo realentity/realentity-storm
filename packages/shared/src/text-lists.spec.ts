@@ -10,7 +10,7 @@ const memos = (tags: Record<string, unknown> = { type: "list", of: "text" }): Ap
     types: {
       Memo: {
         key: "id",
-        title: "title",
+        titleField: "title",
         mine: true,
         fields: { id: { type: "text", auto: true }, title: { type: "text", required: true }, tags },
       },

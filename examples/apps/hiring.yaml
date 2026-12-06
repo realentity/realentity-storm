@@ -26,7 +26,7 @@ types:
   # Someone who applied: written by applications, moved by it (invited, rejected) and by you.
   Candidate:
     key: id
-    title: name
+    titleField: name
     stages:
       field: status
       initial: new

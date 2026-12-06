@@ -13,7 +13,7 @@ app:
 types:
   Task:
     key: id
-    title: title
+    titleField: title
     stages:
       field: state
       initial: open

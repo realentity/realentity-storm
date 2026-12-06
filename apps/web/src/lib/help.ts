@@ -13,7 +13,7 @@ export const HELP = {
   typeName: "The type's name: a capital letter, then letters and digits. Pipelines save and read it by this name (data.save, data.read).",
   typeMine: "Mine: you add, change and delete its entities on its pages; pipelines only read them.",
   typeKey: "The field that tells one entity from another. A pipeline saving the same key again updates that entity instead of adding one.",
-  typeTitle: "The field that names an entity: the link on its list, the heading of its page. By default its key.",
+  typeTitleField: "The field that names an entity (titleField): the link on its list, the heading of its page. By default its key.",
   typeDescription: "What one of them is, in a sentence. The builder reads it when it drafts pipelines or changes the type.",
   newType: "A new type's name: a capital letter, then letters and digits (Job, Bill, Product).",
   fieldName: "The field's name, as pipelines write it. Renaming it renames it on the App's pages too.",

@@ -29,7 +29,7 @@ types:
       notes: { type: longtext }                   # who comes, what it's for: the packing list reads it
   Booking:
     key: reference                 # the booking reference: the same booking again (a change) is the same Booking
-    title: title
+    titleField: title
     stages:
       field: status
       initial: booked

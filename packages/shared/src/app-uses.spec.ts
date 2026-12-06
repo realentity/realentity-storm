@@ -147,10 +147,10 @@ types:
     );
     expect(identifiedUses(definition(plain, { a: { from: "Payment", id: "issuer" } }))).toEqual(new Set(["Payment"]));
 
-    // The key and title among the fields; a type without a title shows its key.
-    const titled = { ...BILL, title: "issuer" };
+    // The key and title field among the fields; a type without a title field shows its key.
+    const titled = { ...BILL, titleField: "issuer" };
     expect(useProblems({ fields: ["issuer"] }, titled, true)).toEqual(["its key billKey isn't among the fields read (a ref holds it)"]);
-    expect(useProblems({ fields: ["billKey"] }, titled, true)).toEqual(["its title issuer isn't among the fields read (a ref shows it)"]);
+    expect(useProblems({ fields: ["billKey"] }, titled, true)).toEqual(["its title field issuer isn't among the fields read (a ref shows it)"]);
     expect(useProblems({ fields: ["billKey", "issuer"] }, titled, true)).toEqual([]);
     expect(useProblems({ fields: ["billKey"] }, BILL, true)).toEqual([]);
     expect(useProblems({ fields: ["issuer"] }, titled, false)).toEqual([]);

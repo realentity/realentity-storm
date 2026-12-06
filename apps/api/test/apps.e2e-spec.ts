@@ -19,7 +19,7 @@ icon: briefcase
 types:
   Job:
     key: url
-    title: position
+    titleField: position
     fields:
       url: { type: url, required: true }
       position: { type: text, required: true }
@@ -115,7 +115,7 @@ describe("apps", () => {
 
   // M72-T6: these had no line in the comparison: refused in the designer as no change.
   it("saves a change of a type's moves, of its mine or of the fields' order alone, and says it", async () => {
-    const withLine = (source: string, line: string) => source.replace("    title: position\n", `    title: position\n    ${line}\n`);
+    const withLine = (source: string, line: string) => source.replace("    titleField: position\n", `    titleField: position\n    ${line}\n`);
     const staged = (moves: string) => withLine(APP, `stages: { field: status, initial: new, states: [new, applied], moves: [${moves}] }`);
     const app = await createApp(staged("{ from: new, to: [applied] }"));
     const save = async (source: string) =>
@@ -384,7 +384,7 @@ describe("apps", () => {
       [
         "Item:",
         "  key: link",
-        "  title: title",
+        "  titleField: title",
         "  fields:",
         "    link:",
         "      type: url",

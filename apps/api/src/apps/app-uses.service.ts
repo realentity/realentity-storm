@@ -78,7 +78,7 @@ export class AppUsesService {
       const owner = owners.find((a) => a.appId === row.sourceAppId);
       const type = owner && Object.hasOwn(owner.definition.types, row.sourceType) ? owner.definition.types[row.sourceType] : undefined;
       if (!use || !owner || !type || useProblems(use, type, identified.has(row.name)).length > 0) continue;
-      found.set(row.name, { appId: owner.appId, typeName: row.sourceType, type: narrowedType(type, use), fields: use.fields, title: type.title ?? type.key });
+      found.set(row.name, { appId: owner.appId, typeName: row.sourceType, type: narrowedType(type, use), fields: use.fields, title: type.titleField ?? type.key });
     }
     return found;
   }

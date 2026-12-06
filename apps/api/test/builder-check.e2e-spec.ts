@@ -13,7 +13,7 @@ const READING = `title: Reading list
 types:
   Book:
     key: url
-    title: title
+    titleField: title
     fields:
       url: { type: url, required: true }
       title: { type: text, required: true }

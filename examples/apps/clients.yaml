@@ -29,7 +29,7 @@ types:
       notes: { type: longtext }
   Lead:
     key: thread                    # the email thread: a reply in it updates the same Lead
-    title: title
+    titleField: title
     stages:
       field: status
       initial: new
@@ -57,7 +57,7 @@ types:
       notes: { type: longtext, mine: true }
   Invoice:
     key: lead                      # one invoice per won lead
-    title: number
+    titleField: number
     stages:
       field: status
       initial: draft

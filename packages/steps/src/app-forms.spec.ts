@@ -20,7 +20,7 @@ const jobSearch = AppDefinitionSchema.parse({
   types: {
     Job: {
       key: "url",
-      title: "title",
+      titleField: "title",
       stages: STAGES,
       fields: {
         url: { type: "url", required: true },
@@ -419,7 +419,7 @@ describe("files and images (M46)", () => {
 describe("auto keys (M48)", () => {
   const todo = AppDefinitionSchema.parse({
     title: "Todo",
-    types: { Task: { key: "id", title: "title", fields: { id: { type: "text", auto: true }, title: { type: "text", required: true } } } },
+    types: { Task: { key: "id", titleField: "title", fields: { id: { type: "text", auto: true }, title: { type: "text", required: true } } } },
     pages: [{ list: "Task", add: true }, { form: "Task", fields: ["title"] }],
   });
 

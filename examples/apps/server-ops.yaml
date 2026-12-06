@@ -23,7 +23,7 @@ types:
   # or Tailscale; Check monitors writes the rest.
   Monitor:
     key: name
-    title: name
+    titleField: name
     fields:
       name: { type: text, required: true }
       kind: { type: enum, values: [http, tcp, ping], required: true, mine: true }
@@ -41,7 +41,7 @@ types:
       repository: { type: ref, to: Repository, mine: true, label: Issues go to, help: "Its incidents' GitHub issues; empty: the default repository" }
   Incident:
     key: id                        # what it is about and when it started: a monitor down twice is two Incidents
-    title: title
+    titleField: title
     stages:
       field: status
       initial: open
@@ -67,7 +67,7 @@ types:
   Runbook:
     mine: true
     key: name
-    title: name
+    titleField: name
     fields:
       name: { type: text, required: true }
       monitor: { type: ref, to: Monitor, required: true, help: "The monitor it fixes: offered when that one goes down" }

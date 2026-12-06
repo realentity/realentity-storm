@@ -36,7 +36,7 @@ describe("encrypted fields (M52)", () => {
           types: {
             Thing: {
               key: "name",
-              title: "label",
+              titleField: "label",
               fields: {
                 name: { type: "text", encrypted: true },
                 label: { type: "text", encrypted: true },
@@ -50,7 +50,7 @@ describe("encrypted fields (M52)", () => {
       ).toEqual(
         expect.arrayContaining([
           "types.Thing.fields.name.encrypted: the key names the entity, so it can't be encrypted",
-          "types.Thing.fields.label.encrypted: the title is shown, so it can't be encrypted",
+          "types.Thing.fields.label.encrypted: the title field is shown, so it can't be encrypted",
           "types.Thing.fields.code.encrypted: a currency is shown, so it can't be encrypted",
           "types.Thing.fields.pin.encrypted: only text and longtext can be encrypted, not number",
         ]),

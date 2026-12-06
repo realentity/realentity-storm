@@ -27,7 +27,7 @@ types:
   Feed:
     mine: true
     key: url
-    title: name
+    titleField: name
     fields:
       url: { type: url, required: true, help: "The feed's address, e.g. https://blog.example/feed.xml" }
       name: { type: text, required: true }
@@ -35,7 +35,7 @@ types:
   # A link seen this week, and whether an issue used it: written by collect_links and newsletter_issue.
   Link:
     key: url
-    title: title
+    titleField: title
     stages:
       field: status
       initial: new
@@ -54,7 +54,7 @@ types:
   # An issue written, and who got it: written by newsletter_issue.
   Issue:
     key: id
-    title: title
+    titleField: title
     stages:
       field: status
       initial: drafted

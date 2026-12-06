@@ -51,7 +51,7 @@ test("the designer builds a type in its table: fields, kinds, key, renames and U
   await row("kind").getByTestId("field-values").press("Enter");
   await row("wanted").getByTestId("field-mine").check();
   await row("title").getByTestId("field-required").check();
-  await page.getByTestId("type-title").selectOption("title");
+  await page.getByTestId("type-title-field").selectOption("title");
   await row("notes").getByTestId("remove-field").click();
   await expect(row("notes")).toHaveCount(0);
   await page.getByTestId("undo").click();
@@ -64,7 +64,7 @@ icon: cpu
 types:
   Disk:
     key: id
-    title: title
+    titleField: title
     fields:
       id: { type: text, required: true }
       title: { type: text, required: true }
@@ -207,7 +207,7 @@ test("the Bills App made in the designer, as examples/apps/bills.yaml has it", a
   await row("issuer").getByTestId("field-required").check();
   await row("amount").getByTestId("field-required").check();
   await row("amount").getByTestId("field-currency").selectOption("currency");
-  await page.getByTestId("type-title").selectOption("issuer");
+  await page.getByTestId("type-title-field").selectOption("issuer");
 
   await page.getByTestId("tab-stages").click();
   await page.getByTestId("add-stages").click();
@@ -382,7 +382,7 @@ test("the page's preview, with its entities: a column dragged, a sort and a grou
 types:
   Drive:
     key: id
-    title: name
+    titleField: name
     fields:
       id: { type: text, required: true }
       name: { type: text, required: true }
@@ -543,7 +543,7 @@ test("the designer sets a list of text's options, and a list page's chips, contr
 types:
   Memo:
     key: id
-    title: title
+    titleField: title
     mine: true
     fields:
       id: { type: text, auto: true }

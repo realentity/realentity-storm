@@ -90,7 +90,7 @@ icon: bookmark
 types:
   Note:
     key: id
-    title: title
+    titleField: title
     fields:
       id: { type: text, required: true }
       title: { type: text, required: true }
@@ -198,7 +198,7 @@ test("tags typed on the form are saved as a list; the list groups a task under e
 types:
   Task:
     key: id
-    title: title
+    titleField: title
     fields:
       id: { type: text, auto: true }
       title: { type: text, required: true }

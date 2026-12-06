@@ -13,7 +13,7 @@ const READING = {
   types: {
     Book: {
       key: "url",
-      title: "title",
+      titleField: "title",
       stages: {
         field: "status",
         initial: "new",

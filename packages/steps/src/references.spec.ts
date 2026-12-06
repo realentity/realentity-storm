@@ -21,7 +21,7 @@ const PROJECT = { mine: true, key: "name", fields: { name: { type: "text", requi
 const ENTRY = {
   mine: true,
   key: "id",
-  title: "name",
+  titleField: "name",
   fields: {
     id: { type: "text", auto: true },
     name: { type: "text", required: true, help: "As GitHub will have it" },
@@ -106,7 +106,7 @@ describe("references (M55)", () => {
 const PATH = {
   mine: true,
   key: "id",
-  title: "name",
+  titleField: "name",
   fields: {
     id: { type: "text", auto: true },
     project: { type: "ref", to: "Project", required: true },
@@ -273,7 +273,7 @@ describe("credential fields (M57)", () => {
         app({
           Owner: {
             ...OWNER,
-            title: "token",
+            titleField: "token",
             fields: { ...OWNER.fields, token: { type: "credential" }, site: { type: "text", for: "example.com" } },
           },
           Log: { key: "id", fields: { id: { type: "text" }, token: { type: "credential", for: "api.github.com" } } },

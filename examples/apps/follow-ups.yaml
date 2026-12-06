@@ -17,7 +17,7 @@ types:
   # when you untick its nudge; waiting again after two weeks).
   FollowUp:
     key: threadId
-    title: subject
+    titleField: subject
     stages:
       field: status
       initial: waiting

@@ -16,7 +16,7 @@ const BY_ID = join(__dirname, "../../../packages/db/prisma/migrations/2027061300
 
 const BOOK = {
   key: "url",
-  title: "title",
+  titleField: "title",
   fields: {
     url: { type: "url", required: true },
     title: { type: "text", required: true },

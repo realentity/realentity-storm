@@ -167,7 +167,7 @@ export function freeNames(documents: BundleDocument[], taken: { apps: string[]; 
         }
       }
       if (document.kind === "app" && isMap(root)) {
-        const [from, to] = [...acronyms][0] ?? [];
+        const [, to] = [...acronyms][0] ?? [];
         if (to) {
           if (root.has("acronym")) root.set("acronym", to);
           else

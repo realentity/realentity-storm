@@ -61,9 +61,10 @@ export function draftType(items: Item[]): DataType | null {
     candidates[0];
   if (!key) return null;
   const titled = Object.keys(fields).filter((name) => name !== key && fields[name].type === "text");
-  const title = titled.find((name) => TITLE_NAMES.includes(leaf(name).toLowerCase())) ?? titled[0];
+  const titleField = titled.find((name) => TITLE_NAMES.includes(leaf(name).toLowerCase())) ?? titled[0];
 
-  const parsed = DataTypeSchema.safeParse({ key, ...(title ? { title } : {}), fields });
+  // M74-T4b1: the field it is named by is its titleField.
+  const parsed = DataTypeSchema.safeParse({ key, ...(titleField ? { titleField } : {}), fields });
   return parsed.success ? parsed.data : null;
 }
 

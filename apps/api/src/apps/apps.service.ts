@@ -830,6 +830,7 @@ function authoredType(type: DataType): Item {
     ...(type.description ? { description: type.description } : {}),
     key: type.key,
     ...(type.title ? { title: type.title } : {}),
+    ...(type.titleField ? { titleField: type.titleField } : {}),
     fields: Object.fromEntries(
       Object.entries(type.fields).map(([name, field]) => [
         name,

@@ -27,7 +27,7 @@ types:
   # An open call: written by tenders, moved by it (prepared) and by you.
   Tender:
     key: url
-    title: title
+    titleField: title
     stages:
       field: status
       initial: new

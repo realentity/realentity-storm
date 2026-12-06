@@ -226,7 +226,7 @@ function DraftRows({
         ...(def.currency ? { currency: nameOf(def.currency) } : {}),
       };
     }
-    const title = draft.type.title && kept.has(draft.type.title) ? nameOf(draft.type.title) : undefined;
+    const title = draft.type.titleField && kept.has(draft.type.titleField) ? nameOf(draft.type.titleField) : undefined;
     onEdit((s) => addDraftedFields(s, into, fields, isNew ? nameOf(key) : undefined, isNew ? title : undefined));
     onDone();
   };

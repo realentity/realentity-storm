@@ -16,7 +16,7 @@ app:
 types:
   Order:
     key: order                     # the shop's domain and the order number: every email about it is the same Order
-    title: shop
+    titleField: shop
     stages:
       field: status
       initial: ordered

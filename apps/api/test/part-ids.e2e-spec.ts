@@ -67,9 +67,9 @@ describe("the ids of an App's types, fields and states (M74-T4a)", () => {
     await create(APP.replace("title: Reading", "title: Other").replace("  Shelf:", "  Box:"));
     const appId = await create();
     expect(shape(await kept(appId))).toEqual([
-      // The stage's field is one of its fields too (an enum of its states).
-      ["Book", "Book", [["isbn", "isbn"], ["author", "Written by"], ["notes", "notes"], ["status", "status"]], ["unread", "read", "dropped"]],
-      ["Shelf", "Shelf", [["name", "name"]], []],
+      // Each by acronym. The stage's field is one of its fields too (an enum of its states).
+      ["Book", "Book", [["author", "Written by"], ["isbn", "Isbn"], ["notes", "Notes"], ["status", "Status"]], ["dropped", "read", "unread"]],
+      ["Shelf", "Shelf", [["name", "Name"]], []],
     ]);
   });
 
@@ -87,7 +87,7 @@ describe("the ids of an App's types, fields and states (M74-T4a)", () => {
         .replace("      notes: { type: longtext }\n", ""),
     );
     const after = await kept(appId);
-    expect(shape(after)).toEqual([["Book", "Book", [["isbn", "isbn"], ["author", "Author"], ["status", "status"], ["year", "year"]], ["unread", "read", "reading"]]]);
+    expect(shape(after)).toEqual([["Book", "Book", [["author", "Author"], ["isbn", "Isbn"], ["status", "Status"], ["year", "Year"]], ["read", "reading", "unread"]]]);
     const now = ids(after);
     for (const kept of ["Book", "Book.isbn", "Book.author", "Book:unread", "Book:read"]) expect(now[kept]).toBe(before[kept]);
     expect(now["Book.year"]).toBeDefined();
@@ -129,6 +129,24 @@ describe("the ids of an App's types, fields and states (M74-T4a)", () => {
     await expect(appTypes.findField(db.client, { userId }, { kind: "field", title: "Name", scope: { typeId: book.id } })).rejects.toThrow(/More than one field titled "Name"/);
   });
 
+  // M74-T4b1: a type's title, a field's label and a stage's titles are what is kept; without one, made from the acronym
+  it("keeps a type's title, a field's label and a state's title, or ones made from their acronyms; retitled, the same ids", async () => {
+    const titled = APP.replace("  Book:\n    key: isbn", "  Book:\n    title: Books read\n    key: isbn")
+      .replace("      notes: { type: longtext }", "      pageCount: { type: number }")
+      .replace("      states: [unread, read, dropped]", "      states: [unread, read, dropped]\n      titles: { unread: To read }");
+    const appId = await create(titled);
+    const [book] = await kept(appId);
+    expect([book.title, book.fields.find((f) => f.acronym === "pageCount")?.title, book.states.map((s) => s.title)]).toEqual([
+      "Books read",
+      "Page count",
+      ["Dropped", "Read", "To read"],
+    ]);
+
+    await save(appId, titled.replace("title: Books read", "title: My books").replace("{ unread: To read }", "{ unread: Not yet }"));
+    const [again] = await kept(appId);
+    expect([again.id, again.title, again.states[2].id, again.states[2].title]).toEqual([book.id, "My books", book.states[2].id, "Not yet"]);
+  });
+
   it("the migration gives the saved Apps theirs as a save would", async () => {
     const appId = await create();
     const saved = shape(await kept(appId));
@@ -139,9 +157,12 @@ describe("the ids of an App's types, fields and states (M74-T4a)", () => {
     await db.client.appType.deleteMany({ where: { appId } });
     for (const statement of backfill) await db.client.$executeRawUnsafe(statement);
     const migrated = shape(await kept(appId));
-    // Each type's fields and states: the same, whatever order the database gives them in.
-    const sorted = (types: ReturnType<typeof shape>) => types.map(([a, t, f, s]) => [a, t, [...(f as string[][])].sort(), [...(s as string[])].sort()]).sort();
-    expect(sorted(migrated)).toEqual(sorted(saved));
+    // Each type's fields and states by their acronyms, whatever order the database gives them in; titles as they were
+    // then (a field's label, else its key: made from it since M74-T4b1).
+    const acronyms = (types: ReturnType<typeof shape>) =>
+      types.map(([a, , f, s]) => [a, (f as string[][]).map(([field]) => field).sort(), [...(s as string[])].sort()]).sort();
+    expect(acronyms(migrated)).toEqual(acronyms(saved));
+    expect(migrated.flatMap(([, , f]) => (f as string[][]).filter(([field]) => field === "author"))).toEqual([["author", "Written by"]]);
   });
 
   it("deletes them with their App", async () => {

@@ -19,7 +19,7 @@ types:
   # A request to meet, by its email thread: written by meetings (proposed, then booked) and meeting_nudge.
   Meeting:
     key: threadId
-    title: subject
+    titleField: subject
     stages:
       field: status
       initial: proposed

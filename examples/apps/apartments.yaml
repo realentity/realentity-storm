@@ -42,7 +42,7 @@ types:
       notes: { type: longtext }    # when you can see a place: the request for a viewing offers it
   Listing:
     key: url
-    title: title
+    titleField: title
     stages:
       field: status
       initial: new

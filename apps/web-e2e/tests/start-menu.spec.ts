@@ -12,7 +12,7 @@ icon: book
 types:
   Book:
     key: id
-    title: title
+    titleField: title
     fields:
       id: { type: text, required: true }
       title: { type: text, required: true }

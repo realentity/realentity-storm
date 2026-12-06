@@ -18,7 +18,7 @@ title: Bills
 types:
   Bill:
     key: billKey                  # one per bill
-    title: issuer
+    titleField: issuer
     stages:
       field: status
       initial: due
@@ -72,11 +72,16 @@ describe("the App designer's edits (M35-T2)", () => {
     expect(edited).toContain("# my bills");
   });
 
-  it("sets and removes a type's key, title, mine and description", () => {
-    let edited = setTypeProperty(SOURCE, "Bill", "title", "amount");
-    expect(edited).toBe(SOURCE.replace("title: issuer", "title: amount"));
-    edited = setTypeProperty(edited, "Bill", "title", undefined);
-    expect(edited).not.toContain("title: amount");
+  it("sets and removes a type's key, title field, title, mine and description", () => {
+    let edited = setTypeProperty(SOURCE, "Bill", "titleField", "amount");
+    expect(edited).toBe(SOURCE.replace("titleField: issuer", "titleField: amount"));
+    edited = setTypeProperty(edited, "Bill", "titleField", undefined);
+    expect(edited).not.toContain("titleField: amount");
+    // M74-T4b1: its own title, what people read: first of its properties.
+    const titled = setTypeProperty(SOURCE, "Bill", "title", "Bills to pay");
+    expect(titled).toContain("  Bill:\n    title: Bills to pay\n    key: billKey");
+    expect(valid(titled).types.Bill).toMatchObject({ title: "Bills to pay", titleField: "issuer" });
+    expect(setTypeProperty(titled, "Bill", "title", undefined)).toBe(SOURCE);
     edited = setTypeProperty(edited, "Bill", "description", "A bill to pay");
     expect(valid(edited).types.Bill.description).toBe("A bill to pay");
     expect(setTypeProperty(SOURCE, "Bill", "mine", false)).toBe(SOURCE);
@@ -112,7 +117,7 @@ describe("the App designer's edits (M35-T2)", () => {
   it("renames a field everywhere the App uses it, and nowhere else", () => {
     const edited = renameField(SOURCE, "Bill", "issuer", "sender");
     expect(edited).toBe(
-      SOURCE.replace("title: issuer", "title: sender")
+      SOURCE.replace("titleField: issuer", "titleField: sender")
         .replace("      issuer: { type: text, required: true }", "      sender: { type: text, required: true }")
         .replace("columns: [issuer,", "columns: [sender,")
         .replace("group: { by: issuer,", "group: { by: sender,")
@@ -178,7 +183,7 @@ describe("a type from a sample (M35-T4)", () => {
   it("adds the kept fields as a new type, each a line", () => {
     const edited = addDraftedFields(SOURCE, "Disk", drafted, "id", "name");
     expect(edited).toContain(
-      "  Disk:\n    key: id\n    title: name\n    fields:\n      id: { type: text, required: true }\n      name: { type: text, required: true }\n      price: { type: money, currency: currency }\n      currency: { type: text }\n      kind: { type: enum, values: [hdd, ssd] }\n",
+      "  Disk:\n    key: id\n    titleField: name\n    fields:\n      id: { type: text, required: true }\n      name: { type: text, required: true }\n      price: { type: money, currency: currency }\n      currency: { type: text }\n      kind: { type: enum, values: [hdd, ssd] }\n",
     );
     valid(edited);
   });

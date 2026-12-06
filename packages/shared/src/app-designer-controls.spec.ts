@@ -7,7 +7,7 @@ const SOURCE = `title: Notes
 types:
   Memo:
     key: id
-    title: title
+    titleField: title
     mine: true
     fields:
       id: { type: text, auto: true }
@@ -16,7 +16,7 @@ types:
       kind: { type: enum, values: [idea, note] }
   Task:
     key: id
-    title: title
+    titleField: title
     mine: true
     fields:
       id: { type: text, auto: true }

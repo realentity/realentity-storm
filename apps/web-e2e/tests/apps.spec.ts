@@ -9,7 +9,7 @@ icon: cpu
 types:
   Disk:
     key: id                # one per shop's product id
-    title: name
+    titleField: name
     fields:
       id: { type: text, required: true }
       name: { type: text, required: true }

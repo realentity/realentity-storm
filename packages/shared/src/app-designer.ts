@@ -65,16 +65,16 @@ export function removeType(source: string, name: string): string {
   });
 }
 
-/** key, title, mine or description of a type; undefined (or false for mine) removes it. */
+/** key, title field, title, mine or description of a type; undefined (or false for mine) removes it. */
 export function setTypeProperty(
   source: string,
   type: string,
-  property: "key" | "title" | "mine" | "description",
+  property: "key" | "titleField" | "title" | "mine" | "description",
   value: string | boolean | undefined,
 ): string {
   return editAppSource(source, (document) => {
     if (value === undefined || value === false || value === "") document.deleteIn(["types", type, property]);
-    else setInOrder(document, document.getIn(["types", type], true), property, value, ["description", "mine", "key", "title"]);
+    else setInOrder(document, document.getIn(["types", type], true), property, value, ["title", "description", "mine", "key", "titleField"]);
   });
 }
 
@@ -133,13 +133,13 @@ function setListOptions(field: YAMLMap, of: unknown, next: Record<string, unknow
   else field.delete("caseSensitive");
 }
 
-/** The field renamed in place, and wherever the App uses it: its type's key and title, currencies, its type's pages. */
+/** The field renamed in place, and wherever the App uses it: its type's key and title field, currencies, its type's pages. */
 export function renameField(source: string, type: string, from: string, to: string): string {
   if (from === to) return source;
   return editAppSource(source, (document) => {
     if (document.hasIn(["types", type, "fields", to])) throw new Error(`${type} already has ${to}`);
     renameKey(document, ["types", type, "fields"], from, to);
-    for (const property of ["key", "title"])
+    for (const property of ["key", "titleField"])
       if (document.getIn(["types", type, property]) === from) document.setIn(["types", type, property], to);
     const fields = document.getIn(["types", type, "fields"], true);
     if (isMap(fields))
@@ -325,7 +325,7 @@ export interface DraftedField {
  * M35-T4: the fields kept from a draft, as a new type (its key one of them) or added to a type that is there (the
  * ones it has left as they are). A money field's currency it no longer has is dropped.
  */
-export function addDraftedFields(source: string, type: string, fields: Record<string, DraftedField>, key?: string, title?: string): string {
+export function addDraftedFields(source: string, type: string, fields: Record<string, DraftedField>, key?: string, titleField?: string): string {
   return editAppSource(source, (document) => {
     const existing = document.getIn(["types", type, "fields"], true);
     const have = isMap(existing) ? existing.items.map((p) => String(isScalar(p.key) ? p.key.value : p.key)) : [];
@@ -347,7 +347,7 @@ export function addDraftedFields(source: string, type: string, fields: Record<st
       if (document.hasIn(["types", type])) throw new Error(`${type} has no fields to add to`);
       if (!key || !(key in fields)) throw new Error("Keep the field that tells them apart, as its key");
       if (!isMap(document.get("types", true))) document.set("types", document.createNode({}));
-      const made = document.createNode({ key, ...(title && title in fields ? { title } : {}), fields: {} }) as YAMLMap;
+      const made = document.createNode({ key, ...(titleField && titleField in fields ? { titleField } : {}), fields: {} }) as YAMLMap;
       const madeFields = made.get("fields", true);
       if (!isMap(madeFields)) return;
       madeFields.flow = false;

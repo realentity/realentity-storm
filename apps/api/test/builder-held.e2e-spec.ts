@@ -11,7 +11,7 @@ const READING = `title: Reading list
 types:
   Book:
     key: url
-    title: title
+    titleField: title
     stages: { field: status, initial: new, states: [new, read], moves: [{ from: new, to: [read] }] }
     fields:
       url: { type: url, required: true }

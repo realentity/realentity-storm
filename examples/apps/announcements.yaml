@@ -38,7 +38,7 @@ types:
   # A release seen, and what came of it: written by announce.
   Release:
     key: url
-    title: title
+    titleField: title
     stages:
       field: status
       initial: drafted
