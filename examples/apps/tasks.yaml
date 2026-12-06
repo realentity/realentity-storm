@@ -1,5 +1,5 @@
 # M48: the Tasks App: what you have to do, added on its list, each open until you mark it done (a Done button on its
-# row); the ones due today or overdue told every morning (tasks-due). A task's key is made by Storm, so its title
+# row); the ones due today or overdue told every morning (tasks_due). A task's key is made by Storm, so its title
 # can change. No LLM.
 app:
   title: Tasks
@@ -53,7 +53,7 @@ pages:
     fields: [title, notes, due, tag]
 
 pipelines:
-  tasks-due:
+  tasks_due:
     # Every morning, the open tasks of the Tasks App due today or overdue, in
     # one Telegram message; nothing when there are none. No LLM.
     title: Due
@@ -84,7 +84,7 @@ pipelines:
         when: "{{due.items}}"
         with: { text: "{{due.value.text}}" }
 
-  task-from-telegram:
+  task_from_telegram:
     # /task Renew the passport on the Storm bot adds a task to the Tasks App,
     # and says so. Switch it on to have /task in the bot's menu. No LLM.
     title: From Telegram

@@ -1,7 +1,7 @@
-# The Clients App, for freelance work: inquiries from email become Leads (client-inquiries), scored against the
+# The Clients App, for freelance work: inquiries from email become Leads (client_inquiries), scored against the
 # work you take; a qualified one gets a proposal on its button (proposal), sent to a Client you added; a won one
-# gets an invoice draft (lead-won); a sent invoice past its due date turns overdue (overdue-invoices), with a
-# payment reminder on its button (payment-reminder). Emails only ever go to a Client's address, which you wrote:
+# gets an invoice draft (lead_won); a sent invoice past its due date turns overdue (overdue_invoices), with a
+# payment reminder on its button (payment_reminder). Emails only ever go to a Client's address, which you wrote:
 # never to one a pipeline read.
 app:
   title: Clients
@@ -105,7 +105,7 @@ pages:
     sections:
       - { title: Invoice, fields: [number, client, title, amount, quoted, issued, due] }
     actions:
-      - { label: Payment reminder, run: payment-reminder, when: { status: overdue }, confirm: "Draft a payment reminder to this client? You see it before it goes." }
+      - { label: Payment reminder, run: payment_reminder, when: { status: overdue }, confirm: "Draft a payment reminder to this client? You see it before it goes." }
   - form: Invoice
     fields: [amount]
   - list: Client
@@ -114,7 +114,7 @@ pages:
     sort: name
 
 pipelines:
-  client-inquiries:
+  client_inquiries:
     # Inquiries from email, in the Clients App: someone asking you for work
     # becomes a Lead, by its email thread, with what they need, their budget and deadline, and a score against the work you
     # take (edit it in the read step's instruction). A reply in the same thread updates its Lead. Nothing is sent.
@@ -219,9 +219,9 @@ pipelines:
         forEach: "{{clients.items}}"
         with: { items: "{{lead.items}}", type: Lead, stage: proposal }
 
-  lead-won:
+  lead_won:
     # When a Lead of the Clients App moves to won: an Invoice draft for it, due in 14 days, with the lead's budget as what
-    # was quoted. You set its amount on its page and mark it sent; overdue-invoices watches it from there.
+    # was quoted. You set its amount on its page and mark it sent; overdue_invoices watches it from there.
     title: Lead won
     description: A won lead gets an invoice draft.
     trigger: { on: entity.changed, type: Lead, stage: won }
@@ -252,10 +252,10 @@ pipelines:
         forEach: "{{save.added}}"
         with: { text: "Won: {{trigger.item.title}}. Invoice {{item.number}} drafted, due {{item.due}}: set its amount on its page." }
 
-  overdue-invoices:
+  overdue_invoices:
     # Every weekday morning, the sent Invoices of the Clients App past their due date move to overdue, and you are told
     # once: an overdue one isn't sent any more, so it isn't read again. The reminder to the client is on its button
-    # (payment-reminder).
+    # (payment_reminder).
     title: Overdue invoices
     description: Sent invoices past their due date move to overdue.
     trigger: { schedule: "0 9 * * 1-5" }
@@ -278,7 +278,7 @@ pipelines:
         forEach: "{{late.items}}"
         with: { text: "Overdue: invoice {{item.number}} to {{item.client}}, due {{item.due}}. Payment reminder is on its page." }
 
-  payment-reminder:
+  payment_reminder:
     # From an overdue Invoice's button in the Clients App: a polite payment reminder to its
     # Client's address (which you wrote), sent after you Act at the gate, where you can edit it.
     title: Payment reminder

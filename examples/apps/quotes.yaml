@@ -36,7 +36,7 @@ types:
       details: { type: longtext, help: "Sizes, quantities, quality: what a supplier needs to price it" }
       needBy: { type: date, label: Needed by }
       suppliers: { type: list, of: ref, to: Supplier, required: true, label: Ask, help: "Who to ask: each gets the request" }
-  # A supplier's answer to a request: written by quote-ask (asked) and quote-read (quoted), moved by Accept.
+  # A supplier's answer to a request: written by quote_ask (asked) and quote_read (quoted), moved by Accept.
   Quote:
     key: id
     title: supplier
@@ -72,7 +72,7 @@ pages:
     related:
       - { type: Quote, by: request, label: Quotes, columns: [supplier, price, currency, deliveryDate, terms, status] }
     actions:
-      - { label: Ask for quotes, run: quote-ask, confirm: "Send this request to its suppliers? You approve the emails first." }
+      - { label: Ask for quotes, run: quote_ask, confirm: "Send this request to its suppliers? You approve the emails first." }
   - form: Request
     fields: [title, details, needBy, suppliers]
   - list: Quote
@@ -83,7 +83,7 @@ pages:
   - view: Quote
     fields: [request, supplier, price, currency, deliveryDate, terms, askedAt, answeredAt]
     actions:
-      - { label: Accept, run: quote-accept, when: { status: quoted }, confirm: "Accept this quote? The supplier is told, and the others thanked, after you approve the emails." }
+      - { label: Accept, run: quote_accept, when: { status: quoted }, confirm: "Accept this quote? The supplier is told, and the others thanked, after you approve the emails." }
   - list: Supplier
     menu: { label: Suppliers, icon: tag }
     add: true
@@ -91,7 +91,7 @@ pages:
     search: [name, what]
 
 pipelines:
-  quote-ask:
+  quote_ask:
     # From a Request's button (Ask for quotes) in the Quotes App: the request emailed to each of its Suppliers, all
     # waiting at the gate as one batch; each one sent is a Quote waiting for their answer (asked).
     title: Ask for quotes
@@ -136,7 +136,7 @@ pipelines:
         type: data.save
         with: { items: "{{asked.items}}", type: Quote }
 
-  quote-read:
+  quote_read:
     # Every 30 minutes, the Quotes App's new emails: an answer in a request's thread is read into its Quote (price,
     # currency, delivery date, terms), which is quoted; you're told on Telegram. Nothing is sent.
     title: Read quotes
@@ -197,7 +197,7 @@ pipelines:
         forEach: "{{quoted.items}}"
         with: { text: "A quote for {{item.requestTitle}} from {{item.supplier}}: {{item.price}} {{item.currency}}. Compare them on the request's page." }
 
-  quote-accept:
+  quote_accept:
     # From a quoted Quote's button (Accept) in the Quotes App: its supplier told the quote is accepted, and the other
     # suppliers of the request thanked, each email after you approve it; then the Quote is accepted and the others
     # declined.

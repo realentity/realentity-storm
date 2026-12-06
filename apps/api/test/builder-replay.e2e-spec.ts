@@ -64,7 +64,7 @@ describe("the builder's recorded answers, on the engine (M72-T10)", () => {
   it("a case's workspace is set up as it says: the App it has, without what it leaves out; what the chat is about; the designer's draft", async () => {
     await run("looked up");
     const pipelines = ((await agent.get("/api/pipelines").expect(200)).body as PipelineSummaryView[]).map((p) => p.name).sort();
-    expect(pipelines).toEqual(["Tasks · Due"]);
+    expect(pipelines).toEqual(["Due"]);
     expect(told()).toContain("<apps>");
     expect(told()).not.toContain("<current_app");
 

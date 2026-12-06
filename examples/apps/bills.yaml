@@ -170,7 +170,7 @@ pipelines:
         when: "{{jumpText.value}}"
         with: { text: "{{jumpText.value}}" }
 
-  due-soon:
+  due_soon:
     # M71 (was the morning brief's): every morning, the unpaid bills due within three days, and the overdue ones.
     title: Bills due soon
     description: The unpaid bills due in the next three days, and the overdue ones, every morning.

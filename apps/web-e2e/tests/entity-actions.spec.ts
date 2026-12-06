@@ -224,7 +224,7 @@ test("Server ops: a monitor added on its form, checked by Check now: its status,
   const created = await page.request.post("/api/apps", { data: { source: app } });
   expect(created.status(), await created.text()).toBe(201);
   const appId = ((await created.json()) as { appId: string }).appId;
-  const checker = await createPipeline(page, read("check-monitors.yaml").replace("title: Server ops · Check monitors", `title: ${checks}`).replace("app: server_ops", `app: ${acronymOf(name)}`));
+  const checker = await createPipeline(page, read("check_monitors.yaml").replace("title: Check monitors", `title: ${checks}`).replace("app: server_ops", `app: ${acronymOf(name)}`));
   await chooseForButtons(page, appId, app, { check_monitors: checker.pipelineId });
 
   await page.goto(`/a/${appId}/Monitor`);

@@ -345,7 +345,9 @@ steps:
   expect(file.suggestedFilename()).toMatch(/^shelf-.*\.yaml$/);
   const text = readFileSync(await file.path(), "utf8");
   expect(text).toContain(`app:\n  title: ${name}\n  acronym: ${acronymOf(name)}\n`);
-  expect(text).toContain(`fullTitle: ${pipelineName}`);
+  // M74-T2c3: under its own title.
+  expect(text).toContain(`title: ${pipelineName}`);
+  expect(text).not.toContain("fullTitle");
 
   // Imported again: the same, nothing to do.
   await page.goto("/pipelines");
@@ -354,13 +356,14 @@ steps:
   await expect(page.getByTestId("import-check")).toContainText("Everything in it is as you have it already");
   await expect(page.getByTestId("import-save")).toBeDisabled();
 
-  // As a copy: under free names, its pipeline with it.
+  // As a copy: the App under a free title, its pipeline with it under its own (M74-T2c3: titles may repeat), new.
   await page.getByTestId("import-mode-copy").check();
   await expect(page.getByTestId("import-item").first()).toContainText(`${name} 2`);
-  await expect(page.getByTestId("import-item").last()).toContainText(`${pipelineName} (2)`);
+  await expect(page.getByTestId("import-item").last()).toContainText(pipelineName);
+  await expect(page.getByTestId("import-item").last()).toContainText("new");
   await page.getByTestId("import-save").click();
   await expect(page.getByRole("heading", { name: `${name} 2` })).toBeVisible();
-  await expect(page.getByRole("link", { name: `${pipelineName} (2)` })).toBeVisible();
+  await expect(page.getByRole("link", { name: pipelineName })).toBeVisible();
 });
 
 // M37-E2: the preview is the page saved: what is dragged and clicked on it is on the App's list after Save
@@ -442,8 +445,8 @@ test("the App's map: what starts its pipelines, what they write, its pages' butt
   const pipelineName = unique("Table growth");
   const app = exampleYaml("apps/tables.yaml")
     .replace("title: Tables\nacronym: tables\n", `title: ${appName}\nacronym: ${acronymOf(appName)}\n`);
-  const pipeline = exampleYaml("table-growth.yaml")
-    .replace("title: Tables · Growth", `title: ${pipelineName}`)
+  const pipeline = exampleYaml("table_growth.yaml")
+    .replace("title: Growth", `title: ${pipelineName}`)
     .replace("app: tables", `app: ${acronymOf(appName)}`);
   const saved = await page.request.post("/api/bundles", { data: { text: `${app}---\n${pipeline}` } });
   expect(saved.ok(), await saved.text()).toBe(true);
@@ -618,7 +621,7 @@ test("every control of the App designer and the step cards has its help", async 
   await page.goto("/pipelines/new");
   await page.getByTestId("pipeline-tab-yaml").click();
   await page.getByTestId("pipeline-source").fill(
-    exampleYaml("table-growth.yaml").replace(/^app: .*\n/m, ""),
+    exampleYaml("table_growth.yaml").replace(/^app: .*\n/m, ""),
   );
   await page.getByTestId("pipeline-tab-cards").click();
   for (const more of await page.getByTestId("more-inputs").all()) await more.click();

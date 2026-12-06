@@ -32,7 +32,7 @@ types:
       url: { type: url, required: true, help: "The feed's address, e.g. https://blog.example/feed.xml" }
       name: { type: text, required: true }
       paused: { type: yesno, help: "Not read until you untick it" }
-  # A link seen this week, and whether an issue used it: written by collect-links and newsletter-issue.
+  # A link seen this week, and whether an issue used it: written by collect_links and newsletter_issue.
   Link:
     key: url
     title: title
@@ -51,7 +51,7 @@ types:
       summary: { type: longtext }
       issue: { type: text, label: In the issue of }
       note: { type: longtext, mine: true, label: Your note, help: "What you want to say about it: the issue uses it" }
-  # An issue written, and who got it: written by newsletter-issue.
+  # An issue written, and who got it: written by newsletter_issue.
   Issue:
     key: id
     title: title
@@ -68,7 +68,7 @@ types:
       recipients: { type: number }
       sentAt: { type: datetime, label: Sent }
       body: { type: longtext }
-  # An address that replied "unsubscribe": written by collect-links. Left out of every later issue; remove it here (and keep
+  # An address that replied "unsubscribe": written by collect_links. Left out of every later issue; remove it here (and keep
   # the Subscriber) when they ask to come back.
   Unsubscribed:
     key: email
@@ -84,8 +84,8 @@ pages:
     group: { by: status }
     moves: true
     actions:
-      - { label: Collect now, run: collect-links }
-      - { label: Write the issue now, run: newsletter-issue }
+      - { label: Collect now, run: collect_links }
+      - { label: Write the issue now, run: newsletter_issue }
   - view: Link
     fields: [url, source, found, summary, issue, note]
   - list: Issue
@@ -110,7 +110,7 @@ pages:
     sort: name
 
 pipelines:
-  collect-links:
+  collect_links:
     # Every three hours, the Newsletter App's new emails and its feeds: an email with #link in its subject (one you
     # forward or send to yourself) gives its first link, a feed its items of the last week; the ones not seen before
     # are new Links. A reply whose first line says "unsubscribe" keeps its sender out of later issues (Unsubscribed).
@@ -169,7 +169,7 @@ pipelines:
         type: data.save
         with: { items: "{{stops.items}}", type: Unsubscribed }
 
-  newsletter-issue:
+  newsletter_issue:
     # On Friday at 9:00, and from the Links list's button: this week's new Links come to you to pick (gate.review);
     # the issue is written from the ones you pick, with your note on each, and kept as an Issue; then one email per
     # Subscriber (not the Unsubscribed) waits for your approval as one batch, each saying how to stop getting it.

@@ -18,7 +18,7 @@ describe("the examples (M40-T1)", () => {
     }
   });
 
-  it("gives a second install free names, and what refers to it as app/pipeline follows", () => {
+  it("gives a second install a free App title and acronym, and what refers to it as app/pipeline follows", () => {
     const text = `name: Shelf
 types:
   Book:
@@ -48,15 +48,16 @@ steps:
     with: { instruction: "shelf/books_in" }
 `;
     const documents = splitBundle(text);
-    expect(freeNames(documents, { apps: [], pipelines: [] })).toEqual(documents.map((d) => d.source));
+    expect(freeNames(documents, { apps: [] })).toEqual(documents.map((d) => d.source));
 
-    const [app, books, after] = freeNames(documents, { apps: ["Shelf"], pipelines: ["Books in", "Books in (2)"], appAcronyms: ["shelf"] });
+    const [app, books, after] = freeNames(documents, { apps: ["Shelf"], appAcronyms: ["shelf"] });
     // M74-T2c1: the App's title and acronym free ones, written in; its pipelines' `app:` with it; `name:` now `title:`.
     expect(app).toContain("title: Shelf 2\nacronym: shelf_2\n");
     // M74-T2c2: its pipelines keep their acronyms (the copy's): a bare reference stays; app/pipeline names the copy.
     expect(app).toContain("run: books_in }   # hourly");
     expect(app).toContain("run: shelf_2/books_in }");
-    expect(books).toContain("title: Books in (3)\napp: shelf_2\nacronym: books_in\n");
+    // M74-T2c3: its pipelines keep their titles: titles may repeat.
+    expect(books).toContain("title: Books in\napp: shelf_2\nacronym: books_in\n");
     expect(books).toContain("pipeline: books_in,");
     // Its acronyms as written: freePipelineAcronyms makes them free.
     expect(after).toContain("title: After\nacronym: after\n");
@@ -100,8 +101,25 @@ steps:
     expect(tell).toContain("pipeline: shelf/fetch_2 }");
     expect(tell).toContain("pipeline: tell_2,");
 
-    // Replacing the user's "Fetch", it keeps that one's acronym, taken by it.
-    const [, kept] = freePipelineAcronyms(documents, ["fetch"], { Fetch: "fetch" });
+    // Replacing the user's "fetch" of that App, it keeps that acronym, taken by it (M74-T2c3: by App and acronym).
+    const [, kept] = freePipelineAcronyms(documents, ["fetch"], new Set(["shelf/fetch"]));
     expect(kept).toBe(documents[1].source);
+  });
+
+  // M74-T2c3: no two of a file share an acronym, though both ask for the one of the pipeline they replace
+  it("keeps an acronym of the pipeline replaced for one of the file only", () => {
+    const pipeline = (title: string) => `title: ${title}\napp: shelf\nacronym: fetch\nsteps: []\n`;
+    const documents = splitBundle(`${pipeline("Fetch")}---\n${pipeline("Fetch again")}`);
+    const [first, second] = freePipelineAcronyms(documents, ["fetch"], new Set(["shelf/fetch"]));
+    expect(first).toBe(documents[0].source);
+    expect(second).toContain("acronym: fetch_2\n");
+  });
+
+  // M74-T2c3: titles may repeat: a copy's pipelines keep theirs, the App's own title among them
+  it("gives a copy's App a free title, never its pipelines", () => {
+    const documents = splitBundle("title: Shelf\ntypes:\n  Book:\n    key: isbn\n    fields:\n      isbn: { type: text }\n---\ntitle: Shelf\napp: shelf\nsteps: []\n");
+    const [app, pipeline] = freeNames(documents, { apps: ["Shelf"], appAcronyms: ["shelf"] });
+    expect(app).toContain("title: Shelf 2\n");
+    expect(pipeline).toContain("title: Shelf\napp: shelf_2\n");
   });
 });

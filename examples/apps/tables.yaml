@@ -1,4 +1,4 @@
-# M33: the Tables App, once table-growth's page (M29). Table growth keeps each table's latest count as a Table,
+# M33: the Tables App, once table_growth's page (M29). Table growth keeps each table's latest count as a Table,
 # and its hourly counts as the chart above the list; a table's own page charts its own.
 #
 app:
@@ -25,12 +25,12 @@ pages:
     sort: -rows
     chart: { history: table-rows, label: Rows }
     actions:
-      - { label: Count now, run: table-growth }
+      - { label: Count now, run: table_growth }
   - view: Table
     history: { collection: table-rows, label: Rows }
 
 pipelines:
-  table-growth:
+  table_growth:
     # M29: every hour, the row count of the tables named in `sql`; a message once when one grows more than 3 times faster
     # than usual (the median of its hourly growth over the last week), and once when it is back under 1.5 times. M33: the
     # Tables App lists the latest counts with a chart of the week.

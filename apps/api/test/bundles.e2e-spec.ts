@@ -86,7 +86,7 @@ describe("bundles", () => {
     expect(exported.filename).toBe("disks.yaml");
     expect(exported.text).toContain("app:\n  title: Disks\n  acronym: disks\n");
     // M74-T2c2: keyed by its acronym.
-    expect(exported.text).toContain("pipelines:\n  cheapest_disks:\n    fullTitle: Cheapest disks\n");
+    expect(exported.text).toContain("pipelines:\n  cheapest_disks:\n    title: Cheapest disks\n");
     expect((await check(exported.text)).items.map((i) => i.action)).toEqual(["same", "same", "same"]);
 
     // M72-T6: a type's description alone is a change too.
@@ -221,7 +221,7 @@ steps:
     expect((version.definition as { refs?: { pipelines: Record<string, string> } }).refs?.pipelines).toEqual({ disk_prices: pipelineId });
   });
 
-  it("asks what to do with a file that is here already: its next version, or a copy with what refers to it renamed", async () => {
+  it("asks what to do with a file that is here already: its next version, or a copy with what refers to it following", async () => {
     const text = file(WITH_BUTTON, SAVE);
     await agent.post("/api/bundles").send({ text }).expect(201);
     const changed = file(WITH_BUTTON, SAVE.replace("price: 399", "price: 349"));
@@ -237,28 +237,36 @@ steps:
     const preview = (await agent.post("/api/bundles/check").send({ text: changed, mode: "copy" }).expect(201)).body as BundleCheckView;
     expect(preview.items.map((i) => [i.name, i.action])).toEqual([
       ["Disks 2", "create"],
-      ["Disk prices (2)", "create"],
+      // M74-T2c3: its own title (titles may repeat).
+      ["Disk prices", "create"],
     ]);
     const copy = (await agent.post("/api/bundles").send({ text: changed, mode: "copy" }).expect(201)).body as BundleCheckView;
-    const { pipelineId, acronym } = await db.client.pipeline.findFirstOrThrow({ where: { name: "Disk prices (2)" } });
     // M74-T2c2: a free acronym, and the copy's button names it so.
-    expect(acronym).toBe("disk_prices_2");
+    const { pipelineId, name } = await db.client.pipeline.findFirstOrThrow({ where: { acronym: "disk_prices_2" } });
+    expect(name).toBe("Disk prices");
     expect((await pressFetch(copy.items[0].id!)).pipelineId).toBe(pipelineId);
   });
 
-  it("never replaces another App's pipeline of the same name", async () => {
-    await agent.post("/api/bundles").send({ text: file(APP, SAVE) }).expect(201);
-    const other = file(APP.replace("name: Disks", "name: Drives"), SAVE.replace("app: disks", "app: drives"));
+  // M74-T2c3: what an import replaces is the pipeline of that acronym in the same App; titles may repeat
+  it("never replaces another App's pipeline of the same acronym: its own gets a free one, what names it following", async () => {
+    await agent.post("/api/bundles").send({ text: file(WITH_BUTTON, SAVE) }).expect(201);
+    const theirs = await db.client.pipeline.findFirstOrThrow({ where: { acronym: "disk_prices" } });
+    const other = file(WITH_BUTTON.replace("name: Disks", "name: Drives"), SAVE.replace("app: disks", "app: drives"));
 
     const preview = (await agent.post("/api/bundles/check").send({ text: other, mode: "update" }).expect(201)).body as BundleCheckView;
-    expect(preview.ok).toBe(false);
-    expect(preview.items[1].errors[0].message).toContain('another pipeline, in "Disks"');
-    await agent.post("/api/bundles").send({ text: other, mode: "update" }).expect(400);
-    expect(await db.client.pipelineVersion.count()).toBe(1);
-
-    const copy = (await agent.post("/api/bundles/check").send({ text: other, mode: "copy" }).expect(201)).body as BundleCheckView;
-    expect(copy.ok).toBe(true);
-    expect(copy.items.map((i) => i.name)).toEqual(["Drives", "Disk prices (2)"]);
+    expect(preview.ok).toBe(true);
+    expect(preview.items.map((i) => [i.name, i.action])).toEqual([
+      ["Drives", "create"],
+      ["Disk prices", "create"],
+    ]);
+    const saved = (await agent.post("/api/bundles").send({ text: other, mode: "update" }).expect(201)).body as BundleCheckView;
+    const drives = saved.items[0].id!;
+    const mine = await db.client.pipeline.findFirstOrThrow({ where: { appId: drives } });
+    // Two Apps, each with its "Disk prices": the new one under a free acronym, its button naming it so.
+    expect([mine.name, mine.acronym]).toEqual(["Disk prices", "disk_prices_2"]);
+    expect((await pressFetch(drives)).pipelineId).toBe(mine.pipelineId);
+    expect(await db.client.pipeline.findUniqueOrThrow({ where: { pipelineId: theirs.pipelineId } })).toMatchObject({ acronym: "disk_prices", appId: theirs.appId });
+    expect(await db.client.pipelineVersion.count({ where: { pipelineId: theirs.pipelineId } })).toBe(1);
   });
 
   const PACKAGE = `# my disks
@@ -294,18 +302,18 @@ pipelines:
             - { id: a, name: "WD Purple 8TB" }
 `;
 
-  it("imports an App with its pipelines from one structured file: named after the App, held by id, with its checklist", async () => {
+  it("imports an App with its pipelines from one structured file: under their titles, by their keys, held by id, with its checklist", async () => {
     const preview = await check(PACKAGE);
     expect(preview.items.map((i) => [i.kind, i.name, i.action])).toEqual([
       ["app", "Disks", "create"],
-      ["pipeline", "Disks · After the prices", "create"],
-      ["pipeline", "Disks · Prices", "create"],
+      ["pipeline", "After the prices", "create"],
+      ["pipeline", "Prices", "create"],
     ]);
     const saved = (await agent.post("/api/bundles").send({ text: PACKAGE }).expect(201)).body as BundleCheckView;
     const appId = saved.items[0].id!;
-    const { pipelineId } = await db.client.pipeline.findFirstOrThrow({ where: { name: "Disks · Prices" } });
+    const { pipelineId } = await db.client.pipeline.findFirstOrThrow({ where: { acronym: "prices" } });
     expect((await pressFetch(appId)).pipelineId).toBe(pipelineId);
-    const follower = await db.client.pipeline.findFirstOrThrow({ where: { name: "Disks · After the prices" } });
+    const follower = await db.client.pipeline.findFirstOrThrow({ where: { acronym: "after" } });
     const version = await db.client.pipelineVersion.findUniqueOrThrow({ where: { pipelineVersionId: follower.currentVersionId! } });
     expect((version.definition as { refs?: { pipelines: Record<string, string> } }).refs?.pipelines).toEqual({ prices: pipelineId });
     expect((await db.client.app.findUniqueOrThrow({ where: { appId } })).example).toEqual({
@@ -318,21 +326,39 @@ pipelines:
     expect(exported.text).toContain("  setup:\n");
     expect(exported.text).toContain("run: prices");
     expect((await check(exported.text)).items.map((i) => i.action)).toEqual(["same", "same", "same"]);
+    // M74-T2c3: keyed by acronym, each under its own title, and read back as the same.
+    expect(exported.text).toContain("pipelines:\n  after:\n    title: After the prices\n");
+    expect(exported.text).toContain("  prices:\n    title: Prices\n");
+    expect(exported.text).not.toContain(" · ");
   });
 
-  it("a copy of a structured file is named after the copy", async () => {
+  it("an update replaces the App's pipelines by their acronyms, though their titles changed", async () => {
+    const saved = (await agent.post("/api/bundles").send({ text: PACKAGE }).expect(201)).body as BundleCheckView;
+    const ids = saved.items.map((i) => i.id);
+    const retitled = PACKAGE.replace("    name: Prices\n", "    name: Disk prices\n").replace("    name: After the prices\n", "    name: Afterwards\n");
+    const update = (await agent.post("/api/bundles").send({ text: retitled, mode: "update" }).expect(201)).body as BundleCheckView;
+    expect(update.items.map((i) => [i.name, i.action, i.id])).toEqual([
+      ["Disks", "same", ids[0]],
+      ["Afterwards", "update", ids[1]],
+      ["Disk prices", "update", ids[2]],
+    ]);
+    expect(await db.client.pipeline.count()).toBe(2);
+    expect((await db.client.pipeline.findUniqueOrThrow({ where: { pipelineId: ids[2]! } })).acronym).toBe("prices");
+  });
+
+  it("a copy of a structured file: the App under a free title, its pipelines under theirs and free acronyms", async () => {
     await agent.post("/api/bundles").send({ text: PACKAGE }).expect(201);
     const copy = (await agent.post("/api/bundles").send({ text: PACKAGE, mode: "copy" }).expect(201)).body as BundleCheckView;
-    expect(copy.items.map((i) => i.name)).toEqual(["Disks 2", "Disks 2 · After the prices", "Disks 2 · Prices"]);
-    const { pipelineId } = await db.client.pipeline.findFirstOrThrow({ where: { name: "Disks 2 · Prices" } });
+    expect(copy.items.map((i) => i.name)).toEqual(["Disks 2", "After the prices", "Prices"]);
+    const { pipelineId } = await db.client.pipeline.findFirstOrThrow({ where: { acronym: "prices_2" } });
     expect((await pressFetch(copy.items[0].id!)).pipelineId).toBe(pipelineId);
     // M74-T2c1: the copy's acronym is free too, and its pipelines are in it, the first install's in that one.
     const [first, second] = await db.client.app.findMany({ orderBy: { dateCreated: "asc" } });
     expect([first.acronym, second.acronym]).toEqual(["disks", "disks_2"]);
     expect(second.appId).toBe(copy.items[0].id);
-    const inApp = async (name: string) => (await db.client.pipeline.findFirstOrThrow({ where: { name } })).appId;
-    expect([await inApp("Disks 2 · Prices"), await inApp("Disks 2 · After the prices")]).toEqual([second.appId, second.appId]);
-    expect([await inApp("Disks · Prices"), await inApp("Disks · After the prices")]).toEqual([first.appId, first.appId]);
+    const inApp = async (acronym: string) => (await db.client.pipeline.findFirstOrThrow({ where: { acronym } })).appId;
+    expect([await inApp("prices_2"), await inApp("after_2")]).toEqual([second.appId, second.appId]);
+    expect([await inApp("prices"), await inApp("after")]).toEqual([first.appId, first.appId]);
   });
 
   it("says where a structured file has a problem", async () => {
@@ -343,7 +369,7 @@ pipelines:
     expect(badStep.items[1].errors[0].message).toContain("Drive");
     expect(badStep.items[1].errors[0].line).toBe(line("  after:"));
     const unnamed = await check(PACKAGE.replace("    name: Prices\n", ""));
-    expect(unnamed.errors[0]).toMatchObject({ path: "pipelines.prices", message: "a pipeline has a title" });
+    expect(unnamed.errors[0]).toMatchObject({ path: "pipelines.prices.title", message: "a pipeline has a title" });
   });
 
   it("updates a field renamed with the pipeline that uses it, though the saved pipeline alone would break", async () => {

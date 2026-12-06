@@ -2,7 +2,7 @@
 # its paths (/backend-api, /_backend for values several share); each variable or secret (encrypted, never shown again)
 # is of a path and an environment. A bundle names where they go (a repository, one of its environments, an
 # organisation, Dependabot) and which paths, in order: a later path's value of a name wins, so /_backend's shared
-# values can be overridden by /backend-api's own. Sync (lockbox-sync) adds and updates; it never deletes in
+# values can be overridden by /backend-api's own. Sync (lockbox_sync) adds and updates; it never deletes in
 # GitHub. Each GitHub owner (you, or an organization) has its token, a credential: one fine-grained token reaches
 # only its owner's repositories.
 app:
@@ -152,12 +152,12 @@ pages:
   - view: Bundle
     fields: [project, environment, paths, destination, owner, repository, githubEnvironment, visibility]
     actions:
-      - { label: Sync, run: lockbox-sync, confirm: "Send this bundle's variables and secrets to GitHub?" }
+      - { label: Sync, run: lockbox_sync, confirm: "Send this bundle's variables and secrets to GitHub?" }
   - form: Bundle
     fields: [project, environment, paths, destination, owner, repository, githubEnvironment, visibility]
 
 pipelines:
-  lockbox-sync:
+  lockbox_sync:
     # Lockbox's Sync: a bundle's variables and secrets sent to GitHub with its GitHub owner's
     # token (a credential, sent only to api.github.com), at the address its destination, owner, repository and GitHub
     # environment make. Its entries of the bundle's project

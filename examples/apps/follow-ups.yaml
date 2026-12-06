@@ -13,7 +13,7 @@ app:
     - { kind: email, label: "An email account, to find the unanswered emails and send the nudges" }
     - { kind: llm, label: "The LLM, to write the nudges" }
 types:
-  # A thread whose last message is yours: written by follow-ups, moved by you (Snooze, Drop) or by it (nudged; snoozed
+  # A thread whose last message is yours: written by follow_ups, moved by you (Snooze, Drop) or by it (nudged; snoozed
   # when you untick its nudge; waiting again after two weeks).
   FollowUp:
     key: threadId
@@ -49,14 +49,14 @@ pages:
     group: { by: status }
     moves: true
     actions:
-      - { label: Nudge now, run: follow-ups, confirm: "Draft a nudge for each waiting email now? You approve them before any is sent." }
+      - { label: Nudge now, run: follow_ups, confirm: "Draft a nudge for each waiting email now? You approve them before any is sent." }
   - view: FollowUp
     fields: [to, sentAt, daysWaiting, followUps, nudgedAt, notes]
   - form: FollowUp
     fields: [notes]
 
 pipelines:
-  follow-ups:
+  follow_ups:
     # Every Monday at 09:00, the Follow-ups App's unanswered emails (older than 5 days, at most two nudges each): kept on
     # its list, and a nudge drafted for each one you haven't snoozed or dropped, in its thread and language. They wait at
     # the gate together; each one you approve is sent from the account the email went from, and its row is nudged; one

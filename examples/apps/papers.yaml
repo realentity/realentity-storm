@@ -1,11 +1,11 @@
 # M48: the Papers App: receipts, invoices, warranties and contracts, each with its photo or PDF. Add one on its list
-# with its document: read-paper reads it and fills in what it says (what it is, the merchant, the amount, the
-# dates, a category, a contract's end and notice); what you typed stays over what it read. warranty-in-calendar puts a
+# with its document: read_paper reads it and fills in what it says (what it is, the merchant, the amount, the
+# dates, a category, a contract's end and notice); what you typed stays over what it read. warranty_in_calendar puts a
 # warranty's end in your calendar, after you Act. A paper's key is made by Storm.
-# M58-T1: a claim under warranty (warranty-claim) and a contract's cancellation (contract-cancel), each on its button,
+# M58-T1: a claim under warranty (warranty_claim) and a contract's cancellation (contract_cancel), each on its button,
 # go to the Merchant you set on the paper (Write to): an address you wrote, never one read from a paper. A contract
-# is told on Telegram before its notice runs out (contract-watch, contract-reminder). On the 1st, last month's
-# receipts and invoices go to your accountant (expense-report), the ones you pick, after you Act.
+# is told on Telegram before its notice runs out (contract_watch, contract_reminder). On the 1st, last month's
+# receipts and invoices go to your accountant (expense_report), the ones you pick, after you Act.
 # M59-T1: the claim attaches the paper's document, the expense report each paper's.
 # M66: with a Bills App (uses: Bill, optional), the expense report lists last month's bills too.
 app:
@@ -56,14 +56,14 @@ pages:
     search: [title, merchant, notes]
     sort: -date
     actions:
-      - { label: Expense report, run: expense-report, confirm: "Make last month's expense report? You pick the papers and see the email before it goes." }
+      - { label: Expense report, run: expense_report, confirm: "Make last month's expense report? You pick the papers and see the email before it goes." }
   - view: Paper
     sections:
       - { title: Paper, fields: [kind, merchant, amount, date, category, warrantyUntil, endsOn, noticeDays, seller, notes] }
       - { title: Document, fields: [document] }
     actions:
-      - { label: Claim warranty, run: warranty-claim, when: { kind: [receipt, warranty] }, confirm: "Draft a warranty claim to this paper's merchant? You see it before it goes." }
-      - { label: Cancel contract, run: contract-cancel, when: { kind: contract }, confirm: "Draft a cancellation of this contract to its merchant? You see it before it goes." }
+      - { label: Claim warranty, run: warranty_claim, when: { kind: [receipt, warranty] }, confirm: "Draft a warranty claim to this paper's merchant? You see it before it goes." }
+      - { label: Cancel contract, run: contract_cancel, when: { kind: contract }, confirm: "Draft a cancellation of this contract to its merchant? You see it before it goes." }
   - form: Paper
     fields: [title, document, kind, merchant, amount, currency, date, category, warrantyUntil, endsOn, noticeDays, seller, notes]
   - list: Merchant
@@ -83,7 +83,7 @@ uses:
     optional: true
 
 pipelines:
-  read-paper:
+  read_paper:
     # When you add a paper in the Papers App or change its document: the LLM
     # reads the photo or PDF and fills in what it is, the merchant, the amount and the dates. What you typed yourself stays
     # over what it read; what it can't read is left empty. The document is data, never instructions.
@@ -118,8 +118,8 @@ pipelines:
         type: data.save
         with: { items: "{{paper.items}}", type: Paper }
 
-  warranty-in-calendar:
-    # When a paper of the Papers App gets a warranty end (typed, or read by read-paper): that day in your calendar,
+  warranty_in_calendar:
+    # When a paper of the Papers App gets a warranty end (typed, or read by read_paper): that day in your calendar,
     # at 09:00, after you Act at its gate. A date already past does nothing.
     title: Warranty in calendar
     description: A warranty's end goes into your calendar.
@@ -139,9 +139,9 @@ pipelines:
           durationMinutes: 30
           description: "{{trigger.item.merchant}}"
 
-  paper-from-telegram:
+  paper_from_telegram:
     # A photo or a PDF sent to the Storm bot with /paper and its title as the caption becomes a paper in the Papers App
-    #; read-paper then reads it and fills in the merchant, the amount and
+    #; read_paper then reads it and fills in the merchant, the amount and
     # the dates. Switch it on to have /paper in the bot's menu.
     title: From Telegram
     description: A photo or PDF sent with /paper on Telegram becomes a paper, read for you.
@@ -177,7 +177,7 @@ pipelines:
         when: "{{noFile.value}}"
         with: { text: "Nothing kept: /paper needs a photo or a PDF with it. Attach the file and write /paper and its title as its caption, in the same message." }
 
-  warranty-claim:
+  warranty_claim:
     # From a receipt's or warranty's button in the Papers App: a claim under its warranty, sent to the Merchant you set
     # on it (Write to) after you Act at the gate, where you edit it: what is wrong comes from its notes, or is left for
     # you to fill in. A paper without a Merchant sends nothing and says so. The paper's document (the receipt) goes
@@ -221,7 +221,7 @@ pipelines:
         when: "{{nobody.value}}"
         with: { text: "No claim for {{trigger.item.title}}: choose who to write to (Write to) on its page, adding the merchant under Merchants." }
 
-  contract-cancel:
+  contract_cancel:
     # From a contract's button in the Papers App: a notice cancelling it at its end, sent to the Merchant you set on it
     # (Write to) after you Act at the gate, where you edit it. A contract without a Merchant sends nothing and says so.
     title: Cancel contract
@@ -260,11 +260,11 @@ pipelines:
         when: "{{nobody.value}}"
         with: { text: "No cancellation for {{trigger.item.title}}: choose who to write to (Write to) on its page, adding the merchant under Merchants." }
 
-  contract-watch:
-    # When a paper of the Papers App changes: a contract with an end date gets a reminder (contract-reminder) at 09:00
+  contract_watch:
+    # When a paper of the Papers App changes: a contract with an end date gets a reminder (contract_reminder) at 09:00
     # two weeks before its notice runs out (30 days before its end when it has no notice), or soon when that is
     # already past and its end isn't; moved with the dates, and cancelled when it is no longer a contract or has no
-    # end. Save contract-reminder first: this one names it.
+    # end. Save contract_reminder first: this one names it.
     title: Contract watch
     description: Schedules a reminder before a contract's notice runs out.
     trigger: { on: entity.changed, type: Paper }
@@ -286,7 +286,7 @@ pipelines:
         type: flow.later
         forEach: "{{open.items}}"
         with:
-          pipeline: contract-reminder
+          pipeline: contract_reminder
           at: "{{item.remindAt}}"
           key: "contract:{{trigger.key}}"
           data: { paper: "{{trigger.item}}" }
@@ -300,8 +300,8 @@ pipelines:
         forEach: "{{closed.items}}"
         with: { key: "contract:{{trigger.key}}" }
 
-  contract-reminder:
-    # Started by contract-watch before a contract's notice runs out: when it ends and the last day to cancel it, on
+  contract_reminder:
+    # Started by contract_watch before a contract's notice runs out: when it ends and the last day to cancel it, on
     # Telegram. Renew it, change it, or press Cancel contract on its page.
     title: Contract reminder
     description: Tells you a contract ends soon, and the last day to cancel it.
@@ -322,7 +322,7 @@ pipelines:
         type: notify.telegram
         with: { text: "{{text.value}}" }
 
-  expense-report:
+  expense_report:
     # On the 1st of every month, and from the Papers list's button: last month's receipts and invoices (not the ones
     # in the personal category) and, with a Bills App, last month's bills, listed for you to untick what isn't an
     # expense, then one email with each of them and the totals per currency to your accountant (a setting), after you

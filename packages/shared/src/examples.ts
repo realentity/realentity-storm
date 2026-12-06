@@ -113,17 +113,16 @@ export function freeName(name: string, used: string[], numbered: (n: number) => 
 }
 
 /**
- * M40-T2: an example installed again: its App and pipelines under titles not taken yet ("Bills 2": an App's title has
- * no brackets; "Bills (2)" for a pipeline, as M39 named duplicates), the comments kept. M74-T2c1: the App under an
+ * M40-T2: an example installed again: its App under a title not taken yet ("Bills 2"; M74-T2c3: its pipelines keep
+ * theirs, titles may repeat), the comments kept. M74-T2c1: the App under an
  * acronym not taken yet either (`appAcronyms`: the user's; "bills_2"), written into its text, and its pipelines' `app:`
  * with it. M74-T2c2: a reference to one of its pipelines as `app/pipeline` (a button's `run:`, run.finished's and
  * flow.later's `pipeline`) names the new App; the pipelines' acronyms are made free by `freePipelineAcronyms`. Installed
  * the first time, the documents are as they are.
  */
-export function freeNames(documents: BundleDocument[], taken: { apps: string[]; pipelines: string[]; appAcronyms?: string[] }): string[] {
+export function freeNames(documents: BundleDocument[], taken: { apps: string[]; appAcronyms?: string[] }): string[] {
   const apps = new Map<string, string>();
   const acronyms = new Map<string, string>();
-  const pipelines = new Map<string, string>();
   for (const document of documents) {
     if (!document.name) continue;
     const name = document.name;
@@ -135,11 +134,6 @@ export function freeNames(documents: BundleDocument[], taken: { apps: string[]; 
       const acronym = acronymOf(document.source, name);
       acronyms.set(acronym, freeAcronym(acronym, new Set(taken.appAcronyms ?? [])));
     }
-    if (document.kind === "pipeline")
-      pipelines.set(
-        name,
-        freeName(name, taken.pipelines, (n) => `${name} (${n})`),
-      );
   }
   const renamed = (map: Map<string, string>) => (value: unknown) =>
     typeof value === "string" && map.has(value) && map.get(value) !== value ? map.get(value)! : null;
@@ -151,7 +145,7 @@ export function freeNames(documents: BundleDocument[], taken: { apps: string[]; 
   };
 
   return documents.map((document) => {
-    const changes = [...apps, ...acronyms, ...pipelines].some(([from, to]) => from !== to);
+    const changes = [...apps, ...acronyms].some(([from, to]) => from !== to);
     if (!changes) return document.source;
     return editAppSource(document.source, (doc) => {
       const set = (node: unknown, key: string, rename: (value: unknown) => string | null) => {
@@ -162,14 +156,7 @@ export function freeNames(documents: BundleDocument[], taken: { apps: string[]; 
       };
       const root = doc.contents;
       titleKeyOf(doc);
-      // M74-T2c2: a pipeline that leaves out its acronym has the one its title proposes, as what names it does: kept
-      // under its new title.
-      const title = isMap(root) ? root.get("title") : undefined;
-      if (document.kind === "pipeline" && isMap(root) && !root.has("acronym") && typeof title === "string") {
-        const acronym = acronymFromTitle(title);
-        if (acronym) root.items.splice(root.items.findIndex((p) => isScalar(p.key) && p.key.value === "title") + 1, 0, doc.createPair("acronym", acronym));
-      }
-      set(root, "title", renamed(document.kind === "app" ? apps : pipelines));
+      if (document.kind === "app") set(root, "title", renamed(apps));
       if (document.kind === "pipeline") {
         set(root, "app", renamed(acronyms));
         if (isMap(root)) {
@@ -207,11 +194,13 @@ export function freeNames(documents: BundleDocument[], taken: { apps: string[]; 
 /**
  * M74-T2c2: the pipelines of a file as they are saved: a pipeline's acronym is free among all of the user's (`taken`),
  * so each one the file writes keeps it when it is free, else gets a free one ("sync_2"); one that replaces a pipeline
- * there is (`kept`, by its title) has that one's, which never changes. What the file names them by (a button's `run:`,
+ * there is keeps it (`kept`, M74-T2c3: "<its App's acronym, empty for none>/<its acronym>", as that pipeline has them). What the file names them by (a button's `run:`,
  * run.finished's and flow.later's `pipeline`, bare or `app/pipeline`) follows. Unchanged documents are as they are.
  */
-export function freePipelineAcronyms(documents: BundleDocument[], taken: readonly string[], kept: Readonly<Record<string, string>> = {}): string[] {
-  const used = new Set(taken.filter((acronym) => !Object.values(kept).includes(acronym)));
+export function freePipelineAcronyms(documents: BundleDocument[], taken: readonly string[], kept: ReadonlySet<string> = new Set()): string[] {
+  // One kept is taken by the pipeline it replaces: still taken for every other.
+  const used = new Set<string>();
+  const others = new Set(taken);
   // "<App acronym, empty for none>/<acronym as written>" → its acronym as saved.
   const moved = new Map<string, string>();
   const written = documents.map((document) => {
@@ -221,8 +210,9 @@ export function freePipelineAcronyms(documents: BundleDocument[], taken: readonl
     const title = parsed?.title ?? parsed?.name;
     const acronym = typeof parsed?.acronym === "string" ? parsed.acronym : typeof title === "string" ? acronymFromTitle(title) : null;
     const scope = typeof parsed?.app === "string" ? parsed.app : "";
-    const keep = document.name !== undefined && Object.hasOwn(kept, document.name) ? kept[document.name] : null;
-    const to = keep ?? (acronym === null ? null : freeAcronym(acronym, used));
+    // Kept once: another of the file asking for the same gets a free one, so no two of a file share one.
+    const keep = acronym !== null && kept.has(`${scope}/${acronym}`) && !used.has(acronym) ? acronym : null;
+    const to = keep ?? (acronym === null ? null : freeAcronym(acronym, new Set([...others, ...used])));
     if (to !== null) used.add(to);
     if (acronym !== null && to !== null) moved.set(`${scope}/${acronym}`, to);
     return to;

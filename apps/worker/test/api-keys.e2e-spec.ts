@@ -209,7 +209,7 @@ steps:
     });
 
     it("M29-I6: the Releases App's Failed run issue: the issue waits at its gate with {{cred:…}}, and is created once approved", async () => {
-      const source = exampleYaml("failed-run-issue.yaml").replace("https://api.github.com/", `http://api.github.com:${api.port}/`);
+      const source = exampleYaml("failed_run_issue.yaml").replace("https://api.github.com/", `http://api.github.com:${api.port}/`);
       const versionId = await createVersion(db.client, userId, source, new PipelineCompiler(defaultCatalog()), { app: readAppSource(exampleYaml("apps/releases.yaml")) });
       await db.client.credential.updateMany({ data: { allowedHosts: ["api.github.com"] } });
       await bindSlots(db.client, versionId, { github: credentialId }, { repository: "me/infra" });

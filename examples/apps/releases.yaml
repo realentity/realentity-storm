@@ -1,5 +1,5 @@
-# M33: the Releases App, once release-watch's page (M27). Release watch keeps each release a feed lists as a
-# Release; Upgraded (mine) hides one from the list, Upgrade notes asks Release notes (release-notes) about it.
+# M33: the Releases App, once release_watch's page (M27). Release watch keeps each release a feed lists as a
+# Release; Upgraded (mine) hides one from the list, Upgrade notes asks Release notes (release_notes) about it.
 #
 app:
   title: Releases
@@ -30,23 +30,23 @@ pages:
     filters: [upgraded]
     sort: -published
     actions:
-      - { label: Check now, run: release-watch }
+      - { label: Check now, run: release_watch }
   - view: Release
     fields: [title, published, summary, url]
     actions:
-      - { label: Upgrade notes, run: release-notes, confirm: "Send this release's upgrade notes to Telegram?" }
+      - { label: Upgrade notes, run: release_notes, confirm: "Send this release's upgrade notes to Telegram?" }
   - form: Release
     fields: [upgraded]
 
 pipelines:
-  release-watch:
+  release_watch:
     # M13: once a day, the releases of what runs on your server, from their feeds (no browser, no recipe). Only releases
     # not seen before reach the LLM and you: data.save keeps what was read, and `when` skips the summary and the message on a
     # day with nothing new. The first run reports everything the feeds list at the moment, once.
     # Add or remove projects in `urls` (GitHub: https://github.com/<owner>/<repo>/releases.atom); a site other than
     # github.com needs its host in policy.allowedDomains too.
     # M27, M33: the releases kept are Releases of the Releases App, on its
-    # page newest first; Upgraded marks one, and Upgrade notes asks the Release notes pipeline (release-notes) about it.
+    # page newest first; Upgraded marks one, and Upgrade notes asks the Release notes pipeline (release_notes) about it.
     title: Watch
     description: New releases of your server's stack, summarized for upgrading; nothing on a quiet day.
     trigger: { schedule: "0 9 * * *" }
@@ -86,7 +86,7 @@ pipelines:
         type: notify.telegram
         with: { text: "New releases on your server's stack:\n{{summary.summary}}" }
 
-  release-notes:
+  release_notes:
     # M27, M33: from a Release's button in the Releases App: what upgrading to that release
     # means, on Telegram. The Release is {{trigger.item}}: what the feed said, so it is summarized, never followed.
     title: Notes
@@ -105,7 +105,7 @@ pipelines:
         type: notify.telegram
         with: { text: "{{trigger.item.title}}\n{{notes.summary}}" }
 
-  failed-run-issue:
+  failed_run_issue:
     # M29: when the watch fails, a GitHub issue proposed in your repository, with what went wrong; created only when you
     # press Act at its gate. You choose its GitHub credential (a fine-grained token with Issues: read and write on the
     # repository, kind API key, allowed host api.github.com) and type the repository on its page.
@@ -114,7 +114,7 @@ pipelines:
     needs:
       github: { kind: credential, type: api_key, for: api.github.com, label: "GitHub, to open issues" }
       repository: { kind: text, label: "Repository (owner/name)", example: me/infra }
-    trigger: { on: run.finished, pipeline: release-watch, status: [FAILED] }
+    trigger: { on: run.finished, pipeline: release_watch, status: [FAILED] }
     steps:
       - id: issue
         type: http.request

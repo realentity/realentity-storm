@@ -104,7 +104,7 @@ describe("examples/apps/server-ops.yaml: incident issues", () => {
     await row("Incident", "nas-1", { id: "nas-1", title: "nas is down", source: "monitor", subject: "nas", detail: "no answer" }, undefined, "open");
     await row("Incident", "db-1", { id: "db-1", title: "The database is out of reach", source: "database", subject: "connection" }, undefined, "open");
 
-    const source = exampleYaml("incident-issue.yaml").replaceAll("https://api.github.com/", `http://api.github.com:${github.port}/`);
+    const source = exampleYaml("incident_issue.yaml").replaceAll("https://api.github.com/", `http://api.github.com:${github.port}/`);
     versionId = await createVersion(db.client, userId, source, compiler, { app: definition });
   });
 

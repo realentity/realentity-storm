@@ -498,8 +498,8 @@ export class AppsService {
   }
 
   /**
-   * The next version. Every pipeline of the App (by its old name) is compiled against it first: one that no longer
-   * compiles refuses the save, named with its errors. `savedWith`: the pipelines the caller saves with it, in one
+   * The next version. Every pipeline of the App is compiled against it first: one that no longer compiles refuses the
+   * save, named with its errors. `savedWith`: the pipelines (by id, M74-T2c3) the caller saves with it, in one
    * transaction, whose next versions it compiled against this one: what is saved of them now doesn't count (a field
    * renamed with the pipeline that uses it, M72-T4). It never changes the App's data: one that the data doesn't allow
    * is refused, whoever saves it (M72-T7e). All of it in one transaction with the App to itself: none of its data
@@ -568,7 +568,7 @@ export class AppsService {
     definition: AppDefinition,
     savedWith: readonly string[] = [],
   ): Promise<AppSaveRefusal | null> {
-    const broken = (await this.brokenPipelines(userId, saved.appId, saved.acronym, definition)).filter((p) => !savedWith.includes(p.name));
+    const broken = (await this.brokenPipelines(userId, saved.appId, saved.acronym, definition)).filter((p) => !savedWith.includes(p.pipelineId));
     if (broken.length > 0) {
       return {
         message: `It would break ${broken.length === 1 ? `"${broken[0].name}"` : `${broken.length} pipelines`}: change ${broken.length === 1 ? "it" : "them"} first, or keep what they use`,
@@ -688,7 +688,7 @@ export class AppsService {
   /** M35-T5: the pipelines of the App with that acronym that wouldn't compile against this definition, but these. */
   async brokenBy(userId: string, acronym: string, definition: AppDefinition, except: string[] = []) {
     const app = isAcronym(acronym) ? await appResources.tryGet(this.prisma.client, { userId }, { kind: "app", acronym, scope: { userId } }) : null;
-    return (await this.brokenPipelines(userId, app?.appId ?? null, acronym, definition)).filter((p) => !except.includes(p.name));
+    return (await this.brokenPipelines(userId, app?.appId ?? null, acronym, definition)).filter((p) => !except.includes(p.pipelineId));
   }
 
   /**

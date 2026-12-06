@@ -149,7 +149,7 @@ describe("Lockbox sync", () => {
     });
 
     // The pipeline as shipped, pointed at the fake; auto-approve on (Sync is the approval).
-    const source = exampleYaml("lockbox-sync.yaml").replaceAll(
+    const source = exampleYaml("lockbox_sync.yaml").replaceAll(
       "https://api.github.com/",
       `http://api.github.com:${github.port}/`,
     );

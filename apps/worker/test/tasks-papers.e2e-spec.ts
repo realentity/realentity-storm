@@ -107,7 +107,7 @@ describe("Tasks and Papers", () => {
 
   it("examples/apps/tasks.yaml: the open tasks due today or overdue in one message, nothing when there are none", async () => {
     const { appId, definition } = await install("apps/tasks.yaml");
-    const versionId = await createVersion(db.client, userId, read("tasks-due.yaml"), compiler, { app: definition });
+    const versionId = await createVersion(db.client, userId, read("tasks_due.yaml"), compiler, { app: definition });
     const run = async () => {
       const runId = await runner.start(versionId, { trigger: "manual" });
       expect(await runner.advance(runId)).toBe("DONE");
@@ -125,7 +125,7 @@ describe("Tasks and Papers", () => {
 
   it("examples/apps/papers.yaml: a paper's photo read into its fields; what you typed stays", async () => {
     const { appId, definition } = await install("apps/papers.yaml");
-    const versionId = await createVersion(db.client, userId, read("read-paper.yaml"), compiler, { app: definition });
+    const versionId = await createVersion(db.client, userId, read("read_paper.yaml"), compiler, { app: definition });
     const photo = await sharp({ create: { width: 2400, height: 3200, channels: 3, background: "#f4f1ea" } }).jpeg().toBuffer();
     const stored = await storeFile(root, photo, "receipt.jpg", "file");
     const document = await recordFile(db.client, appId, "Paper", "document", stored);
@@ -225,7 +225,7 @@ describe("Tasks and Papers", () => {
       await add(appId, "Paper", "p1", { title: "Washing machine", kind: "receipt", merchant: "Northwind Appliances", date: "2026-11-10", warrantyUntil: "2028-11-10", seller: "Northwind", document });
       await add(appId, "Paper", "p2", { title: "Kettle", kind: "receipt" });
 
-      const runId = await press("warranty-claim.yaml", appId, definition, "p1");
+      const runId = await press("warranty_claim.yaml", appId, definition, "p1");
       expect(await actions.advance(runId)).toBe("WAITING_FOR_USER");
       expect(generate.calls[0]).toMatchObject({ context: { paper: { title: "Washing machine" }, merchant: { email: "service@northwind.example" } } });
       const [gate] = await proposals(runId);
@@ -236,7 +236,7 @@ describe("Tasks and Papers", () => {
       expect(send.calls).toEqual([expect.objectContaining({ to: "service@northwind.example", body: "Dear Northwind, the washing machine stopped spinning." })]);
       expect(telegram.calls).toEqual([]);
 
-      await finish(await press("warranty-claim.yaml", appId, definition, "p2"));
+      await finish(await press("warranty_claim.yaml", appId, definition, "p2"));
       expect(send.calls).toHaveLength(1);
       expect(telegram.calls.map((c) => c.text)).toEqual([expect.stringContaining("No claim for Kettle: choose who to write to") as unknown]);
     });
@@ -245,7 +245,7 @@ describe("Tasks and Papers", () => {
       const { appId, definition } = await install("apps/papers.yaml");
       await add(appId, "Merchant", "Fibrenet", { name: "Fibrenet", email: "contracts@fibrenet.example" });
       await add(appId, "Paper", "c1", { title: "Home internet", kind: "contract", endsOn: day(90), noticeDays: 30, seller: "Fibrenet" });
-      const runId = await press("contract-cancel.yaml", appId, definition, "c1");
+      const runId = await press("contract_cancel.yaml", appId, definition, "c1");
       expect(await actions.advance(runId)).toBe("WAITING_FOR_USER");
       await approve((await proposals(runId))[0]);
       await finish(runId);
@@ -255,8 +255,8 @@ describe("Tasks and Papers", () => {
     it("a contract is told two weeks before its notice runs out; no longer a contract, the reminder is cancelled", async () => {
       const { appId, definition } = await install("apps/papers.yaml");
       // Saved first: contract-watch names it.
-      const reminder = await createVersion(db.client, userId, read("contract-reminder.yaml"), compiler, { app: definition });
-      const watch = await createVersion(db.client, userId, read("contract-watch.yaml"), compiler, { app: definition });
+      const reminder = await createVersion(db.client, userId, read("contract_reminder.yaml"), compiler, { app: definition });
+      const watch = await createVersion(db.client, userId, read("contract_watch.yaml"), compiler, { app: definition });
       const changed = async (item: Record<string, unknown>) => {
         const runId = await actions.start(watch, { trigger: "event", triggerData: { app: "Papers", appId, type: "Paper", key: "c1", item, before: null, changed: ["endsOn"], stage: null, by: "me" } });
         await finish(runId);
@@ -290,7 +290,7 @@ describe("Tasks and Papers", () => {
       await add(appId, "Paper", "e4", { title: "Lunch", kind: "receipt", merchant: "Cafe", amount: 20, currency: "EUR", date: `${last}-20`, category: "meals", document: lunch });
       await add(appId, "Paper", "e5", { title: "Monitor", kind: "invoice", amount: 300, currency: "EUR", date: `${thisMonth}-01` });
       await add(appId, "Paper", "e6", { title: "Phone", kind: "warranty", amount: 600, currency: "EUR", date: `${last}-05` });
-      const versionId = await createVersion(db.client, userId, read("expense-report.yaml"), compiler, { app: definition });
+      const versionId = await createVersion(db.client, userId, read("expense_report.yaml"), compiler, { app: definition });
       await bindSlots(db.client, versionId, {}, { accountant: "books@accounting.example" });
 
       const runId = await actions.start(versionId, { trigger: "manual" });
@@ -328,7 +328,7 @@ describe("Tasks and Papers", () => {
       await bill("next", { issuer: "Power Co", amount: 90, currency: "EUR", month: `${thisMonth}-01` }, "due");
       await add(appId, "Paper", "e1", { title: "Laptop", kind: "invoice", merchant: "Contoso", amount: 1200, currency: "EUR", date: `${last}-03`, category: "equipment" });
       await db.client.appUse.create({ data: { appId, name: "Bill", sourceAppId: bills.appId, sourceType: "Bill" } });
-      const versionId = await createVersion(db.client, userId, read("expense-report.yaml"), compiler, { app: definition });
+      const versionId = await createVersion(db.client, userId, read("expense_report.yaml"), compiler, { app: definition });
       await bindSlots(db.client, versionId, {}, { accountant: "books@accounting.example" });
 
       const runId = await actions.start(versionId, { trigger: "manual" });
@@ -369,7 +369,7 @@ describe("Tasks and Papers", () => {
       const content = pdf("washing machine");
       const document = await documentOf(appId, "p1", "receipt.pdf", content);
       await add(appId, "Paper", "p1", { title: "Washing machine", kind: "receipt", seller: "Northwind", document });
-      const versionId = await createVersion(db.client, userId, read("warranty-claim.yaml"), compiler, { app: definition });
+      const versionId = await createVersion(db.client, userId, read("warranty_claim.yaml"), compiler, { app: definition });
       const entity = await db.client.dataEntity.findUniqueOrThrow({ where: { appId_type_key: { appId, type: "Paper", key: "p1" } } });
       const claim = async (edit?: (p: Record<string, unknown>) => Record<string, unknown>) => {
         const runId = await sending.start(versionId, { trigger: "event", triggerData: { app: "Papers", appId, type: "Paper", key: "p1", item: entityItem(entity.value, entity.mine), action: "Claim warranty" } });
@@ -422,18 +422,18 @@ describe("Tasks and Papers", () => {
     };
 
     it("examples/apps/tasks.yaml: /task Renew the passport adds an open task", async () => {
-      const appId = await runCommand("task-from-telegram.yaml", "apps/tasks.yaml", command("task", "Renew the passport\nbefore the trip"));
+      const appId = await runCommand("task_from_telegram.yaml", "apps/tasks.yaml", command("task", "Renew the passport\nbefore the trip"));
       expect(await only(appId, "Task")).toMatchObject({ title: "Renew the passport", id: expect.stringMatching(/^[a-z0-9]{12}$/) as unknown });
       expect(telegram.calls.map((c) => c.text)).toEqual(["Added: Renew the passport"]);
     });
 
     it("examples/apps/tasks.yaml: /task with #tags: tagged, the title without them, a tag once (M65-T8)", async () => {
-      const appId = await runCommand("task-from-telegram.yaml", "apps/tasks.yaml", command("task", "Buy milk #errands #Home, #home"));
+      const appId = await runCommand("task_from_telegram.yaml", "apps/tasks.yaml", command("task", "Buy milk #errands #Home, #home"));
       expect(await only(appId, "Task")).toMatchObject({ title: "Buy milk", tag: ["errands", "Home"] });
     });
 
     it("examples/apps/memos.yaml: a photo with /memo kept with its text; the photo downloaded from the bot", async () => {
-      const appId = await runCommand("memo-from-telegram.yaml", "apps/memos.yaml", command("memo", "Wi-Fi at the cottage", sentPhoto));
+      const appId = await runCommand("memo_from_telegram.yaml", "apps/memos.yaml", command("memo", "Wi-Fi at the cottage", sentPhoto));
       const memo = await only(appId, "Memo");
       expect(memo).toMatchObject({ title: "Wi-Fi at the cottage", text: "Wi-Fi at the cottage", photo: { name: "photo-1763109000.jpg", mime: "image/jpeg", size: photo.length } });
       expect(downloads).toEqual(["https://api.telegram.org/bot<token>/getFile", "https://api.telegram.org/file/bot<token>/photos/file_7.jpg"]);
@@ -441,24 +441,24 @@ describe("Tasks and Papers", () => {
     });
 
     it("examples/apps/memos.yaml: /memo with #tags, on any line: tagged, the title without them (M65-T7)", async () => {
-      const appId = await runCommand("memo-from-telegram.yaml", "apps/memos.yaml", command("memo", "Gate code #cottage\n4711, ask at the #вила"));
+      const appId = await runCommand("memo_from_telegram.yaml", "apps/memos.yaml", command("memo", "Gate code #cottage\n4711, ask at the #вила"));
       expect(await only(appId, "Memo")).toMatchObject({ title: "Gate code", text: "Gate code #cottage\n4711, ask at the #вила", tags: ["cottage", "вила"] });
     });
 
     it("examples/apps/memos.yaml: /memo with only a #tag: the title as written", async () => {
-      const appId = await runCommand("memo-from-telegram.yaml", "apps/memos.yaml", command("memo", "#idea"));
+      const appId = await runCommand("memo_from_telegram.yaml", "apps/memos.yaml", command("memo", "#idea"));
       expect(await only(appId, "Memo")).toMatchObject({ title: "#idea", tags: ["idea"] });
     });
 
     it("examples/apps/papers.yaml: a photo with /paper becomes a paper with its document", async () => {
-      const appId = await runCommand("paper-from-telegram.yaml", "apps/papers.yaml", command("paper", "Washing machine", sentPhoto));
+      const appId = await runCommand("paper_from_telegram.yaml", "apps/papers.yaml", command("paper", "Washing machine", sentPhoto));
       expect(await only(appId, "Paper")).toMatchObject({ title: "Washing machine", document: { mime: "image/jpeg" } });
       expect(telegram.calls.map((c) => c.text)).toEqual(["Kept: Washing machine. Reading it now."]);
     });
 
     it("examples/apps/papers.yaml: /paper without a photo or file keeps nothing and says why", async () => {
       const { appId, definition } = await install("apps/papers.yaml");
-      const versionId = await createVersion(db.client, userId, read("paper-from-telegram.yaml"), compiler, { app: definition });
+      const versionId = await createVersion(db.client, userId, read("paper_from_telegram.yaml"), compiler, { app: definition });
       const runId = await runner.start(versionId, { trigger: "telegram", triggerData: command("paper", "Washing machine") });
       expect(await runner.advance(runId)).toBe("DONE");
       expect(await db.client.dataEntity.count({ where: { appId, type: "Paper" } })).toBe(0);

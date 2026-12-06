@@ -1,8 +1,8 @@
 # The Apartments App, for finding a place to rent: what you're looking for (Search, mine), the listings a site's recipe
 # finds (listings), each marked by how well it fits and with its price history, and where you are with each, from
-# new to favorite, contacted, viewing and offer. A favorite's button asks its agent for a viewing (ask-for-viewing),
+# new to favorite, contacted, viewing and offer. A favorite's button asks its agent for a viewing (ask_for_viewing),
 # by email to an Agent you added, never to an address a page gave; the viewing time you set goes into your calendar
-# (viewing); the list's button compares your favorites (compare-favorites). Save it on the Apps page before
+# (viewing); the list's button compares your favorites (compare_favorites). Save it on the Apps page before
 # its pipelines.
 app:
   title: Apartments
@@ -81,14 +81,14 @@ pages:
     moves: true
     actions:
       - { label: Check now, run: listings }
-      - { label: Compare favorites, run: compare-favorites }
+      - { label: Compare favorites, run: compare_favorites }
   - view: Listing
     sections:
       - { title: Listing, fields: [title, price, area, rooms, size, floor, agency, url] }
       - { title: Fit, fields: [fit, fitReason] }
     history: { collection: listing-prices, label: Price, stepped: true }
     actions:
-      - { label: Ask for a viewing, run: ask-for-viewing, when: { status: favorite }, confirm: "Draft a request for a viewing to this listing's agent? You see it before it goes." }
+      - { label: Ask for a viewing, run: ask_for_viewing, when: { status: favorite }, confirm: "Draft a request for a viewing to this listing's agent? You see it before it goes." }
   - form: Listing
     fields: [agent, viewingAt, notes]
   - list: Search
@@ -186,7 +186,7 @@ pipelines:
         forEach: "{{drops.items}}"
         with: { text: "Cheaper: {{item.title}}, {{item.history.previous}} → {{item.price}}\n{{item.url}}" }
 
-  ask-for-viewing:
+  ask_for_viewing:
     # From a favorite Listing's button in the Apartments App: a request for a viewing,
     # sent to the Agent you set on the Listing (its form), after you Act at the gate, where you can edit it; then the Listing
     # moves to contacted. A Listing without an Agent of that name sends nothing: add the Agent first. The address is the
@@ -255,7 +255,7 @@ pipelines:
         forEach: "{{ahead.items}}"
         with: { items: "{{ahead.items}}", type: Listing, stage: viewing }
 
-  compare-favorites:
+  compare_favorites:
     # From the Apartments list's button: your favorites side by side against what you look
     # for, ranked, on Telegram.
     title: Compare favorites

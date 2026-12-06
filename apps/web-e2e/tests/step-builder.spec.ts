@@ -90,7 +90,7 @@ test("table-growth.yaml built on cards compiles the same as the template", async
     `title: ${appName}\nacronym: ${acronymOf(appName)}\n`,
   );
   await page.request.post("/api/bundles", { data: { text: tables } });
-  const template = exampleYaml("table-growth.yaml")
+  const template = exampleYaml("table_growth.yaml")
     .replaceAll("\r\n", "\n")
     // M74-T2c2: the App file gives it the acronym of its key; one built on cards gets its own when it is saved.
     .replace("acronym: table_growth\n", "")
@@ -158,7 +158,7 @@ test("table-growth.yaml built on cards compiles the same as the template", async
       }
     ).result;
   const made = await compile(built);
-  const expected = await compile(template.replace("title: Tables · Growth", `title: ${name}`));
+  const expected = await compile(template.replace("title: Growth", `title: ${name}`));
   expect([made.errors ?? [], built]).toEqual([[], built]);
   expect(made.definition).toEqual(expected.definition);
 });

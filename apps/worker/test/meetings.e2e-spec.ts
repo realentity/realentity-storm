@@ -187,7 +187,7 @@ describe("examples/apps/meetings.yaml", () => {
     };
     steps.awaiting = new Counting("email.awaiting", () => ({ threads: [thread(THREAD, "ana@client.example"), thread("<other@x.example>", "bo@x.example")] }));
     runner = new PipelineRunner(db.client, defaultCatalog(), new ExecutorRegistry([new ReadStep(db.client), new SaveStep(db.client), new MapStep(), ...Object.values(steps)]));
-    const runId = await start("meeting-nudge");
+    const runId = await start("meeting_nudge");
     expect(await runner.advance(runId)).toBe("WAITING_FOR_USER");
     expect(steps.awaiting.calls[0]).toMatchObject({ afterDays: 3, maxFollowUps: 1 });
     expect(steps.nudge.calls).toHaveLength(1);

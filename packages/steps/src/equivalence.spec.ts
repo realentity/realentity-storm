@@ -237,7 +237,7 @@ describe("the builder's eval: equivalent to an example (M67)", () => {
     // M74-T2c2: named by its acronym (the example's from its key), compared by the title of the pipeline that has it.
     expect(trigger.pipeline).toBe("release_watch");
     const watch = releases.pipelines.find((p) => p.acronym === "release_watch")!;
-    const titles = { expectedTitles: { release_watch: watch.title }, actualTitles: { watch: watch.title.split(" · ")[1] } };
+    const titles = { expectedTitles: { release_watch: watch.title }, actualTitles: { watch: watch.title } };
     const byItsTitle = { ...onRun, trigger: { ...trigger, pipeline: "watch" } };
     expect(pipelineDifferences(onRun, byItsTitle, catalog, titles)).toEqual([]);
     expect(pipelineDifferences(onRun, byItsTitle, catalog)).toEqual([expect.stringMatching(/^trigger: /)]);

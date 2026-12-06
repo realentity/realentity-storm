@@ -125,7 +125,7 @@ describe("examples/apps/server-ops.yaml: runbooks", () => {
     expect(status).toBe("DONE");
   };
   const opened = async () => {
-    const versionId = await createVersion(db.client, userId, exampleYaml("fix-offer.yaml"), compiler, { app: definition });
+    const versionId = await createVersion(db.client, userId, exampleYaml("fix_offer.yaml"), compiler, { app: definition });
     const { item } = await incident();
     const triggerData = { app: "Server ops", appId, type: "Incident", key: "web-1", item, before: null, changed: ["title"], stage: { from: null, to: "open" }, by: "pipeline" };
     return runner.start(versionId, { trigger: "event", triggerData });

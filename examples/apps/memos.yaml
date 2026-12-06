@@ -40,7 +40,7 @@ pages:
     fields: [title, text, photo, tags]
 
 pipelines:
-  memo-from-telegram:
+  memo_from_telegram:
     # /memo on the Storm bot keeps a memo in the Memos App: the text after it,
     # its first line as the title; a photo sent with /memo as its caption is kept with it. Switch it on to have /memo in
     # the bot's menu. No LLM.

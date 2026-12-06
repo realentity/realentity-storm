@@ -12,7 +12,7 @@ test("the examples gallery: the starter first, an example installed twice under 
 
   // Its map, before installing.
   await tables.getByTestId("example-map").click();
-  await expect(tables.getByTestId("app-map")).toContainText("Tables · Growth");
+  await expect(tables.getByTestId("app-map")).toContainText("Growth");
 
   const before = ((await (await page.request.get("/api/apps")).json()) as { name: string }[]).map((a) => a.name);
   const expected = before.includes("Tables") ? /^Tables \d+$/ : /^Tables$/;
@@ -23,7 +23,7 @@ test("the examples gallery: the starter first, an example installed twice under 
   // Install asks first, saying what it adds; Cancel adds nothing.
   await tables.getByTestId("example-install").click();
   const summary = page.getByTestId("example-install-summary");
-  await expect(summary).toContainText("Tables · Growth");
+  await expect(summary).toContainText("Growth");
   await expect(summary).toContainText("Its pipelines start off");
   await page.getByRole("button", { name: "Cancel" }).click();
   await expect(summary).toBeHidden();
@@ -44,7 +44,8 @@ test("the examples gallery: the starter first, an example installed twice under 
   await page.getByTestId("example-install-confirm").click();
   expect(await installed()).toMatch(/^Tables \d+$/);
   const pipelines = ((await (await page.request.get("/api/pipelines")).json()) as { name: string }[]).map((p) => p.name);
-  expect(pipelines.filter((n) => n.includes("· Growth")).length).toBeGreaterThanOrEqual(2);
+  // M74-T2c3: the copy's pipeline keeps its title: titles may repeat.
+  expect(pipelines.filter((n) => n === "Growth").length).toBeGreaterThanOrEqual(2);
 });
 
 // M40-E1: the starter installed from the gallery, its pipeline run, its entities on its page, its checklist done
