@@ -16,7 +16,7 @@ types:
     stages:
       field: status
       initial: unread
-      states: [unread, read]
+      states: [unread, read, dropped]
       moves:
         - { from: unread, to: [read], by: [me] }
   Shelf:
@@ -63,10 +63,12 @@ describe("the ids of an App's types, fields and states (M74-T4a)", () => {
     );
 
   it("gives each type, field and state of a new App an id, its acronym and its title", async () => {
+    // Another App's are its own.
+    await create(APP.replace("title: Reading", "title: Other").replace("  Shelf:", "  Box:"));
     const appId = await create();
     expect(shape(await kept(appId))).toEqual([
       // The stage's field is one of its fields too (an enum of its states).
-      ["Book", "Book", [["isbn", "isbn"], ["author", "Written by"], ["notes", "notes"], ["status", "status"]], ["unread", "read"]],
+      ["Book", "Book", [["isbn", "isbn"], ["author", "Written by"], ["notes", "notes"], ["status", "status"]], ["unread", "read", "dropped"]],
       ["Shelf", "Shelf", [["name", "name"]], []],
     ]);
   });
@@ -75,12 +77,12 @@ describe("the ids of an App's types, fields and states (M74-T4a)", () => {
     const appId = await create();
     const before = ids(await kept(appId));
 
-    // A title changed; a field and a state added; a field and a type removed.
+    // A title changed; a field and a state added; a field, a state and a type removed.
     await save(
       appId,
       APP.replace("label: Written by", "label: Author")
         .replace("      author:", "      year: { type: number }\n      author:")
-        .replace("states: [unread, read]", "states: [unread, reading, read]")
+        .replace("states: [unread, read, dropped]", "states: [unread, reading, read]")
         .replace(/ {2}Shelf:[\s\S]*$/, "")
         .replace("      notes: { type: longtext }\n", ""),
     );
@@ -92,6 +94,7 @@ describe("the ids of an App's types, fields and states (M74-T4a)", () => {
     expect(Object.values(before)).not.toContain(now["Book.year"]);
     expect(now["Book.notes"]).toBeUndefined();
     expect(await db.client.appField.count({ where: { fieldId: before["Book.notes"] } })).toBe(0);
+    expect(await db.client.appState.count({ where: { stateId: before["Book:dropped"] } })).toBe(0);
 
     // Written again, the removed type is a new one.
     await save(appId, APP);
