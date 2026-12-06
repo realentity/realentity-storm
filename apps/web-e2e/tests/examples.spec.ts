@@ -41,8 +41,14 @@ test("the examples gallery: the starter first, an example installed twice under 
   await expect(again.getByTestId("example-install")).toHaveText("Install a copy");
   await again.getByTestId("example-install").click();
   await expect(page.getByTestId("example-install-copy")).toContainText("this installs a second one");
+  // M74-T3: under an acronym of its own: the one proposed, free, or the one written instead.
+  await expect(page.getByTestId("example-install-acronym")).toHaveValue(/^tables_\d+$/);
+  const chosen = `my_tables_${Date.now()}`;
+  await page.getByTestId("example-install-acronym").fill(chosen);
   await page.getByTestId("example-install-confirm").click();
   expect(await installed()).toMatch(/^Tables \d+$/);
+  const copy = (await (await page.request.get(`/api${new URL(page.url()).pathname}`)).json()) as { acronym: string };
+  expect(copy.acronym).toBe(chosen);
   const pipelines = ((await (await page.request.get("/api/pipelines")).json()) as { name: string }[]).map((p) => p.name);
   // M74-T2c3: the copy's pipeline keeps its title: titles may repeat.
   expect(pipelines.filter((n) => n === "Growth").length).toBeGreaterThanOrEqual(2);

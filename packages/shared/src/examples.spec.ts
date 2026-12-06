@@ -122,4 +122,15 @@ steps:
     expect(app).toContain("title: Shelf 2\n");
     expect(pipeline).toContain("title: Shelf\napp: shelf_2\n");
   });
+
+  // M74-T3: a copy's acronym is written in: the one chosen, else the free one (never one made from its new title)
+  it("writes a copy's App's acronym in: the one the user chose, or the one free", () => {
+    const documents = splitBundle("title: Shelf\ntypes:\n  Book:\n    key: isbn\n    fields:\n      isbn: { type: text }\n---\ntitle: Fetch\napp: shelf\nsteps: []\n");
+    const [chosen, pipeline] = freeNames(documents, { apps: ["Shelf"], appAcronyms: ["shelf"] }, "my_shelf");
+    expect(chosen).toContain("title: Shelf 2\nacronym: my_shelf\n");
+    expect(pipeline).toContain("app: my_shelf\n");
+    // Its title taken, its acronym not: the copy keeps that one.
+    const [free] = freeNames(documents, { apps: ["Shelf"], appAcronyms: ["books"] });
+    expect(free).toContain("title: Shelf 2\nacronym: shelf\n");
+  });
 });

@@ -471,9 +471,13 @@ pipelines:
 A pipeline's key is its acronym (`compare-favorites` is read as `compare_favorites`): a button's `run:`, a
 `run.finished` trigger's `pipeline` and a `flow.later` step's `pipeline` name it by it, and the import holds it there by
 id. `app:` also takes the App's `needs` (its slots, §2.6). The App's acronym (`acronym:` under `app:`, else made from
-its title) is written into the App, and its pipelines belong to it by it; a copy gets a free one (`lockbox_2`). A pipeline's
+its title) is written into the App, and its pipelines belong to it by it; a copy gets a free one (`lockbox_2`), which you
+may change before Import (one of yours already has it: refused). A pipeline's
 acronym is free among all of your pipelines, so one taken already gets a free one (`sync_2`) and what in the file names
 it follows; one that replaces a pipeline of yours keeps that one's. A pipeline is saved under its own `title` (titles may repeat).
+Before Import, the check lists what the file names outside itself (another App's pipeline, one of no App, another App's
+type a use reads) and what of yours each is: Import binds it so, by id. One that is none of yours starts nothing, or
+reads nothing, until you choose one.
 
 **Naming another pipeline.** A reference (a button's `run:`, `run.finished`'s and `flow.later`'s `pipeline`) is a
 pipeline's acronym: bare, it is one of the same App (else one of no App; a pipeline of no App names only those); `app/pipeline` names another App's (`bills/due_soon`). Acronyms never change, so a new
