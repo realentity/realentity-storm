@@ -832,9 +832,57 @@ model App {
   usedBy       AppUse[] @relation("AppUsedBy")
   /// M74: the pipelines its current versions are in.
   pipelines    Pipeline[]
+  /// M74-T4a: its data types, as its current version has them.
+  types        AppType[]
 
   @@unique([userId, acronym])
   @@map("Apps")
+}
+
+/// M74-T4a (everything by id): a data type of an App, as its current version has it. Its id is what Storm holds it by;
+/// its acronym, the key its text names it by (unique in its App, never changed); its title, what people read. Kept by
+/// each save of the App: a new acronym gets a new id, a kept one keeps its own, one removed goes, for good.
+model AppType {
+  typeId      String     @id @default(uuid()) @db.Uuid
+  appId       String     @db.Uuid
+  app         App        @relation(fields: [appId], references: [appId], onDelete: Cascade)
+  acronym     String
+  title       String
+  dateCreated DateTime   @default(now())
+  dateUpdated DateTime   @updatedAt
+  fields      AppField[]
+  states      AppState[]
+
+  @@unique([appId, acronym])
+  @@map("AppTypes")
+}
+
+/// M74-T4a: a field of a data type, kept as its type is: its acronym unique in its type.
+model AppField {
+  fieldId     String   @id @default(uuid()) @db.Uuid
+  typeId      String   @db.Uuid
+  type        AppType  @relation(fields: [typeId], references: [typeId], onDelete: Cascade)
+  acronym     String
+  title       String
+  dateCreated DateTime @default(now())
+  dateUpdated DateTime @updatedAt
+
+  @@unique([typeId, acronym])
+  @@map("AppFields")
+}
+
+/// M74-T4a: a state of a data type's stages, kept as its type is: its acronym unique in its type.
+model AppState {
+  stateId     String   @id @default(uuid()) @db.Uuid
+  typeId      String   @db.Uuid
+  type        AppType  @relation(fields: [typeId], references: [typeId], onDelete: Cascade)
+  acronym     String
+  title       String
+  dateCreated DateTime @default(now())
+  dateUpdated DateTime @updatedAt
+
+  @@unique([typeId, acronym])
+  @@map("AppStates")
 }
 
 /// M66: which of the user's Apps fills a use of another App's type (`uses:` in the App's YAML), by id: chosen at

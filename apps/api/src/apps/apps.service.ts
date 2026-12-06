@@ -1,6 +1,7 @@
-import { apps as appResources, pipelines as pipelineResources, Prisma, unfinishedRuns } from "@realentity/storm-db";
+import { apps as appResources, appTypes, pipelines as pipelineResources, Prisma, unfinishedRuns } from "@realentity/storm-db";
 import {
   appMap,
+  appParts,
   namedPipelines,
   type AppRefs,
   type BundleOutsideView,
@@ -534,6 +535,8 @@ export class AppsService {
         const { definition, text } = withAcronym(written, source, app.acronym);
         const version = await appResources.versions.create(tx, { userId }, signature, { version: 1, definition: toJson(definition), source: text, refs });
         await appResources.update(tx, { userId }, signature, { currentVersionId: version.appVersionId });
+        // M74-T4a: its types, fields and states get their ids.
+        await appTypes.keep(tx, { userId }, signature, appParts(definition));
         return app.appId;
       }),
     );
@@ -597,6 +600,8 @@ export class AppsService {
           refs,
         });
         await appResources.update(tx, { userId }, signature, { currentVersionId: version.appVersionId, name: definition.title });
+        // M74-T4a: a new type, field or state gets an id, a kept one keeps its own, one removed goes.
+        await appTypes.keep(tx, { userId }, signature, appParts(definition));
       }),
     );
     await this.bindings.carryOver({ appId }, readAppSource(current.source).needs ?? {}, definition.needs ?? {});

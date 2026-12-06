@@ -15,6 +15,7 @@ export * from "./auth";
 export * from "./builder-api";
 export * from "./bundle";
 export * from "./app-package";
+export * from "./app-parts";
 export * from "./canonical-json";
 export * from "./conditions";
 export * from "./sealed";
