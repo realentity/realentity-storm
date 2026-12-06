@@ -11,3 +11,4 @@ export * from "./try-event";
 export * from "./resources/resolver";
 export * from "./resources/apps";
 export * from "./resources/pipelines";
+export * from "./resources/app-types";
