@@ -183,6 +183,6 @@ describe("slotsUsed", () => {
     const ops = readAppPackage(exampleFiles()["server-ops"]).documents;
     const opsApp = readAppSource(ops[0].source);
     const using = ops.slice(1).filter((d) => slotsUsed(ok(compiler.compileText(d.source, { app: opsApp })).definition.steps).has("database"));
-    expect(using.map((d) => d.key)).toEqual(["database-check"]);
+    expect(using.map((d) => d.key)).toEqual(["database_check"]);
   });
 });

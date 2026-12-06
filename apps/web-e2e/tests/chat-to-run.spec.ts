@@ -1,5 +1,6 @@
 import { expect, test } from "@playwright/test";
 import { CHAT_APP } from "../src/test-builder";
+import { acronymOf } from "./support";
 
 // M67-T5: from the chat to a run. A new idea in the builder's chat, said back as its plan, agreed, proposed as an App
 // with its pipeline, saved; then tried (a dry run saves nothing) and run from its list's button, which keeps what it read.
@@ -19,7 +20,8 @@ test("from the chat to a run: briefed, proposed, saved, tried and run", async ({
   await expect(proposal).toHaveCount(1);
   await expect(proposal.getByTestId("app-proposal-part")).toHaveCount(2);
   await expect(proposal).toContainText(`App: ${CHAT_APP}`);
-  await expect(proposal).toContainText(`Pipeline: ${CHAT_APP} · Read feeds`);
+  // M74-T2c3: a pipeline is saved under its own title.
+  await expect(proposal).toContainText("Pipeline: Read feeds");
   await proposal.getByTestId("save-app-proposal").click();
   await expect(proposal).toContainText("Saved");
   await proposal.getByRole("link", { name: "Open the App" }).click();
@@ -28,11 +30,12 @@ test("from the chat to a run: briefed, proposed, saved, tried and run", async ({
   await expect(page.getByTestId("pipelines-off").getByTestId("pipeline-off")).toHaveCount(1);
   // M67-T7: made in the chat, it has a checklist too: nothing to set up for a feed, its pipeline to try.
   const checklist = page.getByTestId("app-checklist");
-  await expect(checklist.getByTestId("checklist-item").first()).toContainText(`Try "${CHAT_APP} · Read feeds"`);
+  await expect(checklist.getByTestId("checklist-item").first()).toContainText('Try "Read feeds"');
 
   // Tried: a dry run of its pipeline is DONE, and keeps nothing.
-  const pipelines = (await (await page.request.get("/api/pipelines")).json()) as { pipelineId: string; name: string }[];
-  const pipeline = pipelines.find((p) => p.name === `${CHAT_APP} · Read feeds`)!;
+  // Its acronym is its App's (test-builder.ts): titles may repeat.
+  const pipelines = (await (await page.request.get("/api/pipelines")).json()) as { pipelineId: string; acronym: string }[];
+  const pipeline = pipelines.find((p) => p.acronym === acronymOf(CHAT_APP))!;
   expect(pipeline).toBeDefined();
   await page.goto(`/pipelines/${pipeline.pipelineId}`);
   await page.getByRole("button", { name: "Dry run" }).click();

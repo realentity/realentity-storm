@@ -221,7 +221,7 @@ describe("examples/apps/bills.yaml", () => {
     await bill("water", 21.5, day(2));
     await bill("rent", 900, day(5));
     await bill("gas", 40, day(1), true);
-    const dueSoon = await createVersion(db.client, userId, exampleYaml("due-soon"), compiler, { app });
+    const dueSoon = await createVersion(db.client, userId, exampleYaml("due_soon"), compiler, { app });
     await run(dueSoon);
     expect(telegram.calls.map((c) => c.text)).toEqual([
       `Bills:\n• telco: 30.00 BGN, overdue since ${day(-2)}\n• evn: 84.20 BGN, due today\n• water: 21.50 BGN, due ${day(2)}`,

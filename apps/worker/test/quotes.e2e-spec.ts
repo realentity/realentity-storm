@@ -96,7 +96,7 @@ describe("examples/apps/quotes.yaml", () => {
     });
 
   it("Ask for quotes: the request to each supplier picked, as one batch; each one sent is a Quote asked", async () => {
-    const runId = await press("quote-ask", "Request", "r1", "Ask for quotes");
+    const runId = await press("quote_ask", "Request", "r1", "Ask for quotes");
     expect(await runner.advance(runId)).toBe("WAITING_FOR_USER");
     const batch = await db.client.proposal.findMany({ where: { runId }, orderBy: [{ itemIndex: "asc" }] });
     expect(batch.map((p) => (p.originalPayload as { to: string }).to)).toEqual(["hello@fastprint.example", "sales@print.example"]);
@@ -116,7 +116,7 @@ describe("examples/apps/quotes.yaml", () => {
       { messageId: "<a@print.example>", threadId: "<ask-1@mail.example>", inReplyTo: "<ask-1@mail.example>", from: "sales@print.example", subject: "Re: Request for a quote", text: "EUR 1,250.50" },
       { messageId: "<n@news.example>", threadId: "<n@news.example>", inReplyTo: null, from: "news@news.example", subject: "News", text: "Sale" },
     ].map((m) => ({ uid: 1, references: [], fromName: null, replyTo: m.from, to: ["me@mail.example"], cc: [], date: "2026-11-21T08:00:00.000Z", attachments: [], account: null, ...m }));
-    const runId = await runner.start(await createVersion(db.client, userId, exampleYaml("quote-read.yaml"), compiler, { app: definition }), { trigger: "schedule", triggerData: {} });
+    const runId = await runner.start(await createVersion(db.client, userId, exampleYaml("quote_read.yaml"), compiler, { app: definition }), { trigger: "schedule", triggerData: {} });
     await decideAll(runId);
     expect(extract.calls).toHaveLength(1);
     expect(await stages()).toEqual({ "r1:Fast Print": "asked", "r1:Print Co": "quoted" });
@@ -132,7 +132,7 @@ describe("examples/apps/quotes.yaml", () => {
     await quote("Third", "asked");
     await quote("Third", "quoted", "r2");
 
-    await decideAll(await press("quote-accept", "Quote", "r1:Print Co", "Accept"));
+    await decideAll(await press("quote_accept", "Quote", "r1:Print Co", "Accept"));
     expect(send.calls.map((c) => [c.to, c.subject])).toEqual([
       ["sales@print.example", "Your quote for 500 business cards: accepted"],
       ["hello@fastprint.example", "Your quote for 500 business cards"],
@@ -144,7 +144,7 @@ describe("examples/apps/quotes.yaml", () => {
   it("Accept with the thank-you to one of them rejected: that quote stays as it was", async () => {
     await create("Quote", "r1:Print Co", { id: "r1:Print Co", request: "r1", requestTitle: "500 business cards", supplier: "Print Co" }, undefined, "quoted");
     await create("Quote", "r1:Fast Print", { id: "r1:Fast Print", request: "r1", requestTitle: "500 business cards", supplier: "Fast Print" }, undefined, "quoted");
-    await decideAll(await press("quote-accept", "Quote", "r1:Print Co", "Accept"), (p) => p.to !== "hello@fastprint.example");
+    await decideAll(await press("quote_accept", "Quote", "r1:Print Co", "Accept"), (p) => p.to !== "hello@fastprint.example");
     expect(await stages()).toEqual({ "r1:Fast Print": "quoted", "r1:Print Co": "accepted" });
   });
 });

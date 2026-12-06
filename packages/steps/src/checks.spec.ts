@@ -25,7 +25,7 @@ const WHY =
 // M47-U1, S1 (the compiler's half): a check's address is written in the pipeline or typed by the user
 describe("checks (M47)", () => {
   it("marks the checks of your Monitors' addresses as the only ones that may reach a private address", () => {
-    const result = ok(compiler.compile(parseYaml(exampleYaml("check-monitors.yaml")), { app: serverOps }));
+    const result = ok(compiler.compile(parseYaml(exampleYaml("check_monitors.yaml")), { app: serverOps }));
     expect(result.policy.privateHosts).toEqual(["webCheck", "netCheck"]);
   });
 
@@ -72,7 +72,7 @@ describe("an address of mine to read (M59-T6)", () => {
     );
 
   it("marks a read of your Feeds' urls; collect-links needs no allowedDomains for them", () => {
-    const collect = ok(compiler.compile(parseYaml(exampleYaml("collect-links.yaml")), { app: newsletter }));
+    const collect = ok(compiler.compile(parseYaml(exampleYaml("collect_links.yaml")), { app: newsletter }));
     expect(collect.policy.ownHosts).toEqual(["feeds"]);
     expect(collect.policy.allowedDomains).toEqual([]);
     expect(ok(fetch("{{item.url}}", [{ id: "read", type: "data.read", with: { type: "Feed" } }], "{{read.items}}")).policy.ownHosts).toEqual(["feeds"]);

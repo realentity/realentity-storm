@@ -66,7 +66,7 @@ describe("examples", () => {
       .send({ text: prices.text, example: { id: prices.id, needs: prices.needs } })
       .expect(201);
     const app = await db.client.app.findFirstOrThrow({ where: { name: "Prices" } });
-    const pipeline = await db.client.pipeline.findFirstOrThrow({ where: { name: "Prices · Check prices" } });
+    const pipeline = await db.client.pipeline.findFirstOrThrow({ where: { acronym: "prices" } });
     const checklist = async () => (await agent.get(`/api/examples/apps/${app.appId}/checklist`).expect(200)).body as ChecklistView;
 
     const first = await checklist();
@@ -76,8 +76,8 @@ describe("examples", () => {
       ["The shops that sell them, a page each, added on its page", false],
       ["Telegram, to tell you about drops", setup.telegram],
       ["The LLM, to read a shop's page that has no product data", setup.llm],
-      ['Try "Prices · Check prices": a dry run, which sends and saves nothing', false],
-      ['Switch "Prices · Check prices" on', false],
+      ['Try "Check prices": a dry run, which sends and saves nothing', false],
+      ['Switch "Check prices" on', false],
     ]);
     expect(first.items[0].link).toBe(`/a/${app.appId}/Product`);
     expect(first.done).toBe(false);
@@ -107,7 +107,7 @@ describe("examples", () => {
     ]);
   });
 
-  it("installed twice: a second App and pipelines, under free names", async () => {
+  it("installed twice: a second App under a free title, its pipelines under theirs (M74-T2c3) and free acronyms", async () => {
     const [starter] = EXAMPLES;
     await agent
       .post("/api/bundles")
@@ -118,7 +118,7 @@ describe("examples", () => {
     expect(check.ok).toBe(true);
     expect(check.items.map((i) => [i.name, i.action])).toEqual([
       ["Releases to read 2", "create"],
-      ["Releases to read 2 · Read feeds", "create"],
+      ["Read feeds", "create"],
     ]);
     await agent.post("/api/bundles").send(again).expect(201);
     expect(await db.client.app.count()).toBe(2);

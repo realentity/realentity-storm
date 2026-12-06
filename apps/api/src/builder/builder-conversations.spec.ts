@@ -30,7 +30,8 @@ function tasksApp(...edits: [string, string][]) {
   return readAppSource(source);
 }
 function pipeline(short: string, edit?: [string, string]): CompiledDefinition {
-  const doc = tasks.find((d) => d.source.includes(`title: Tasks · ${short}`))!;
+  // M74-T2c3: an App file's pipeline is saved under its own title.
+  const doc = tasks.find((d) => d.source.includes(`title: ${short}\n`))!;
   const result = compiler.compileText(edit ? doc.source.replace(...edit) : doc.source, { app: readAppSource(tasks[0].source) });
   if (!result.ok) throw new Error(result.errors.map((e) => e.message).join("; "));
   return result.definition;

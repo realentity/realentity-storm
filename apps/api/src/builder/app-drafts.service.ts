@@ -68,15 +68,12 @@ function freedSources(
   acronym: string,
   saved: readonly { pipelineId: string; acronym: string }[],
 ): { app: string; pipelines: string[] } {
-  const pipelines = whole.pipelines.map((p) => definitionToSource(p.definition));
+  // One the draft changes keeps its acronym (its text may leave it out): written in, and kept (M74-T2c3: by it).
+  const own = (p: Whole["pipelines"][number]) => (p.pipelineId ? saved.find((s) => s.pipelineId === p.pipelineId) : undefined);
+  const pipelines = whole.pipelines.map((p) => definitionToSource({ ...p.definition, acronym: own(p)?.acronym ?? p.definition.acronym }));
   // Its App's acronym written in, for what names its pipelines as `app/pipeline` (a text may leave it out).
   const appSource = app.acronym === acronym ? whole.source : setAppProperty(whole.source, "acronym", acronym);
-  const kept = Object.fromEntries(
-    whole.pipelines.flatMap((p) => {
-      const own = p.pipelineId ? saved.find((s) => s.pipelineId === p.pipelineId) : undefined;
-      return own ? [[p.definition.title, own.acronym]] : [];
-    }),
-  );
+  const kept = new Set(whole.pipelines.flatMap((p) => (own(p) ? [`${acronym}/${own(p)!.acronym}`] : [])));
   const documents = [
     { kind: "app" as const, name: app.title, source: appSource, line: 1 },
     ...whole.pipelines.map((p, i) => ({ kind: "pipeline" as const, name: p.definition.title, source: pipelines[i], line: 1 })),
@@ -271,11 +268,12 @@ export class AppDraftsService {
     if (checked.refusal) throw new ConflictException(checked.refusal);
     if (usedBy.length > 0) throw asks(latest.name, [], usedBy);
 
-    const names = latest.pipelines.map((p) => p.definition.title);
+    // M74-T2c3: the saved ones it changes, by id: titles may repeat.
+    const replaced = latest.pipelines.flatMap((p) => (p.pipelineId ? [p.pipelineId] : []));
     let appId = checked.existing?.appId ?? null;
     if (!appId) appId = (await this.apps.create(userId, checked.appSource)).appId;
     // Its other pipelines and its data were checked against it, and are again there; the draft's next versions follow.
-    else if (checked.appChanges) await this.apps.save(userId, appId, checked.appSource, { savedWith: names, keep: true });
+    else if (checked.appChanges) await this.apps.save(userId, appId, checked.appSource, { savedWith: replaced, keep: true });
     // M72-T10: in this App, by its id; what they name of each other bound among themselves once all are saved.
     const saved: string[] = [];
     for (const { source, pipelineId, changed } of checked.writes) {
@@ -325,7 +323,6 @@ export class AppDraftsService {
     const existing = appId ? await this.apps.byId(userId, appId) : null;
     // M74-T2c1: the App's acronym, as saved (a new one's as its text has it or its title proposes): what its pipelines name.
     const acronym = existing?.definition.acronym ?? appAcronym(app);
-    const names = whole.pipelines.map((p) => p.definition.title);
     const ids = whole.pipelines.flatMap((p) => (p.pipelineId ? [p.pipelineId] : []));
     // The saved ones it changes. M74-T2c1: titles may repeat, so another one with the same title is no conflict.
     const pipelines = await pipelineResources.list(this.prisma.client, { userId }, { where: { currentVersionId: { not: null }, pipelineId: { in: ids } } });
@@ -387,7 +384,7 @@ export class AppDraftsService {
       taken,
       refusal:
         existing && appChanges
-          ? await this.apps.refusalOf(userId, { appId: existing.appId, acronym, title: existing.definition.title, definition: existing.definition }, { ...app, acronym }, names)
+          ? await this.apps.refusalOf(userId, { appId: existing.appId, acronym, title: existing.definition.title, definition: existing.definition }, { ...app, acronym }, ids)
           : null,
       changedSince: draft ? await this.changedSince(userId, draft, whole) : [],
       usedBy: existing && appChanges ? await this.apps.usesBrokenBy(userId, existing.appId, app) : [],

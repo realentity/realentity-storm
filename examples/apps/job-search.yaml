@@ -1,6 +1,6 @@
-# M30–M33: the Job Search App. A job-board pipeline (job-board: browser.extract with a recipe like
+# M30–M33: the Job Search App. A job_board pipeline (job_board: browser.extract with a recipe like
 # recipes/example-jobs.yaml) keeps the jobs it finds as Jobs, scored with what came of your earlier applications;
-# application-replies moves a Job on from the employer's emails. You move a Job to prepared and applied on its page.
+# application_replies moves a Job on from the employer's emails. You move a Job to prepared and applied on its page.
 # M71: generic steps only: data.read gives the Jobs and when each reached its stages, llm.score and llm.extract read
 # them, data.save moves a Job as its stages allow.
 app:
@@ -76,7 +76,7 @@ pages:
       - { by: source, columns: [Found, Applied, Replied, Interviews] }
 
 pipelines:
-  job-board:
+  job_board:
     # Jobs from a job board, in the Job Search App: every weekday morning,
     # the board's categories read with a recipe (recipes/example-jobs.yaml: import it on the Recipes page as
     # "jobs.example.com/search", and set the site and the categories here), only the postings not kept before, the agencies
@@ -158,7 +158,7 @@ pipelines:
         forEach: "{{best.items}}"
         with: { text: "{{item.score}}: {{item.title}} at {{item.company}}, {{item.location}}.\n{{item.scoreReason}}\n{{item.url}}" }
 
-  application-replies:
+  application_replies:
     # M16; M71 on generic steps: every 15 minutes, emails about your open applications move their Jobs on (responded,
     # interview, rejected), and a message tells you. Only forward, as the Job's stages allow: what you set by hand
     # stays unless an email moves it further. No open application, no email read.

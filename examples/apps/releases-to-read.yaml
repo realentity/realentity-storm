@@ -34,12 +34,12 @@ pages:
     sort: -published
     moves: true
     actions:
-      - { label: Check now, run: releases-to-read }
+      - { label: Check now, run: releases_to_read }
   - view: Release
     fields: [title, published, url, source]
 
 pipelines:
-  releases-to-read:
+  releases_to_read:
     # M40: the starter example's pipeline. Once a day, the newest releases of a few projects from their feeds (no browser,
     # no recipe, no LLM), kept as Releases to read: a release seen before is left as it is, so the stage you gave it stays.
     # Add or remove projects in `urls` (GitHub: https://github.com/<owner>/<repo>/releases.atom).

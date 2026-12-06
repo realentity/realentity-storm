@@ -247,8 +247,9 @@ export class DryRuns {
  * it does for you: only for this reason. Anything else that fails is a broken pipeline.
  */
 export const EMPTY_EVENT: Record<string, RegExp> = {
-  // Only Countdown schedules it, with a trip's data: until then, no destination to look up.
-  "Trips · Briefing": /query\.name expected string, received undefined/,
+  // By acronym (M74-T2c3: titles may repeat). Only Countdown schedules it, with a trip's data: until then, no
+  // destination to look up.
+  trip_briefing: /query\.name expected string, received undefined/,
 };
 
 /** What its dry runs found wrong, but for a pipeline that stops early only for the reason EMPTY_EVENT gives. */
@@ -256,7 +257,8 @@ export async function problemsOf(runs: DryRuns, pipelines: SavedPipeline[]): Pro
   const problems: string[] = [];
   for (const pipeline of pipelines) {
     const found = await runs.dryRun(pipeline);
-    const expected = EMPTY_EVENT[pipeline.name];
+    const acronym = pipeline.definition.acronym;
+    const expected = acronym ? EMPTY_EVENT[acronym] : undefined;
     problems.push(...(expected && found.length > 0 && found.every((p) => expected.test(p)) ? [] : found));
   }
   return problems;

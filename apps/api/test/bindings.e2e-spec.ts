@@ -158,18 +158,18 @@ describe("bindings", () => {
       const app = await db.client.app.findFirstOrThrow({ where: { name: "Server ops" } });
       const checklist = async () => (await agent.get(`/api/examples/apps/${app.appId}/checklist`).expect(200)).body as ChecklistView;
       expect((await checklist()).items.filter((i) => i.link === `/apps/${app.appId}#needs`).map((i) => i.label)).toEqual([
-        'Choose the credential for "The database to check (a user that may only read)" (for "Server ops · Database check")',
+        'Choose the credential for "The database to check (a user that may only read)" (for "Database check")',
       ]);
 
       // Only to monitor: Check monitors doesn't read the database, so it neither shows nor waits for it.
-      const monitors = await db.client.pipeline.findFirstOrThrow({ where: { name: "Server ops · Check monitors" } });
+      const monitors = await db.client.pipeline.findFirstOrThrow({ where: { acronym: "check_monitors" } });
       expect((await agent.get(`/api/pipelines/${monitors.pipelineId}/bindings`).expect(200)).body).toEqual([]);
       await agent.patch(`/api/pipelines/${monitors.pipelineId}`).send({ enabled: true }).expect(200);
-      for (const other of await db.client.pipeline.findMany({ where: { name: { startsWith: "Server ops · " }, NOT: { name: "Server ops · Database check" } } })) {
+      for (const other of await db.client.pipeline.findMany({ where: { appId: app.appId, NOT: { acronym: "database_check" } } })) {
         expect({ name: other.name, slots: (await agent.get(`/api/pipelines/${other.pipelineId}/bindings`).expect(200)).body as unknown }).toEqual({ name: other.name, slots: [] });
       }
 
-      const check = await db.client.pipeline.findFirstOrThrow({ where: { name: "Server ops · Database check" } });
+      const check = await db.client.pipeline.findFirstOrThrow({ where: { acronym: "database_check" } });
       expect(slots((await agent.get(`/api/pipelines/${check.pipelineId}/bindings`).expect(200)).body as BindingView[])).toEqual({ database: null });
       const refused = await agent.patch(`/api/pipelines/${check.pipelineId}`).send({ enabled: true }).expect(409);
       expect((refused.body as { message: string }).message).toBe(

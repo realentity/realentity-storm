@@ -173,10 +173,10 @@ describe("examples/apps/job-search.yaml", () => {
     inbox = [email("hr@acme.test", "Interview invitation"), email("noreply@globex.test", "We received your application")];
 
     // A dry run moves nothing, and tells as a run would.
-    expect(await run("application-replies", true)).toHaveLength(1);
+    expect(await run("application_replies", true)).toHaveLength(1);
     expect((await entity("acme")).stage).toBe("applied");
 
-    expect(await run("application-replies")).toEqual([`Acme (acme engineer): interview. They invite you to a call.\n${job("acme").url}`]);
+    expect(await run("application_replies")).toEqual([`Acme (acme engineer): interview. They invite you to a call.\n${job("acme").url}`]);
     // Only the open applications are offered, without their descriptions or my comments.
     const asked = llm.prompts.at(-1)!.prompt;
     const offered = JSON.parse(/<content>\n([\s\S]*)\n<\/content>/.exec(asked)![1]) as { applications: unknown[] };
@@ -201,14 +201,14 @@ describe("examples/apps/job-search.yaml", () => {
 
     // An older email saying they answered doesn't move it back, and says nothing.
     inbox = [email("hr@acme.test", "Re: your application")];
-    expect(await run("application-replies")).toEqual([]);
+    expect(await run("application_replies")).toEqual([]);
     expect((await entity("acme")).stage).toBe("interview");
   });
 
   it("application-replies reads no email without an open application", async () => {
     await keep([job("acme")]);
     inbox = [email("hr@acme.test", "Interview invitation")];
-    expect(await run("application-replies")).toEqual([]);
+    expect(await run("application_replies")).toEqual([]);
     expect(fetch.calls).toHaveLength(0);
   });
 
@@ -221,7 +221,7 @@ describe("examples/apps/job-search.yaml", () => {
     const weeksAgo = new Date(Date.now() - 28 * 86_400_000).toISOString();
     await db.client.dataEntity.update({ where: { dataEntityId: globex.dataEntityId }, data: { stageDates: { ...(globex.stageDates as object), applied: weeksAgo } } });
 
-    const told = await run("job-board");
+    const told = await run("job_board");
     expect(told).toEqual([expect.stringContaining("75: hooli engineer at Hooli, Remote."), expect.stringContaining("75: umbrella engineer at Umbrella, Remote.")]);
     const scoring = llm.prompts.find((p) => p.system.startsWith("You score"))!.prompt;
     const past = /<past>\n([\s\S]*?)\n<\/past>/.exec(scoring)![1].split("\n").map((line) => JSON.parse(line) as Record<string, unknown>);
@@ -236,7 +236,7 @@ describe("examples/apps/job-search.yaml", () => {
 
     // Seen before: neither scored nor told again.
     const prompts = llm.prompts.length;
-    expect(await run("job-board")).toEqual([]);
+    expect(await run("job_board")).toEqual([]);
     expect(llm.prompts.length).toBe(prompts);
   });
 });

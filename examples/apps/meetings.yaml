@@ -16,7 +16,7 @@ app:
     - { kind: google-calendar, label: "Google Calendar, for your free times and the events" }
     - { kind: telegram, label: "Telegram, for an answer that picked no time" }
 types:
-  # A request to meet, by its email thread: written by meetings (proposed, then booked) and meeting-nudge.
+  # A request to meet, by its email thread: written by meetings (proposed, then booked) and meeting_nudge.
   Meeting:
     key: threadId
     title: subject
@@ -202,7 +202,7 @@ pipelines:
         forEach: "{{unclear.items}}"
         with: { text: "{{item.from}} answered about \"{{item.subject}}\" without choosing a time: see your inbox." }
 
-  meeting-nudge:
+  meeting_nudge:
     # On working days at 09:00: a proposed Meeting of the Meetings App whose email got no answer in 3 days gets one
     # nudge in its thread, asking which time suits them; the day's nudges wait at the gate as one batch.
     title: Meeting nudge

@@ -290,7 +290,8 @@ function editDifferences(installed: Installed, changes: NonNullable<Case["change
       problems.push(`pipeline "${p.title}" added`);
       continue;
     }
-    const lines = diffDefinitions(before, keptAcronym(p, before)).summary.split("\n").filter(Boolean);
+    // M74-T2c3: a title said as "<App> · <title>" (recorded before T2c3, or the model's until T2d) is the same title.
+    const lines = diffDefinitions(before, { ...keptAcronym(p, before), title: before.title }).summary.split("\n").filter(Boolean);
     const found = unmatched(lines, changes.pipelines?.[shortName(p.title)] ?? []);
     if (found.extra.length > 0) problems.push(`"${shortName(p.title)}" changed beyond what was asked: ${found.extra.join("; ")}`);
     if (found.missing.length > 0) problems.push(`"${shortName(p.title)}" lacks the change asked: ${found.missing.join("; ")}`);

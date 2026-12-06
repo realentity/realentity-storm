@@ -139,7 +139,7 @@ describe("M29: db.query", () => {
     const app = await db.client.app.create({ data: { userId, name: "Tables", acronym: acronymFromTitle("Tables")! } });
     const appVersion = await db.client.appVersion.create({ data: { appId: app.appId, version: 1, definition: {}, source: tables } });
     await db.client.app.update({ where: { appId: app.appId }, data: { currentVersionId: appVersion.appVersionId } });
-    const versionId = await createVersion(db.client, userId, exampleYaml("table-growth.yaml"), new PipelineCompiler(defaultCatalog()), {
+    const versionId = await createVersion(db.client, userId, exampleYaml("table_growth.yaml"), new PipelineCompiler(defaultCatalog()), {
       app: readAppSource(tables),
     });
     // The Tables App's database: filled once for its install.

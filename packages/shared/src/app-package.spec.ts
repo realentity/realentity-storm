@@ -48,7 +48,8 @@ describe("an App with its pipelines in one file", () => {
     expect(setup).toEqual([{ kind: "telegram", label: "Telegram, for the news" }]);
     expect(documents.map((d) => [d.kind, d.name])).toEqual([
       ["app", "Shelf"],
-      ["pipeline", "Shelf · Books in"],
+      // M74-T2c3: each under its own title; a `fullName:` (a file from before) is its title.
+      ["pipeline", "Books in"],
       ["pipeline", "Tell me"],
     ]);
 
@@ -61,9 +62,9 @@ describe("an App with its pipelines in one file", () => {
     expect(app.source).toContain("run: fetch");
     expect(app.source).toContain("run: other_app/another");
 
-    // M74-T2c1: the App's acronym written in (made from its title), and its pipelines' `app:`; a `fullName:` read as `fullTitle:`.
+    // M74-T2c1: the App's acronym written in (made from its title), and its pipelines' `app:`; a `fullName:` read as the title.
     expect(parse(app.source)).toMatchObject({ title: "Shelf", acronym: "shelf" });
-    expect(parse(fetch.source)).toMatchObject({ title: "Shelf · Books in", acronym: "fetch", app: "shelf", steps: [{ with: { pipeline: "tell_me" } }] });
+    expect(parse(fetch.source)).toMatchObject({ title: "Books in", acronym: "fetch", app: "shelf", steps: [{ with: { pipeline: "tell_me" } }] });
     expect(parse(tell.source)).toMatchObject({ title: "Tell me", acronym: "tell_me", app: "shelf", trigger: { pipeline: "fetch" } });
     // An acronym written in the file is the pipeline's, and what refers to it by its key follows.
     const own = readAppPackage(FILE.replace("    fullName: Tell me\n", "    fullName: Tell me\n    acronym: tell\n")).documents;
@@ -73,9 +74,9 @@ describe("an App with its pipelines in one file", () => {
     expect(tell.source).toContain('instruction: "fetch"');
   });
 
-  it("names a copy's pipelines after the copy", () => {
+  it("puts a copy's pipelines in the copy, under their own titles", () => {
     const { documents } = readAppPackage(FILE, "Shelf 2");
-    expect(documents.map((d) => d.name)).toEqual(["Shelf 2", "Shelf 2 · Books in", "Tell me"]);
+    expect(documents.map((d) => d.name)).toEqual(["Shelf 2", "Books in", "Tell me"]);
     // M74-T2c2: its pipelines are the copy's: what names them by acronym stays as it is.
     expect(documents[0].source).toContain("run: fetch");
     expect(parse(documents[0].source)).toMatchObject({ title: "Shelf 2", acronym: "shelf_2" });
@@ -102,7 +103,7 @@ describe("an App with its pipelines in one file", () => {
       app: { title: "Shelf", acronym: "shelf", icon: "book", setup: [{ kind: "telegram" }] },
       // M74-T2c2: keyed by their acronyms, which the keys say.
       pages: [{ actions: [{ run: "fetch" }, { run: "other_app/another" }] }],
-      pipelines: { fetch: { title: "Books in", steps: [{ with: { pipeline: "tell_me" } }] }, tell_me: { fullTitle: "Tell me", trigger: { pipeline: "fetch" } } },
+      pipelines: { fetch: { title: "Books in", steps: [{ with: { pipeline: "tell_me" } }] }, tell_me: { title: "Tell me", trigger: { pipeline: "fetch" } } },
     });
     expect(written).not.toContain("acronym: fetch");
 

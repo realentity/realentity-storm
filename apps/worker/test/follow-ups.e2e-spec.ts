@@ -121,7 +121,7 @@ describe("examples/apps/follow-ups.yaml", () => {
     return batch;
   };
   const weekly = async () => {
-    const runId = await runner.start(await version("follow-ups"), { trigger: "schedule", triggerData: {} });
+    const runId = await runner.start(await version("follow_ups"), { trigger: "schedule", triggerData: {} });
     expect(await runner.advance(runId)).toBe("WAITING_FOR_USER");
     return runId;
   };
@@ -161,7 +161,7 @@ describe("examples/apps/follow-ups.yaml", () => {
 
   it("nothing waiting: no gate, nothing sent", async () => {
     threads = [];
-    const runId = await runner.start(await version("follow-ups"), { trigger: "schedule", triggerData: {} });
+    const runId = await runner.start(await version("follow_ups"), { trigger: "schedule", triggerData: {} });
     await finish(runId);
     expect(send.calls).toEqual([]);
     expect(await rows()).toEqual({});

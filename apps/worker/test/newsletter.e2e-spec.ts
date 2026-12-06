@@ -151,7 +151,7 @@ describe("examples/apps/newsletter.yaml", () => {
     });
 
   it("collects the links you forward with #link and the feeds' items of the week; a reply saying unsubscribe is kept; nothing twice", async () => {
-    await decide(await start("collect-links"));
+    await decide(await start("collect_links"));
     expect(await rows("Link")).toEqual({
       "https://blog.example/queues": expect.objectContaining({ stage: "new", title: "A good read on queues", source: "email" }) as unknown,
       "https://github.blog/radar": expect.objectContaining({ stage: "new", title: "Release radar", source: "github.blog" }) as unknown,
@@ -163,7 +163,7 @@ describe("examples/apps/newsletter.yaml", () => {
       { url: "https://github.blog/feed/", ownHost: true },
     ]);
 
-    await decide(await start("collect-links"));
+    await decide(await start("collect_links"));
     expect(Object.keys(await rows("Link"))).toHaveLength(2);
   });
 
@@ -173,7 +173,7 @@ describe("examples/apps/newsletter.yaml", () => {
     await link("https://blog.example/meh", "Meh");
     await db.client.dataEntity.create({ data: { appId, type: "Unsubscribed", key: "bo@mail.example", value: { email: "bo@mail.example" } } });
 
-    await decide(await start("newsletter-issue"), ["https://blog.example/queues", "https://blog.example/caches"]);
+    await decide(await start("newsletter_issue"), ["https://blog.example/queues", "https://blog.example/caches"]);
     expect(write.calls).toHaveLength(1);
     const context = write.calls[0].context as { newsletter: string; links: { url: string; note?: string }[] };
     expect(context.newsletter).toBe("Weekly links");
@@ -195,14 +195,14 @@ describe("examples/apps/newsletter.yaml", () => {
 
   it("every email turned down: nothing sent, the Issue stays drafted and the Links new", async () => {
     await link("https://blog.example/queues", "Queues");
-    await decide(await start("newsletter-issue"), ["https://blog.example/queues"], () => true);
+    await decide(await start("newsletter_issue"), ["https://blog.example/queues"], () => true);
     expect(send.calls).toEqual([]);
     expect(Object.values(await rows("Issue"))).toEqual([expect.objectContaining({ stage: "drafted" })]);
     expect(await rows("Link")).toMatchObject({ "https://blog.example/queues": { stage: "new" } });
   });
 
   it("no new links: nothing written or sent", async () => {
-    await decide(await start("newsletter-issue"));
+    await decide(await start("newsletter_issue"));
     expect(write.calls).toEqual([]);
     expect(send.calls).toEqual([]);
     expect(await rows("Issue")).toEqual({});

@@ -22,7 +22,7 @@ import { Counting, createVersion } from "./support/test-steps";
 jest.setTimeout(60_000);
 
 const SERVER_OPS = exampleYaml("apps/server-ops.yaml");
-const CHECK_MONITORS = exampleYaml("check-monitors.yaml");
+const CHECK_MONITORS = exampleYaml("check_monitors.yaml");
 
 /**
  * The test's addresses: its servers listen on 127.0.0.1, which here plays a LAN address (private: only from a field of
