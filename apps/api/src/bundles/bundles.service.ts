@@ -46,12 +46,12 @@ export class BundlesService {
     private readonly pipelines: PipelinesService,
   ) {}
 
-  async check(userId: string, text: string, mode?: BundleMode): Promise<BundleCheckView> {
-    return (await this.read(userId, text, mode)).view;
+  async check(userId: string, text: string, mode?: BundleMode, acronym?: string): Promise<BundleCheckView> {
+    return (await this.read(userId, text, mode, acronym)).view;
   }
 
-  async save(userId: string, { text, mode, example }: BundleRequest): Promise<BundleCheckView> {
-    const { view, app, pipelines, setup } = await this.read(userId, text, mode);
+  async save(userId: string, { text, mode, example, acronym }: BundleRequest): Promise<BundleCheckView> {
+    const { view, app, pipelines, setup } = await this.read(userId, text, mode, acronym);
     if (!view.ok) throw new BadRequestException({ message: "The file has problems: nothing was saved", ...view });
     if (!mode && view.items.some((i) => i.id !== null)) {
       throw new ConflictException({ message: "Some of this file is here already: choose to update it or to install a copy", ...view });
@@ -72,8 +72,10 @@ export class BundlesService {
       }
       // M72-T10: those of the file's App go to it by its id.
       const appId = view.items.find((i) => i.kind === "app")?.id;
-      for (const pipeline of pipelines) {
-        const item = view.items.find((i) => i.kind === "pipeline" && i.name === pipeline.name)!;
+      // M74-T3: each with its own item, in the file's order: titles may repeat.
+      const pipelineItems = view.items.filter((i) => i.kind === "pipeline");
+      for (const [index, pipeline] of pipelines.entries()) {
+        const item = pipelineItems[index];
         // A save of several asks nothing: what it would ask is kept as held, and said in the version (decided 2026-12-04).
         const options = { ...(pipeline.inApp && appId ? { app: appId } : {}), keep: true };
         if (item.action === "create") item.id = (await this.pipelines.create(userId, pipeline.source, options)).pipelineId;
@@ -120,8 +122,8 @@ export class BundlesService {
    * each pipeline's acronym as it is saved (free among the user's, or the one of the pipeline it replaces), and what
    * the file names it by with it.
    */
-  private async documentsOf(userId: string, text: string, mode?: BundleMode) {
-    const read = await this.writtenDocumentsOf(userId, text, mode);
+  private async documentsOf(userId: string, text: string, mode?: BundleMode, acronym?: string) {
+    const read = await this.writtenDocumentsOf(userId, text, mode, acronym);
     const saved = await pipelineResources.list(this.prisma.client, { userId }, { select: { acronym: true, appId: true } });
     // M74-T2c3: one of the file's replaces the user's of that acronym in the same App (or of no App), and keeps it.
     const apps = await this.appAcronyms(userId);
@@ -133,9 +135,10 @@ export class BundlesService {
     return { ...read, documents };
   }
 
-  private async writtenDocumentsOf(userId: string, text: string, mode?: BundleMode) {
+  /** M74-T3: a copy's App under `acronym` when the user chose one, else under one proposed free. */
+  private async writtenDocumentsOf(userId: string, text: string, mode?: BundleMode, acronym?: string) {
     const copied = (documents: BundleDocument[], taken: { apps: string[]; appAcronyms: string[] }) =>
-      freeNames(documents, taken).map((source, i) => ({ ...documents[i], ...splitBundle(source)[0], line: documents[i].line }));
+      freeNames(documents, taken, acronym).map((source, i) => ({ ...documents[i], ...splitBundle(source)[0], line: documents[i].line }));
     if (!isAppPackage(text)) {
       const documents = splitBundle(text);
       if (mode !== "copy" || documents.some((d) => d.kind === "unknown")) return { documents, errors: [], setup: null };
@@ -151,8 +154,8 @@ export class BundlesService {
     return { documents: copied(copy.documents, taken), errors: [], setup };
   }
 
-  private async read(userId: string, text: string, mode?: BundleMode) {
-    const { documents, errors: fileErrors, setup } = await this.documentsOf(userId, text, mode);
+  private async read(userId: string, text: string, mode?: BundleMode, chosen?: string) {
+    const { documents, errors: fileErrors, setup } = await this.documentsOf(userId, text, mode, chosen);
     const errors: AppIssue[] = [...fileErrors];
     const items: BundleItemView[] = [];
     const at = (document: BundleDocument, issue: AppIssue): AppIssue => {
@@ -179,7 +182,10 @@ export class BundlesService {
       const checked = checkAppSource(appDocument.source);
       app = checked.definition;
       const name = app?.title ?? appDocument.name ?? "App";
-      const existing = app ? await this.apps.byAcronym(userId, appAcronym(app)) : null;
+      const found = app ? await this.apps.byAcronym(userId, appAcronym(app)) : null;
+      // M74-T3: a copy is a new App: an acronym chosen for it that one of the user's has is refused, never an update.
+      const taken = mode === "copy" && found !== null;
+      const existing = taken ? null : found;
       // M74-T2c1: a file that leaves its acronym out keeps the App's (as a save does): no change of it.
       const changes = existing && app ? diffApps(existing.definition, { ...app, acronym: app.acronym ?? existing.definition.acronym }) : [];
       // M72-T7e: what the saved data doesn't allow: a copy of its own, or the App as it is.
@@ -189,8 +195,13 @@ export class BundlesService {
         name,
         id: existing?.appId ?? null,
         action: !existing ? "create" : changes.length > 0 ? "update" : "same",
+        acronym: app ? appAcronym(app) : null,
         changes,
-        errors: [...checked.errors.map((e) => at(appDocument, e)), ...data],
+        errors: [
+          ...checked.errors.map((e) => at(appDocument, e)),
+          ...data,
+          ...(taken ? [{ path: "acronym", message: `"${appAcronym(app!)}" is taken: an App of yours has it. Choose another.` }] : []),
+        ],
       });
     }
 
@@ -199,6 +210,7 @@ export class BundlesService {
     const userPipelines = await pipelineResources.list(this.prisma.client, { userId });
     // M74-T2c1: its pipelines name it by its acronym.
     const fileApp = app ? appAcronym(app) : appDocument?.name ? acronymFromTitle(appDocument.name) : null;
+    const compiled: { title: string; acronym: string; inApp: boolean; definition: CompiledDefinition }[] = [];
     for (const document of pipelineDocuments) {
       const named = (parseYaml(document.source) as { app?: unknown }).app;
       const result =
@@ -228,17 +240,22 @@ export class BundlesService {
         name,
         id: current ? existing!.pipelineId : null,
         action: !current ? "create" : changes.length > 0 ? "update" : "same",
+        acronym: result.ok ? acronym : null,
         changes,
         errors: issues,
       });
+      if (result.ok) compiled.push({ title: name, acronym, inApp: app !== null && named === fileApp, definition: result.definition });
     }
 
     // The user's pipelines of the App that the file leaves out: they must still compile against it.
     const replaced = items.flatMap((i) => (i.kind === "pipeline" && i.id ? [i.id] : []));
     const broken = app ? await this.apps.brokenBy(userId, appAcronym(app), app, replaced) : [];
     const ok = errors.length === 0 && items.every((i) => i.errors.length === 0) && broken.length === 0;
+    // M74-T3: what it names outside itself, shown before Import as its save binds it.
+    const appId = items.find((i) => i.kind === "app")?.id ?? null;
+    const outside = await this.apps.outsideOf(userId, { appId, app, pipelines: compiled });
     return {
-      view: { ok, errors, items, broken } satisfies BundleCheckView,
+      view: { ok, errors, items, broken, outside } satisfies BundleCheckView,
       setup,
       app: appDocument && app ? { source: appDocument.source } : null,
       pipelines: pipelineDocuments.map((d, i) => ({

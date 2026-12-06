@@ -117,9 +117,9 @@ export function freeName(name: string, used: string[], numbered: (n: number) => 
  * acronym not taken yet either (`appAcronyms`: the user's; "bills_2"), written into its text, and its pipelines' `app:`
  * with it. M74-T2c2: a reference to one of its pipelines as `app/pipeline` (a button's `run:`, run.finished's and
  * flow.later's `pipeline`) names the new App; the pipelines' acronyms are made free by `freePipelineAcronyms`. Installed
- * the first time, the documents are as they are.
+ * the first time, the documents are as they are. M74-T3: `acronym`, the one the user chose for the copy's App instead.
  */
-export function freeNames(documents: BundleDocument[], taken: { apps: string[]; appAcronyms?: string[] }): string[] {
+export function freeNames(documents: BundleDocument[], taken: { apps: string[]; appAcronyms?: string[] }, acronym?: string): string[] {
   const apps = new Map<string, string>();
   const acronyms = new Map<string, string>();
   for (const document of documents) {
@@ -130,8 +130,8 @@ export function freeNames(documents: BundleDocument[], taken: { apps: string[]; 
         name,
         freeName(name, taken.apps, (n) => `${name} ${n}`),
       );
-      const acronym = acronymOf(document.source, name);
-      acronyms.set(acronym, freeAcronym(acronym, new Set(taken.appAcronyms ?? [])));
+      const written = acronymOf(document.source, name);
+      acronyms.set(written, acronym ?? freeAcronym(written, new Set(taken.appAcronyms ?? [])));
     }
   }
   const renamed = (map: Map<string, string>) => (value: unknown) =>
@@ -168,7 +168,7 @@ export function freeNames(documents: BundleDocument[], taken: { apps: string[]; 
       }
       if (document.kind === "app" && isMap(root)) {
         const [from, to] = [...acronyms][0] ?? [];
-        if (to && to !== from) {
+        if (to) {
           if (root.has("acronym")) root.set("acronym", to);
           else
             root.items.splice(

@@ -361,8 +361,17 @@ steps:
   await expect(page.getByTestId("import-item").first()).toContainText(`${name} 2`);
   await expect(page.getByTestId("import-item").last()).toContainText(pipelineName);
   await expect(page.getByTestId("import-item").last()).toContainText("new");
+  // M74-T3: the copy's acronym proposed, free; one taken is refused; another chosen is the copy's.
+  await expect(page.getByTestId("import-acronym")).toHaveValue(`${acronymOf(name)}_2`);
+  await page.getByTestId("import-acronym").fill(acronymOf(name));
+  await expect(page.getByTestId("import-item").first()).toContainText("is taken");
+  await expect(page.getByTestId("import-save")).toBeDisabled();
+  await page.getByTestId("import-acronym").fill(`${acronymOf(name)}_copy`);
+  await expect(page.getByTestId("import-item").first()).not.toContainText("is taken");
   await page.getByTestId("import-save").click();
   await expect(page.getByRole("heading", { name: `${name} 2` })).toBeVisible();
+  const copy = (await (await page.request.get(`/api${new URL(page.url()).pathname}`)).json()) as { acronym: string };
+  expect(copy.acronym).toBe(`${acronymOf(name)}_copy`);
   await expect(page.getByRole("link", { name: pipelineName })).toBeVisible();
 });
 

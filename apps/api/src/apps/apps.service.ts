@@ -3,6 +3,9 @@ import {
   appMap,
   namedPipelines,
   type AppRefs,
+  type BundleOutsideView,
+  readPipelineRef,
+  shownPipeline,
   type CompileResult,
   type DefinitionRefs,
   type ReferenceConflictView,
@@ -199,6 +202,51 @@ export class AppsService {
   async byAcronym(userId: string, acronym: string): Promise<{ appId: string; definition: AppDefinition } | null> {
     const found = isAcronym(acronym) ? await appResources.tryCurrent(this.prisma.client, { userId }, { kind: "app", acronym, scope: { userId } }) : null;
     return found?.version ? { appId: found.app.appId, definition: { ...readAppSource(found.version.source), acronym: found.app.acronym } } : null;
+  }
+
+  /**
+   * M74-T3: what a file names outside itself, as its save would bind it: each reference (a button's `run:`, run.finished,
+   * flow.later) read as `pipelineNamed` reads it, the file's own pipelines first, so one of the file is never outside;
+   * each use by the App of its acronym that has its type. `appId`: the App the file's App replaces (null: a new one).
+   */
+  async outsideOf(
+    userId: string,
+    file: {
+      appId: string | null;
+      app: AppDefinition | null;
+      pipelines: { title: string; acronym: string; inApp: boolean; definition: CompiledDefinition }[];
+    },
+  ): Promise<BundleOutsideView[]> {
+    const FILE_APP = file.appId ?? "\u0000the file's App";
+    const apps = await appResources.list(this.prisma.client, { userId }, { select: { appId: true, acronym: true, name: true } });
+    const scopeApps = new Map(apps.map((a) => [a.acronym, a.appId]));
+    const own = file.app ? appAcronym(file.app) : null;
+    if (own) scopeApps.set(own, FILE_APP);
+    const inFile = (i: number) => `\u0000file:${i}`;
+    const rows: PipelineRow[] = [
+      ...file.pipelines.map((p, i) => ({ pipelineId: inFile(i), name: p.title, acronym: p.acronym, appId: p.inApp ? FILE_APP : null })),
+      ...(await this.savedPipelines(userId)),
+    ];
+    const titleOf = (row: PipelineRow) => shownPipeline({ name: row.name, app: apps.find((a) => a.appId === row.appId) ?? null });
+    const outside: BundleOutsideView[] = [];
+    const look = (refs: readonly string[], from: string, appId: string | null) => {
+      for (const ref of refs) {
+        if (!readPipelineRef(ref)) continue;
+        const found = pipelineNamed(ref, { appId, apps: scopeApps }, rows);
+        if (found?.pipelineId.startsWith("\u0000")) continue;
+        outside.push({ kind: "pipeline", ref, from, found: found ? { id: found.pipelineId, title: titleOf(found) } : null });
+      }
+    };
+    if (file.app) look(buttonRuns(file.app), file.app.title, FILE_APP);
+    for (const p of file.pipelines) look(namedPipelines(p.definition), p.title, p.inApp ? FILE_APP : null);
+    for (const use of Object.values(file.app?.uses ?? {})) {
+      const ref = `${use.from.app}/${use.from.type}`;
+      if (use.from.app === own || outside.some((o) => o.kind === "type" && o.ref === ref)) continue;
+      const app = await this.byAcronym(userId, use.from.app);
+      const fits = app !== null && Object.hasOwn(app.definition.types, use.from.type);
+      outside.push({ kind: "type", ref, from: file.app!.title, found: fits ? { id: app.appId, title: `${app.definition.title} · ${use.from.type}` } : null });
+    }
+    return outside;
   }
 
   /** M72-T10: the user's App of that id, with its current version's definition; null when there is none. */

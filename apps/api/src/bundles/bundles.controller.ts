@@ -12,7 +12,7 @@ export class BundlesController {
   /** What importing the file would do, nothing saved. */
   @Post("check")
   check(@CurrentUser() user: AuthenticatedUser, @Body(new ZodBodyPipe(BundleRequestSchema)) body: BundleRequest): Promise<BundleCheckView> {
-    return this.bundles.check(user.userId, body.text, body.mode);
+    return this.bundles.check(user.userId, body.text, body.mode, body.acronym);
   }
 
   /** The file imported: all of it, or nothing when any of it has a problem. */
