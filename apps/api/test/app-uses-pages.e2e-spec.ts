@@ -9,7 +9,7 @@ title: ${name}
 types:
   ${type}:
     key: billKey
-    title: issuer
+    titleField: issuer
     fields:
       billKey: { type: text }
       issuer: { type: text }
@@ -158,11 +158,11 @@ describe("pages through a use (M66)", () => {
     expect(refused.errors).toEqual([{ path: "Bill", message: "Bills › Bill doesn't fit: its key billKey isn't among the fields read (a ref holds it)" }]);
 
     await agent.put(`/api/apps/${expenses}`).send({ source: EXPENSES("[billKey, dueDate]").replace(/ {6}issuers:[^\n]*\n/, "") }).expect(200);
-    expect(((await agent.get(`/api/apps/${expenses}/uses`).expect(200)).body as AppUseView[])[0].problems).toEqual(["its title issuer isn't among the fields read (a ref shows it)"]);
+    expect(((await agent.get(`/api/apps/${expenses}/uses`).expect(200)).body as AppUseView[])[0].problems).toEqual(["its title field issuer isn't among the fields read (a ref shows it)"]);
   });
 
   it("a chosen type without a title is named by its key; an entity without its title, by its key too", async () => {
-    const plain = await install(BILLS("Plain", "Payment").replace("    title: issuer\n", ""));
+    const plain = await install(BILLS("Plain", "Payment").replace("    titleField: issuer\n", ""));
     await db.client.dataEntity.createMany({
       data: [
         { appId: plain, type: "Payment", key: "rent-11", value: { billKey: "rent-11", issuer: "Landlord" } },

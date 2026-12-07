@@ -98,7 +98,7 @@ types:
   Bill:
     mine: true
     key: billKey
-    title: issuer
+    titleField: issuer
     fields:
       billKey: { type: text }
       issuer: { type: text }

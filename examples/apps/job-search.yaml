@@ -18,7 +18,7 @@ app:
 types:
   Job:
     key: url                     # one Job per posting's address
-    title: title
+    titleField: title
     stages:                      # where you are with each job; pipelines move it forward only, you move it as you like
       field: status
       initial: new

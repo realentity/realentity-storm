@@ -8,7 +8,7 @@ const app = (title: string, acronym?: string) => ({
   ...(acronym ? { acronym } : {}),
   icon: "book",
   types: {
-    Book: { key: "url", title: "title", fields: { url: { type: "url", required: true }, title: { type: "text", required: true } } },
+    Book: { key: "url", titleField: "title", fields: { url: { type: "url", required: true }, title: { type: "text", required: true } } },
   },
 });
 const feed = (title: string, extra: Record<string, unknown> = {}) => ({

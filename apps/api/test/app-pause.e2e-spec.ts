@@ -8,7 +8,7 @@ title: Job Search
 types:
   Job:
     key: url
-    title: title
+    titleField: title
     stages:
       field: status
       initial: new

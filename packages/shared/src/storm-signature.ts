@@ -85,6 +85,19 @@ export function acronymFromTitle(title: string): string | null {
   return trimToMax(acronym);
 }
 
+/**
+ * M74-T4b1: the title a part without one of its own shows, made from its acronym: its words, the first capitalised
+ * ("due_date" and "dueDate" are "Due date").
+ */
+export function titleFromAcronym(acronym: string): string {
+  const words = acronym
+    .replace(/([a-z0-9])([A-Z])/g, "$1 $2")
+    .replace(/[_-]+/g, " ")
+    .trim()
+    .toLowerCase();
+  return words.charAt(0).toUpperCase() + words.slice(1);
+}
+
 /** `wanted`, or the first of `wanted_2`, `wanted_3`… that `taken` doesn't have (for a second install of an App). */
 export function freeAcronym(wanted: string, taken: ReadonlySet<string>): string {
   if (!taken.has(wanted)) return wanted;

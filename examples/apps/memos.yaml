@@ -12,7 +12,7 @@ app:
 types:
   Memo:
     key: id
-    title: title
+    titleField: title
     fields:
       id: { type: text, auto: true }
       title: { type: text, required: true }

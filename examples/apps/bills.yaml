@@ -16,7 +16,7 @@ app:
 types:
   Bill:
     key: billKey                 # the sender's domain with the bill's reference, period or due date: the same bill again is the same Bill
-    title: issuer
+    titleField: issuer
     stages:
       field: status
       initial: due

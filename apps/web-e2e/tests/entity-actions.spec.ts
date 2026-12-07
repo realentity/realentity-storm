@@ -11,7 +11,7 @@ test("an entity's form, stage and button; a type of mine added from its list", a
 types:
   Job:
     key: url
-    title: title
+    titleField: title
     stages:
       field: status
       initial: new

@@ -29,7 +29,7 @@ types:
   Request:
     mine: true
     key: id
-    title: title
+    titleField: title
     fields:
       id: { type: text, auto: true }
       title: { type: text, required: true, label: What, help: "e.g. 500 business cards, two-sided" }
@@ -39,7 +39,7 @@ types:
   # A supplier's answer to a request: written by quote_ask (asked) and quote_read (quoted), moved by Accept.
   Quote:
     key: id
-    title: supplier
+    titleField: supplier
     stages:
       field: status
       initial: asked

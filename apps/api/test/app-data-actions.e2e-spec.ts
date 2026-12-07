@@ -279,7 +279,7 @@ describe("an App's data actions", () => {
 types:
   Product:
     key: id
-    title: name
+    titleField: name
     fields:
       id: { type: text, required: true }
       name: { type: text }

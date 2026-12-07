@@ -2,7 +2,7 @@ import { parse } from "yaml";
 
 /** The App as the YAML says, read loosely: the tabs show what is there even while it has problems. */
 export interface LooseApp {
-  /** M74-T2c1: `title:` (a `name:` read as it). */
+  /** M74-T2c1: `title:`. */
   title?: string;
   types: [string, LooseType][];
   pages: Record<string, unknown>[];
@@ -11,7 +11,9 @@ export interface LooseApp {
 }
 export interface LooseType {
   key?: unknown;
+  /** M74-T4b1: its title; the field it is named by is `titleField`. */
   title?: unknown;
+  titleField?: unknown;
   mine?: unknown;
   description?: unknown;
   fields: [string, Record<string, unknown>][];
@@ -27,7 +29,7 @@ export function loose(source: string): LooseApp {
   }
   const root = asObject(parsed);
   return {
-    title: typeof root.title === "string" ? root.title : typeof root.name === "string" ? root.name : undefined,
+    title: typeof root.title === "string" ? root.title : undefined,
     types: Object.entries(asObject(root.types)).map(([name, raw]) => {
       const type = asObject(raw);
       const stages = asObject(type.stages);
@@ -36,6 +38,7 @@ export function loose(source: string): LooseApp {
         {
           key: type.key,
           title: type.title,
+          titleField: type.titleField,
           mine: type.mine,
           description: type.description,
           fields: Object.entries(asObject(type.fields)).map(([field, def]) => [field, asObject(def)]),

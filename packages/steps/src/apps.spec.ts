@@ -25,7 +25,7 @@ const jobSearch: AppDefinition = AppDefinitionSchema.parse({
   types: {
     Job: {
       key: "url",
-      title: "position",
+      titleField: "position",
       fields: {
         url: { type: "url", required: true },
         position: { type: "text", required: true },
@@ -58,7 +58,7 @@ describe("Apps (M30)", () => {
           job: { key: "url", fields: { url: { type: "url" } } },
           Job: {
             key: "missing",
-            title: "nope",
+            titleField: "nope",
             fields: {
               status: { type: "enum" },
               kind: { type: "text", values: ["a"] },
@@ -78,7 +78,7 @@ describe("Apps (M30)", () => {
         expect.arrayContaining([
           expect.stringContaining("types.job"),
           'types.Job.key: "missing" is not one of the fields',
-          'types.Job.title: "nope" is not one of the fields',
+          'types.Job.titleField: "nope" is not one of the fields',
           "types.Job.fields.status.values: an enum needs its values",
           "types.Job.fields.kind.values: only an enum has values",
           'types.Job.fields.salary.currency: "posted" is not a text field of this type',
@@ -453,7 +453,7 @@ uses:
       expect(draftType(items)).toEqual({
         mine: false,
         key: "id",
-        title: "title",
+        titleField: "title",
         fields: {
           id: { type: "text", required: true, mine: false },
           title: { type: "text", required: true, mine: false },
@@ -484,7 +484,7 @@ uses:
       expect(draftType(offers)).toEqual({
         mine: false,
         key: "url",
-        title: "name",
+        titleField: "name",
         fields: {
           url: { type: "url", required: true, mine: false },
           name: { type: "text", required: true, mine: false },

@@ -9,7 +9,7 @@ title: Job Search
 types:
   Job:
     key: url
-    title: title
+    titleField: title
     stages:
       field: status
       initial: new
@@ -289,7 +289,7 @@ title: Todo
 types:
   Task:
     key: id
-    title: title
+    titleField: title
     fields:
       id: { type: text, auto: true }
       title: { type: text, required: true }

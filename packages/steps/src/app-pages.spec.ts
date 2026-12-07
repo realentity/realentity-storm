@@ -3,7 +3,7 @@ import { AppDefinitionSchema, groupValue, listPageOf, viewPageOf } from "@realen
 const types = {
   Bill: {
     key: "id",
-    title: "payee",
+    titleField: "payee",
     fields: {
       id: { type: "text", required: true },
       payee: { type: "text", required: true },

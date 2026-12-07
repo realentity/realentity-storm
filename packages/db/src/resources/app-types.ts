@@ -21,17 +21,17 @@ const PART = { acronym: true, title: true } as const;
 export const appTypes = {
   kind: "type" as const,
 
-  /** The App's types, with their fields and states, in the order they were made. */
+  /** The App's types, with their fields and states, each by acronym: an order that is always the same. */
   async list(db: Db, owner: Owner, app: StormSignature<"app">): Promise<KeptType[]> {
     const { appId } = await apps.get(db, owner, app, { select: { appId: true } });
     const rows = await db.appType.findMany({
       where: { appId },
-      orderBy: { dateCreated: "asc" },
+      orderBy: { acronym: "asc" },
       select: {
         typeId: true,
         ...PART,
-        fields: { select: { fieldId: true, ...PART }, orderBy: { dateCreated: "asc" } },
-        states: { select: { stateId: true, ...PART }, orderBy: { dateCreated: "asc" } },
+        fields: { select: { fieldId: true, ...PART }, orderBy: { acronym: "asc" } },
+        states: { select: { stateId: true, ...PART }, orderBy: { acronym: "asc" } },
       },
     });
     return rows.map((t) => ({
@@ -73,8 +73,8 @@ export const appTypes = {
 
   /**
    * After a save of the App, its types, fields and states as its current version has them: a new acronym gets a new
-   * id, a kept one keeps its own (a field's title as written now: a type's and a state's are their acronyms until they
-   * have titles of their own, M74-T4b), and one removed goes, for good: written again later, it is a new one.
+   * id, a kept one keeps its own (its title as written now), and one removed goes, for good: written again later, it is
+   * a new one.
    */
   async keep(db: Db, owner: Owner, app: StormSignature<"app">, parts: readonly AppTypePart[]): Promise<void> {
     const { appId } = await apps.get(db, owner, app, { select: { appId: true } });
@@ -83,7 +83,7 @@ export const appTypes = {
       const { typeId } = await db.appType.upsert({
         where: { appId_acronym: { appId, acronym: part.acronym } },
         create: { appId, acronym: part.acronym, title: part.title },
-        update: {},
+        update: { title: part.title },
         select: { typeId: true },
       });
       await db.appField.deleteMany({ where: { typeId, acronym: { notIn: part.fields.map((f) => f.acronym) } } });
@@ -92,7 +92,7 @@ export const appTypes = {
       }
       await db.appState.deleteMany({ where: { typeId, acronym: { notIn: part.states.map((s) => s.acronym) } } });
       for (const state of part.states) {
-        await db.appState.upsert({ where: { typeId_acronym: { typeId, acronym: state.acronym } }, create: { typeId, acronym: state.acronym, title: state.title }, update: {} });
+        await db.appState.upsert({ where: { typeId_acronym: { typeId, acronym: state.acronym } }, create: { typeId, acronym: state.acronym, title: state.title }, update: { title: state.title } });
       }
     }
   },

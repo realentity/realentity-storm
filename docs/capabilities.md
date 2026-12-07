@@ -151,8 +151,9 @@ acronym: job_search              # its key, as for a pipeline (§2): unique amon
 icon: briefcase
 types:
   Job:
+    title: Job offer             # what you read (default made from its key: Job)
     key: url                     # one entity per url
-    title: title
+    titleField: title            # the field it is named by on its pages (default its key)
     fields:
       url: { type: url, required: true }
       title: { type: text, required: true }
@@ -162,6 +163,9 @@ types:
       favorite: { type: yesno, mine: true }     # set by you; pipelines never write it
 ```
 
+- **Titles (M74-T4b1):** a type's `title` is what you read for it, a field's `label`, a stage's state's title under
+  `titles` (below); one without is shown by its key in words (`dueDate`: Due date). Changing one renames it and nothing
+  else. A type's `titleField` is the field an entity is named by: the link on its list, the heading of its page.
 - **Kinds:** `text`, `longtext`, `number`, `money` (with `currency`: the field holding its code), `date`,
   `datetime`, `url` (http(s) only), `email`, `yesno`, `enum` (with `values`), `list`, `file`, `image`, `ref` (with
   `to`, M55), `credential` (with `for`, M57). A field may be nested by a dotted name (`company.name`). `help` (any
@@ -371,6 +375,7 @@ types:
       field: status
       initial: new
       states: [new, favorite, applied, interview, rejected]
+      titles: { favorite: Shortlisted }      # what you read for a state (default made from it)
       moves:
         - { from: new, to: [favorite, applied, rejected] }
         - { from: [applied, interview], to: [interview, rejected], by: [me, pipeline] }

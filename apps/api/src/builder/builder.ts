@@ -1260,7 +1260,8 @@ How an App and its pipelines work together:
   each pipeline.
 - A type: start from the schema.org type that means the same (JobPosting, Product, Offer, Event, Place, Person,
   Book, Invoice) and keep only the fields this App needs; a cold alert needs three of an API's forty. Name fields as the
-  user would, each of its kind; the user's own (status, comments, a rating) are "mine" or a stage.
+  user would, each of its kind; the user's own (status, comments, a rating) are "mine" or a stage. The field an item
+  is named by is its "titleField" (default its key); a type's "title" is its own, for people (default made from its key).
 - Fill it from what the source really gives: after a dry run, draft_type (a run id from list_runs, the step) shows
   the fields and kinds the items have; map them with data.map or the extraction to the type's names, and the compiler
   checks one against the other.

@@ -5,7 +5,7 @@ import { listPageOf } from "./app-pages";
 const TYPES = {
   Memo: {
     key: "id",
-    title: "title",
+    titleField: "title",
     mine: true,
     fields: {
       id: { type: "text", auto: true },

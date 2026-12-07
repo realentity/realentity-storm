@@ -20,6 +20,7 @@ import {
   type ViewPage,
 } from "./app";
 import { filterMatch, kindOfField, type FilterValue, type SourceView } from "./app-sources";
+import { titleFromAcronym } from "./storm-signature";
 import { type ViewChart, type ViewFormat, type ViewIcon, type ViewRow } from "./view";
 
 /**
@@ -178,12 +179,7 @@ export function fieldLabel(type: DataType, field: string): string {
   if (field === "@lastSeen") return "Last seen";
   const label = type.fields[field]?.label;
   if (label) return label;
-  const last = field.split(".").at(-1)!;
-  const words = last
-    .replace(/([a-z])([A-Z])/g, "$1 $2")
-    .replace(/[_-]+/g, " ")
-    .toLowerCase();
-  return words.charAt(0).toUpperCase() + words.slice(1);
+  return titleFromAcronym(field.split(".").at(-1)!);
 }
 
 function column(type: DataType, field: string, label?: string): PageColumn {
@@ -199,7 +195,7 @@ function column(type: DataType, field: string, label?: string): PageColumn {
 
 /** A type's name and address fields: its title (else its key), and its first url field. */
 function naming(type: DataType): { title: string; link: string | null } {
-  return { title: type.title ?? type.key, link: Object.entries(type.fields).find(([, f]) => f.type === "url")?.[0] ?? null };
+  return { title: type.titleField ?? type.key, link: Object.entries(type.fields).find(([, f]) => f.type === "url")?.[0] ?? null };
 }
 
 /**

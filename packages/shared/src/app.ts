@@ -340,6 +340,11 @@ export const StagesSchema = z
     label: z.string().trim().min(1).max(40).optional(),
     initial: STATE,
     states: z.array(STATE).min(2).max(20),
+    // M74-T4b1
+    titles: z
+      .record(STATE, titleSchema(40))
+      .optional()
+      .describe("what people read for a state, where its acronym says too little; default made from it (to_read: To read)"),
     moves: z
       .array(
         z
@@ -380,7 +385,9 @@ export const DataTypeSchema = z
       .string()
       .regex(ENTITY_FIELD)
       .describe("the field that identifies an entity (one per key, as data.save's key): text, url, email or number, never mine"),
-    title: z.string().regex(ENTITY_FIELD).optional().describe("the field it is named by on its page; default the key"),
+    // M74-T4b1: its title, what people read; the field it is named by is `titleField` (it was `title`).
+    title: titleSchema(60).optional().describe("what people read; default made from its key"),
+    titleField: z.string().regex(ENTITY_FIELD).optional().describe("the field it is named by on its page; default the key"),
     fields: z
       .record(z.string().regex(ENTITY_FIELD, 'a field name, e.g. "salary" or "company.name"').describe("field"), EntityFieldSchema)
       .refine((fields) => Object.keys(fields).length >= 1, "at least one field")
@@ -395,7 +402,7 @@ export const DataTypeSchema = z
     else if (!KEY_KINDS.includes(key.type)) issue(["key"], `a key is text, a url, an email or a number, not ${key.type}`);
     else if (key.mine) issue(["key"], "the key is written by pipelines, so it can't be mine");
     else if (key.auto && key.type !== "text") issue(["fields", type.key, "auto"], "a key Storm makes is text");
-    if (type.title && !type.fields[type.title]) issue(["title"], `"${type.title}" is not one of the fields`);
+    if (type.titleField && !type.fields[type.titleField]) issue(["titleField"], `"${type.titleField}" is not one of the fields`);
     for (const [name, field] of Object.entries(type.fields)) {
       const at = ["fields", name];
       if (names.some((other) => other.startsWith(`${name}.`))) issue(at, `"${name}" can't be a field and hold fields too`);
@@ -407,7 +414,7 @@ export const DataTypeSchema = z
       if (field.type === "credential") {
         if (!field.for) issue([...at, "for"], "a credential says the host it is for: for: api.github.com");
         if (!type.mine) issue(at, "a credential is only on a type of mine: pipelines never write which one it is");
-        if (name === type.key || name === type.title) issue(at, "a credential doesn't name the entity");
+        if (name === type.key || name === type.titleField) issue(at, "a credential doesn't name the entity");
         if (field.encrypted) issue([...at, "encrypted"], "a credential is kept as one already");
       } else if (field.for) issue([...at, "for"], "only a credential is for a host");
       if (field.auto && name !== type.key) issue([...at, "auto"], "only the key is made by Storm");
@@ -416,7 +423,7 @@ export const DataTypeSchema = z
         if (!ENCRYPTABLE_KINDS.includes(field.type))
           issue([...at, "encrypted"], `only text and longtext can be encrypted, not ${field.type}`);
         if (name === type.key) issue([...at, "encrypted"], "the key names the entity, so it can't be encrypted");
-        if (name === type.title) issue([...at, "encrypted"], "the title is shown, so it can't be encrypted");
+        if (name === type.titleField) issue([...at, "encrypted"], "the title field is shown, so it can't be encrypted");
         if (Object.values(type.fields).some((other) => other.currency === name))
           issue([...at, "encrypted"], "a currency is shown, so it can't be encrypted");
       }
@@ -427,7 +434,7 @@ export const DataTypeSchema = z
       }
     }
     if (type.stages) {
-      const { field, initial, states, moves } = type.stages;
+      const { field, initial, states, moves, titles } = type.stages;
       const state = (value: string, path: (string | number)[]) => {
         if (!states.includes(value)) issue(["stages", ...path], `"${value}" is not one of the states`);
       };
@@ -437,6 +444,7 @@ export const DataTypeSchema = z
       if (own && !isOwn) issue(["stages", "field"], `"${field}" is already a field: the stage gets its own`);
       if (new Set(states).size !== states.length) issue(["stages", "states"], "each state once");
       state(initial, ["initial"]);
+      for (const titled of Object.keys(titles ?? {})) state(titled, ["titles", titled]);
       moves.forEach((move, i) => {
         (Array.isArray(move.from) ? move.from : [move.from]).forEach((from) => state(from, ["moves", i, "from"]));
         move.to.forEach((to, j) => state(to, ["moves", i, "to", j]));
@@ -851,8 +859,8 @@ export function useProblems(use: Pick<AppUse, "fields" | "mine">, type: DataType
   }
   if (identified) {
     if (!use.fields.includes(type.key)) problems.push(`its key ${type.key} isn't among the fields read (a ref holds it)`);
-    const title = type.title ?? type.key;
-    if (title !== type.key && !use.fields.includes(title)) problems.push(`its title ${title} isn't among the fields read (a ref shows it)`);
+    const title = type.titleField ?? type.key;
+    if (title !== type.key && !use.fields.includes(title)) problems.push(`its title field ${title} isn't among the fields read (a ref shows it)`);
   }
   return problems;
 }

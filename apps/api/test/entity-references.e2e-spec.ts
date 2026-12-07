@@ -14,7 +14,7 @@ types:
   Entry:
     mine: true
     key: id
-    title: name
+    titleField: name
     fields:
       id: { type: text, auto: true }
       name: { type: text, required: true }
@@ -107,7 +107,7 @@ types:
   Path:
     mine: true
     key: id
-    title: name
+    titleField: name
     fields:
       id: { type: text, auto: true }
       project: { type: ref, to: Project, required: true }
@@ -115,7 +115,7 @@ types:
   Entry:
     mine: true
     key: id
-    title: name
+    titleField: name
     fields:
       id: { type: text, auto: true }
       name: { type: text, required: true }

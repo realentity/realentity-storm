@@ -69,6 +69,16 @@ describe("what changed between two versions of an App", () => {
     expect(diffApps(app({}, { pages }), app({}, { pages: [...pages].reverse() }))).toEqual(["pages in another order"]);
   });
 
+  // M74-T4b1: a type's title and the field it is named by, each in its own words; a state's title
+  it("a type's title, its title field and a state's title", () => {
+    expect(diffApps(app(), app({ title: "Things to do" }))).toEqual(["Task title: none → Things to do"]);
+    expect(diffApps(app(), app({ titleField: "notes" }))).toEqual(["Task title field: the key → notes"]);
+    const { stages } = TASK;
+    expect(diffApps(app(), app({ stages: { ...stages, titles: { [stages.states[0]]: "Waiting" } } }))).toEqual([
+      `Task stage ${stages.states[0]} title: none → Waiting`,
+    ]);
+  });
+
   it("nothing for the same App, whatever the order of a setting's keys", () => {
     expect(diffApps(app(), app())).toEqual([]);
     const { field, initial, states, moves } = TASK.stages;

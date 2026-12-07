@@ -21,7 +21,8 @@ export function diffApps(before: AppDefinition, after: AppDefinition): string[] 
     if (old.description !== type.description) say(`${name} description: ${old.description ?? "none"} → ${type.description ?? "none"}`);
     if (old.mine !== type.mine) say(`${name} mine: ${old.mine} → ${type.mine}`);
     if (old.key !== type.key) say(`${name} key: ${old.key} → ${type.key}`);
-    if (old.title !== type.title) say(`${name} title: ${old.title ?? "the key"} → ${type.title ?? "the key"}`);
+    if (old.title !== type.title) say(`${name} title: ${old.title ?? "none"} → ${type.title ?? "none"}`);
+    if (old.titleField !== type.titleField) say(`${name} title field: ${old.titleField ?? "the key"} → ${type.titleField ?? "the key"}`);
     const [oldFields, fields] = [written(old), written(type)];
     for (const field of Object.keys(oldFields)) if (!(field in fields)) say(`${name}.${field} removed`);
     for (const [field, value] of Object.entries(fields)) {
@@ -85,6 +86,11 @@ function diffStages(type: string, before: Stages | undefined, after: Stages | un
   for (const state of before.states) if (!after.states.includes(state)) say(`${type} stage ${state} removed`);
   for (const state of after.states) if (!before.states.includes(state)) say(`${type} stage ${state} added`);
   if (reordered(before.states, after.states)) say(`${type} stages in another order`);
+  // M74-T4b1: a state's title, where it has one of its own.
+  for (const state of after.states.filter((s) => before.states.includes(s))) {
+    const [was, now] = [before.titles?.[state], after.titles?.[state]];
+    if (was !== now) say(`${type} stage ${state} title: ${was ?? "none"} → ${now ?? "none"}`);
+  }
   if (before.initial !== after.initial) say(`${type} first stage: ${before.initial} → ${after.initial}`);
   if (canonicalJson(before.moves) !== canonicalJson(after.moves)) say(`${type} moves between stages changed`);
   return changes;

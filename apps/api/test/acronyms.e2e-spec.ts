@@ -6,7 +6,7 @@ import { createTestApp, type TestApp } from "./support/test-app";
 const app = (name: string) => ({
   title: name,
   icon: "book",
-  types: { Book: { key: "url", title: "title", fields: { url: { type: "url", required: true }, title: { type: "text", required: true } } } },
+  types: { Book: { key: "url", titleField: "title", fields: { url: { type: "url", required: true }, title: { type: "text", required: true } } } },
 });
 const feed = (name: string, appName?: string) => ({
   title: name,

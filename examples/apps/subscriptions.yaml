@@ -18,7 +18,7 @@ app:
 types:
   Subscription:
     key: id                        # the service's name, in lowercase letters and digits: each email about it is the same Subscription
-    title: service
+    titleField: service
     stages:
       field: status
       initial: active

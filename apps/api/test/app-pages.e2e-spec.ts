@@ -10,7 +10,7 @@ icon: receipt
 types:
   Bill:
     key: id
-    title: payee
+    titleField: payee
     fields:
       id: { type: text, required: true }
       payee: { type: text, required: true }
@@ -274,7 +274,7 @@ icon: list
 types:
   Task:
     key: id
-    title: title
+    titleField: title
     fields:
       id: { type: text, required: true }
       title: { type: text, required: true }

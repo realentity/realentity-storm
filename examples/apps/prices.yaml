@@ -32,7 +32,7 @@ types:
       variant: { type: text, help: "The one you want, when the page has several: size: M, color: Black" }
   Offer:
     key: offer                     # product | address | variant
-    title: shop
+    titleField: shop
     fields:
       offer: { type: text, required: true }
       product: { type: text, required: true }

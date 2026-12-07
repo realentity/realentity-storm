@@ -13,7 +13,7 @@ async function addStep(page: Page, type: string) {
 }
 
 async function createApp(page: Page, name: string): Promise<AppDetailView> {
-  const source = `title: ${name}\ntypes:\n  Post:\n    key: url\n    title: title\n    fields:\n      url: { type: text, required: true }\n      title: { type: text }\npages:\n  - list: Post\n`;
+  const source = `title: ${name}\ntypes:\n  Post:\n    key: url\n    titleField: title\n    fields:\n      url: { type: text, required: true }\n      title: { type: text }\npages:\n  - list: Post\n`;
   const response = await page.request.post("/api/apps", { data: { source } });
   expect(response.status(), await response.text()).toBe(201);
   return (await response.json()) as AppDetailView;

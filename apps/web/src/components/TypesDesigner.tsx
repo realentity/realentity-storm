@@ -215,16 +215,16 @@ function TypeTable({
             ))}
         </select>
         <span className="text-secondary small">
-          Title <Help text={HELP.typeTitle} />
+          Named by <Help text={HELP.typeTitleField} />
         </span>
         <select
           className="form-select form-select-sm w-auto"
-          value={text(type.title)}
+          value={text(type.titleField)}
           disabled={!editable}
-          onChange={(e) => onEdit((s) => setTypeProperty(s, name, "title", e.target.value || undefined))}
-          aria-label={`${name}'s title`}
-          title={HELP.typeTitle}
-          data-testid="type-title"
+          onChange={(e) => onEdit((s) => setTypeProperty(s, name, "titleField", e.target.value || undefined))}
+          aria-label={`${name}'s title field`}
+          title={HELP.typeTitleField}
+          data-testid="type-title-field"
         >
           <option value="">the key</option>
           {fieldNames.map((f) => (
@@ -478,7 +478,7 @@ function TypeTable({
                         ))}
                       </select>
                     )}
-                    {(def.type === "text" || def.type === "longtext") && field !== text(type.key) && field !== text(type.title) && (
+                    {(def.type === "text" || def.type === "longtext") && field !== text(type.key) && field !== text(type.titleField) && (
                       <label className="form-check form-check-inline mb-0">
                         <input
                           type="checkbox"
