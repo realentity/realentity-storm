@@ -4,7 +4,7 @@ import { fieldOf, type ViewRow } from "./view";
 import { titleFromAcronym } from "./storm-signature";
 
 /**
- * M65: a page's sources (page sources) and its filters by type, as the api evaluates them over an App's own entities:
+ * M65: a page's sources (data sources) and its filters by type, as the api evaluates them over an App's own entities:
  * the distinct values of a field with their counts, or entities as items; equals, contains, a day or a range.
  */
 

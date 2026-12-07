@@ -498,7 +498,7 @@ const PageSort = z.string().regex(/^-?(@firstSeen|@lastSeen|[A-Za-z_][\w.-]*)$/,
 export const SOURCE_NAME = /^[a-z][A-Za-z0-9]{0,39}$/;
 
 /**
- * M65: a page source, a page's query of the App's own data: the distinct values of a field with how many have each (the
+ * M65: a data source, a page's query of the App's own data items: the distinct values of a field with how many have each (the
  * tags in use; a date's days with `by: day`), or entities of a type (`where`, `sort`), each with an id and a label.
  * Always a collection; how many may be picked is the control's. Evaluated by the api, over the App's own types and (M66) its uses.
  */
