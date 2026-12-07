@@ -13,6 +13,7 @@ import { ExecutorRegistry, NO_ATTENTION, type StepContext } from "../src/runner/
 import { Triggers } from "../src/runner/triggers";
 import { SaveStep } from "../src/steps/data-steps";
 import { catalog, Counting, createVersion } from "./support/test-steps";
+import { keepTypes } from "./support/type-ids";
 
 jest.setTimeout(60_000);
 
@@ -56,6 +57,7 @@ describe("a paused App in the worker", () => {
     const app = await db.client.app.create({ data: { userId, name: "Shelf", acronym: acronymFromTitle("Shelf")! } });
     const version = await db.client.appVersion.create({ data: { appId: app.appId, version: 1, definition: {}, source: SHELF } });
     await db.client.app.update({ where: { appId: app.appId }, data: { currentVersionId: version.appVersionId } });
+    await keepTypes(db.client, app.appId);
     appId = app.appId;
     for (const name of Object.values(QUEUES)) await queue.boss.deleteAllJobs(name);
   });

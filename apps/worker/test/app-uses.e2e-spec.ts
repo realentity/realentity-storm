@@ -11,6 +11,7 @@ import { MapStep } from "../src/steps/map-alert-steps";
 import { type MailConnector, type OutgoingMail } from "../src/mail/mail-connector";
 import { EmailSendStep } from "../src/steps/email-steps";
 import { catalog, createVersion } from "./support/test-steps";
+import { itemKey, keepTypes, typeIdOf } from "./support/type-ids";
 
 const BILLS = `
 title: Bills
@@ -61,10 +62,11 @@ describe("data.read through a use (M66)", () => {
     const row = await db.client.app.create({ data: { userId: owner, name: readAppSource(source).title, acronym: appAcronym(readAppSource(source)) } });
     const version = await db.client.appVersion.create({ data: { appId: row.appId, version: 1, definition: {}, source } });
     await db.client.app.update({ where: { appId: row.appId }, data: { currentVersionId: version.appVersionId } });
+    await keepTypes(db.client, row.appId);
     return row.appId;
   };
-  const bill = (appId: string, key: string, value: Record<string, string | number>, stage: string, mine: Record<string, string> = {}) =>
-    db.client.dataEntity.create({ data: { appId, type: "bill", key, value: { bill_key: key, ...value }, mine, stage } });
+  const bill = async (appId: string, key: string, value: Record<string, string | number>, stage: string, mine: Record<string, string> = {}) =>
+    db.client.dataEntity.create({ data: { appId, typeId: await typeIdOf(db.client, appId, "bill"), key, value: { bill_key: key, ...value }, mine, stage } });
 
   beforeEach(async () => {
     billsId = await app(BILLS);
@@ -99,8 +101,8 @@ describe("data.read through a use (M66)", () => {
       items: Record<string, unknown>[];
       count: number;
     }>;
-  const choose = (sourceAppId: string, sourceType = "bill") =>
-    db.client.appUse.create({ data: { appId: reportId, name: "bill", sourceAppId, sourceType } });
+  const choose = async (sourceAppId: string, sourceType = "bill") =>
+    db.client.appUse.create({ data: { appId: reportId, name: "bill", sourceAppId: sourceAppId, sourceTypeId: await typeIdOf(db.client, sourceAppId, sourceType) } });
 
   it("not chosen yet: refused, saying where to choose it; an optional use reads nothing instead, until it no longer fits", async () => {
     await expect(read()).rejects.toThrow("bill isn't chosen yet: choose which of your Apps it comes from, on Report's page");
@@ -108,12 +110,14 @@ describe("data.read through a use (M66)", () => {
       data: { appId: reportId, version: 2, definition: {}, source: REPORT.replace("fields: [issuer, amount, due_date, status, note]", "fields: [issuer, amount]\n    optional: true") },
     });
     await db.client.app.update({ where: { appId: reportId }, data: { currentVersionId: version.appVersionId } });
+    await keepTypes(db.client, reportId);
     expect(await read()).toEqual({ items: [], count: 0 });
     // Chosen, then no longer fitting: a mistake to fix, so it stops.
     await choose(billsId);
     expect((await read()).count).toBe(2);
     const owner = await db.client.appVersion.create({ data: { appId: billsId, version: 2, definition: {}, source: BILLS.replace("      amount: { type: money }\n", "") } });
     await db.client.app.update({ where: { appId: billsId }, data: { currentVersionId: owner.appVersionId } });
+    await keepTypes(db.client, billsId);
     await expect(read()).rejects.toThrow('Bills › Bill no longer fits bill: it has no field "amount"');
   });
 
@@ -138,12 +142,13 @@ describe("data.read through a use (M66)", () => {
       data: { appId: reportId, version: 2, definition: {}, source: REPORT.replace("fields: [issuer, amount, due_date, status, note]", "fields: [issuer, contact.email]") },
     });
     await db.client.app.update({ where: { appId: reportId }, data: { currentVersionId: version.appVersionId } });
+    await keepTypes(db.client, reportId);
     await db.client.dataEntity.create({
-      data: { appId: other, type: "bill", key: "a", value: { bill_key: "a", issuer: "First", contact: { email: "billing@first.example", phone: "0888" } }, firstSeenAt: new Date("2026-11-01") },
+      data: { appId: other, typeId: await typeIdOf(db.client, other, "bill"), key: "a", value: { bill_key: "a", issuer: "First", contact: { email: "billing@first.example", phone: "0888" } }, firstSeenAt: new Date("2026-11-01") },
     });
-    await db.client.dataEntity.create({ data: { appId: other, type: "bill", key: "b", value: { bill_key: "b", issuer: "Second" }, firstSeenAt: new Date("2026-11-02") } });
+    await db.client.dataEntity.create({ data: { appId: other, typeId: await typeIdOf(db.client, other, "bill"), key: "b", value: { bill_key: "b", issuer: "Second" }, firstSeenAt: new Date("2026-11-02") } });
     await db.client.dataEntity.create({
-      data: { appId: other, type: "bill", key: "c", value: { bill_key: "c", issuer: "Gone" }, removedAt: new Date("2026-11-03") },
+      data: { appId: other, typeId: await typeIdOf(db.client, other, "bill"), key: "c", value: { bill_key: "c", issuer: "Gone" }, removedAt: new Date("2026-11-03") },
     });
     await choose(other);
 
@@ -179,9 +184,9 @@ describe("data.read through a use (M66)", () => {
     await expect(read()).rejects.toThrow("bill isn't chosen yet");
 
     const home = await app(BILLS.replace("title: Bills", "title: Household").replace("  bill:", "  payment:"));
-    await db.client.dataEntity.create({ data: { appId: home, type: "payment", key: "rent-11", value: { bill_key: "rent-11", issuer: "Landlord", amount: 600, due_date: "2026-11-01" }, stage: "due" } });
+    await db.client.dataEntity.create({ data: { appId: home, typeId: await typeIdOf(db.client, home, "payment"), key: "rent-11", value: { bill_key: "rent-11", issuer: "Landlord", amount: 600, due_date: "2026-11-01" }, stage: "due" } });
     // Its other types' rows, with the same fields, aren't read.
-    await db.client.dataEntity.create({ data: { appId: home, type: "bill", key: "x", value: { bill_key: "x", issuer: "Not this", amount: 1 }, stage: "due" } });
+    await db.client.dataEntity.create({ data: { appId: home, typeId: await typeIdOf(db.client, home, "bill"), key: "x", value: { bill_key: "x", issuer: "Not this", amount: 1 }, stage: "due" } });
     await choose(home, "payment");
     expect((await read()).items).toEqual([{ issuer: "Landlord", amount: 600, due_date: "2026-11-01", status: "due" }]);
   });
@@ -191,6 +196,7 @@ describe("data.read through a use (M66)", () => {
     const change = async (source: string) => {
       const version = await db.client.appVersion.create({ data: { appId: billsId, version: 2 + (await db.client.appVersion.count({ where: { appId: billsId } })), definition: {}, source } });
       await db.client.app.update({ where: { appId: billsId }, data: { currentVersionId: version.appVersionId } });
+      await keepTypes(db.client, billsId);
     };
     await change(BILLS.replace("      due_date: { type: date }\n", ""));
     await expect(read()).rejects.toThrow('Bills › Bill no longer fits bill: it has no field "due_date". Choose again on Report\'s page');
@@ -205,9 +211,11 @@ describe("data.read through a use (M66)", () => {
     const withRef = REPORT.replace("fields: { id: { type: text } }", "fields: { id: { type: text }, bill: { type: ref, to: bill } }");
     const version = await db.client.appVersion.create({ data: { appId: reportId, version: 2, definition: {}, source: withRef } });
     await db.client.app.update({ where: { appId: reportId }, data: { currentVersionId: version.appVersionId } });
+    await keepTypes(db.client, reportId);
     await expect(read()).rejects.toThrow("Bills › Bill no longer fits bill: its key bill_key isn't among the fields read (a ref holds it)");
     const keyed = await db.client.appVersion.create({ data: { appId: reportId, version: 3, definition: {}, source: withRef.replace("fields: [issuer,", "fields: [bill_key, issuer,") } });
     await db.client.app.update({ where: { appId: reportId }, data: { currentVersionId: keyed.appVersionId } });
+    await keepTypes(db.client, reportId);
     expect((await read()).items.map((i) => String(i.bill_key)).sort()).toEqual(["power-11", "water-11"]);
   });
 
@@ -217,10 +225,12 @@ describe("data.read through a use (M66)", () => {
       data: { appId: billsId, version: 2, definition: {}, source: BILLS.replace("      note:", "      email: { type: email, mine: true }\n      note:") },
     });
     await db.client.app.update({ where: { appId: billsId }, data: { currentVersionId: owner.appVersionId } });
-    await db.client.dataEntity.update({ where: { appId_type_key: { appId: billsId, type: "bill", key: "power-11" } }, data: { mine: { note: "Paid late", email: "billing@power.example" } } });
+    await keepTypes(db.client, billsId);
+    await db.client.dataEntity.update({ where: await itemKey(db.client, billsId, "bill", "power-11"), data: { mine: { note: "Paid late", email: "billing@power.example" } } });
     const reader = REPORT.replace("fields: [issuer, amount, due_date, status, note]", "fields: [issuer, email]\n    mine: [email]");
     const version = await db.client.appVersion.create({ data: { appId: reportId, version: 2, definition: {}, source: reader } });
     await db.client.app.update({ where: { appId: reportId }, data: { currentVersionId: version.appVersionId } });
+    await keepTypes(db.client, reportId);
     await choose(billsId);
 
     const sent: OutgoingMail[] = [];
@@ -259,6 +269,7 @@ steps:
       data: { appId: billsId, version: 3, definition: {}, source: BILLS.replace("      note:", "      email: { type: email }\n      note:") },
     });
     await db.client.app.update({ where: { appId: billsId }, data: { currentVersionId: changed.appVersionId } });
+    await keepTypes(db.client, billsId);
     const runId = await runner.start(versionId, { trigger: "manual" });
     expect(await runner.advance(runId)).toBe("FAILED");
     const failed = await db.client.step.findFirstOrThrow({ where: { runId, stepKey: "bills" } });

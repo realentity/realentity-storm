@@ -15,6 +15,7 @@ import { ReadStep } from "../src/steps/entity-steps";
 import { HttpFetchStep, HttpRequestStep } from "../src/steps/http-steps";
 import { MapStep } from "../src/steps/map-alert-steps";
 import { createVersion } from "./support/test-steps";
+import { keepTypes, typeIdOf } from "./support/type-ids";
 
 jest.setTimeout(60_000);
 
@@ -114,12 +115,13 @@ describe("Lockbox sync", () => {
     const app = await db.client.app.create({ data: { userId, name: "Lockbox", acronym: acronymFromTitle("Lockbox")! } });
     const version = await db.client.appVersion.create({ data: { appId: app.appId, version: 1, definition: {}, source: appSource } });
     await db.client.app.update({ where: { appId: app.appId }, data: { currentVersionId: version.appVersionId } });
+    await keepTypes(db.client, app.appId);
     const vault = new CredentialVault(db.client, keys);
     const entry = async (key: string, fields: Record<string, unknown>, secret?: string) =>
       db.client.dataEntity.create({
         data: {
           appId: app.appId,
-          type: "entry",
+          typeId: await typeIdOf(db.client, app.appId, "entry"),
           key,
           value: {
             id: key,
@@ -145,7 +147,7 @@ describe("Lockbox sync", () => {
       data: { credentialId, userId, name: "acme-github", kind: "API_KEY", allowedHosts: hosts, ...seal(keys, credentialId, TOKEN) },
     });
     await db.client.dataEntity.create({
-      data: { appId: app.appId, type: "github_owner", key: "acme", value: { name: "acme" }, mine: { kind, token: credentialId } },
+      data: { appId: app.appId, typeId: await typeIdOf(db.client, app.appId, "github_owner"), key: "acme", value: { name: "acme" }, mine: { kind, token: credentialId } },
     });
 
     // The pipeline as shipped, pointed at the fake; auto-approve on (Sync is the approval).

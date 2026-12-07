@@ -17,6 +17,7 @@ import { SaveStep } from "../src/steps/data-steps";
 import { FileReadStep } from "../src/steps/file-steps";
 import { ExtractStep } from "../src/steps/llm-steps";
 import { pdfWithText } from "./support/pdf";
+import { itemKey, keepTypes } from "./support/type-ids";
 
 jest.setTimeout(60_000);
 
@@ -74,6 +75,7 @@ describe("an App's files in pipelines", () => {
     const app = await db.client.app.create({ data: { userId, name: "Papers", acronym: acronymFromTitle("Papers")! } });
     const version = await db.client.appVersion.create({ data: { appId: app.appId, version: 1, definition: {}, source: PAPERS } });
     await db.client.app.update({ where: { appId: app.appId }, data: { currentVersionId: version.appVersionId } });
+    await keepTypes(db.client, app.appId);
     appId = app.appId;
   });
 
@@ -125,7 +127,7 @@ describe("an App's files in pipelines", () => {
     }>;
   const save = (items: unknown[]) =>
     new SaveStep(db.client, root).execute({ type: "paper", items, complete: false }, context()) as Promise<{ invalid: { key: string; problems: string[] }[] }>;
-  const paper = (title: string) => db.client.dataEntity.findUniqueOrThrow({ where: { appId_type_key: { appId, type: "paper", key: title } } });
+  const paper = async (title: string) => db.client.dataEntity.findUniqueOrThrow({ where: await itemKey(db.client, appId, "paper", title) });
   const stored = async () => (await readdir(join(root, "app-files")).catch(() => [])).filter((f) => !f.endsWith(".thumb.webp")).length;
 
   it("keeps an email's attachments by content, attaches them on save, keeps them on a save without them, and releases a replaced one", async () => {

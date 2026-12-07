@@ -12,6 +12,7 @@ import { ReadStep } from "../src/steps/entity-steps";
 import { ClassifyStep, ExtractStep, ScoreStep } from "../src/steps/llm-steps";
 import { MapStep } from "../src/steps/map-alert-steps";
 import { Counting, createVersion } from "./support/test-steps";
+import { itemKey, keepTypes } from "./support/type-ids";
 
 jest.setTimeout(60_000);
 
@@ -86,6 +87,7 @@ describe("examples/apps/job-search.yaml", () => {
     const created = await db.client.app.create({ data: { userId, name: "Job Search", acronym: acronymFromTitle("Job Search")! } });
     const version = await db.client.appVersion.create({ data: { appId: created.appId, version: 1, definition: {}, source: JOB_SEARCH } });
     await db.client.app.update({ where: { appId: created.appId }, data: { currentVersionId: version.appVersionId } });
+    await keepTypes(db.client, created.appId);
     appId = created.appId;
     llm = new Recruiter();
     inbox = [];
@@ -151,7 +153,7 @@ describe("examples/apps/job-search.yaml", () => {
     await save.execute(catalog.get("data.save")!.input.parse({ items, type: "job" }), ctx);
     for (const stage of stages) await save.execute(catalog.get("data.save")!.input.parse({ items, type: "job", stage }), ctx);
   };
-  const entity = (key: string) => db.client.dataEntity.findUniqueOrThrow({ where: { appId_type_key: { appId, type: "job", key: job(key).url } } });
+  const entity = async (key: string) => db.client.dataEntity.findUniqueOrThrow({ where: await itemKey(db.client, appId, "job", job(key).url) });
   /** A pipeline of the App run to its end; what it told on Telegram. */
   const run = async (pipeline: string, dryRun = false): Promise<string[]> => {
     const versionId = await createVersion(db.client, userId, exampleYaml(pipeline), compiler, { app });

@@ -12,6 +12,7 @@ import {
 import { TestEnvironment } from "@realentity/storm-testing";
 import type request from "supertest";
 import { createTestApp, type TestApp } from "./support/test-app";
+import { typeIdOf } from "./support/type-ids";
 
 const APP = `
 title: Job Search
@@ -155,7 +156,7 @@ describe("apps", () => {
   it("a save the data doesn't allow is refused; one that breaks a pipeline is refused for that first", async () => {
     const app = await createApp();
     const url = "https://jobs.example.com/1";
-    await db.client.dataEntity.create({ data: { appId: app.appId, type: "job", key: url, value: { url, position: "Dev", company: "Acme" } } });
+    await db.client.dataEntity.create({ data: { appId: app.appId, typeId: await typeIdOf(db.client, app.appId, "job"), key: url, value: { url, position: "Dev", company: "Acme" } } });
     const save = async (source: string) => (await agent.put(`/api/apps/${app.appId}`).send({ source }).expect(409)).body as AppSaveRefusal;
 
     const refused = await save(APP.replace("      company: { type: text }\n", ""));
@@ -293,19 +294,19 @@ describe("apps", () => {
       data: [
         {
           appId: app.appId,
-          type: "job",
+          typeId: await typeIdOf(db.client, app.appId, "job"),
           key: "https://jobs.example.com/1",
           value: { url: "https://jobs.example.com/1", position: "Dev", salary: 10 },
         },
         {
           appId: app.appId,
-          type: "job",
+          typeId: await typeIdOf(db.client, app.appId, "job"),
           key: "https://jobs.example.com/2",
           value: { url: "https://jobs.example.com/2", position: "QA", salary: 30 },
         },
         {
           appId: app.appId,
-          type: "job",
+          typeId: await typeIdOf(db.client, app.appId, "job"),
           key: "https://jobs.example.com/3",
           value: { url: "https://jobs.example.com/3", position: "Old" },
           removedAt: new Date(),
@@ -348,14 +349,14 @@ describe("apps", () => {
       data: [
         {
           appId: app.appId,
-          type: "job",
+          typeId: await typeIdOf(db.client, app.appId, "job"),
           key: "https://jobs.example.com/1",
           value: { url: "https://jobs.example.com/1", position: "Dev" },
           mine: { favorite: true },
         },
         {
           appId: app.appId,
-          type: "job",
+          typeId: await typeIdOf(db.client, app.appId, "job"),
           key: "https://jobs.example.com/2",
           value: { url: "https://jobs.example.com/2", position: "QA" },
           removedAt: new Date(),
@@ -378,8 +379,9 @@ describe("apps", () => {
   // acronym: one of another shape would never fill it (data.save matches keys exactly)
   it("proposes a field the data has under an acronym, never one of another shape, and adds it so", async () => {
     const app = (await agent.post("/api/apps").send({ source: APP }).expect(201)).body as AppDetailView;
+    const typeId = await typeIdOf(db.client, app.appId, "job");
     await db.client.dataEntity.createMany({
-      data: ["1", "2"].map((n) => ({ appId: app.appId, type: "job", key: `https://jobs.example.com/${n}`, value: { url: `https://jobs.example.com/${n}`, position: "Dev", company_size: 40 + Number(n), headCount: 7 } })),
+      data: ["1", "2"].map((n) => ({ appId: app.appId, typeId, key: `https://jobs.example.com/${n}`, value: { url: `https://jobs.example.com/${n}`, position: "Dev", company_size: 40 + Number(n), headCount: 7 } })),
     });
     const drift = (await agent.get(`/api/apps/${app.appId}/drift`).expect(200)).body as { type: string; field: string; count: number }[];
     expect(drift).toEqual([expect.objectContaining({ type: "job", field: "company_size", count: 2 })]);

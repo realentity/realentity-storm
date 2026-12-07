@@ -5,6 +5,7 @@ import { NO_ATTENTION, type StepContext } from "../src/runner/step-executor";
 import { SaveStep } from "../src/steps/data-steps";
 import { ReadStep } from "../src/steps/entity-steps";
 import { catalog } from "./support/test-steps";
+import { keepTypes } from "./support/type-ids";
 
 const APPLICATIONS = AppDefinitionSchema.parse({
   title: "Applications",
@@ -51,6 +52,7 @@ describe("M32: stages", () => {
       data: { appId: app.appId, version: 1, definition: APPLICATIONS as never, source: JSON.stringify(APPLICATIONS) },
     });
     await db.client.app.update({ where: { appId: app.appId }, data: { currentVersionId: version.appVersionId } });
+    await keepTypes(db.client, app.appId);
   });
 
   afterEach(async () => {

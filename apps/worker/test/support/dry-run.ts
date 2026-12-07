@@ -12,6 +12,7 @@ import { HistoryStep } from "../../src/steps/history-step";
 import { ClassifyStep, ExtractStep, GenerateStep, ScoreStep, SummarizeStep } from "../../src/steps/llm-steps";
 import { AlertStep, MapStep } from "../../src/steps/map-alert-steps";
 import { bindSlots, createVersion } from "./test-steps";
+import { keepTypes, typeIdOf } from "./type-ids";
 
 /**
  * A value of a JSON schema, as plain as it can be: one item in each list, the first of each choice, every field there.
@@ -138,7 +139,7 @@ async function addItems(db: PrismaConnection, appId: string, app: AppDefinition)
     const sampled = value[definition.key] ?? mine[definition.key];
     const key = typeof sampled === "string" || typeof sampled === "number" ? String(sampled) : "example";
     await db.client.dataEntity.create({
-      data: { appId, type, key, value: value as Prisma.InputJsonObject, mine: mine as Prisma.InputJsonObject, stage: definition.stages?.initial ?? null },
+      data: { appId, typeId: await typeIdOf(db.client, appId, type), key, value: value as Prisma.InputJsonObject, mine: mine as Prisma.InputJsonObject, stage: definition.stages?.initial ?? null },
     });
   }
 }
@@ -206,6 +207,7 @@ export class DryRuns {
     const created = await this.db.client.app.create({ data: { userId: this.userId, name: app.title, acronym: appAcronym(app) } });
     const version = await this.db.client.appVersion.create({ data: { appId: created.appId, version: 1, definition: {}, source } });
     await this.db.client.app.update({ where: { appId: created.appId }, data: { currentVersionId: version.appVersionId } });
+    await keepTypes(this.db.client, created.appId);
     await addItems(this.db, created.appId, app);
     return app;
   }

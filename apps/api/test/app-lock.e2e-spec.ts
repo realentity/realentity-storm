@@ -9,6 +9,7 @@ import type request from "supertest";
 import { AppFilesService } from "../src/apps/app-files.service";
 import { holding, waiting } from "./support/holding";
 import { createTestApp, type TestApp } from "./support/test-app";
+import { itemKey, typeIdOf } from "./support/type-ids";
 
 const NOTE = "      note: { type: text, mine: true }\n";
 const PAPERS = `title: Papers
@@ -49,7 +50,8 @@ describe("an App saved while its data changes", () => {
 
   beforeEach(async () => {
     appId = ((await agent.post("/api/apps").send({ source: PAPERS }).expect(201)).body as AppDetailView).appId;
-    await db.client.dataEntity.create({ data: { appId, type: "paper", key: "One", value: { title: "One" } } });
+    await db.client.dataEntity.create({ data: { appId, typeId: await typeIdOf(db.client, appId, "paper"), key: "One", value: { title: "One" } } });
+    oneKey = await itemKey(db.client, appId, "paper", "One");
   });
 
   afterEach(async () => {
@@ -67,7 +69,8 @@ describe("an App saved while its data changes", () => {
     await rm(documentsDir, { recursive: true, force: true });
   });
 
-  const ONE = () => ({ appId_type_key: { appId, type: "paper", key: "One" } });
+  let oneKey: Awaited<ReturnType<typeof itemKey>>;
+  const ONE = () => oneKey;
   const one = () => db.client.dataEntity.findUniqueOrThrow({ where: ONE() });
   const onDisk = async () => (await readdir(join(documentsDir, "app-files")).catch(() => [])).length;
   const alone = (tx: Prisma.TransactionClient) => lockAppAlone(tx, appId, 5_000);
@@ -124,7 +127,7 @@ describe("an App saved while its data changes", () => {
   });
 
   it("a field added from the data is added to the App as it is after the save it waited for", async () => {
-    for (const key of ["Two", "Three"]) await db.client.dataEntity.create({ data: { appId, type: "paper", key, value: { title: key, shop: "Northwind" } } });
+    for (const key of ["Two", "Three"]) await db.client.dataEntity.create({ data: { appId, typeId: await typeIdOf(db.client, appId, "paper"), key, value: { title: key, shop: "Northwind" } } });
     const save = await saving(withIcon(PAPERS));
     const add = sent(agent.post(`/api/apps/${appId}/drift`).send({ type: "paper", field: "shop" }));
     await waiting(db.client);

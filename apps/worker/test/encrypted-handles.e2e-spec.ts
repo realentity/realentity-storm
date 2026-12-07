@@ -12,6 +12,7 @@ import { transformsReady } from "../src/secrets/transforms";
 import sodium from "libsodium-wrappers";
 import { HttpRequestStep } from "../src/steps/http-steps";
 import { catalog, compiler, Counting, createVersion } from "./support/test-steps";
+import { keepTypes, typeIdOf } from "./support/type-ids";
 
 jest.setTimeout(60_000);
 
@@ -100,12 +101,13 @@ describe("encrypted fields sent by http.request", () => {
     const app = await db.client.app.create({ data: { userId, name: "Deploy secrets", acronym: acronymFromTitle("Deploy secrets")! } });
     const version = await db.client.appVersion.create({ data: { appId: app.appId, version: 1, definition: {}, source: APP } });
     await db.client.app.update({ where: { appId: app.appId }, data: { currentVersionId: version.appVersionId } });
+    await keepTypes(db.client, app.appId);
     const vault = new CredentialVault(db.client, keys);
     const sealed = vault.sealFor(sealedAt(app.appId, "secret", "DEPLOY_TOKEN", "value"), SECRET);
     await db.client.dataEntity.create({
       data: {
         appId: app.appId,
-        type: "secret",
+        typeId: await typeIdOf(db.client, app.appId, "secret"),
         key: "DEPLOY_TOKEN",
         value: { name: "DEPLOY_TOKEN", value: sealed as unknown as Prisma.InputJsonObject },
       },
@@ -162,12 +164,13 @@ describe("encrypted fields sent by http.request", () => {
     const app = await db.client.app.create({ data: { userId, name: "Deploy secrets", acronym: acronymFromTitle("Deploy secrets")! } });
     const version = await db.client.appVersion.create({ data: { appId: app.appId, version: 1, definition: {}, source: APP } });
     await db.client.app.update({ where: { appId: app.appId }, data: { currentVersionId: version.appVersionId } });
+    await keepTypes(db.client, app.appId);
     const vault = new CredentialVault(db.client, keys);
     const sealed = vault.sealFor(sealedAt(app.appId, "secret", "DEPLOY_TOKEN", "value"), SECRET);
     await db.client.dataEntity.create({
       data: {
         appId: app.appId,
-        type: "secret",
+        typeId: await typeIdOf(db.client, app.appId, "secret"),
         key: "DEPLOY_TOKEN",
         value: { name: "DEPLOY_TOKEN", value: sealed as unknown as Prisma.InputJsonObject },
       },

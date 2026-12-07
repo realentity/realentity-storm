@@ -13,6 +13,7 @@ import { DbQueryStep } from "../src/steps/db-step";
 import { HistoryStep } from "../src/steps/history-step";
 import { AlertStep } from "../src/steps/map-alert-steps";
 import { bindSlots, Counting, createVersion } from "./support/test-steps";
+import { keepTypes } from "./support/type-ids";
 
 /** The test database, its own schema in the search_path: "the user's app's database" for these tests. */
 function appDatabase(options = "-c search_path=m29app"): { url: string; host: string; password: string } {
@@ -139,6 +140,7 @@ describe("M29: db.query", () => {
     const app = await db.client.app.create({ data: { userId, name: "Tables", acronym: acronymFromTitle("Tables")! } });
     const appVersion = await db.client.appVersion.create({ data: { appId: app.appId, version: 1, definition: {}, source: tables } });
     await db.client.app.update({ where: { appId: app.appId }, data: { currentVersionId: appVersion.appVersionId } });
+    await keepTypes(db.client, app.appId);
     const versionId = await createVersion(db.client, userId, exampleYaml("table_growth.yaml"), new PipelineCompiler(defaultCatalog()), {
       app: readAppSource(tables),
     });

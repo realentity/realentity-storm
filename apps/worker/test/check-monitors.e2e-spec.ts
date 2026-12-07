@@ -18,6 +18,7 @@ import { ReadStep } from "../src/steps/entity-steps";
 import { HistoryStep } from "../src/steps/history-step";
 import { MapStep } from "../src/steps/map-alert-steps";
 import { Counting, createVersion } from "./support/test-steps";
+import { itemKey, keepTypes, typeIdOf } from "./support/type-ids";
 
 jest.setTimeout(60_000);
 
@@ -78,6 +79,7 @@ describe("checks and monitors", () => {
     const app = await db.client.app.create({ data: { userId, name: "Server ops", acronym: acronymFromTitle("Server ops")! } });
     const version = await db.client.appVersion.create({ data: { appId: app.appId, version: 1, definition: {}, source: SERVER_OPS } });
     await db.client.app.update({ where: { appId: app.appId }, data: { currentVersionId: version.appVersionId } });
+    await keepTypes(db.client, app.appId);
     appId = app.appId;
     telegram = new Counting("notify.telegram", () => ({ sent: true }));
     const options = testOptions();
@@ -111,10 +113,10 @@ describe("checks and monitors", () => {
   });
 
   /** A monitor as its page adds one: the name, the rest yours (mine). */
-  const monitor = (name: string, mine: Record<string, unknown>) =>
-    db.client.dataEntity.create({ data: { appId, type: "monitor", key: name, value: { name }, mine: mine as Prisma.InputJsonObject } });
+  const monitor = async (name: string, mine: Record<string, unknown>) =>
+    db.client.dataEntity.create({ data: { appId, typeId: await typeIdOf(db.client, appId, "monitor"), key: name, value: { name }, mine: mine as Prisma.InputJsonObject } });
   const entity = async (type: string, key: string) => {
-    const row = await db.client.dataEntity.findUniqueOrThrow({ where: { appId_type_key: { appId, type, key } } });
+    const row = await db.client.dataEntity.findUniqueOrThrow({ where: await itemKey(db.client, appId, type, key) });
     return { ...(row.value as Record<string, unknown>), stage: row.stage };
   };
 
@@ -139,7 +141,7 @@ describe("checks and monitors", () => {
     // A metadata address is never checked, even typed by you.
     expect(await entity("monitor", "metadata")).toMatchObject({ status: "down", error: expect.stringContaining("never checked") as unknown });
     expect(await entity("monitor", "old")).toEqual({ name: "old", stage: null });
-    const incidents = await db.client.dataEntity.findMany({ where: { appId, type: "incident" }, orderBy: { key: "asc" } });
+    const incidents = await db.client.dataEntity.findMany({ where: { appId, type: { acronym: "incident" } }, orderBy: { key: "asc" } });
     expect(incidents.map((i) => [(i.value as { subject: string }).subject, i.stage])).toEqual([
       ["db", "open"],
       ["metadata", "open"],
@@ -152,10 +154,10 @@ describe("checks and monitors", () => {
 
     // Still down: no new incident, nothing told. The port opens: resolved, told once.
     await run();
-    expect(await db.client.dataEntity.count({ where: { appId, type: "incident" } })).toBe(2);
+    expect(await db.client.dataEntity.count({ where: { appId, type: { acronym: "incident" } } })).toBe(2);
     expect(telegram.calls).toHaveLength(2);
     await db.client.dataEntity.update({
-      where: { appId_type_key: { appId, type: "monitor", key: "db" } },
+      where: await itemKey(db.client, appId, "monitor", "db"),
       data: { mine: { kind: "tcp", host: "nas.home.example", port: tcpPort } },
     });
     await run();

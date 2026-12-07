@@ -14,6 +14,7 @@ import { ReadStep } from "../src/steps/entity-steps";
 import { HttpRequestStep } from "../src/steps/http-steps";
 import { MapStep } from "../src/steps/map-alert-steps";
 import { Counting, createVersion } from "./support/test-steps";
+import { itemKey, keepTypes, typeIdOf } from "./support/type-ids";
 
 jest.setTimeout(60_000);
 
@@ -65,6 +66,7 @@ describe("examples/apps/server-ops.yaml: runbooks", () => {
     const app = await db.client.app.create({ data: { userId, name: "Server ops", acronym: acronymFromTitle("Server ops")! } });
     const version = await db.client.appVersion.create({ data: { appId: app.appId, version: 1, definition: {}, source } });
     await db.client.app.update({ where: { appId: app.appId }, data: { currentVersionId: version.appVersionId } });
+    await keepTypes(db.client, app.appId);
     appId = app.appId;
     const vault = new CredentialVault(db.client, keys);
     const resolve = (host: string) =>
@@ -76,19 +78,19 @@ describe("examples/apps/server-ops.yaml: runbooks", () => {
       new ExecutorRegistry([new ReadStep(db.client), new SaveStep(db.client), new MapStep(), new HttpRequestStep({ resolve, blocked: new BlockList() }, vault), telegram]),
     );
     // Added on their forms: a monitor, its restart hook with its token (sealed, as the api seals it), an incident open.
-    await db.client.dataEntity.create({ data: { appId, type: "monitor", key: "web", value: { name: "web" }, mine: { kind: "http", url: "https://web.example" } } });
+    await db.client.dataEntity.create({ data: { appId, typeId: await typeIdOf(db.client, appId, "monitor"), key: "web", value: { name: "web" }, mine: { kind: "http", url: "https://web.example" } } });
     const authorization = vault.sealFor(sealedAt(appId, "runbook", "Restart web", "authorization"), TOKEN);
     await db.client.dataEntity.create({
       data: {
         appId,
-        type: "runbook",
+        typeId: await typeIdOf(db.client, appId, "runbook"),
         key: "Restart web",
         value: { name: "Restart web" },
         mine: { monitor: "web", method: "POST", url: `http://hooks.test:${hooks.port}/restart/web`, authorization } as unknown as Prisma.InputJsonObject,
       },
     });
     await db.client.dataEntity.create({
-      data: { appId, type: "incident", key: "web-1", value: { id: "web-1", title: "web is down", source: "monitor", subject: "web" }, stage: "open" },
+      data: { appId, typeId: await typeIdOf(db.client, appId, "incident"), key: "web-1", value: { id: "web-1", title: "web is down", source: "monitor", subject: "web" }, stage: "open" },
     });
   });
 
@@ -104,7 +106,7 @@ describe("examples/apps/server-ops.yaml: runbooks", () => {
   });
 
   const incident = async (key = "web-1") => {
-    const row = await db.client.dataEntity.findUniqueOrThrow({ where: { appId_type_key: { appId, type: "incident", key } } });
+    const row = await db.client.dataEntity.findUniqueOrThrow({ where: await itemKey(db.client, appId, "incident", key) });
     return { item: entityItem(row.value, row.mine), stage: row.stage };
   };
   const proposals = (runId: string): Promise<Proposal[]> => db.client.proposal.findMany({ where: { runId }, orderBy: [{ itemIndex: "asc" }] });
@@ -149,7 +151,7 @@ describe("examples/apps/server-ops.yaml: runbooks", () => {
 
   it("a hook without a token is sent without an Authorization header", async () => {
     await db.client.dataEntity.update({
-      where: { appId_type_key: { appId, type: "runbook", key: "Restart web" } },
+      where: await itemKey(db.client, appId, "runbook", "Restart web"),
       data: { mine: { monitor: "web", method: "POST", url: `http://hooks.test:${hooks.port}/restart/web?key=k1` } },
     });
     const runId = await opened();
@@ -173,7 +175,7 @@ describe("examples/apps/server-ops.yaml: runbooks", () => {
 
   it("Fix on an incident whose monitor has no runbook says so", async () => {
     await db.client.dataEntity.create({
-      data: { appId, type: "incident", key: "db-1", value: { id: "db-1", title: "The database is out of reach", source: "database", subject: "connection" }, stage: "open" },
+      data: { appId, typeId: await typeIdOf(db.client, appId, "incident"), key: "db-1", value: { id: "db-1", title: "The database is out of reach", source: "database", subject: "connection" }, stage: "open" },
     });
     const versionId = await createVersion(db.client, userId, exampleYaml("fix.yaml"), compiler, { app: definition });
     const { item } = await incident("db-1");

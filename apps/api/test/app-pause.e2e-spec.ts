@@ -2,6 +2,7 @@ import { createPrismaConnection, type PrismaConnection } from "@realentity/storm
 import { type AppDetailView, type AppEntityView, type PipelineDetailView, type RunDetailView } from "@realentity/storm-shared";
 import type request from "supertest";
 import { createTestApp, type TestApp } from "./support/test-app";
+import { itemKey, typeIdOf } from "./support/type-ids";
 
 const APP = `
 title: Job Search
@@ -73,7 +74,7 @@ describe("pausing an App", () => {
   beforeEach(async () => {
     appId = ((await agent.post("/api/apps").send({ source: APP }).expect(201)).body as AppDetailView).appId;
     await db.client.dataEntity.create({
-      data: { appId, type: "job", key: url, value: { url, title: "Developer" }, stage: "new", stageDates: {} },
+      data: { appId, typeId: await typeIdOf(db.client, appId, "job"), key: url, value: { url, title: "Developer" }, stage: "new", stageDates: {} },
     });
   });
 
@@ -150,8 +151,8 @@ describe("pausing an App", () => {
     );
     refused(await agent.post(`/api/apps/${appId}/import`).send({ collection: "jobs", type: "job" }).expect(409));
     expect(await db.client.appFile.count({ where: { appId } })).toBe(0);
-    expect(await db.client.dataEntity.findMany({ where: { appId, type: "company" } })).toEqual([]);
-    expect(await db.client.dataEntity.findUniqueOrThrow({ where: { appId_type_key: { appId, type: "job", key: url } } })).toMatchObject({
+    expect(await db.client.dataEntity.findMany({ where: { appId, type: { acronym: "company" } } })).toEqual([]);
+    expect(await db.client.dataEntity.findUniqueOrThrow({ where: await itemKey(db.client, appId, "job", url) })).toMatchObject({
       stage: "new",
       mine: {},
     });

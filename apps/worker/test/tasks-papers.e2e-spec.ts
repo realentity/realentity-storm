@@ -21,6 +21,7 @@ import { ReadStep } from "../src/steps/entity-steps";
 import { ExtractStep } from "../src/steps/llm-steps";
 import { MapStep } from "../src/steps/map-alert-steps";
 import { bindSlots, Counting, createVersion } from "./support/test-steps";
+import { fieldIdOf, itemKey, keepTypes, typeIdOf } from "./support/type-ids";
 
 jest.setTimeout(60_000);
 
@@ -99,10 +100,11 @@ describe("Tasks and Papers", () => {
     const app = await db.client.app.create({ data: { userId, name: readAppSource(source).title, acronym: appAcronym(readAppSource(source)) } });
     const version = await db.client.appVersion.create({ data: { appId: app.appId, version: 1, definition: {}, source } });
     await db.client.app.update({ where: { appId: app.appId }, data: { currentVersionId: version.appVersionId } });
+    await keepTypes(db.client, app.appId);
     return { appId: app.appId, definition: readAppSource(source) };
   };
-  const add = (appId: string, type: string, key: string, mine: Record<string, unknown>, stage: string | null = null) =>
-    db.client.dataEntity.create({ data: { appId, type, key, value: { id: key }, mine: mine as Prisma.InputJsonObject, stage } });
+  const add = async (appId: string, type: string, key: string, mine: Record<string, unknown>, stage: string | null = null) =>
+    db.client.dataEntity.create({ data: { appId, typeId: await typeIdOf(db.client, appId, type), key, value: { id: key }, mine: mine as Prisma.InputJsonObject, stage } });
   const day = (offset: number) => new Date(Date.now() + offset * 86_400_000).toISOString().slice(0, 10);
 
   it("examples/apps/tasks.yaml: the open tasks due today or overdue in one message, nothing when there are none", async () => {
@@ -137,7 +139,7 @@ describe("Tasks and Papers", () => {
     const runId = await runner.start(versionId, { trigger: "event", triggerData: { app: "Papers", appId, type: "paper", key: "p1", item, before: null, changed: ["title", "document", "merchant"], stage: null, by: "me" } });
     expect(await runner.advance(runId)).toBe("DONE");
     expect(reader.seen[0]).toMatchObject([{ name: "receipt.jpg", mime: "image/jpeg" }]);
-    const saved = await db.client.dataEntity.findUniqueOrThrow({ where: { appId_type_key: { appId, type: "paper", key: "p1" } } });
+    const saved = await db.client.dataEntity.findUniqueOrThrow({ where: await itemKey(db.client, appId, "paper", "p1") });
     expect(entityItem(saved.value, saved.mine)).toEqual({
       id: "p1",
       title: "Washing machine",
@@ -158,7 +160,7 @@ describe("Tasks and Papers", () => {
       triggerData: { app: "Papers", appId, type: "paper", key: "p1", item: entityItem(saved.value, saved.mine), before: item, changed: ["document"], stage: null, by: "me" },
     });
     expect(await runner.advance(again)).toBe("DONE");
-    const reread = await db.client.dataEntity.findUniqueOrThrow({ where: { appId_type_key: { appId, type: "paper", key: "p1" } } });
+    const reread = await db.client.dataEntity.findUniqueOrThrow({ where: await itemKey(db.client, appId, "paper", "p1") });
     expect(entityItem(reread.value, reread.mine)).toEqual({ id: "p1", title: "Washing machine", document, merchant: "Northwind", kind: "receipt", amount: 52, currency: "EUR" });
     reader.values = RECEIPT;
   });
@@ -205,7 +207,7 @@ describe("Tasks and Papers", () => {
     };
     const press = async (file: string, appId: string, definition: ReturnType<typeof readAppSource>, key: string) => {
       const versionId = await createVersion(db.client, userId, read(file), compiler, { app: definition });
-      const entity = await db.client.dataEntity.findUniqueOrThrow({ where: { appId_type_key: { appId, type: "paper", key } } });
+      const entity = await db.client.dataEntity.findUniqueOrThrow({ where: await itemKey(db.client, appId, "paper", key) });
       const item = entityItem(entity.value, entity.mine);
       return actions.start(versionId, { trigger: "event", triggerData: { app: "Papers", appId, type: "paper", key, item, action: "Claim warranty" } });
     };
@@ -321,13 +323,13 @@ describe("Tasks and Papers", () => {
       const bills = await install("apps/bills.yaml");
       const thisMonth = new Date().toISOString().slice(0, 7);
       const last = new Date(new Date(`${thisMonth}-01T00:00:00Z`).getTime() - 86_400_000).toISOString().slice(0, 7);
-      const bill = (key: string, value: Record<string, string | number>, stage: string) =>
-        db.client.dataEntity.create({ data: { appId: bills.appId, type: "bill", key, value: { bill_key: key, ...value }, stage } });
+      const bill = async (key: string, value: Record<string, string | number>, stage: string) =>
+        db.client.dataEntity.create({ data: { appId: bills.appId, typeId: await typeIdOf(db.client, bills.appId, "bill"), key, value: { bill_key: key, ...value }, stage } });
       await bill("power", { issuer: "Power Co", amount: 82.4, currency: "EUR", month: `${last}-01`, due_date: `${last}-20`, reference: "PW-11" }, "paid");
       await bill("water", { issuer: "Water Co", amount: 21, currency: "EUR", month: `${last}-01` }, "due");
       await bill("next", { issuer: "Power Co", amount: 90, currency: "EUR", month: `${thisMonth}-01` }, "due");
       await add(appId, "paper", "e1", { title: "Laptop", kind: "invoice", merchant: "Contoso", amount: 1200, currency: "EUR", date: `${last}-03`, category: "equipment" });
-      await db.client.appUse.create({ data: { appId, name: "bill", sourceAppId: bills.appId, sourceType: "bill" } });
+      await db.client.appUse.create({ data: { appId, name: "bill", sourceAppId: bills.appId, sourceTypeId: await typeIdOf(db.client, bills.appId, "bill") } });
       const versionId = await createVersion(db.client, userId, read("expense_report.yaml"), compiler, { app: definition });
       await bindSlots(db.client, versionId, {}, { accountant: "books@accounting.example" });
 
@@ -370,7 +372,7 @@ describe("Tasks and Papers", () => {
       const document = await documentOf(appId, "p1", "receipt.pdf", content);
       await add(appId, "paper", "p1", { title: "Washing machine", kind: "receipt", seller: "Northwind", document });
       const versionId = await createVersion(db.client, userId, read("warranty_claim.yaml"), compiler, { app: definition });
-      const entity = await db.client.dataEntity.findUniqueOrThrow({ where: { appId_type_key: { appId, type: "paper", key: "p1" } } });
+      const entity = await db.client.dataEntity.findUniqueOrThrow({ where: await itemKey(db.client, appId, "paper", "p1") });
       const claim = async (edit?: (p: Record<string, unknown>) => Record<string, unknown>) => {
         const runId = await sending.start(versionId, { trigger: "event", triggerData: { app: "Papers", appId, type: "paper", key: "p1", item: entityItem(entity.value, entity.mine), action: "Claim warranty" } });
         expect(await sending.advance(runId)).toBe("WAITING_FOR_USER");
@@ -386,6 +388,7 @@ describe("Tasks and Papers", () => {
 
       // Another App's file named instead (an edit at the gate): not found in this App, nothing sent.
       const other = await db.client.app.create({ data: { userId, name: "Elsewhere", acronym: acronymFromTitle("Elsewhere")! } });
+      await fieldIdOf(db.client, other.appId, "paper", "document");
       const foreign = await recordFile(db.client, ANY_OWNER, other.appId, "paper", "document", await storeFile(root, pdf("not yours"), "other.pdf", "file"));
       await db.client.appFile.update({ where: { appFileId: foreign.id }, data: { key: "x1" } });
       expect(await claim((p) => ({ ...p, attachments: [foreign] }))).toEqual({ status: "FAILED", error: expect.stringContaining(`No file ${foreign.id} in this pipeline's App`) as unknown });
@@ -416,7 +419,7 @@ describe("Tasks and Papers", () => {
       return appId;
     };
     const only = async (appId: string, type: string) => {
-      const rows = await db.client.dataEntity.findMany({ where: { appId, type } });
+      const rows = await db.client.dataEntity.findMany({ where: { appId, type: { acronym: type } } });
       expect(rows).toHaveLength(1);
       return entityItem(rows[0].value, rows[0].mine);
     };
@@ -461,7 +464,7 @@ describe("Tasks and Papers", () => {
       const versionId = await createVersion(db.client, userId, read("paper_from_telegram.yaml"), compiler, { app: definition });
       const runId = await runner.start(versionId, { trigger: "telegram", triggerData: command("paper", "Washing machine") });
       expect(await runner.advance(runId)).toBe("DONE");
-      expect(await db.client.dataEntity.count({ where: { appId, type: "paper" } })).toBe(0);
+      expect(await db.client.dataEntity.count({ where: { appId, type: { acronym: "paper" } } })).toBe(0);
       expect(telegram.calls.map((c) => c.text)).toEqual([expect.stringContaining("Nothing kept: /paper needs a photo or a PDF") as unknown]);
     });
   });
