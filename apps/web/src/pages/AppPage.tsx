@@ -90,7 +90,7 @@ export function AppPage() {
                       <ul className="mb-0 mt-1">
                         {data.usedBy.map((u) => (
                           <li key={`${u.appId}:${u.use}`}>
-                            <Link to={`/apps/${u.appId}`}>{u.app}</Link> reads its {u.type} ({u.fields.join(", ")})
+                            <Link to={`/apps/${u.appId}`}>{u.app}</Link> reads its {u.typeTitle} ({u.fields.join(", ")})
                           </li>
                         ))}
                       </ul>

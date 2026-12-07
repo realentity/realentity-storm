@@ -151,8 +151,8 @@ describe("an App's uses of other Apps' types (M66)", () => {
 
     const refused = async (appId: string, body: object) =>
       ((await agent.put(`/api/apps/${appId}/uses`).send(body).expect(400)).body as { errors: { path: string; message: string }[] }).errors;
-    expect(await refused(notes, { bill: { appId: bills, type: "bill" } })).toEqual([{ path: "bill", message: "Bills › bill doesn't fit: note is encrypted" }]);
-    expect(await refused(short, { bill: { appId: bills, type: "bill" } })).toEqual([{ path: "bill", message: 'Bills › bill doesn\'t fit: it has no field "vat"' }]);
+    expect(await refused(notes, { bill: { appId: bills, type: "bill" } })).toEqual([{ path: "bill", message: "Bills › Bill doesn't fit: note is encrypted" }]);
+    expect(await refused(short, { bill: { appId: bills, type: "bill" } })).toEqual([{ path: "bill", message: 'Bills › Bill doesn\'t fit: it has no field "vat"' }]);
     expect(await refused(report, { bill: { appId: report, type: "expense" } })).toEqual([{ path: "bill", message: "an App's own types aren't a use: use them directly" }]);
     expect(await refused(report, { payments: { appId: bills, type: "bill" } })).toEqual([{ path: "payments", message: "isn't one of its uses" }]);
 
@@ -183,9 +183,9 @@ describe("an App's uses of other Apps' types (M66)", () => {
     // Pointed elsewhere after: another App, its type named otherwise, offered and chosen.
     const household = await install(BILLS("Household").replace("  bill:", "  payment:"));
     expect(await filled(again)).toEqual({ bill: null });
-    expect((await uses(again))[0].fits).toEqual([{ appId: household, app: "Household", type: "payment" }]);
+    expect((await uses(again))[0].fits).toEqual([{ appId: household, app: "Household", type: "payment", typeTitle: "Payment" }]);
     await agent.put(`/api/apps/${again}/uses`).send({ bill: { appId: household, type: "payment" } }).expect(200);
-    expect(await uses(again)).toEqual([expect.objectContaining({ source: { appId: household, app: "Household", type: "payment" }, problems: [] })]);
+    expect(await uses(again)).toEqual([expect.objectContaining({ source: { appId: household, app: "Household", type: "payment", typeTitle: "Payment" }, problems: [] })]);
   });
 
   // M66-T6: a use that targets a field (mine:) is filled only by a type where I typed it
@@ -196,7 +196,7 @@ describe("an App's uses of other Apps' types (M66)", () => {
     expect(await filled(report)).toEqual({ bill: null });
     expect((await uses(report))[0].fits).toEqual([]);
     const refused = (await agent.put(`/api/apps/${report}/uses`).send({ bill: { appId: bills, type: "bill" } }).expect(400)).body as { errors: unknown[] };
-    expect(refused.errors).toEqual([{ path: "bill", message: "Bills › bill doesn't fit: issuer isn't a field of mine there (typed by me)" }]);
+    expect(refused.errors).toEqual([{ path: "bill", message: "Bills › Bill doesn't fit: issuer isn't a field of mine there (typed by me)" }]);
 
     // The owner keeps it as mine: fills it, by the name it gives.
     await agent.put(`/api/apps/${bills}`).send({ source: BILLS("Bills").replace("issuer: { type: text }", "issuer: { type: text, mine: true }") }).expect(200);
@@ -213,8 +213,8 @@ describe("an App's uses of other Apps' types (M66)", () => {
     const notes = await install(REPORT("Notes", "[issuer]"));
     const detail = (await agent.get(`/api/apps/${bills}`).expect(200)).body as AppDetailView;
     expect(detail.usedBy).toEqual([
-      { appId: notes, app: "Notes", use: "bill", type: "bill", fields: ["issuer"] },
-      { appId: report, app: "Report", use: "bill", type: "bill", fields: ["issuer", "amount", "due_date"] },
+      { appId: notes, app: "Notes", use: "bill", type: "bill", typeTitle: "Bill", fields: ["issuer"] },
+      { appId: report, app: "Report", use: "bill", type: "bill", typeTitle: "Bill", fields: ["issuer", "amount", "due_date"] },
     ]);
     expect(((await agent.get(`/api/apps/${report}`).expect(200)).body as AppDetailView).usedBy).toEqual([]);
 
@@ -222,7 +222,7 @@ describe("an App's uses of other Apps' types (M66)", () => {
     // A change they don't read: nothing to say.
     expect(await check(BILLS("Bills", "\n      vat: { type: money }"))).toEqual([]);
     expect(await check(BILLS("Bills").replace("      due_date: { type: date }\n", ""))).toEqual([
-      { appId: report, app: "Report", use: "bill", type: "bill", fields: ["issuer", "amount", "due_date"], problems: ['it has no field "due_date"'] },
+      { appId: report, app: "Report", use: "bill", type: "bill", typeTitle: "Bill", fields: ["issuer", "amount", "due_date"], problems: ['it has no field "due_date"'] },
     ]);
     expect((await check(BILLS("Bills").replace("issuer: { type: text }", "issuer: { type: text, encrypted: true }"))).map((u) => [u.app, u.problems])).toEqual([
       ["Notes", ["issuer is encrypted"]],
@@ -240,7 +240,23 @@ describe("an App's uses of other Apps' types (M66)", () => {
     expect((await uses(report))[0].problems).toEqual(["Bills has no type bill any more"]);
 
     const map = (await agent.get(`/api/apps/${report}/map`).expect(200)).body as AppMapView;
-    expect(map.uses).toEqual([{ id: "use:bill", use: "bill", label: "Bill", detail: "from Bills › bill" }]);
+    expect(map.uses).toEqual([{ id: "use:bill", use: "bill", label: "Bill", detail: "from Bills › Bill" }]);
+  });
+
+  // M74-T4c: the other App's type by its own title wherever people read it: the choices, the map, what reads it
+  it("names the type a use reads by its title: its own title: as written, else made from its acronym", async () => {
+    const titled = (title: string) => BILLS("Bills").replace("  bill:\n    key:", `  bill:\n    title: ${title}\n    key:`);
+    // Before the App its `from` names is there, the type by the title made from its acronym.
+    const report = await install(REPORT());
+    expect((await uses(report))[0].fromTitle).toBe("Bill");
+    const bills = await install(titled("Invoice"));
+    const [use] = await uses(report);
+    expect([use.fromTitle, use.source?.type, use.source?.typeTitle, use.fits.map((f) => [f.type, f.typeTitle])]).toEqual(["Invoice", "bill", "Invoice", [["bill", "Invoice"]]]);
+    expect(((await agent.get(`/api/apps/${report}/map`).expect(200)).body as AppMapView).uses[0].detail).toBe("from Bills › Invoice");
+    expect(((await agent.get(`/api/apps/${bills}`).expect(200)).body as AppDetailView).usedBy.map((u) => [u.type, u.typeTitle])).toEqual([["bill", "Invoice"]]);
+    // A draft that retitles it, and drops what the report reads: by the draft's title.
+    const check = (await agent.post("/api/apps/check").send({ source: titled("Statement").replace("      due_date: { type: date }\n", ""), appId: bills }).expect(201)).body as AppCheckView;
+    expect(check.usedBy.map((u) => [u.type, u.typeTitle])).toEqual([["bill", "Statement"]]);
   });
 
   it("an App installed from an example lists each use on its checklist until it is filled", async () => {
@@ -252,7 +268,7 @@ describe("an App's uses of other Apps' types (M66)", () => {
     const bills = await install(BILLS("Bills"));
     expect(await item()).toMatchObject({ done: true });
     await agent.put(`/api/apps/${bills}`).send({ source: BILLS("Bills").replace("      amount: { type: money }\n", "") }).expect(200);
-    expect(await item()).toMatchObject({ done: false, note: 'Bills › bill no longer fits: it has no field "amount"' });
+    expect(await item()).toMatchObject({ done: false, note: 'Bills › Bill no longer fits: it has no field "amount"' });
   });
 
   it("an optional use doesn't hold the checklist back until it is chosen and stops fitting", async () => {

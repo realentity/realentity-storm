@@ -103,9 +103,10 @@ test("the starter: installed, tried, switched on and run; its releases on its pa
   await expect(page.getByText("DONE").first()).toBeVisible({ timeout: 20_000 });
   await page.goto(`/a/${appId}/release`);
   await expect(page.getByTestId("entity-row")).toHaveCount(2);
-  await expect(page.getByTestId("entity-row").first()).toContainText("new");
-  await page.getByTestId("entity-row").first().getByRole("button", { name: "read" }).click();
-  await expect(page.getByTestId("entity-row").first()).toContainText("read");
+  // M74-T4c: its stage by its title, moved by its button.
+  await expect(page.getByTestId("entity-row").first().getByRole("cell", { name: "New", exact: true })).toHaveCount(1);
+  await page.getByTestId("entity-row").first().getByRole("button", { name: "Read", exact: true }).click();
+  await expect(page.getByTestId("entity-row").first().getByRole("cell", { name: "Read", exact: true })).toHaveCount(1);
 
   // The pipelines list by App: found by the App's name, under its heading, which opens it.
   const appName = ((await (await page.request.get(`/api/apps/${appId}`)).json()) as { name: string }).name;

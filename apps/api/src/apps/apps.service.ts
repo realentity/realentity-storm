@@ -513,7 +513,7 @@ export class AppsService {
       }),
       entities,
       // M66-T4: its uses, each by the App and type chosen for it.
-      Object.fromEntries((await this.uses.of(userId, appId)).map((u) => [u.name, u.source ? `${u.source.app} › ${u.source.type}` : null])),
+      Object.fromEntries((await this.uses.of(userId, appId)).map((u) => [u.name, u.source ? `${u.source.app} › ${u.source.typeTitle}` : null])),
     );
   }
 
@@ -784,7 +784,7 @@ export class AppsService {
     return {
       issues: [
         ...broken.flatMap((p) => p.errors.map((e) => ({ path: `${p.name}: ${e.path || "(pipeline)"}`, message: e.message }))),
-        ...usedBy.map((u) => ({ path: u.app, message: `reads its ${u.type} (${u.fields.join(", ")})${u.problems?.length ? `: ${u.problems.join("; ")}` : ""}` })),
+        ...usedBy.map((u) => ({ path: u.app, message: `reads its ${u.typeTitle} (${u.fields.join(", ")})${u.problems?.length ? `: ${u.problems.join("; ")}` : ""}` })),
       ],
       mentions: mentions.sort((a, b) => a.localeCompare(b)),
     };

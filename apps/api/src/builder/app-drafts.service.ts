@@ -308,7 +308,7 @@ export class AppDraftsService {
       ],
       warnings: [
         ...checked.changedSince.map((line) => `Changed since this draft began: ${line}`),
-        ...checked.usedBy.map((u) => `"${u.app}" reads its ${u.type} (${u.fields.join(", ")}): ${u.problems?.join("; ")}`),
+        ...checked.usedBy.map((u) => `"${u.app}" reads its ${u.typeTitle} (${u.fields.join(", ")}): ${u.problems?.join("; ")}`),
       ],
     };
   }

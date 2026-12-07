@@ -134,6 +134,9 @@ describe("the keys of types, fields and states (M74-T4b2)", () => {
     expect(listPageOf(definition, "bill").label).toBe("Bill");
     expect(viewPageOf(definition, "bill").stages).toMatchObject({ states: ["to_pay", "paid"], titles: { to_pay: "To pay", paid: "Paid off" } });
     expect(reportPageOf(definition, "bill")?.label).toBe("Bill report");
+    // M74-T4c: the type's own title, beside its acronym, whatever the menu says.
+    expect([listPageOf(definition, "job_offer").typeTitle, viewPageOf(definition, "job_offer").typeTitle, listPageOf(definition, "bill").typeTitle]).toEqual(["Offers", "Offers", "Bill"]);
+    expect(reportPageOf(definition, "bill")?.typeTitle).toBe("Bill");
   });
 
   it("shows the stage's states by their titles wherever a page shows them: a column, a filter, a row's moves, a group, a source", () => {

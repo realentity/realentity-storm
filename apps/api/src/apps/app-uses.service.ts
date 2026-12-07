@@ -2,6 +2,8 @@ import {
   identifiedUses,
   narrowedType,
   readAppSource,
+  titleFromAcronym,
+  typeTitle,
   useProblems,
   type AppDefinition,
   type DataType,
@@ -54,12 +56,15 @@ export class AppUsesService {
     const identified = identifiedUses(app.definition);
     return Object.entries(app.definition.uses ?? {}).map(([name, use]) => {
       const fits = fitting(use, apps, appId, identified.has(name));
+      // M74-T4c: the type its `from` names, by its title in the App of that acronym, when the user has it.
+      const named = apps.find((a) => a.acronym === use.from.app);
+      const fromTitle = named ? titleOf(named.definition, use.from.type) : titleFromAcronym(use.from.type);
       const row = rows.find((r) => r.name === name);
       const owner = row ? apps.find((a) => a.appId === row.sourceAppId) : undefined;
-      if (!row || !owner) return { name, use, source: null, problems: [], fits };
+      if (!row || !owner) return { name, use, fromTitle, source: null, problems: [], fits };
       const type = Object.hasOwn(owner.definition.types, row.sourceType) ? owner.definition.types[row.sourceType] : undefined;
       const problems = type ? useProblems(use, type, identified.has(name)) : [`${owner.name} has no type ${row.sourceType} any more`];
-      return { name, use, source: { appId: owner.appId, app: owner.name, type: row.sourceType }, problems, fits };
+      return { name, use, fromTitle, source: { appId: owner.appId, app: owner.name, type: row.sourceType, typeTitle: titleOf(owner.definition, row.sourceType) }, problems, fits };
     });
   }
 
@@ -152,12 +157,14 @@ export class AppUsesService {
   /** M66-T4: the user's other Apps whose uses this App fills: each use, the type it reads and its fields. */
   async usedBy(userId: string, appId: string): Promise<AppUsedByView[]> {
     const rows = await this.prisma.client.appUse.findMany({ where: { sourceAppId: appId }, orderBy: { name: "asc" } });
-    const consumers = await this.installed(userId, rows.map((r) => r.appId));
+    const consumers = await this.installed(userId, [appId, ...rows.map((r) => r.appId)]);
+    const source = consumers.find((a) => a.appId === appId);
     return rows
       .flatMap((row) => {
         const consumer = consumers.find((a) => a.appId === row.appId);
         const use = consumer?.definition.uses?.[row.name];
-        return consumer && use ? [{ appId: consumer.appId, app: consumer.name, use: row.name, type: row.sourceType, fields: use.fields }] : [];
+        const shown = source ? titleOf(source.definition, row.sourceType) : titleFromAcronym(row.sourceType);
+        return consumer && use ? [{ appId: consumer.appId, app: consumer.name, use: row.name, type: row.sourceType, typeTitle: shown, fields: use.fields }] : [];
       })
       .sort((a, b) => a.app.localeCompare(b.app) || a.use.localeCompare(b.use));
   }
@@ -175,7 +182,8 @@ export class AppUsesService {
       const use = consumer.definition.uses![u.use];
       const type = Object.hasOwn(draft.types, u.type) ? draft.types[u.type] : undefined;
       const problems = type ? useProblems(use, type, identifiedUses(consumer.definition).has(u.use)) : [`it would have no type ${u.type}`];
-      return problems.length > 0 ? [{ ...u, problems }] : [];
+      // M74-T4c: by its title as the draft has it.
+      return problems.length > 0 ? [{ ...u, ...(type ? { typeTitle: typeTitle(type, u.type) } : {}), problems }] : [];
     });
   }
 
@@ -189,6 +197,11 @@ export class AppUsesService {
   }
 }
 
+/** M74-T4c: a type of an App by its title; one it no longer has, by the title made from its acronym. */
+function titleOf(definition: AppDefinition, type: string): string {
+  return Object.hasOwn(definition.types, type) ? typeTitle(definition.types[type], type) : titleFromAcronym(type);
+}
+
 /** The user's other Apps' types that fit a use: the one `from` names first, then by App and type. */
 function fitting(use: AppUse, apps: InstalledApp[], appId: string, identified: boolean): AppUseSourceView[] {
   const fits = apps
@@ -196,7 +209,7 @@ function fitting(use: AppUse, apps: InstalledApp[], appId: string, identified: b
     .flatMap((a) =>
       Object.entries(a.definition.types)
         .filter(([, type]) => useProblems(use, type, identified).length === 0)
-        .map(([type]) => ({ appId: a.appId, app: a.name, type })),
+        .map(([type, def]) => ({ appId: a.appId, app: a.name, type, typeTitle: typeTitle(def, type) })),
     );
   const named = (f: AppUseSourceView) => (isNamed(f, use, apps) ? 0 : 1);
   return fits.sort((a, b) => named(a) - named(b) || a.app.localeCompare(b.app) || a.type.localeCompare(b.type));
@@ -214,5 +227,5 @@ function unfit(apps: InstalledApp[], appId: string, use: AppUse, value: { appId:
   if (!owner) return "no such App";
   const type = Object.hasOwn(owner.definition.types, value.type) ? owner.definition.types[value.type] : undefined;
   if (!type) return `${owner.name} has no type ${value.type}`;
-  return `${owner.name} › ${value.type} doesn't fit: ${useProblems(use, type, identified).join("; ")}`;
+  return `${owner.name} › ${typeTitle(type, value.type)} doesn't fit: ${useProblems(use, type, identified).join("; ")}`;
 }

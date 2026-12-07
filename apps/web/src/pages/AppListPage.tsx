@@ -102,14 +102,14 @@ export function AppListPage() {
             {page.create && (
               <button type="button" className="btn btn-primary" onClick={() => setAdding(true)} data-testid="add-entity">
                 <IconPlus size={18} className="me-1" />
-                New {titleFromAcronym(type)}
+                New {page.typeTitle}
               </button>
             )}
           </>
         }
       />
       {adding && page.create && (
-        <Modal title={`New ${titleFromAcronym(type)}`} onClose={() => (setAdding(false), adder.clearError())}>
+        <Modal title={`New ${page.typeTitle}`} onClose={() => (setAdding(false), adder.clearError())}>
           <ErrorAlert error={adder.error} />
           <EntityForm
             fields={page.create}
@@ -208,7 +208,7 @@ export function AppListPage() {
                     data-testid="row-move"
                     data-state={to}
                   >
-                    {titleFromAcronym(to)}
+                    {page.moves?.titles[to] ?? titleFromAcronym(to)}
                   </button>
                 )}
               />

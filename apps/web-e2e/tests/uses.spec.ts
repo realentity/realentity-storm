@@ -176,7 +176,7 @@ uses:
   await page.goto(`/apps/${billsId}/edit`);
   await page.getByTestId("tab-yaml").click();
   await page.getByTestId("app-source").fill(source.replace("      amount: { type: money }\n", ""));
-  await expect(page.getByTestId("used-by")).toContainText(`${report} reads its bill (issuer, amount): it has no field "amount"`);
+  await expect(page.getByTestId("used-by")).toContainText(`${report} reads its Bill (issuer, amount): it has no field "amount"`);
   await page.getByTestId("save-app").click();
   await expect(page.getByText("Other Apps read what this changes")).toBeVisible();
   await page.getByRole("button", { name: "Keep editing" }).click();
@@ -188,11 +188,11 @@ uses:
   // The reader shows its use needs attention, and draws it on its map.
   await page.goto(`/apps/${reportId}`);
   await expect(page.getByTestId("uses-card")).toContainText('it has no field "amount"');
-  await expect(page.locator('[data-testid="map-node"][data-id="use:bill"]')).toContainText(`from ${bills} › bill`);
+  await expect(page.locator('[data-testid="map-node"][data-id="use:bill"]')).toContainText(`from ${bills} › Bill`);
 
   await page.goto(`/apps/${billsId}`);
   await page.getByTestId("delete-app").click();
-  await expect(page.getByTestId("delete-used-by")).toContainText(`${report} reads its bill (issuer, amount)`);
+  await expect(page.getByTestId("delete-used-by")).toContainText(`${report} reads its Bill (issuer, amount)`);
   await page.getByRole("button", { name: "Delete it anyway" }).click();
   await expect(page).toHaveURL(/\/apps$/);
   await page.goto(`/apps/${reportId}`);

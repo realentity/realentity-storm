@@ -148,7 +148,7 @@ uses:
   await page.getByTestId("save-draft").click();
   const conflict = page.getByTestId("draft-conflict");
   await expect(conflict).toContainText("changed since this draft began");
-  await expect(conflict.getByTestId("used-by-list")).toHaveText(`${report} reads its release (title, size): it has no field "size"`);
+  await expect(conflict.getByTestId("used-by-list")).toHaveText(`${report} reads its Release (title, size): it has no field "size"`);
   await conflict.getByRole("button", { name: "Keep them, don't save" }).click();
   await expect(conflict).toHaveCount(0);
   await page.getByTestId("save-draft").click();

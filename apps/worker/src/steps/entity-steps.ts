@@ -20,6 +20,8 @@ import {
   matchesAll,
   readAppSource,
   sealedAt,
+  titleFromAcronym,
+  typeTitle,
   useProblems,
   valueAt,
   withTextLists,
@@ -115,7 +117,9 @@ async function usedType(
   const definition = readAppSource(version.source);
   const type = Object.hasOwn(definition.types, chosen.sourceType) ? definition.types[chosen.sourceType] : undefined;
   const problems = type ? useProblems(use, type, identifiedUses(app).has(name)) : [`it has no type ${chosen.sourceType} any more`];
-  if (!type || problems.length > 0) throw new Error(`${owner.name} › ${chosen.sourceType} no longer fits ${name}: ${problems.join("; ")}. Choose again on ${app.title}'s page`);
+  // M74-T4c: the type by its title, what people read.
+  const shown = type ? typeTitle(type, chosen.sourceType) : titleFromAcronym(chosen.sourceType);
+  if (!type || problems.length > 0) throw new Error(`${owner.name} › ${shown} no longer fits ${name}: ${problems.join("; ")}. Choose again on ${app.title}'s page`);
   return { appId: owner.appId, typeName: chosen.sourceType, type };
 }
 

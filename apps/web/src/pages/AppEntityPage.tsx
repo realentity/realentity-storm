@@ -209,7 +209,7 @@ export function AppEntityPage() {
       </div>
       {deleting && (
         <Modal
-          title={`Delete this ${titleFromAcronym(type)}?`}
+          title={`Delete this ${page.typeTitle}?`}
           onClose={() => setDeleting(false)}
           footer={
             <>

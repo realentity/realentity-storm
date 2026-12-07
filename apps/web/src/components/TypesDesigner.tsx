@@ -21,6 +21,7 @@ import { IconPlus, IconTrash } from "@tabler/icons-react";
 import { useEffect, useRef, useState, type KeyboardEvent } from "react";
 import { looseStateTitle, looseTypeTitle, text, type LooseApp, type LooseType } from "../lib/loose-app";
 import { newPart } from "../lib/naming";
+import { NOTHING_SAVED, ownTitle, type SavedParts } from "../lib/saved-parts";
 import { HELP } from "../lib/help";
 import { VIEW_ICON } from "../lib/view";
 import { Issues } from "./AppIssues";
@@ -40,8 +41,9 @@ function listOf(value: string): "ref" | "text" | undefined {
 const KEY_KINDS = new Set(["text", "url", "email", "number"]);
 
 /**
- * M35-T2: an App's types as tables, a row per field: every change an edit of the YAML (a rename made where the App
- * uses it). What its pipelines would lose is in the check, before Save.
+ * M35-T2: an App's types as tables, a row per field: every change an edit of the YAML. What its pipelines would lose is
+ * in the check, before Save. M74-T4c: a saved type or field is renamed by its title; its acronym is shown, and changes
+ * (made where the App uses it) only while the App isn't saved with it.
  */
 export function TypesDesigner({
   app,
@@ -49,7 +51,7 @@ export function TypesDesigner({
   onLine,
   onEdit,
   editable,
-  entities,
+  saved = NOTHING_SAVED,
   marked,
 }: Readonly<{
   app: LooseApp;
@@ -58,16 +60,12 @@ export function TypesDesigner({
   onEdit: (edit: DesignerEdit, note?: string) => void;
   /** False while the YAML has errors: they are fixed on the YAML tab first. */
   editable: boolean;
-  /** Entities already kept, by type: a rename leaves them as they are. */
-  entities: Record<string, number>;
+  /** M74-T4c: what the saved App has: their acronyms never change. */
+  saved?: SavedParts;
   /** M38-T5: what the builder's proposal changed: type names and "Type.field". */
   marked?: Set<string>;
 }>) {
   const [newType, setNewType] = useState("");
-  const renamedNote = (type: string) =>
-    entities[type]
-      ? `The ${entities[type]} ${looseTypeTitle(type, app.types.find(([t]) => t === type)?.[1])} entities already kept keep the old name: pipelines write the new one from now on.`
-      : undefined;
   // M74-T4b2: a new type named as people read it; its acronym made from that.
   const adding = newPart(newType, app.types.map(([t]) => t));
   return (
@@ -98,7 +96,7 @@ export function TypesDesigner({
           onLine={onLine}
           onEdit={onEdit}
           editable={editable}
-          renamedNote={renamedNote(name)}
+          saved={saved}
           marked={marked}
           typeNames={app.types.map(([t, def]) => [t, looseTypeTitle(t, def)] as const)}
           uses={app.uses}
@@ -150,7 +148,7 @@ function TypeTable({
   onLine,
   onEdit,
   editable,
-  renamedNote,
+  saved,
   marked,
   typeNames,
   uses,
@@ -165,7 +163,7 @@ function TypeTable({
   onLine: (line: number) => void;
   onEdit: (edit: DesignerEdit, note?: string) => void;
   editable: boolean;
-  renamedNote?: string;
+  saved: SavedParts;
   marked?: Set<string>;
 }>) {
   const fieldNames = type.fields.map(([f]) => f);
@@ -192,24 +190,24 @@ function TypeTable({
       )}
       <div className="d-flex align-items-center gap-2 mb-2 flex-wrap">
         <CommitInput
-          value={name}
-          className="form-control fw-bold w-auto"
-          valid={(v) => TYPE_NAME.test(v)}
-          onCommit={(to) => onEdit((s) => renameType(s, name, to), renamedNote)}
-          disabled={!editable}
-          ariaLabel={`${name}'s name`}
-          help={HELP.typeName}
-          testId="type-name"
-        />
-        <CommitInput
           value={text(type.title)}
-          className="form-control w-auto"
+          className="form-control fw-bold w-auto"
           placeholder={titleFromAcronym(name)}
-          onCommit={(v) => onEdit((s) => setTypeProperty(s, name, "title", v.trim() || undefined))}
+          onCommit={(v) => onEdit((s) => setTypeProperty(s, name, "title", ownTitle(v, titleFromAcronym(name))))}
           disabled={!editable}
           ariaLabel={`${name}'s title`}
           help={HELP.typeTitle}
           testId="type-title"
+        />
+        <CommitInput
+          value={name}
+          className="form-control form-control-sm font-monospace w-auto"
+          valid={(v) => TYPE_NAME.test(v)}
+          onCommit={(to) => onEdit((s) => renameType(s, name, to))}
+          disabled={!editable || saved.types.has(name)}
+          ariaLabel={`${name}'s name`}
+          help={saved.types.has(name) ? HELP.typeNameSaved : HELP.typeName}
+          testId="type-name"
         />
         <label className="form-check form-switch mb-0 ms-2">
           <input
@@ -327,10 +325,10 @@ function TypeTable({
                       value={field}
                       className="form-control form-control-sm font-monospace"
                       valid={(v) => ENTITY_FIELD.test(v)}
-                      onCommit={(to) => onEdit((s) => renameField(s, name, field, to), renamedNote)}
-                      disabled={!editable}
+                      onCommit={(to) => onEdit((s) => renameField(s, name, field, to))}
+                      disabled={!editable || saved.fields.has(`${name}.${field}`)}
                       ariaLabel={`${name}.${field}'s name`}
-                      help={HELP.fieldName}
+                      help={saved.fields.has(`${name}.${field}`) ? HELP.fieldNameSaved : HELP.fieldName}
                       testId="field-name"
                     />
                     {own.map((i) => (
@@ -369,7 +367,7 @@ function TypeTable({
                       value={text(def.label)}
                       className="form-control form-control-sm"
                       placeholder={titleFromAcronym(field)}
-                      onCommit={(v) => onEdit((s) => setField(s, name, field, { label: v || undefined }))}
+                      onCommit={(v) => onEdit((s) => setField(s, name, field, { label: ownTitle(v, titleFromAcronym(field)) }))}
                       disabled={!editable}
                       help={HELP.fieldLabel}
                       ariaLabel={`${name}.${field}'s label`}

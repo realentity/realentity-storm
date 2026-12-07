@@ -26,6 +26,7 @@ import { PipelinePick, type PipelinePicks } from "../components/PipelinePick";
 import { pipelineChoice } from "../lib/pipeline-choice";
 import { appMarks, type BuilderMarks } from "../lib/builder-marks";
 import { focusOf } from "../lib/focus";
+import { savedParts } from "../lib/saved-parts";
 import { StagesDesigner } from "../components/StagesDesigner";
 import { AppProperties, TypesDesigner, type DesignerEdit } from "../components/TypesDesigner";
 import { ErrorAlert, Loading, Modal, PageHeader } from "../components/ui";
@@ -61,6 +62,9 @@ export function AppEditorPage() {
   // M72-T2: an App's draft opened here (?draft=): its latest version, what is kept in it, Save all saving it whole.
   const draftId = useSearchParams()[0].get("draft");
   const draft = useLoad(() => (draftId ? api.appDrafts.get(draftId) : Promise.resolve(null)), [draftId]);
+  // M74-T4c: the App as saved, whose parts keep their acronyms (a draft's, its App's; a new App has none).
+  const draftOf = draft.data?.appId ?? null;
+  const savedOfDraft = useLoad(() => (draftOf ? api.apps.get(draftOf) : Promise.resolve(null)), [draftOf]);
   const [kept, setKept] = useState<string | null>(null);
   const [asked, setAsked] = useState<{ conflict: AppDraftConflictView; answers: SaveAnswers } | null>(null);
   const [source, setSource] = useState<string | null>(null);
@@ -119,7 +123,7 @@ export function AppEditorPage() {
       toast.error(e instanceof Error ? e.message : String(e));
     }
   };
-  const entities = Object.fromEntries((existing.data?.types ?? []).map((t) => [t.name, t.entities]));
+  const saved = savedParts((draftId ? savedOfDraft.data : existing.data)?.definition);
 
   const save = async (answers: SaveAnswers = {}, bindings = bindingsFor(picked, null)) => {
     setAsking(null);
@@ -320,12 +324,12 @@ export function AppEditorPage() {
                   onLine={showLine}
                   onEdit={edit}
                   editable={editable}
-                  entities={entities}
+                  saved={saved}
                   marked={marks?.marked}
                 />
               </div>
             )}
-            {tab === "stages" && <StagesDesigner app={app} issues={onTab("stages")} onLine={showLine} onEdit={edit} editable={editable} />}
+            {tab === "stages" && <StagesDesigner app={app} issues={onTab("stages")} onLine={showLine} onEdit={edit} editable={editable} saved={saved} />}
             {tab === "pages" && (
               <PagesDesigner
                 source={source}

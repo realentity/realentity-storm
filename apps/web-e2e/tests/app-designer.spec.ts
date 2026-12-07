@@ -845,3 +845,143 @@ pages:
   await expect(page.locator("dt").filter({ hasText: "Being read" })).toHaveCount(1);
   await expect(page.locator("dt").filter({ hasText: "To read" })).toHaveCount(1);
 });
+
+// M74-T4c: a saved type, field or state is renamed by its title; its acronym never changes. One not saved yet can still
+// take another acronym.
+test("a saved type, field and state are renamed by their titles, their acronyms kept; an unsaved field's acronym can still change", async ({ page }) => {
+  const source = `title: ${unique("Shelf")}
+types:
+  book:
+    key: title
+    mine: true
+    stages:
+      field: status
+      initial: to_read
+      states: [to_read, done]
+      moves:
+        - { from: to_read, to: [done] }
+    fields:
+      title: { type: text, required: true }
+      page_count: { type: number }
+pages:
+  - list: book
+    moves: true
+`;
+  const created = await page.request.post("/api/apps", { data: { source } });
+  expect(created.status(), await created.text()).toBe(201);
+  const { appId } = (await created.json()) as { appId: string };
+  expect((await page.request.post(`/api/apps/${appId}/pages/book`, { data: { values: { title: "Dune", page_count: 412 } } })).status()).toBe(201);
+
+  await page.goto(`/apps/${appId}/edit`);
+  const type = page.locator('[data-testid="designer-type"][data-type-name="book"]');
+  // Saved: the acronyms are shown, not edited.
+  await expect(type.getByTestId("type-name")).toHaveValue("book");
+  await expect(type.getByTestId("type-name")).toBeDisabled();
+  await expect(type.locator('[data-testid="field-name"][value="page_count"]')).toBeDisabled();
+  await expect(type.locator('[data-testid="field-name"][value="title"]')).toBeDisabled();
+  // Renamed by their titles.
+  await type.getByTestId("type-title").fill("Novel");
+  await type.getByTestId("type-title").press("Enter");
+  await type.getByLabel("book.page_count's label").fill("Pages");
+  await type.getByLabel("book.page_count's label").press("Enter");
+  // A title the same as the one made from the acronym is none.
+  await type.getByLabel("book.title's label").fill("Title");
+  await type.getByLabel("book.title's label").press("Enter");
+  // A field added since the save: its acronym can still change, and once changed it is that one.
+  await type.getByTestId("new-field-name").fill("Rating");
+  await type.getByTestId("add-field").click();
+  const rating = type.getByTestId("field-name").last();
+  await expect(rating).toHaveValue("rating");
+  await expect(rating).toBeEnabled();
+  await rating.fill("stars");
+  await rating.press("Enter");
+  await expect(type.locator('[data-testid="field-name"][value="stars"]')).toBeEnabled();
+  await expect(type.locator('[data-testid="field-name"][value="rating"]')).toHaveCount(0);
+
+  // A saved state: by its title too; a new one's acronym can still change.
+  await page.getByTestId("tab-stages").click();
+  const stages = page.getByTestId("designer-stages");
+  const state = (acronym: string) => stages.getByTestId("state").filter({ has: page.locator(`[data-testid="state-name"][value="${acronym}"]`) });
+  await expect(state("to_read").getByTestId("state-name")).toBeDisabled();
+  await state("to_read").getByTestId("state-title").fill("On the pile");
+  await state("to_read").getByTestId("state-title").press("Enter");
+  await stages.getByTestId("new-state").fill("Lent");
+  await stages.getByTestId("add-state").click();
+  await expect(state("lent").getByTestId("state-name")).toBeEnabled();
+  await expect(page.getByTestId("app-check")).toContainText("No problems");
+
+  const written = checkAppSource(await yaml(page));
+  expect(written.errors).toEqual([]);
+  const book = written.definition!.types.book;
+  expect(Object.keys(book.fields)).toEqual(expect.arrayContaining(["title", "page_count", "stars", "status"]));
+  expect([book.title, book.fields.page_count.label, book.fields.title.label, book.stages!.titles]).toEqual(["Novel", "Pages", undefined, { to_read: "On the pile" }]);
+
+  await page.getByTestId("save-app").click();
+  await page.waitForURL(`/apps/${appId}`);
+  // Its entity is still there, under the same keys, shown by the new titles.
+  await page.goto(`/a/${appId}/book`);
+  await expect(page.getByTestId("entity-row")).toHaveCount(1);
+  await expect(page.getByTestId("entity-row")).toContainText("412");
+  await expect(page.locator("thead th").filter({ hasText: "Pages" })).toHaveCount(1);
+  await expect(page.getByTestId("add-entity")).toHaveText("New Novel");
+  await page.goto(`/a/${appId}/book/Dune`);
+  await expect(page.getByTestId("stage-value")).toHaveText("On the pile");
+  const kept = (await (await page.request.get(`/api/apps/${appId}/pages/book/Dune`)).json()) as { stage: { value: string } };
+  expect(kept.stage.value).toBe("to_read");
+});
+
+// M74-T4c: a type's own title and its states' titles where a list shows them: New, the row's moves, the stage column and filter
+test("a list shows a type's and its states' own titles: New, the row's moves, the stage column and its filter", async ({ page }) => {
+  const source = `title: ${unique("Tasks")}
+types:
+  task:
+    title: Chore
+    key: title
+    mine: true
+    stages:
+      field: status
+      initial: to_do
+      states: [to_do, in_progress, done]
+      titles: { to_do: Waiting, in_progress: Under way }
+      moves:
+        - { from: to_do, to: [in_progress] }
+        - { from: in_progress, to: [done] }
+    fields:
+      title: { type: text, required: true }
+pages:
+  - list: task
+    columns: [title, status]
+    filters: [status]
+    moves: true
+`;
+  const created = await page.request.post("/api/apps", { data: { source } });
+  expect(created.status(), await created.text()).toBe(201);
+  const { appId } = (await created.json()) as { appId: string };
+  expect((await page.request.post(`/api/apps/${appId}/pages/task`, { data: { values: { title: "Sweep" } } })).status()).toBe(201);
+
+  await page.goto(`/a/${appId}/task`);
+  await expect(page.getByTestId("add-entity")).toHaveText("New Chore");
+  const row = page.getByTestId("entity-row").first();
+  await expect(row).toContainText("Waiting");
+  await expect(row.getByTestId("row-move")).toHaveText("Under way");
+  await expect(row.getByTestId("row-move")).toHaveAttribute("data-state", "in_progress");
+  // The filter offers the states by their titles; picked, it filters by the acronym.
+  await expect(page.getByLabel("Status", { exact: true }).locator("option")).toHaveText(["Status: all", "Status: Waiting", "Status: Under way", "Status: Done"]);
+  await row.getByTestId("row-move").click();
+  await expect(page.getByTestId("entity-row").first()).toContainText("Under way");
+  await expect(page.getByTestId("entity-row").first().getByTestId("row-move")).toHaveText("Done");
+  const kept = (await (await page.request.get(`/api/apps/${appId}/pages/task/Sweep`)).json()) as { stage: { value: string } };
+  expect(kept.stage.value).toBe("in_progress");
+  await page.goto(`/a/${appId}/task/Sweep`);
+  await page.getByRole("button", { name: /^Delete/ }).click();
+  await expect(page.getByRole("dialog")).toContainText("Delete this Chore?");
+
+  // The New dialog by the type's title too; the designer's preview shows a row's moves by their titles.
+  expect((await page.request.post(`/api/apps/${appId}/pages/task`, { data: { values: { title: "Mop" } } })).status()).toBe(201);
+  await page.goto(`/a/${appId}/task`);
+  await page.getByTestId("add-entity").click();
+  await expect(page.getByRole("dialog")).toContainText("New Chore");
+  await page.goto(`/apps/${appId}/edit`);
+  await page.getByTestId("tab-pages").click();
+  await expect(page.getByTestId("page-preview").getByTestId("entity-row").filter({ hasText: "Mop" })).toContainText("Under way");
+});

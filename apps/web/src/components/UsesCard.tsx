@@ -57,7 +57,7 @@ export function UsesCard({ load, save }: Readonly<{ load: () => Promise<AppUseVi
                   </span>
                 )}
                 <span className="text-secondary small">
-                  as {view.use.from.app} › {titleFromAcronym(view.use.from.type)}: {view.use.fields.join(", ")}
+                  as {view.use.from.app} › {view.fromTitle}: {view.use.fields.join(", ")}
                 </span>
                 {/* M66-T6: what it may send to or check: fields I typed there. */}
                 {view.use.mine && (
@@ -80,7 +80,7 @@ export function UsesCard({ load, save }: Readonly<{ load: () => Promise<AppUseVi
                 </option>
                 {options.map((f) => (
                   <option key={valueOf(f)} value={valueOf(f)}>
-                    {f.app} › {titleFromAcronym(f.type)}
+                    {f.app} › {f.typeTitle}
                   </option>
                 ))}
               </select>
@@ -91,7 +91,7 @@ export function UsesCard({ load, save }: Readonly<{ load: () => Promise<AppUseVi
               )}
               {options.length === 0 && (
                 <div className="small mt-1">
-                  <Link to="/examples">Install an App</Link> with a {titleFromAcronym(view.use.from.type)} type first.
+                  <Link to="/examples">Install an App</Link> with a {view.fromTitle} type first.
                 </div>
               )}
             </div>

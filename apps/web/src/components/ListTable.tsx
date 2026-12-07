@@ -129,7 +129,7 @@ export function ListTable({
                           <Fragment key={to}>{moves(row, to)}</Fragment>
                         ) : (
                           <span key={to} className="btn btn-sm me-1 disabled">
-                            {titleFromAcronym(to)}
+                            {page.moves?.titles[to] ?? titleFromAcronym(to)}
                           </span>
                         ),
                       )}

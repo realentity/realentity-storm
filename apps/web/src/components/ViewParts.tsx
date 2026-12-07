@@ -17,7 +17,7 @@ export function ViewValue({
 }: {
   row: ViewRow;
   /** M65: `control: chips` draws a list's (an enum's) values as chips. */
-  column: ViewColumn & { control?: "chips" };
+  column: ViewColumn & { control?: "chips"; titles?: Record<string, string> };
   full?: boolean;
   /** Inside a link already (a row's title): no link of its own. */ inLink?: boolean;
 }) {
@@ -26,6 +26,9 @@ export function ViewValue({
   // M56: a ref as what it points at is named.
   const title = row.titles?.[column.field];
   if (title !== undefined) return <>{title}</>;
+  // M74-T4c: the stage's field: a state by its title.
+  const state = column.titles?.[asText(value)];
+  if (state !== undefined) return <>{state}</>;
   if (column.control === "chips") {
     const values = (Array.isArray(value) ? value : [value]).map(asText).filter((v) => v !== "");
     return (

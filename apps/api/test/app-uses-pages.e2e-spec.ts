@@ -155,7 +155,7 @@ describe("pages through a use (M66)", () => {
     expect(await choices()).toEqual([]);
     expect((await list()).sources.bills).toEqual({ kind: "items", items: [] });
     const refused = (await agent.put(`/api/apps/${expenses}/uses`).send({ bill: { appId: bills, type: "bill" } }).expect(400)).body as { errors: unknown[] };
-    expect(refused.errors).toEqual([{ path: "bill", message: "Bills › bill doesn't fit: its key bill_key isn't among the fields read (a ref holds it)" }]);
+    expect(refused.errors).toEqual([{ path: "bill", message: "Bills › Bill doesn't fit: its key bill_key isn't among the fields read (a ref holds it)" }]);
 
     await agent.put(`/api/apps/${expenses}`).send({ source: EXPENSES("[bill_key, due_date]").replace(/ {6}issuers:[^\n]*\n/, "") }).expect(200);
     expect(((await agent.get(`/api/apps/${expenses}/uses`).expect(200)).body as AppUseView[])[0].problems).toEqual(["its title field issuer isn't among the fields read (a ref shows it)"]);
