@@ -43,8 +43,8 @@ export function holdingApp<T>(prisma: PrismaService, userId: string, appId: stri
 }
 
 /** In either, before they are read: the items of these types (only these keys, when given). */
-export function holdItems(prisma: PrismaService, appId: string, types: readonly string[], keys?: readonly string[]): Promise<void> {
-  return refusingBusy(() => lockItems(prisma.client, appId, types, keys));
+export function holdItems(prisma: PrismaService, userId: string, appId: string, types: readonly string[], keys?: readonly string[]): Promise<void> {
+  return refusingBusy(() => lockItems(prisma.client, { userId }, appId, types, keys));
 }
 
 /** In a transaction, before its versions are read: the pipeline, for a save, a new draft or a discarded one. */

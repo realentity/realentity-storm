@@ -1,6 +1,6 @@
 import { payloadHash } from "@realentity/storm-crypto";
 import { exampleYaml } from "@realentity/storm-shared/example-files";
-import { createPrismaConnection, type Prisma, type PrismaConnection, type Proposal } from "@realentity/storm-db";
+import { ANY_OWNER, createPrismaConnection, type Prisma, type PrismaConnection, type Proposal } from "@realentity/storm-db";
 import { emptyUsage, ModelRouter, type LlmClient, type LlmFile, type LlmUsage, type StructuredRequest } from "@realentity/storm-llm";
 import { acronymFromTitle, appAcronym, entityItem, readAppSource } from "@realentity/storm-shared";
 import { defaultCatalog, PipelineCompiler } from "@realentity/storm-steps";
@@ -128,7 +128,7 @@ describe("Tasks and Papers", () => {
     const versionId = await createVersion(db.client, userId, read("read_paper.yaml"), compiler, { app: definition });
     const photo = await sharp({ create: { width: 2400, height: 3200, channels: 3, background: "#f4f1ea" } }).jpeg().toBuffer();
     const stored = await storeFile(root, photo, "receipt.jpg", "file");
-    const document = await recordFile(db.client, appId, "paper", "document", stored);
+    const document = await recordFile(db.client, ANY_OWNER, appId, "paper", "document", stored);
     await db.client.appFile.update({ where: { appFileId: document.id }, data: { key: "p1" } });
     // Added on the form: the title and the document, and the merchant typed as you know it.
     const entity = await add(appId, "paper", "p1", { title: "Washing machine", document, merchant: "Northwind" });
@@ -212,7 +212,7 @@ describe("Tasks and Papers", () => {
 
     /** A paper's document, kept for it. */
     const documentOf = async (appId: string, key: string, name: string, content: Buffer) => {
-      const document = await recordFile(db.client, appId, "paper", "document", await storeFile(root, content, name, "file"));
+      const document = await recordFile(db.client, ANY_OWNER, appId, "paper", "document", await storeFile(root, content, name, "file"));
       await db.client.appFile.update({ where: { appFileId: document.id }, data: { key } });
       return document;
     };
@@ -386,7 +386,7 @@ describe("Tasks and Papers", () => {
 
       // Another App's file named instead (an edit at the gate): not found in this App, nothing sent.
       const other = await db.client.app.create({ data: { userId, name: "Elsewhere", acronym: acronymFromTitle("Elsewhere")! } });
-      const foreign = await recordFile(db.client, other.appId, "paper", "document", await storeFile(root, pdf("not yours"), "other.pdf", "file"));
+      const foreign = await recordFile(db.client, ANY_OWNER, other.appId, "paper", "document", await storeFile(root, pdf("not yours"), "other.pdf", "file"));
       await db.client.appFile.update({ where: { appFileId: foreign.id }, data: { key: "x1" } });
       expect(await claim((p) => ({ ...p, attachments: [foreign] }))).toEqual({ status: "FAILED", error: expect.stringContaining(`No file ${foreign.id} in this pipeline's App`) as unknown });
 

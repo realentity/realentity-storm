@@ -1,5 +1,5 @@
 import { SealKeys, sealField } from "@realentity/storm-crypto";
-import { apps as appResources, type Prisma } from "@realentity/storm-db";
+import { apps as appResources, dataItems, type NewDataItem } from "@realentity/storm-db";
 import {
   checkEntity,
   encryptedFields,
@@ -56,8 +56,9 @@ export class AppImportsService {
     const type = Object.hasOwn(app.types, typeName) ? app.types[typeName] : undefined;
     if (!type || type.mine) throw new ConflictException(`"${app.title}" has no type ${typeName} pipelines write`);
     const records = await this.prisma.client.dataRecord.findMany({ where: { userId, collection }, orderBy: { firstSeenAt: "asc" } });
-    const here = new Set((await this.prisma.client.dataEntity.findMany({ where: { appId, type: typeName }, select: { key: true } })).map((e) => e.key));
-    const data: Prisma.DataEntityCreateManyInput[] = [];
+    const scope = { appId, type: typeName };
+    const here = new Set(await dataItems.keys(this.prisma.client, { userId }, scope));
+    const data: NewDataItem[] = [];
     for (const record of records) {
       const checked = checkEntity(type, record.value as Record<string, unknown>);
       if (checked.rejected || !checked.key || here.has(checked.key)) continue;
@@ -73,10 +74,8 @@ export class AppImportsService {
       const marks = Object.keys((record.marks ?? {}) as Record<string, string>);
       const mine = Object.fromEntries(marks.filter((m) => type.fields[m]?.mine && type.fields[m]?.type === "yesno").map((m) => [m, true]));
       data.push({
-        appId,
-        type: typeName,
         key: checked.key,
-        value: checked.value as Prisma.InputJsonObject,
+        value: checked.value,
         mine,
         ...(type.stages ? { stage: type.stages.initial, stageDates: { [type.stages.initial]: record.firstSeenAt.toISOString() } } : {}),
         firstSeenAt: record.firstSeenAt,
@@ -84,7 +83,7 @@ export class AppImportsService {
         removedAt: record.removedAt,
       });
     }
-    await this.prisma.client.dataEntity.createMany({ data });
+    await dataItems.createMany(this.prisma.client, { userId }, scope, data);
     return { moved: data.length, skipped: records.length - data.length };
   }
 }

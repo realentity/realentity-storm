@@ -1,14 +1,4 @@
 {
-  "appFile": [
-    "apps/api/src/apps/app-data-actions.service.ts",
-    "apps/api/src/apps/app-files.service.ts",
-    "apps/worker/src/steps/app-file-steps.ts",
-    "packages/files/src/index.ts"
-  ],
-  "appUse": [
-    "apps/api/src/apps/app-uses.service.ts",
-    "apps/worker/src/steps/entity-steps.ts"
-  ],
   "credential": [
     "apps/api/src/apps/app-pages.service.ts",
     "apps/api/src/apps/entity-actions.service.ts",
@@ -20,20 +10,6 @@
     "apps/worker/src/secrets/credential-check.ts",
     "apps/worker/src/secrets/credential-vault.ts",
     "apps/worker/src/secrets/key-rotation.ts"
-  ],
-  "dataEntity": [
-    "apps/api/src/apps/app-data-actions.service.ts",
-    "apps/api/src/apps/app-data.ts",
-    "apps/api/src/apps/app-imports.service.ts",
-    "apps/api/src/apps/app-pages.service.ts",
-    "apps/api/src/apps/apps.service.ts",
-    "apps/api/src/apps/entity-actions.service.ts",
-    "apps/api/src/examples/examples.service.ts",
-    "apps/worker/src/secrets/credential-check.ts",
-    "apps/worker/src/secrets/key-rotation.ts",
-    "apps/worker/src/steps/data-steps.ts",
-    "apps/worker/src/steps/entity-steps.ts",
-    "packages/db/src/try-event.ts"
   ],
   "dataPoint": [
     "apps/api/src/apps/app-pages.service.ts",
@@ -66,7 +42,6 @@
     "apps/worker/src/secrets/key-rotation.ts"
   ],
   "raw": [
-    "apps/api/src/apps/app-data.ts",
     "apps/api/src/events/events.service.ts",
     "apps/api/src/health/health.controller.ts",
     "apps/api/src/runs/last-runs.ts",
@@ -77,8 +52,7 @@
     "apps/worker/src/steps/topic-source-steps.ts",
     "packages/db/src/app-lock.ts",
     "packages/db/src/spend.ts",
-    "packages/db/src/topic-costs.ts",
-    "packages/files/src/index.ts"
+    "packages/db/src/topic-costs.ts"
   ],
   "siteRecipe": [
     "apps/api/src/builder/builder.service.ts",

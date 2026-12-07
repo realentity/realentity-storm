@@ -1,5 +1,5 @@
 import { SealKeys, sealField } from "@realentity/storm-crypto";
-import { apps as appResources, unfinishedRuns, type AppFile, type Prisma } from "@realentity/storm-db";
+import { appFiles, apps as appResources, dataItems, unfinishedRuns, type AppFileRow } from "@realentity/storm-db";
 import { type FileKind, type StoredFile } from "@realentity/storm-files";
 import {
   canonicalJson,
@@ -20,7 +20,6 @@ import {
 import { actionTarget, actOn, copyOn, copyProblem, type ActedItem } from "@realentity/storm-steps";
 import { ConflictException, Injectable, NotFoundException } from "@nestjs/common";
 import { PrismaService } from "../database/prisma.service";
-import { entityBatches } from "./app-data";
 import { AppFilesService } from "./app-files.service";
 import { savingApp } from "./app-lock";
 import { AppsService } from "./apps.service";
@@ -70,7 +69,7 @@ export class AppDataActionsService {
         if (canonicalJson(preview.counts) !== canonicalJson(expect)) {
           throw new ConflictException({ message: "What it would change has changed since you looked: look again", errors: [], preview });
         }
-        await this.walk(appId, action, type, made);
+        await this.walk(userId, appId, action, type, made);
         await this.prisma.client.appDataAction.create({ data: { appId, kind: action.kind, target: preview.target, counts: preview.counts } });
         return preview;
       });
@@ -138,7 +137,7 @@ export class AppDataActionsService {
       refusals.push(...uses.issues);
       mentions = uses.mentions;
     }
-    const walked = walks ? await this.walk(appId, action, type, null) : { counts: { items: 0, values: 0, files: 0, skipped: 0 }, skipped: [], bytes: 0 };
+    const walked = walks ? await this.walk(userId, appId, action, type, null) : { counts: { items: 0, values: 0, files: 0, skipped: 0 }, skipped: [], bytes: 0 };
     if (refusals.length === 0 && walked.counts.items === 0) refuse("There is nothing to change");
     return { preview: { target: actionTarget(action), refusals, mentions, ...walked }, app, type };
   }
@@ -147,45 +146,37 @@ export class AppDataActionsService {
    * Counts what it changes; with `made` (where its copies of files go), changes it. A deleted value's files go once
    * nothing in their entity names them.
    */
-  private async walk(appId: string, action: DataAction, type: DataType, made: StoredFile[] | null): Promise<Walked> {
-    const where = { appId, type: action.type };
+  private async walk(userId: string, appId: string, action: DataAction, type: DataType, made: StoredFile[] | null): Promise<Walked> {
+    const [owner, scope] = [{ userId }, { appId, type: action.type }];
     if (action.kind === "deleteItems") {
-      const items = await this.prisma.client.dataEntity.count({ where });
-      const files = await this.prisma.client.appFile.count({ where: { ...where, key: { not: null } } });
+      const items = await dataItems.count(this.prisma.client, owner, scope);
+      const files = await appFiles.countOfType(this.prisma.client, owner, scope);
       if (made) {
-        await this.files.removeType(appId, action.type);
-        await this.prisma.client.dataEntity.deleteMany({ where });
+        await this.files.removeType(userId, appId, action.type);
+        await dataItems.deleteAll(this.prisma.client, owner, scope);
       }
       return { counts: { items, values: 0, files, skipped: 0 }, skipped: [], bytes: 0 };
     }
     const walked: Walked = { counts: { items: 0, values: 0, files: 0, skipped: 0 }, skipped: [], bytes: 0 };
     const now = new Date();
-    for await (const batch of entityBatches(this.prisma.client, appId, action.type)) {
-      const held = await this.prisma.client.appFile.findMany({ where: { ...where, key: { in: batch.map((e) => e.key) } } });
+    for await (const batch of dataItems.batches(this.prisma.client, owner, scope)) {
+      const held = await appFiles.ofItems(this.prisma.client, owner, scope, batch.map((e) => e.key));
       for (const entity of batch) {
-        const item: ActedItem = {
-          value: (entity.value ?? {}) as Record<string, unknown>,
-          mine: (entity.mine ?? {}) as Record<string, unknown>,
-          stage: entity.stage,
-          stageDates: (entity.stageDates ?? {}) as Record<string, string>,
-        };
+        const item: ActedItem = { value: entity.value, mine: entity.mine, stage: entity.stage, stageDates: entity.stageDates };
         const own = held.filter((f) => f.key === entity.key);
         const next =
-          action.kind === "copyField" ? await this.copying(appId, action, type, entity.key, item, own, walked, made) : this.acting(action, type, item, own, walked, now);
+          action.kind === "copyField" ? await this.copying(userId, appId, action, type, entity.key, item, own, walked, made) : this.acting(action, type, item, own, walked, now);
         if (!next || !made) continue;
         const { value, mine, stage, stageDates } = next;
-        await this.prisma.client.dataEntity.update({
-          where: { dataEntityId: entity.dataEntityId },
-          data: { value: value as Prisma.InputJsonObject, mine: mine as Prisma.InputJsonObject, stage, stageDates },
-        });
-        if (action.kind !== "copyField") await this.files.release(appId, action.type, entity.key, value, mine);
+        await dataItems.update(this.prisma.client, owner, entity.id, { value, mine, stage, stageDates });
+        if (action.kind !== "copyField") await this.files.release(userId, appId, action.type, entity.key, value, mine);
       }
     }
     return walked;
   }
 
   /** A delete or a move of one entity: what it leaves, counted; null when nothing changes. */
-  private acting(action: Exclude<DataAction, { kind: "deleteItems" | "copyField" }>, type: DataType, item: ActedItem, own: AppFile[], walked: Walked, now: Date): ActedItem | null {
+  private acting(action: Exclude<DataAction, { kind: "deleteItems" | "copyField" }>, type: DataType, item: ActedItem, own: AppFileRow[], walked: Walked, now: Date): ActedItem | null {
     const acted = actOn(action, type, item, now);
     if (!acted) return null;
     walked.counts.items++;
@@ -200,7 +191,7 @@ export class AppDataActionsService {
    * only when it is its own and on disk; with `made`, a copy of it is the entity's, and text an encrypted field takes
    * is sealed there.
    */
-  private async copying(appId: string, action: Copy, type: DataType, key: string, item: ActedItem, own: AppFile[], walked: Walked, made: StoredFile[] | null): Promise<ActedItem | null> {
+  private async copying(userId: string, appId: string, action: Copy, type: DataType, key: string, item: ActedItem, own: AppFileRow[], walked: Walked, made: StoredFile[] | null): Promise<ActedItem | null> {
     const skip = (reason: string) => {
       walked.counts.skipped++;
       if (walked.skipped.length < LISTED) walked.skipped.push({ key, reason });
@@ -209,7 +200,7 @@ export class AppDataActionsService {
     const copied = copyOn(type, action.from, action.to, item);
     if (!copied) return null;
     if ("skip" in copied) return skip(copied.skip);
-    const rows: (AppFile | null)[] = [];
+    const rows: (AppFileRow | null)[] = [];
     for (const { file } of copied.copies) {
       const row = file ? own.find((f) => f.appFileId === file.id) : null;
       if (file && !row) return skip(`${action.from}'s file isn't its own`);
@@ -228,7 +219,7 @@ export class AppDataActionsService {
     for (const [i, { place, value }] of copied.copies.entries()) {
       const row = rows[i];
       let kept: unknown = value;
-      if (row) kept = await this.files.copy(appId, action.type, key, row, action.to, target.type as FileKind, made);
+      if (row) kept = await this.files.copy(userId, appId, action.type, key, row, action.to, target.type as FileKind, made);
       else if (target.encrypted && typeof value === "string") kept = sealField(this.keys, sealedAt(appId, action.type, key, action.to), value);
       if (place === "mine") copied.next.mine[action.to] = kept;
       else setAt(copied.next.value, action.to, kept);

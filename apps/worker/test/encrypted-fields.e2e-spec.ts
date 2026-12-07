@@ -1,5 +1,5 @@
 import { KeyRing, openField, sealField } from "@realentity/storm-crypto";
-import { createPrismaConnection, lockItems, type Prisma, type PrismaConnection } from "@realentity/storm-db";
+import { ANY_OWNER, createPrismaConnection, lockItems, type Prisma, type PrismaConnection } from "@realentity/storm-db";
 import { acronymFromTitle, isSealed, sealedAt, type SealedValue } from "@realentity/storm-shared";
 import { defaultCatalog } from "@realentity/storm-steps";
 import { TestEnvironment } from "@realentity/storm-testing";
@@ -134,7 +134,7 @@ describe("encrypted fields in pipelines", () => {
     const before = await stored("API_TOKEN");
     const both = ring(2, { 1: v1, 2: randomBytes(32) });
     const change = await holding(db.client, async (tx) => {
-      await lockItems(tx, appId, ["secret"], ["API_TOKEN"]);
+      await lockItems(tx, ANY_OWNER, appId, ["secret"], ["API_TOKEN"]);
       const value = { ...before, note: "changed" } as Prisma.InputJsonObject;
       await tx.dataEntity.update({ where: { appId_type_key: { appId, type: "secret", key: "API_TOKEN" } }, data: { value } });
     });

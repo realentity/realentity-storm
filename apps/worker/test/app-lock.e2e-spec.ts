@@ -1,5 +1,5 @@
 import { acronymFromTitle } from "@realentity/storm-shared";
-import { createPrismaConnection, lockAppAlone, lockAppShared, lockItems, type Prisma, type PrismaConnection } from "@realentity/storm-db";
+import { ANY_OWNER, createPrismaConnection, lockAppAlone, lockAppShared, lockItems, type Prisma, type PrismaConnection } from "@realentity/storm-db";
 import { recordFile, storeFile } from "@realentity/storm-files";
 import { defaultCatalog } from "@realentity/storm-steps";
 import { TestEnvironment } from "@realentity/storm-testing";
@@ -68,7 +68,7 @@ describe("data.save while its App or its items change", () => {
   const ONE = () => ({ appId_type_key: { appId, type: "paper", key: "One" } });
   const one = () => db.client.dataEntity.findUniqueOrThrow({ where: ONE() });
   const onDisk = async () => (await readdir(join(root, "app-files")).catch(() => [])).length;
-  const kept = async (name: string) => recordFile(db.client, appId, "paper", "receipt", await storeFile(root, PDF, name, "file"));
+  const kept = async (name: string) => recordFile(db.client, ANY_OWNER, appId, "paper", "receipt", await storeFile(root, PDF, name, "file"));
   const context = (): StepContext => ({
     runId: randomUUID(),
     userId,
@@ -102,7 +102,7 @@ describe("data.save while its App or its items change", () => {
   const editing = (edit: (tx: Prisma.TransactionClient) => Promise<unknown>) =>
     holding(db.client, async (tx) => {
       await lockAppShared(tx, appId, 5_000);
-      await lockItems(tx, appId, ["paper"], ["One"]);
+      await lockItems(tx, ANY_OWNER, appId, ["paper"], ["One"]);
       await edit(tx);
     });
 
@@ -130,7 +130,7 @@ describe("data.save while its App or its items change", () => {
 
   it("a save of the App waits for it, and reads what it saved", async () => {
     // Held up at an item another change has, so it keeps the App's lock.
-    const edit = await holding(db.client, (tx) => lockItems(tx, appId, ["paper"], ["One"]));
+    const edit = await holding(db.client, (tx) => lockItems(tx, ANY_OWNER, appId, ["paper"], ["One"]));
     const step = save([{ title: "One", shop: "Northwind" }]);
     await waiting(db.client);
     const app = db.client.$transaction(

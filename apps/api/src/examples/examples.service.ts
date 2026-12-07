@@ -8,7 +8,7 @@ import {
   type ServerEnv,
   type SetupView,
 } from "@realentity/storm-shared";
-import { apps as appResources, Integrations } from "@realentity/storm-db";
+import { apps as appResources, dataItems, Integrations } from "@realentity/storm-db";
 import { setupOf } from "@realentity/storm-steps";
 import { Inject, Injectable, NotFoundException } from "@nestjs/common";
 import { AppUsesService } from "../apps/app-uses.service";
@@ -79,7 +79,7 @@ export class ExamplesService {
     const items: ChecklistView["items"] = [];
     for (const need of needs) {
       const entities =
-        need.kind === "entities" ? await this.prisma.client.dataEntity.count({ where: { appId, type: need.type!, removedAt: null } }) : 0;
+        need.kind === "entities" ? await dataItems.count(this.prisma.client, { userId }, { appId, type: need.type! }, { removed: false }) : 0;
       const problem = need.kind === "email" && setup.emailProblem ? { note: `The last mail read failed: ${setup.emailProblem}` } : {};
       items.push({ label: need.label, done: needMet(need, setup, entities), ...where(need, appId), ...problem });
     }

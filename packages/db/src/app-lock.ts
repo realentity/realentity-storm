@@ -1,4 +1,6 @@
 import { type Prisma } from "./generated/prisma/client";
+import { dataItems } from "./resources/data-items";
+import { type Owner } from "./resources/resolver";
 
 /**
  * M72-T7: an App's definition and its data change one at a time. A save of the App has it to itself; what changes its
@@ -32,19 +34,11 @@ export async function lockAppShared(tx: Db, appId: string, waitMs: number): Prom
 /**
  * In a transaction, before they are read: the items of these types (only these `keys`, when given), so nothing else
  * changes one between its read and its write: another data.save, an edit, or key rotation, which takes no lock of the
- * App. In one order, so two never wait for each other. Only their number is sent back: they may be many.
+ * App. In one order, so two never wait for each other (M74-T5a: through the data items' resolver).
  */
-export async function lockItems(tx: Db, appId: string, types: readonly string[], keys?: readonly string[]): Promise<void> {
+export async function lockItems(tx: Prisma.TransactionClient, owner: Owner, appId: string, types: readonly string[], keys?: readonly string[]): Promise<void> {
   if (types.length === 0 || keys?.length === 0) return;
-  await busyAfter(() =>
-    keys
-      ? tx.$queryRaw`WITH held AS MATERIALIZED (
-          SELECT 1 FROM "DataEntities" WHERE "appId" = ${appId}::uuid AND "type" = ANY(${[...types]}) AND "key" = ANY(${[...keys]}) ORDER BY "dataEntityId" FOR UPDATE
-        ) SELECT count(*)::int FROM held`
-      : tx.$queryRaw`WITH held AS MATERIALIZED (
-          SELECT 1 FROM "DataEntities" WHERE "appId" = ${appId}::uuid AND "type" = ANY(${[...types]}) ORDER BY "dataEntityId" FOR UPDATE
-        ) SELECT count(*)::int FROM held`,
-  );
+  await busyAfter(() => dataItems.lock(tx, owner, appId, types, keys));
 }
 
 /**

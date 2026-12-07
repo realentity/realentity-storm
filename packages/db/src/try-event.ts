@@ -1,5 +1,6 @@
 import { Prisma, type PrismaClient } from "./generated/prisma/client";
 import { apps } from "./resources/apps";
+import { dataItems } from "./resources/data-items";
 
 /**
  * What a dry run of a pipeline started by an event can take as its event (the shaping is @realentity/storm-steps'
@@ -57,7 +58,7 @@ async function newestEntity(client: PrismaClient, userId: string, want: RealEven
     want.appId ? { kind: "app", id: want.appId } : { kind: "app", acronym: want.app!, scope: owner },
   );
   if (!app) return null;
-  const row = await client.dataEntity.findFirst({ where: { appId: app.appId, type: want.entityType, removedAt: null }, orderBy: { lastSeenAt: "desc" } });
+  const row = await dataItems.latest(client, owner, { appId: app.appId, type: want.entityType! });
   if (!row) return null;
   const version = app.currentVersionId
     ? await apps.versions.tryGet(client, owner, app.currentVersionId, { select: { source: true } })

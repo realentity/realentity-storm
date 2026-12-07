@@ -12,3 +12,6 @@ export * from "./resources/resolver";
 export * from "./resources/apps";
 export * from "./resources/pipelines";
 export * from "./resources/app-types";
+export * from "./resources/data-items";
+export * from "./resources/app-files";
+export * from "./resources/app-uses";
