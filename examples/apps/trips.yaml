@@ -12,13 +12,13 @@ app:
     reminder the day before, a briefing with the weather three days before a trip, and a packing list on
     a button.
   setup:
-    - { kind: entities, type: Trip, label: "Your trips, added on its page" }
+    - { kind: entities, type: trip, label: "Your trips, added on its page" }
     - { kind: email, label: "An email account, to read the bookings from" }
     - { kind: llm, label: "The LLM, to read each booking" }
     - { kind: google-calendar, label: "Google Calendar, for the bookings" }
     - { kind: telegram, label: "Telegram, for the reminders and briefings" }
 types:
-  Trip:
+  trip:
     mine: true                     # you add your trips; pipelines read them to match bookings
     key: name
     fields:
@@ -27,7 +27,7 @@ types:
       start: { type: date }
       end: { type: date }
       notes: { type: longtext }                   # who comes, what it's for: the packing list reads it
-  Booking:
+  booking:
     key: reference                 # the booking reference: the same booking again (a change) is the same Booking
     titleField: title
     stages:
@@ -50,25 +50,25 @@ types:
       currency: { type: text }
       from: { type: email }
       subject: { type: text }
-      messageId: { type: text }
+      message_id: { type: text }
 pages:
-  - list: Trip
+  - list: trip
     menu: { label: Trips, icon: world }
     columns: [name, destination, start, end]
     sort: -start
-  - view: Trip
+  - view: trip
     sections:
       - { title: Trip, fields: [destination, start, end, notes] }
     actions:
       - { label: Packing list, run: packing_list, confirm: "Send a packing list for this trip to Telegram?" }
-  - list: Booking
+  - list: booking
     menu: { label: Bookings, icon: calendar }
     columns: [title, kind, start, place, price, status]
     filters: [kind, status]
     sort: start
     group: { by: trip, totals: [price] }
     moves: true
-  - view: Booking
+  - view: booking
     sections:
       - { title: Booking, fields: [kind, provider, reference, start, end, place, price, trip] }
       - { title: Email, fields: [from, subject] }
@@ -93,7 +93,7 @@ pipelines:
     # one names it.
     title: Booking reminders
     description: Schedules each booking's reminder for the day before, and cancels it with the booking.
-    trigger: { on: entity.changed, type: Booking }
+    trigger: { on: entity.changed, type: booking }
     steps:
       - id: upcoming
         type: data.map
@@ -153,7 +153,7 @@ pipelines:
       - id: bookings
         type: data.read
         with:
-          type: Booking
+          type: booking
           where:
             - { field: trip, op: eq, value: "{{trigger.data.trip.name}}" }
             - { field: status, op: eq, value: booked }
@@ -175,7 +175,7 @@ pipelines:
     # three days before it starts, or moved with it. Save trip_briefing first: this one names it.
     title: Countdown
     description: Schedules each trip's briefing for three days before it starts.
-    trigger: { on: entity.changed, type: Trip }
+    trigger: { on: entity.changed, type: trip }
     steps:
       - id: ahead
         type: data.map
@@ -220,7 +220,7 @@ pipelines:
           keep: [booking]
       - id: trips
         type: data.read
-        with: { type: Trip, sort: -start, limit: 50 }
+        with: { type: trip, sort: -start, limit: 50 }
       - id: book
         type: llm.extract
         forEach: "{{triage.kept}}"
@@ -251,12 +251,12 @@ pipelines:
                 "status": $contains($lowercase($v.status), "cancel") ? "cancelled" : "booked",
                 "from": emails[$i].from,
                 "subject": emails[$i].subject,
-                "messageId": emails[$i].messageId
+                "message_id": emails[$i].message_id
               }])
             })[reference != ""]
       - id: save
         type: data.save
-        with: { items: "{{bookings.items}}", type: Booking }
+        with: { items: "{{bookings.items}}", type: booking }
       - id: event
         type: calendar.create
         forEach: "{{save.added}}"
@@ -276,12 +276,12 @@ pipelines:
     # its notes and its bookings (a flight's baggage, a hotel), on Telegram.
     title: Packing list
     description: A packing list for a trip, from its button.
-    trigger: { on: entity.action, type: Trip }
+    trigger: { on: entity.action, type: trip }
     steps:
       - id: bookings
         type: data.read
         with:
-          type: Booking
+          type: booking
           where:
             - { field: trip, op: eq, value: "{{trigger.item.name}}" }
             - { field: status, op: eq, value: booked }

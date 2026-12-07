@@ -19,7 +19,7 @@ jest.setTimeout(60_000);
 const SHELF = `
 title: Shelf
 types:
-  Book:
+  book:
     key: isbn
     fields:
       isbn: { type: text, required: true }
@@ -40,7 +40,7 @@ describe("a paused App in the worker", () => {
   let later: LaterStarts;
   let appId: string;
   const keys = KeyRing.fromEnv(process.env);
-  const shelf = AppDefinitionSchema.parse({ title: "Shelf", types: { Book: { key: "isbn", fields: { isbn: { type: "text", required: true }, title: { type: "text" } } } } });
+  const shelf = AppDefinitionSchema.parse({ title: "Shelf", types: { book: { key: "isbn", fields: { isbn: { type: "text", required: true }, title: { type: "text" } } } } });
 
   beforeAll(async () => {
     db = createPrismaConnection();
@@ -147,7 +147,7 @@ describe("a paused App in the worker", () => {
       attention: NO_ATTENTION,
     });
     const save = (runId: string, isbn: string) =>
-      new SaveStep(db.client).execute(defaultCatalog().get("data.save")!.input.parse({ type: "Book", items: [{ isbn, title: "Dune" }] }), context(runId));
+      new SaveStep(db.client).execute(defaultCatalog().get("data.save")!.input.parse({ type: "book", items: [{ isbn, title: "Dune" }] }), context(runId));
 
     await save(before.runId, "1");
     await expect(save(after.runId, "2")).rejects.toThrow('"Shelf" is paused: its data changes only by the runs that started before');

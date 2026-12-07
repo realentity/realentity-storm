@@ -4,6 +4,7 @@ import {
   moveListPage,
   removePage,
   setPageProperty,
+  typeTitle,
   viewPageOf,
   VIEW_ICONS,
   type AppDefinition,
@@ -148,6 +149,8 @@ function TypePages({
   move: { up?: () => void; down?: () => void };
 }>) {
   const def = definition.types[type];
+  // M74-T4b2: the type as people read it.
+  const title = typeTitle(def, type);
   const fields = Object.entries(def.fields);
   const option = (name: string): Option => ({ name, label: fieldLabel(def, name) });
   const all = fields.map(([name]) => option(name));
@@ -237,7 +240,7 @@ function TypePages({
   return (
     <div className="border rounded" data-testid="type-pages" data-type={type}>
       <div className="d-flex align-items-center gap-2 px-3 py-2 border-bottom bg-body-tertiary">
-        <h3 className="mb-0">{type}</h3>
+        <h3 className="mb-0">{title}</h3>
         <span className="text-secondary small">{fields.length} fields</span>
         <div className="ms-auto btn-list">
           <button
@@ -246,7 +249,7 @@ function TypePages({
             disabled={!editable || !move.up}
             onClick={move.up}
             title="Earlier in the tabs"
-            aria-label={`${type} earlier in the tabs`}
+            aria-label={`${title} earlier in the tabs`}
           >
             <IconArrowUp size={16} />
           </button>
@@ -256,7 +259,7 @@ function TypePages({
             disabled={!editable || !move.down}
             onClick={move.down}
             title="Later in the tabs"
-            aria-label={`${type} later in the tabs`}
+            aria-label={`${title} later in the tabs`}
           >
             <IconArrowDown size={16} />
           </button>
@@ -290,7 +293,7 @@ function TypePages({
                     className="form-control form-control-sm w-auto"
                     disabled={!editable}
                     onCommit={(label) => set("list", "menu", menuWith({ label }))}
-                    ariaLabel={`${type}'s name on its tab`}
+                    ariaLabel={`${title}'s name on its tab`}
                     testId="page-menu-label"
                   />
                   <select
@@ -298,7 +301,7 @@ function TypePages({
                     value={text(asObject(rawList.menu).icon)}
                     disabled={!editable}
                     onChange={(e) => set("list", "menu", menuWith({ icon: e.target.value }))}
-                    aria-label={`${type}'s icon on its tab`}
+                    aria-label={`${title}'s icon on its tab`}
                   >
                     <option value="">the App&apos;s icon</option>
                     {VIEW_ICONS.map((i) => (
@@ -602,7 +605,7 @@ function TypePages({
                 className="btn btn-sm"
                 disabled={!editable}
                 onClick={() =>
-                  set("view", "sections", [{ title: type, fields: view.sections[0]?.fields.map((f) => f.field) ?? [all[0].name] }])
+                  set("view", "sections", [{ title, fields: view.sections[0]?.fields.map((f) => f.field) ?? [all[0].name] }])
                 }
                 data-testid="add-section"
               >
@@ -648,7 +651,7 @@ function TypePages({
         </button>
         {previewing && (
           <div className="p-3 pt-0">
-            <PagePreview source={source} appId={appId} type={type} design={design} />
+            <PagePreview source={source} appId={appId} type={type} title={title} design={design} />
           </div>
         )}
       </div>

@@ -150,7 +150,7 @@ title: Job Search
 acronym: job_search              # its key, as for a pipeline (§2): unique among your Apps, never changed
 icon: briefcase
 types:
-  Job:
+  job:
     title: Job offer             # what you read (default made from its key: Job)
     key: url                     # one entity per url
     titleField: title            # the field it is named by on its pages (default its key)
@@ -163,20 +163,26 @@ types:
       favorite: { type: yesno, mine: true }     # set by you; pipelines never write it
 ```
 
+- **Keys (M74-T4b2):** a type, a field (each part of a dotted one: `company.legal_name`), a stage's field and its
+  states are keyed as an App and a pipeline are, by acronyms: lowercase snake_case (`job`, `job_offer`, `due_date`,
+  `in_review`), at most 64 characters, never changed. Another form (`Job`, `dueDate`, `In review`) is refused, and the
+  check says so. Pipelines, pages and uses name them by these keys. An item `data.save` keeps fills a field only
+  under that exact key: what an API or a site gives (`dueDate`, `issuer.legalName`) is mapped to the type's keys
+  first (`data.map`), never matched by a guess (see `data.save`).
 - **Titles (M74-T4b1):** a type's `title` is what you read for it, a field's `label`, a stage's state's title under
-  `titles` (below); one without is shown by its key in words (`dueDate`: Due date). Changing one renames it and nothing
-  else. A type's `titleField` is the field an entity is named by: the link on its list, the heading of its page.
+  `titles` (below); one without is shown by its key in words (`due_date`: Due date). Changing one renames it and
+  nothing else. A type's `titleField` is the field an entity is named by: the link on its list, the heading of its page.
 - **Kinds:** `text`, `longtext`, `number`, `money` (with `currency`: the field holding its code), `date`,
   `datetime`, `url` (http(s) only), `email`, `yesno`, `enum` (with `values`), `list`, `file`, `image`, `ref` (with
   `to`, M55), `credential` (with `for`, M57). A field may be nested by a dotted name (`company.name`). `help` (any
   field) is a line under its input on the form: what to write there.
-- **References (M55):** `project: { type: ref, to: Project }` points at an entity of another type of the App: its form
+- **References (M55):** `project: { type: ref, to: project }` points at an entity of another type of the App: its form
   picks one from a list (by title), it holds that entity's key (`{{item.project}}` is the key), and a list can filter
   by it (`filters: [project]`, its choices the Projects). Only one that is there is saved. Deleting an entity others
   point at says how many first; they keep its key. Lists, pages and search show a ref by its entity's title (M56).
-- **Matching refs, lists of refs (M56):** `path: { type: ref, to: Path, match: project }` is picked only among the
+- **Matching refs, lists of refs (M56):** `path: { type: ref, to: path, match: project }` is picked only among the
   Paths whose `project` is the entry's (both refs to the same type); the form lists them once the project is chosen,
-  and the api refuses another's. `paths: { type: list, of: ref, to: Path }` holds several, in the order picked (the
+  and the api refuses another's. `paths: { type: list, of: ref, to: path }` holds several, in the order picked (the
   form moves them up and down); `{{item.paths}}` is their keys.
 - **Lists of text (M65):** `tags: { type: list, of: text }` holds free values (tags), typed one per line on the form.
   A save cleans rather than refuses: values trimmed, empty ones dropped, each kept once with its first spelling
@@ -190,7 +196,7 @@ types:
   `http.fetch` and `http.request` open only for a host the credential allows; it is never compared or sorted by.
 - **Fields shown by others (M56):** `when: { kind: secret }` (or `{ destination: [repository, environment] }`, by an
   enum or a yes/no field) puts a field on the form only while the others are so; it is required only then.
-- **Related lists (M55):** a view page's `related: [{ type: Entry, by: project, label, columns, filters, add: true }]`
+- **Related lists (M55):** a view page's `related: [{ type: entry, by: project, label, columns, filters, add: true }]`
   lists on a Project's page the Entries whose `project` is that Project, with their own filters; `add` adds one there,
   its `project` set and kept. M56: `add: [{ label: Add secret, set: { kind: secret } }, …]` gives a button each, its
   form with those fields set; `group: path` (an enum or a ref) shows a group for each value, or each entity (the
@@ -306,14 +312,14 @@ changes them:
 
 ```yaml
 pages:
-  - list: Bill
+  - list: bill
     menu: { label: Bills, icon: receipt }    # its tab; or menu: false (no tab)
     columns: [payee, amount, due, status]
     filters: [status, paid]                  # enum and yes/no fields
     sort: -due
     group: { by: due, period: month, totals: [amount] }   # a group per month, its amounts summed per currency
     removed: true                            # a Removed tab
-  - view: Bill
+  - view: bill
     sections:
       - { title: Payment, fields: [amount, due, status] }
     history: { collection: bill-amounts }    # a data.history collection, by the entity's key, as a chart
@@ -341,12 +347,12 @@ control. The filters and the search are kept in the list's link (`?f.tags=home&f
 opens the list already filtered.
 
 ```yaml
-  - list: Memo
+  - list: memo
     columns: [title, { field: tags, control: chips }]
     sources:
-      tags: { from: Memo, distinct: tags }                    # each tag in use, with a count
-      days: { from: Memo, distinct: "@firstSeen", by: day }   # a count per day a memo was added
-      open: { from: Task, where: [{ field: done, op: eq, value: false }], sort: due }
+      tags: { from: memo, distinct: tags }                    # each tag in use, with a count
+      days: { from: memo, distinct: "@firstSeen", by: day }   # a count per day a memo was added
+      open: { from: task, where: [{ field: done, op: eq, value: false }], sort: due }
     controls:
       - { control: chips, source: tags, filters: tags, multiple: true }
       - { control: calendar, source: days, filters: "@firstSeen" }
@@ -369,7 +375,7 @@ with the entity), shown only while its `when` holds.
 
 ```yaml
 types:
-  Job:
+  job:
     key: url
     stages:
       field: status
@@ -382,24 +388,24 @@ types:
     fields:
       url: { type: url, required: true }
       comments: { type: longtext, mine: true }
-  Company:
+  company:
     mine: true                               # you write it; its email may be a side effect's target
     key: name
     fields: { name: { type: text, required: true }, email: { type: email } }
-  Task:
+  task:
     key: title
     fields: { title: { type: text, required: true }, due: { type: date }, done: { type: yesno } }
 pages:
-  - form: Job
+  - form: job
     fields: [comments]
-  - list: Task
+  - list: task
     add: true                                # New on the list; a pipeline from Telegram adds them too
-  - form: Task
+  - form: task
     fields: [due, done]
-  - view: Job
+  - view: job
     actions:
       - { label: Apply, run: job_submit, when: { status: favorite }, confirm: "Apply to this job?" }
-  - list: Job
+  - list: job
     actions: [{ label: Check now, run: job_search_collect }]
 ```
 
@@ -422,7 +428,7 @@ included, and is a tab after the App's lists.
 
 ```yaml
 pages:
-  - report: Job
+  - report: job
     menu: { label: Job report, icon: chart }   # default: "Job report"
     date: "@firstSeen"
     periods: [90, 30, 365]
@@ -449,7 +455,7 @@ Ready-made Apps in [examples/apps/](../examples/apps/): Job Search, Bills, Price
 ([examples/apps/job-search.yaml](../examples/apps/job-search.yaml)) is filled by a job_board pipeline
 ([job_board](../examples/apps/job-search.yaml): `browser.extract` with a recipe like
 [recipes/example-jobs.yaml](../recipes/example-jobs.yaml), the agencies skipped, the rest scored, then `data.save` with
-`type: Job`) and by [application_replies](../examples/apps/job-search.yaml). Save the App before its
+`type: job`) and by [application_replies](../examples/apps/job-search.yaml). Save the App before its
 pipelines.
 
 **An App with its pipelines in one file.** **Export YAML** on an App writes this, and **Import YAML** reads it:
@@ -460,16 +466,16 @@ app:
   description: GitHub variables and secrets, kept here and synced when you press Sync
   icon: lock
   setup:                     # what to set up first: the checklist on the App's page (without it: what its steps need)
-    - { kind: entities, type: GitHubOwner, label: "A GitHub owner with its token" }
+    - { kind: entities, type: github_owner, label: "A GitHub owner with its token" }
 types: { ... }
 pages:
-  - view: Bundle
+  - view: bundle
     actions:
       - { label: Sync, run: sync }     # a pipeline of this file, by its key: its acronym
 pipelines:
   sync:
     title: Sync              # its title; its key is its acronym
-    trigger: { on: entity.action, type: Bundle }
+    trigger: { on: entity.action, type: bundle }
     steps: [ ... ]
 ```
 
@@ -502,8 +508,8 @@ name of its own:
 ```yaml
 uses:
   Bill:                                   # this App's name for it
-    from: { app: bills, type: Bill }      # the App, by its acronym, and the type it is
-    fields: [issuer, amount, currency, dueDate, month]
+    from: { app: bills, type: bill }      # the App, by its acronym, and the type it is
+    fields: [issuer, amount, currency, due_date, month]
     help: Your bills, for the monthly expense report
 ```
 
@@ -517,7 +523,7 @@ uses:
   use beside its types, with where it comes from and what reads it.
 - **Only the named fields** are read; name the key or the stage's field too when you need them. Never an encrypted,
   credential, file or image field: such a type doesn't fit.
-- **Reads only:** `data.read { type: Bill }` reads it, `where` and `sort` on its named fields. A change to another
+- **Reads only:** `data.read { type: bill }` reads it, `where` and `sort` on its named fields. A change to another
   App's entity goes through that App's own pipelines: `data.save` and `data.dedupe` refuse a use.
 - **Not chosen yet, or no longer fitting** (a field removed or made encrypted in the other App): `data.read` fails,
   saying so, and reads nothing. With `optional: true` the App works without it: not chosen, `data.read` gives no
@@ -527,8 +533,8 @@ uses:
   type of mine's are: `{{item.email}}` over its items may be `email.send`'s `to` or a check's address. Only a type where
   that field is mine (you typed it on its form) fits, checked at every run and when the other App changes: a Person's
   email you typed in Contacts may be Newsletter's recipient, an address a pipeline wrote there never.
-- **On pages:** a page's source may read a use (`sources: { bills: { from: Bill, sort: dueDate } }`), on its named
-  fields only, and a field may point at one (`bill: { type: ref, to: Bill }`): its choices on a form, its filter's
+- **On pages:** a page's source may read a use (`sources: { bills: { from: bill, sort: due_date } }`), on its named
+  fields only, and a field may point at one (`bill: { type: ref, to: bill }`): its choices on a form, its filter's
   values and the title shown for it are the chosen App's entities, and a save checks the bill is there. A ref, or a
   source listing a use's entities without naming its `id` and `display`, needs the chosen type's key and title among
   the use's fields (a ref holds the key and shows the title): a type without them doesn't fit. A ref to a use can't
@@ -604,8 +610,8 @@ steps:
 | `{ on: recipe.broken, site: jobs.example.com }` | A browser recipe stops matching its site | `site`, `recipe`, `version`, `reason`, `fixProposed` |
 | `{ on: email.classified, label: [interview] }` | An `email.classify` step labels an email | `label`, `reason`, `message` (the email) |
 | `{ on: flow.later }` | Another pipeline's `flow.later` fires | `data`, `key`, `scheduledAt`, `scheduledByRunId` |
-| `{ on: entity.changed, type: Job, field: salary, stage: interview }` | An entity of the pipeline's App is added or changed, by another pipeline or by you (`field`: only changes of it; `stage`: only a move into it) | `app`, `type`, `key`, `item`, `before` (null when added), `changed` (field names), `by`, `stage` (`from`, `to`, or null) |
-| `{ on: entity.action, type: Job }` | An entity's button on its page | `app`, `type`, `key`, `item`, `action` |
+| `{ on: entity.changed, type: job, field: salary, stage: interview }` | An entity of the pipeline's App is added or changed, by another pipeline or by you (`field`: only changes of it; `stage`: only a move into it) | `app`, `type`, `key`, `item`, `before` (null when added), `changed` (field names), `by`, `stage` (`from`, `to`, or null) |
+| `{ on: entity.action, type: job }` | An entity's button on its page | `app`, `type`, `key`, `item`, `action` |
 | `{ on: telegram.command, command: task, description: "Add a task" }` | You send `/task Buy milk` to the Storm bot, maybe as a photo's or a file's caption (M49). Only while the pipeline is on; a command is one pipeline's (switching on a second with it is refused, with a name to use instead); it is in the bot's menu with its `description`. Never one of the bot's own (`/run`, `/inbox`, …) | `command`, `text` (what follows it: data, never a target), `file` (a photo or file sent with it, for `file.keep`'s `telegram`; null without one), `messageId`, `sentAt` |
 | `{ webhook: hmac-sha256 }` or `{ webhook: token }` | An HTTP call from the internet (GitHub-style signature, or a bearer token) | `body`, `event`, `receivedAt` |
 
@@ -625,7 +631,7 @@ Each step lists what it does, its main inputs (defaults in brackets) and its out
 ### 4.1 Data
 
 #### `data.dedupe`
-Removes items whose `key` repeats, keeping the first. With `againstType: Job` (a type of the pipeline's App, M33) it
+Removes items whose `key` repeats, keeping the first. With `againstType: job` (a type of the pipeline's App, M33) it
 also drops the items already kept as entities of it, so each comes through once. With `againstCollection` (M71), the
 items already saved in that collection of yours by `data.save` (the same `key`), removed ones too.
 - In: `from` (list), `key`, `againstType` (optional), `againstCollection` (optional).
@@ -634,7 +640,7 @@ items already saved in that collection of yours by `data.save` (the same `key`),
 ```yaml
 - id: fresh
   type: data.dedupe
-  with: { from: "{{search.items}}", key: url, againstType: Job }
+  with: { from: "{{search.items}}", key: url, againstType: job }
 ```
 
 #### `data.filter`
@@ -660,6 +666,10 @@ Saves items and says what changed since the last save, with `collection` or `typ
   `complete: true` means the items are the whole list, so saved items missing from it go to `removed`.
 - **With `type`** (a type of the pipeline's App, §2.5): as entities, by the type's key; each field as its kind, your
   (`mine`) fields never written. `fields` and `complete` as with a collection; `key` and `collection` aren't taken.
+  An item's keys fill the fields of exactly those names (M74-T4b2); a key of another shape fills nothing and is kept
+  as it came, and where it would be a field's (`dueDate` for `due_date`) the item's `invalid` problems say so:
+  `due_date isn't given: the item has "dueDate"; map it to due_date before the save (data.map)`. The key field given
+  only so: the item isn't saved.
   `stage` (M33) moves every item to that stage, as the type's moves allow a pipeline (`stage: skipped` for the agencies).
   All its items or none (M72). It never runs during a save of the App: one waits for the other, and it saves by the
   App as it is then; after a wait of 11 minutes it fails, with nothing saved (a save of an App takes 10 at most).
@@ -694,7 +704,7 @@ the App uses (`uses:`, §2.5): from the App you chose for it, only the fields th
 # Every Monday: your favourite jobs, the best paid first
 - id: favourites
   type: data.read
-  with: { type: Job, where: [{ field: favorite, op: eq, value: true }], sort: -salary, limit: 10 }
+  with: { type: job, where: [{ field: favorite, op: eq, value: true }], sort: -salary, limit: 10 }
 ```
 
 #### `data.history`
@@ -859,7 +869,7 @@ and output as `http.check` (without status and certificate). Ping works in the D
 # Your Monitors (Server ops), checked every five minutes: examples/apps/server-ops.yaml
 - id: web
   type: data.read
-  with: { type: Monitor, where: [{ field: kind, op: eq, value: http }] }
+  with: { type: monitor, where: [{ field: kind, op: eq, value: http }] }
 - id: check
   type: http.check
   forEach: "{{web.items}}"
@@ -1064,7 +1074,7 @@ the one the messages were read from. Put `email.classify` first, so only the ema
   forEach: "{{files.messages}}"
   with:
     content: "{{item}}"
-    fields: { amount: "the total to pay, as a number", dueDate: "the date to pay by, YYYY-MM-DD" }
+    fields: { amount: "the total to pay, as a number", due_date: "the date to pay by, YYYY-MM-DD" }
 ```
 
 #### `email.classify` 🧠
@@ -1575,12 +1585,12 @@ else, while it ran (M72).
 - id: keep
   type: file.keep
   forEach: "{{receipts.kept}}"
-  with: { type: Paper, field: document, message: "{{item}}" }
+  with: { type: paper, field: document, message: "{{item}}" }
 - id: save
   type: data.save
   forEach: "{{receipts.kept}}"
   with:
-    type: Paper
+    type: paper
     items: [{ title: "{{item.subject}}", document: "{{keep.first}}" }]   # this email's file
 ```
 
@@ -1660,7 +1670,7 @@ Cancels the starts `flow.later` scheduled with `key` that haven't started yet.
 # 7 days after you apply, a reminder, unless the employer answers first (application_replies moves the Job)
 title: Follow-up after applying
 app: job_search
-trigger: { on: entity.changed, type: Job, stage: applied }
+trigger: { on: entity.changed, type: job, stage: applied }
 steps:
   - id: later
     type: flow.later

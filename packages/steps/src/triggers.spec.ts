@@ -7,8 +7,8 @@ describe("example trigger data for dry runs", () => {
     { on: "recipe.broken", site: "dev.bg" },
     { on: "email.classified", label: ["interview"] },
     { on: "flow.later" },
-    { on: "entity.changed", type: "Job", field: "salary" },
-    { on: "entity.action", type: "Job" },
+    { on: "entity.changed", type: "job", field: "salary" },
+    { on: "entity.action", type: "job" },
     { on: "telegram.command", command: "task" },
     { webhook: "token" },
   ];
@@ -33,7 +33,7 @@ describe("example trigger data for dry runs", () => {
     const TRIPS = [
       "title: Trips",
       "types:",
-      "  Trip:",
+      "  trip:",
       "    key: name",
       "    stages: { field: status, initial: planned, states: [planned, booked], moves: [{ from: planned, to: [booked], by: [me] }] }",
       "    fields:",
@@ -41,13 +41,13 @@ describe("example trigger data for dry runs", () => {
       "      destination: { type: text }",
       "      notes: { type: longtext, mine: true }",
     ].join("\n");
-    const trip = { app: "Trips", appSource: TRIPS, type: "Trip", key: "Lisbon", value: { name: "Lisbon", destination: "Lisbon" }, mine: { notes: "window seat" }, stage: "booked" };
+    const trip = { app: "Trips", appSource: TRIPS, type: "trip", key: "Lisbon", value: { name: "Lisbon", destination: "Lisbon" }, mine: { notes: "window seat" }, stage: "booked" };
 
     it("an entity trigger gets the item, its fields of mine and its stage, valid against the event's schema", () => {
-      const changed = exampleTriggerData({ on: "entity.changed", type: "Trip" }, { entity: trip });
+      const changed = exampleTriggerData({ on: "entity.changed", type: "trip" }, { entity: trip });
       expect(changed).toEqual({
         app: "Trips",
-        type: "Trip",
+        type: "trip",
         key: "Lisbon",
         item: { name: "Lisbon", destination: "Lisbon", notes: "window seat", status: "booked" },
         before: null,
@@ -55,16 +55,16 @@ describe("example trigger data for dry runs", () => {
         by: "me",
         stage: null,
       });
-      expect(triggerDataSchema({ on: "entity.changed", type: "Trip" })!.safeParse(changed).error).toBeUndefined();
-      expect(exampleTriggerData({ on: "entity.changed", type: "Trip", field: "destination", stage: "booked" }, { entity: trip })).toMatchObject({
+      expect(triggerDataSchema({ on: "entity.changed", type: "trip" })!.safeParse(changed).error).toBeUndefined();
+      expect(exampleTriggerData({ on: "entity.changed", type: "trip", field: "destination", stage: "booked" }, { entity: trip })).toMatchObject({
         changed: ["destination"],
         stage: { from: null, to: "booked" },
       });
-      const action = exampleTriggerData({ on: "entity.action", type: "Trip" }, { entity: trip });
+      const action = exampleTriggerData({ on: "entity.action", type: "trip" }, { entity: trip });
       expect(action).toMatchObject({ key: "Lisbon", item: { destination: "Lisbon" }, action: "Example" });
-      expect(triggerDataSchema({ on: "entity.action", type: "Trip" })!.safeParse(action).error).toBeUndefined();
+      expect(triggerDataSchema({ on: "entity.action", type: "trip" })!.safeParse(action).error).toBeUndefined();
       // An item of another type isn't the one it watches: the example.
-      expect(exampleTriggerData({ on: "entity.changed", type: "Booking" }, { entity: trip })).toMatchObject({ key: "example", item: {} });
+      expect(exampleTriggerData({ on: "entity.changed", type: "booking" }, { entity: trip })).toMatchObject({ key: "example", item: {} });
     });
 
     it("flow.later gets the data a start was scheduled with", () => {

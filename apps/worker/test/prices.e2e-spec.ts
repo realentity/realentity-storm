@@ -121,11 +121,11 @@ describe("examples/apps/prices.yaml", () => {
   });
 
   /** A Product of the user's, as its form keeps it: the name is its key, the rest `mine`. */
-  const product = (name: string, fields: { targetPrice?: number; currency?: string; enabled?: boolean } = {}) =>
-    db.client.dataEntity.create({ data: { appId, type: "Product", key: name, value: { name }, mine: fields } });
+  const product = (name: string, fields: { target_price?: number; currency?: string; enabled?: boolean } = {}) =>
+    db.client.dataEntity.create({ data: { appId, type: "product", key: name, value: { name }, mine: fields } });
   const shop = (name: string, productName: string, url: string, variant?: string) =>
-    db.client.dataEntity.create({ data: { appId, type: "Shop", key: name, value: { name }, mine: { product: productName, url, ...(variant ? { variant } : {}) } } });
-  const offers = () => db.client.dataEntity.findMany({ where: { appId, type: "Offer" }, orderBy: { key: "asc" } });
+    db.client.dataEntity.create({ data: { appId, type: "shop", key: name, value: { name }, mine: { product: productName, url, ...(variant ? { variant } : {}) } } });
+  const offers = () => db.client.dataEntity.findMany({ where: { appId, type: "offer" }, orderBy: { key: "asc" } });
   /** A run to its end; what it told on Telegram. */
   const check = async (dryRun = false): Promise<string[]> => {
     const before = telegram.calls.length;
@@ -141,7 +141,7 @@ describe("examples/apps/prices.yaml", () => {
   it("tells only news: a new low, crossing the target once, back in stock; names the cheapest shop; nothing when nothing changed", async () => {
     shops.set("one.localhost", "/jacket", 320);
     shops.set("two.localhost", "/p/7", 330);
-    await product("Jacket", { targetPrice: 300, currency: "EUR" });
+    await product("Jacket", { target_price: 300, currency: "EUR" });
     await shop("Jacket at one", "Jacket", shops.url("one.localhost", "/jacket"));
     await shop("Jacket at two", "Jacket", shops.url("two.localhost", "/p/7"));
 
@@ -152,7 +152,7 @@ describe("examples/apps/prices.yaml", () => {
     expect(await db.client.dataPoint.count()).toBe(2);
     // An Offer per shop, keyed by the product and the address; the addresses are mine, so no allowedDomains.
     expect((await offers()).map((o) => [o.key, o.value])).toEqual([
-      [`Jacket | ${shops.url("one.localhost", "/jacket")}`, expect.objectContaining({ product: "Jacket", shop: `one.localhost`, price: 320, currency: "EUR", inStock: true })],
+      [`Jacket | ${shops.url("one.localhost", "/jacket")}`, expect.objectContaining({ product: "Jacket", shop: `one.localhost`, price: 320, currency: "EUR", in_stock: true })],
       [`Jacket | ${shops.url("two.localhost", "/p/7")}`, expect.objectContaining({ price: 330 })],
     ]);
 
@@ -180,7 +180,7 @@ describe("examples/apps/prices.yaml", () => {
     ]);
 
     // A shop the user removed: its Offer goes.
-    await db.client.dataEntity.deleteMany({ where: { appId, type: "Shop", key: "Jacket at two" } });
+    await db.client.dataEntity.deleteMany({ where: { appId, type: "shop", key: "Jacket at two" } });
     await check();
     expect((await offers()).map((o) => o.removedAt === null)).toEqual([true, false]);
   });
@@ -198,7 +198,7 @@ describe("examples/apps/prices.yaml", () => {
     expect(shops.requested).not.toContain("one.localhost/x");
 
     // The page has no variants: the one asked for is a problem, with no price before it.
-    const jacket = await db.client.dataEntity.findFirstOrThrow({ where: { appId, type: "Offer", key: `Jacket | ${shops.url("one.localhost", "/jacket")} | size: M, color: Black` } });
+    const jacket = await db.client.dataEntity.findFirstOrThrow({ where: { appId, type: "offer", key: `Jacket | ${shops.url("one.localhost", "/jacket")} | size: M, color: Black` } });
     expect(jacket.value).toMatchObject({ variant: "size: M, color: Black", problem: expect.stringMatching(/no variant with size M, color Black/) as string });
     expect(jacket.value).not.toHaveProperty("price");
 
@@ -209,13 +209,13 @@ describe("examples/apps/prices.yaml", () => {
       "Prices: can't read Jacket at one.localhost: no variant with size M, color Black (the variants have no size; the variants have no color); " +
         "Kettle at one.localhost: the page is gone (404)",
     ]);
-    const kettle = await db.client.dataEntity.findFirstOrThrow({ where: { appId, type: "Offer", key: `Kettle | ${shops.url("one.localhost", "/kettle")}` } });
+    const kettle = await db.client.dataEntity.findFirstOrThrow({ where: { appId, type: "offer", key: `Kettle | ${shops.url("one.localhost", "/kettle")}` } });
     expect(kettle.value).toMatchObject({ price: 49.9, problem: "the page is gone (404)" });
 
     // M72-T7e: back, the problem goes (data.save keeps a field an item leaves out, so it sends null).
     shops.set("one.localhost", "/kettle", 47.5);
     await check();
-    const back = await db.client.dataEntity.findFirstOrThrow({ where: { appId, type: "Offer", key: `Kettle | ${shops.url("one.localhost", "/kettle")}` } });
+    const back = await db.client.dataEntity.findFirstOrThrow({ where: { appId, type: "offer", key: `Kettle | ${shops.url("one.localhost", "/kettle")}` } });
     expect(back.value).toMatchObject({ price: 47.5, priced: true });
     expect(back.value).not.toHaveProperty("problem");
   });

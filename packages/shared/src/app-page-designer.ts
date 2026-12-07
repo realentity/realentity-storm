@@ -42,7 +42,7 @@ export function setPageProperty(source: string, kind: PageKind, type: string, pr
   });
 }
 
-/** A page written out, as its default is: `- list: Bill`, to be changed. */
+/** A page written out, as its default is: `- list: bill`, to be changed. */
 export function addPage(source: string, kind: PageKind, type: string): string {
   return editAppSource(source, (document) => {
     if (pageOf(document, kind, type)) throw new Error(`${type} already has a ${kind} page`);

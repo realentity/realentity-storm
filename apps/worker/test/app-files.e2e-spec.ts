@@ -23,7 +23,7 @@ jest.setTimeout(60_000);
 const PAPERS = `
 title: Papers
 types:
-  Paper:
+  paper:
     key: title
     fields:
       title: { type: text, required: true }
@@ -31,7 +31,7 @@ types:
       scan: { type: image }
       receipt: { type: file }
 pages:
-  - list: Paper
+  - list: paper
     add: true
 `;
 
@@ -117,15 +117,15 @@ describe("an App's files in pipelines", () => {
     attachments: names.map((filename) => ({ filename, contentType: "application/octet-stream", size: 1 })),
   });
   const keep = (field: string, input: Record<string, unknown>, dryRun = false) =>
-    new FileKeepStep(db.client, store, mail, new ArtifactStore(artifactsDir)).execute({ type: "Paper", field, mailbox: "INBOX", max: 5, ...input }, context(dryRun)) as Promise<{
+    new FileKeepStep(db.client, store, mail, new ArtifactStore(artifactsDir)).execute({ type: "paper", field, mailbox: "INBOX", max: 5, ...input }, context(dryRun)) as Promise<{
       files: { id: string; name: string; mime: string }[];
       first: { id: string; name: string } | null;
       found: number;
       skipped: { name: string; reason: string }[];
     }>;
   const save = (items: unknown[]) =>
-    new SaveStep(db.client, root).execute({ type: "Paper", items, complete: false }, context()) as Promise<{ invalid: { key: string; problems: string[] }[] }>;
-  const paper = (title: string) => db.client.dataEntity.findUniqueOrThrow({ where: { appId_type_key: { appId, type: "Paper", key: title } } });
+    new SaveStep(db.client, root).execute({ type: "paper", items, complete: false }, context()) as Promise<{ invalid: { key: string; problems: string[] }[] }>;
+  const paper = (title: string) => db.client.dataEntity.findUniqueOrThrow({ where: { appId_type_key: { appId, type: "paper", key: title } } });
   const stored = async () => (await readdir(join(root, "app-files")).catch(() => [])).filter((f) => !f.endsWith(".thumb.webp")).length;
 
   it("keeps an email's attachments by content, attaches them on save, keeps them on a save without them, and releases a replaced one", async () => {
@@ -151,8 +151,8 @@ describe("an App's files in pipelines", () => {
       { title: "Oven", scan: scans.first, receipt: scans.first },
     ]);
     expect(result.invalid).toEqual([
-      { key: "Oven", saved: true, problems: ["scan isn't a file file.keep kept for Paper.scan"] },
-      { key: "Oven", saved: true, problems: ["receipt isn't a file file.keep kept for Paper.receipt"] },
+      { key: "Oven", saved: true, problems: ["scan isn't a file file.keep kept for paper.scan"] },
+      { key: "Oven", saved: true, problems: ["receipt isn't a file file.keep kept for paper.receipt"] },
     ]);
     expect((await paper("Washing machine")).value).toEqual({ title: "Washing machine", scan: scans.files[0], receipt: receipts.files[0] });
     expect((await paper("Oven")).value).toEqual({ title: "Oven" });

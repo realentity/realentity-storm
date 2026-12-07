@@ -83,7 +83,7 @@ test("a pipeline's own slot moved to its App: shown as the App's, set on the App
   const id = Date.now().toString(36);
   const app = unique("Status board");
   const created = await page.request.post("/api/apps", {
-    data: { source: `title: ${app}\ntypes:\n  Check:\n    key: id\n    fields: { id: { type: text } }\n` },
+    data: { source: `title: ${app}\ntypes:\n  check:\n    key: id\n    fields: { id: { type: text } }\n` },
   });
   expect(created.status(), await created.text()).toBe(201);
   const pipeline = await createPipeline(
@@ -117,7 +117,7 @@ test("an App's slot only on the pipelines that use it: one that doesn't switches
   const app = unique("Watch");
   const created = await page.request.post("/api/apps", {
     data: {
-      source: `title: ${app}\ntypes:\n  Check:\n    key: id\n    fields: { id: { type: text } }\nneeds:\n  database: { kind: credential, type: database, for: ${host}, label: "The database to check" }\n`,
+      source: `title: ${app}\ntypes:\n  check:\n    key: id\n    fields: { id: { type: text } }\nneeds:\n  database: { kind: credential, type: database, for: ${host}, label: "The database to check" }\n`,
     },
   });
   expect(created.status(), await created.text()).toBe(201);

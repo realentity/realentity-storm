@@ -10,7 +10,7 @@ import type request from "supertest";
 import { PipelinesService } from "../src/pipelines/pipelines.service";
 import { createTestApp, type TestApp } from "./support/test-app";
 
-const appSource = (name: string, type = "Book") => `title: ${name}
+const appSource = (name: string, type = "book") => `title: ${name}
 icon: book
 types:
   ${type}:
@@ -64,7 +64,7 @@ describe("a pipeline's App, by id", () => {
     const reading = await newApp(appSource("Reading list"));
     const feed = await newPipeline(pipelineSource("reading_list"));
     await agent.put(`/api/apps/${reading.appId}`).send({ source: appSource("Books") }).expect(200);
-    const other = await newApp(appSource("Reading list", "Novel"));
+    const other = await newApp(appSource("Reading list", "novel"));
     expect(other.acronym).toBe("reading_list_2");
 
     await save(feed.pipelineId, pipelineSource("reading_list", "Second")).expect(201);

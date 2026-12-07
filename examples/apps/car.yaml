@@ -11,11 +11,11 @@ app:
     on the list, a message a month and a week before (or 1 000 km before a service), and each date in
     your calendar. No LLM.
   setup:
-    - { kind: entities, type: Paper, label: "Your car's papers, added on its page" }
+    - { kind: entities, type: paper, label: "Your car's papers, added on its page" }
     - { kind: telegram, label: "Telegram, to tell you what runs out" }
     - { kind: google-calendar, label: "Google Calendar, for the dates" }
 types:
-  Vehicle:
+  vehicle:
     mine: true
     key: name
     fields:
@@ -25,7 +25,7 @@ types:
       year: { type: number }
       mileage: { type: number, label: km }        # update it now and then: a service due at a mileage reads it
       notes: { type: longtext }
-  Paper:
+  paper:
     mine: true
     key: name
     fields:
@@ -33,22 +33,22 @@ types:
       vehicle: { type: text }                     # the Vehicle's name
       kind: { type: enum, values: [insurance, inspection, vignette, tax, registration, licence, service, other] }
       expires: { type: date, label: Until }       # renewed: move it on; the reminders start over
-      dueKm: { type: number, label: Due at km }   # a service due at a mileage
+      due_km: { type: number, label: Due at km }   # a service due at a mileage
       cost: { type: money, currency: currency }
       currency: { type: text }
       provider: { type: text }
       notes: { type: longtext }
 pages:
-  - list: Paper
+  - list: paper
     menu: { label: Car papers, icon: car }
-    columns: [name, kind, { field: expires, due: { days: 30 } }, dueKm, cost, provider]
+    columns: [name, kind, { field: expires, due: { days: 30 } }, due_km, cost, provider]
     filters: [kind]
     sort: expires
     group: { by: vehicle, totals: [cost] }
-  - view: Paper
+  - view: paper
     sections:
-      - { title: Paper, fields: [vehicle, kind, expires, dueKm, cost, provider, notes] }
-  - list: Vehicle
+      - { title: Paper, fields: [vehicle, kind, expires, due_km, cost, provider, notes] }
+  - list: vehicle
     menu: { label: Vehicles, icon: car }
     columns: [name, plate, model, year, mileage]
 
@@ -64,10 +64,10 @@ pipelines:
     steps:
       - id: papers
         type: data.read
-        with: { type: Paper, limit: 200 }
+        with: { type: paper, limit: 200 }
       - id: vehicles
         type: data.read
-        with: { type: Vehicle, limit: 50 }
+        with: { type: vehicle, limit: 50 }
       - id: left
         type: data.map
         with:
@@ -85,8 +85,8 @@ pipelines:
                   "label": vehicle ? name & " (" & vehicle & ")" : name,
                   "expires": expires,
                   "daysLeft": expires ? $floor(($toMillis(expires) - $t) / (24 * 60 * 60 * 1000)),
-                  "dueKm": dueKm,
-                  "kmLeft": dueKm and $v.mileage ? dueKm - $v.mileage
+                  "due_km": due_km,
+                  "kmLeft": due_km and $v.mileage ? due_km - $v.mileage
                 }
               )
             )
@@ -110,7 +110,7 @@ pipelines:
       - id: service
         type: notify.telegram
         forEach: "{{km.crossed}}"
-        with: { text: "{{item.label}} is due at {{item.dueKm}} km: {{item.kmLeft}} km to go." }
+        with: { text: "{{item.label}} is due at {{item.due_km}} km: {{item.kmLeft}} km to go." }
       - id: renewed
         type: notify.telegram
         forEach: "{{month.cleared}}"
@@ -122,7 +122,7 @@ pipelines:
     # made again.
     title: Paper in calendar
     description: A car paper's expiry date goes into your calendar.
-    trigger: { on: entity.changed, type: Paper, field: expires }
+    trigger: { on: entity.changed, type: paper, field: expires }
     steps:
       - id: ahead
         type: data.map

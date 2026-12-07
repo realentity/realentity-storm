@@ -104,12 +104,12 @@ describe("examples/apps/meetings.yaml", () => {
   });
 
   const meeting = async () => {
-    const row = await db.client.dataEntity.findUnique({ where: { appId_type_key: { appId, type: "Meeting", key: THREAD } } });
+    const row = await db.client.dataEntity.findUnique({ where: { appId_type_key: { appId, type: "meeting", key: THREAD } } });
     return row && { item: entityItem(row.value, row.mine), stage: row.stage };
   };
   const proposedOne = () =>
     db.client.dataEntity.create({
-      data: { appId, type: "Meeting", key: THREAD, value: { threadId: THREAD, subject: "Can we meet?", name: "Ana", email: "ana@client.example", proposedAt: "2026-11-18T09:00:00.000Z" }, stage: "proposed" },
+      data: { appId, type: "meeting", key: THREAD, value: { thread_id: THREAD, subject: "Can we meet?", name: "Ana", email: "ana@client.example", proposed_at: "2026-11-18T09:00:00.000Z" }, stage: "proposed" },
     });
   const finish = async (runId: string) => {
     const status = await runner.advance(runId);
@@ -165,7 +165,7 @@ describe("examples/apps/meetings.yaml", () => {
     expect(steps.create.calls).toHaveLength(1);
     expect(await meeting()).toMatchObject({
       stage: "booked",
-      item: { start: "2026-11-25T09:00:00.000Z", link: "https://calendar.example/ev-1", proposedAt: "2026-11-18T09:00:00.000Z", email: "ana@client.example" },
+      item: { start: "2026-11-25T09:00:00.000Z", link: "https://calendar.example/ev-1", proposed_at: "2026-11-18T09:00:00.000Z", email: "ana@client.example" },
     });
   });
 
@@ -194,6 +194,6 @@ describe("examples/apps/meetings.yaml", () => {
     await approveAll(runId);
     await finish(runId);
     expect(steps.send.calls.map((c) => c.to)).toEqual(["ana@client.example"]);
-    expect(await meeting()).toMatchObject({ stage: "proposed", item: { proposedAt: "2026-11-18T09:00:00.000Z", nudgedAt: expect.any(String) as string } });
+    expect(await meeting()).toMatchObject({ stage: "proposed", item: { proposed_at: "2026-11-18T09:00:00.000Z", nudged_at: expect.any(String) as string } });
   });
 });

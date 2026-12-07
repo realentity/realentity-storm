@@ -1,4 +1,4 @@
-import { type AppUsesRequest, type AppUseView } from "@realentity/storm-shared";
+import { titleFromAcronym, type AppUsesRequest, type AppUseView } from "@realentity/storm-shared";
 import { IconDatabaseShare } from "@tabler/icons-react";
 import { useState } from "react";
 import { Link } from "react-router-dom";
@@ -50,14 +50,14 @@ export function UsesCard({ load, save }: Readonly<{ load: () => Promise<AppUseVi
           return (
             <div key={view.name} className="list-group-item" data-testid={`use-${view.name}`}>
               <div className="d-flex align-items-baseline gap-2 mb-1">
-                <span className="fw-bold">{view.name}</span>
+                <span className="fw-bold">{titleFromAcronym(view.name)}</span>
                 {view.use.optional && (
                   <span className="badge bg-secondary-lt" data-testid={`use-optional-${view.name}`}>
                     optional
                   </span>
                 )}
                 <span className="text-secondary small">
-                  as {view.use.from.app} › {view.use.from.type}: {view.use.fields.join(", ")}
+                  as {view.use.from.app} › {titleFromAcronym(view.use.from.type)}: {view.use.fields.join(", ")}
                 </span>
                 {/* M66-T6: what it may send to or check: fields I typed there. */}
                 {view.use.mine && (
@@ -80,7 +80,7 @@ export function UsesCard({ load, save }: Readonly<{ load: () => Promise<AppUseVi
                 </option>
                 {options.map((f) => (
                   <option key={valueOf(f)} value={valueOf(f)}>
-                    {f.app} › {f.type}
+                    {f.app} › {titleFromAcronym(f.type)}
                   </option>
                 ))}
               </select>
@@ -91,7 +91,7 @@ export function UsesCard({ load, save }: Readonly<{ load: () => Promise<AppUseVi
               )}
               {options.length === 0 && (
                 <div className="small mt-1">
-                  <Link to="/examples">Install an App</Link> with a {view.use.from.type} type first.
+                  <Link to="/examples">Install an App</Link> with a {titleFromAcronym(view.use.from.type)} type first.
                 </div>
               )}
             </div>

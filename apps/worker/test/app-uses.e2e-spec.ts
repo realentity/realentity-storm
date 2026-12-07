@@ -15,18 +15,18 @@ import { catalog, createVersion } from "./support/test-steps";
 const BILLS = `
 title: Bills
 types:
-  Bill:
-    key: billKey
+  bill:
+    key: bill_key
     stages:
       field: status
       initial: due
       states: [due, paid]
       moves: [{ from: due, to: [paid] }]
     fields:
-      billKey: { type: text }
+      bill_key: { type: text }
       issuer: { type: text }
       amount: { type: money }
-      dueDate: { type: date }
+      due_date: { type: date }
       account: { type: text }
       note: { type: longtext, mine: true }
       secret: { type: longtext, encrypted: true }
@@ -35,13 +35,13 @@ types:
 const REPORT = `
 title: Report
 types:
-  Expense:
+  expense:
     key: id
     fields: { id: { type: text } }
 uses:
-  Bill:
-    from: { app: bills, type: Bill }
-    fields: [issuer, amount, dueDate, status, note]
+  bill:
+    from: { app: bills, type: bill }
+    fields: [issuer, amount, due_date, status, note]
 `;
 
 // M66-I2, S1: data.read of a use reads the App chosen for it, only the declared fields; nothing else, never another's
@@ -64,13 +64,13 @@ describe("data.read through a use (M66)", () => {
     return row.appId;
   };
   const bill = (appId: string, key: string, value: Record<string, string | number>, stage: string, mine: Record<string, string> = {}) =>
-    db.client.dataEntity.create({ data: { appId, type: "Bill", key, value: { billKey: key, ...value }, mine, stage } });
+    db.client.dataEntity.create({ data: { appId, type: "bill", key, value: { bill_key: key, ...value }, mine, stage } });
 
   beforeEach(async () => {
     billsId = await app(BILLS);
     reportId = await app(REPORT);
-    await bill(billsId, "power-11", { issuer: "Power Co", amount: 82.4, dueDate: "2026-11-20", account: "BG00 1111", secret: "sealed-not-read" }, "paid", { note: "Paid late" });
-    await bill(billsId, "water-11", { issuer: "Water Co", amount: 21, dueDate: "2026-11-25", account: "BG00 2222" }, "due");
+    await bill(billsId, "power-11", { issuer: "Power Co", amount: 82.4, due_date: "2026-11-20", account: "BG00 1111", secret: "sealed-not-read" }, "paid", { note: "Paid late" });
+    await bill(billsId, "water-11", { issuer: "Water Co", amount: 21, due_date: "2026-11-25", account: "BG00 2222" }, "due");
   });
 
   afterEach(async () => {
@@ -95,17 +95,17 @@ describe("data.read through a use (M66)", () => {
     attention: NO_ATTENTION,
   });
   const read = (input: Record<string, unknown> = {}) =>
-    new ReadStep(db.client).execute(catalog.get("data.read")!.input.parse({ type: "Bill", ...input }), context()) as Promise<{
+    new ReadStep(db.client).execute(catalog.get("data.read")!.input.parse({ type: "bill", ...input }), context()) as Promise<{
       items: Record<string, unknown>[];
       count: number;
     }>;
-  const choose = (sourceAppId: string, sourceType = "Bill") =>
-    db.client.appUse.create({ data: { appId: reportId, name: "Bill", sourceAppId, sourceType } });
+  const choose = (sourceAppId: string, sourceType = "bill") =>
+    db.client.appUse.create({ data: { appId: reportId, name: "bill", sourceAppId, sourceType } });
 
   it("not chosen yet: refused, saying where to choose it; an optional use reads nothing instead, until it no longer fits", async () => {
-    await expect(read()).rejects.toThrow("Bill isn't chosen yet: choose which of your Apps it comes from, on Report's page");
+    await expect(read()).rejects.toThrow("bill isn't chosen yet: choose which of your Apps it comes from, on Report's page");
     const version = await db.client.appVersion.create({
-      data: { appId: reportId, version: 2, definition: {}, source: REPORT.replace("fields: [issuer, amount, dueDate, status, note]", "fields: [issuer, amount]\n    optional: true") },
+      data: { appId: reportId, version: 2, definition: {}, source: REPORT.replace("fields: [issuer, amount, due_date, status, note]", "fields: [issuer, amount]\n    optional: true") },
     });
     await db.client.app.update({ where: { appId: reportId }, data: { currentVersionId: version.appVersionId } });
     expect(await read()).toEqual({ items: [], count: 0 });
@@ -114,19 +114,19 @@ describe("data.read through a use (M66)", () => {
     expect((await read()).count).toBe(2);
     const owner = await db.client.appVersion.create({ data: { appId: billsId, version: 2, definition: {}, source: BILLS.replace("      amount: { type: money }\n", "") } });
     await db.client.app.update({ where: { appId: billsId }, data: { currentVersionId: owner.appVersionId } });
-    await expect(read()).rejects.toThrow('Bills › Bill no longer fits Bill: it has no field "amount"');
+    await expect(read()).rejects.toThrow('Bills › bill no longer fits bill: it has no field "amount"');
   });
 
   it("reads the chosen App's entities with only the declared fields, my fields and the stage among them", async () => {
     await choose(billsId);
-    const { items, count } = await read({ sort: "dueDate" });
+    const { items, count } = await read({ sort: "due_date" });
     expect(count).toBe(2);
     expect(items).toEqual([
-      { issuer: "Power Co", amount: 82.4, dueDate: "2026-11-20", status: "paid", note: "Paid late" },
-      { issuer: "Water Co", amount: 21, dueDate: "2026-11-25", status: "due" },
+      { issuer: "Power Co", amount: 82.4, due_date: "2026-11-20", status: "paid", note: "Paid late" },
+      { issuer: "Water Co", amount: 21, due_date: "2026-11-25", status: "due" },
     ]);
     // Never what it didn't declare: the key, the account, an encrypted field.
-    for (const item of items) for (const field of ["billKey", "account", "secret"]) expect(item).not.toHaveProperty(field);
+    for (const item of items) for (const field of ["bill_key", "account", "secret"]) expect(item).not.toHaveProperty(field);
     expect((await read({ where: [{ field: "status", op: "eq", value: "due" }] })).items.map((i) => i.issuer)).toEqual(["Water Co"]);
   });
 
@@ -135,15 +135,15 @@ describe("data.read through a use (M66)", () => {
     const other = await app(nested.replace("title: Bills", "title: Nested bills"));
     await db.client.app.update({ where: { appId: reportId }, data: {} });
     const version = await db.client.appVersion.create({
-      data: { appId: reportId, version: 2, definition: {}, source: REPORT.replace("fields: [issuer, amount, dueDate, status, note]", "fields: [issuer, contact.email]") },
+      data: { appId: reportId, version: 2, definition: {}, source: REPORT.replace("fields: [issuer, amount, due_date, status, note]", "fields: [issuer, contact.email]") },
     });
     await db.client.app.update({ where: { appId: reportId }, data: { currentVersionId: version.appVersionId } });
     await db.client.dataEntity.create({
-      data: { appId: other, type: "Bill", key: "a", value: { billKey: "a", issuer: "First", contact: { email: "billing@first.example", phone: "0888" } }, firstSeenAt: new Date("2026-11-01") },
+      data: { appId: other, type: "bill", key: "a", value: { bill_key: "a", issuer: "First", contact: { email: "billing@first.example", phone: "0888" } }, firstSeenAt: new Date("2026-11-01") },
     });
-    await db.client.dataEntity.create({ data: { appId: other, type: "Bill", key: "b", value: { billKey: "b", issuer: "Second" }, firstSeenAt: new Date("2026-11-02") } });
+    await db.client.dataEntity.create({ data: { appId: other, type: "bill", key: "b", value: { bill_key: "b", issuer: "Second" }, firstSeenAt: new Date("2026-11-02") } });
     await db.client.dataEntity.create({
-      data: { appId: other, type: "Bill", key: "c", value: { billKey: "c", issuer: "Gone" }, removedAt: new Date("2026-11-03") },
+      data: { appId: other, type: "bill", key: "c", value: { bill_key: "c", issuer: "Gone" }, removedAt: new Date("2026-11-03") },
     });
     await choose(other);
 
@@ -153,22 +153,22 @@ describe("data.read through a use (M66)", () => {
   });
 
   it("an App's own type as before: not a use, or no such type, or no App", async () => {
-    await expect(read({ type: "Invoice" })).rejects.toThrow('"Report" has no type "Invoice"');
-    expect((await read({ type: "Expense" })).items).toEqual([]);
+    await expect(read({ type: "invoice" })).rejects.toThrow('"Report" has no type "invoice"');
+    expect((await read({ type: "expense" })).items).toEqual([]);
     const outside = { ...context(), app: undefined, appId: undefined };
-    await expect(new ReadStep(db.client).execute(catalog.get("data.read")!.input.parse({ type: "Bill" }), outside)).rejects.toThrow(
-      "Bill is an App's type, and this pipeline has no app:",
+    await expect(new ReadStep(db.client).execute(catalog.get("data.read")!.input.parse({ type: "bill" }), outside)).rejects.toThrow(
+      "bill is an App's type, and this pipeline has no app:",
     );
-    await expect(new SaveStep(db.client).execute(catalog.get("data.save")!.input.parse({ type: "Invoice", items: [] }), context())).rejects.toThrow(
-      '"Report" has no type "Invoice"',
+    await expect(new SaveStep(db.client).execute(catalog.get("data.save")!.input.parse({ type: "invoice", items: [] }), context())).rejects.toThrow(
+      '"Report" has no type "invoice"',
     );
     const gone = { ...context(), app: "Gone", appId: "00000000-0000-4000-8000-00000000dead" };
-    await expect(new ReadStep(db.client).execute(catalog.get("data.read")!.input.parse({ type: "Bill" }), gone)).rejects.toThrow('There is no App "Gone"');
+    await expect(new ReadStep(db.client).execute(catalog.get("data.read")!.input.parse({ type: "bill" }), gone)).rejects.toThrow('There is no App "Gone"');
   });
 
   it("reads only the App chosen, not another App with the same name of type", async () => {
     const home = await app(BILLS.replace("title: Bills", "title: Home bills"));
-    await bill(home, "rent-11", { issuer: "Landlord", amount: 600, dueDate: "2026-11-01" }, "due");
+    await bill(home, "rent-11", { issuer: "Landlord", amount: 600, due_date: "2026-11-01" }, "due");
     await choose(home);
     expect((await read()).items.map((i) => i.issuer)).toEqual(["Landlord"]);
   });
@@ -176,14 +176,14 @@ describe("data.read through a use (M66)", () => {
   it("the chosen App deleted: not chosen any more; pointed at another App's type of another name, reads that", async () => {
     await choose(billsId);
     await db.client.app.delete({ where: { appId: billsId } });
-    await expect(read()).rejects.toThrow("Bill isn't chosen yet");
+    await expect(read()).rejects.toThrow("bill isn't chosen yet");
 
-    const home = await app(BILLS.replace("title: Bills", "title: Household").replace("  Bill:", "  Payment:"));
-    await db.client.dataEntity.create({ data: { appId: home, type: "Payment", key: "rent-11", value: { billKey: "rent-11", issuer: "Landlord", amount: 600, dueDate: "2026-11-01" }, stage: "due" } });
+    const home = await app(BILLS.replace("title: Bills", "title: Household").replace("  bill:", "  payment:"));
+    await db.client.dataEntity.create({ data: { appId: home, type: "payment", key: "rent-11", value: { bill_key: "rent-11", issuer: "Landlord", amount: 600, due_date: "2026-11-01" }, stage: "due" } });
     // Its other types' rows, with the same fields, aren't read.
-    await db.client.dataEntity.create({ data: { appId: home, type: "Bill", key: "x", value: { billKey: "x", issuer: "Not this", amount: 1 }, stage: "due" } });
-    await choose(home, "Payment");
-    expect((await read()).items).toEqual([{ issuer: "Landlord", amount: 600, dueDate: "2026-11-01", status: "due" }]);
+    await db.client.dataEntity.create({ data: { appId: home, type: "bill", key: "x", value: { bill_key: "x", issuer: "Not this", amount: 1 }, stage: "due" } });
+    await choose(home, "payment");
+    expect((await read()).items).toEqual([{ issuer: "Landlord", amount: 600, due_date: "2026-11-01", status: "due" }]);
   });
 
   it("the chosen App no longer fits (a field removed, made encrypted) or its type gone: refused, nothing read", async () => {
@@ -192,23 +192,23 @@ describe("data.read through a use (M66)", () => {
       const version = await db.client.appVersion.create({ data: { appId: billsId, version: 2 + (await db.client.appVersion.count({ where: { appId: billsId } })), definition: {}, source } });
       await db.client.app.update({ where: { appId: billsId }, data: { currentVersionId: version.appVersionId } });
     };
-    await change(BILLS.replace("      dueDate: { type: date }\n", ""));
-    await expect(read()).rejects.toThrow('Bills › Bill no longer fits Bill: it has no field "dueDate". Choose again on Report\'s page');
+    await change(BILLS.replace("      due_date: { type: date }\n", ""));
+    await expect(read()).rejects.toThrow('Bills › bill no longer fits bill: it has no field "due_date". Choose again on Report\'s page');
     await change(BILLS.replace("note: { type: longtext, mine: true }", "note: { type: longtext, mine: true, encrypted: true }"));
-    await expect(read()).rejects.toThrow("Bills › Bill no longer fits Bill: note is encrypted");
-    await change(BILLS.replace("  Bill:", "  Invoice:"));
-    await expect(read()).rejects.toThrow("Bills › Bill no longer fits Bill: it has no type Bill any more");
+    await expect(read()).rejects.toThrow("Bills › bill no longer fits bill: note is encrypted");
+    await change(BILLS.replace("  bill:", "  invoice:"));
+    await expect(read()).rejects.toThrow("Bills › bill no longer fits bill: it has no type bill any more");
   });
 
   it("a use a ref of the App points at, without the chosen type's key among its fields: doesn't fit, refused", async () => {
     await choose(billsId);
-    const withRef = REPORT.replace("fields: { id: { type: text } }", "fields: { id: { type: text }, bill: { type: ref, to: Bill } }");
+    const withRef = REPORT.replace("fields: { id: { type: text } }", "fields: { id: { type: text }, bill: { type: ref, to: bill } }");
     const version = await db.client.appVersion.create({ data: { appId: reportId, version: 2, definition: {}, source: withRef } });
     await db.client.app.update({ where: { appId: reportId }, data: { currentVersionId: version.appVersionId } });
-    await expect(read()).rejects.toThrow("Bills › Bill no longer fits Bill: its key billKey isn't among the fields read (a ref holds it)");
-    const keyed = await db.client.appVersion.create({ data: { appId: reportId, version: 3, definition: {}, source: withRef.replace("fields: [issuer,", "fields: [billKey, issuer,") } });
+    await expect(read()).rejects.toThrow("Bills › bill no longer fits bill: its key bill_key isn't among the fields read (a ref holds it)");
+    const keyed = await db.client.appVersion.create({ data: { appId: reportId, version: 3, definition: {}, source: withRef.replace("fields: [issuer,", "fields: [bill_key, issuer,") } });
     await db.client.app.update({ where: { appId: reportId }, data: { currentVersionId: keyed.appVersionId } });
-    expect((await read()).items.map((i) => String(i.billKey)).sort()).toEqual(["power-11", "water-11"]);
+    expect((await read()).items.map((i) => String(i.bill_key)).sort()).toEqual(["power-11", "water-11"]);
   });
 
   // M66-T6: a field of mine there, listed under the use's mine:, is a recipient here; checked again at every run
@@ -217,8 +217,8 @@ describe("data.read through a use (M66)", () => {
       data: { appId: billsId, version: 2, definition: {}, source: BILLS.replace("      note:", "      email: { type: email, mine: true }\n      note:") },
     });
     await db.client.app.update({ where: { appId: billsId }, data: { currentVersionId: owner.appVersionId } });
-    await db.client.dataEntity.update({ where: { appId_type_key: { appId: billsId, type: "Bill", key: "power-11" } }, data: { mine: { note: "Paid late", email: "billing@power.example" } } });
-    const reader = REPORT.replace("fields: [issuer, amount, dueDate, status, note]", "fields: [issuer, email]\n    mine: [email]");
+    await db.client.dataEntity.update({ where: { appId_type_key: { appId: billsId, type: "bill", key: "power-11" } }, data: { mine: { note: "Paid late", email: "billing@power.example" } } });
+    const reader = REPORT.replace("fields: [issuer, amount, due_date, status, note]", "fields: [issuer, email]\n    mine: [email]");
     const version = await db.client.appVersion.create({ data: { appId: reportId, version: 2, definition: {}, source: reader } });
     await db.client.app.update({ where: { appId: reportId }, data: { currentVersionId: version.appVersionId } });
     await choose(billsId);
@@ -235,7 +235,7 @@ app: report
 steps:
   - id: bills
     type: data.read
-    with: { type: Bill, where: [{ field: issuer, op: eq, value: Power Co }] }
+    with: { type: bill, where: [{ field: issuer, op: eq, value: Power Co }] }
   - id: ask
     type: email.send
     forEach: "{{bills.items}}"
@@ -262,7 +262,7 @@ steps:
     const runId = await runner.start(versionId, { trigger: "manual" });
     expect(await runner.advance(runId)).toBe("FAILED");
     const failed = await db.client.step.findFirstOrThrow({ where: { runId, stepKey: "bills" } });
-    expect(failed.error).toContain("Bills › Bill no longer fits Bill: email isn't a field of mine there (typed by me)");
+    expect(failed.error).toContain("Bills › bill no longer fits bill: email isn't a field of mine there (typed by me)");
     expect(sent).toHaveLength(1);
     await db.client.run.deleteMany();
     await db.client.pipeline.deleteMany();
@@ -279,7 +279,7 @@ app: report
 steps:
   - id: bills
     type: data.read
-    with: { type: Bill, where: [{ field: dueDate, op: gte, value: "2026-11-01" }] }
+    with: { type: bill, where: [{ field: due_date, op: gte, value: "2026-11-01" }] }
   - id: total
     type: data.map
     with: { from: "{{bills.items}}", expression: "$sum(amount)" }
@@ -299,9 +299,9 @@ steps:
   it("a choice pointing at another user's App reads nothing", async () => {
     const other = await db.client.user.create({ data: { email: `other-${Date.now()}@storm.test` } });
     const theirs = await app(BILLS, other.userId);
-    await bill(theirs, "theirs-11", { issuer: "Their Co", amount: 1, dueDate: "2026-11-01" }, "due");
+    await bill(theirs, "theirs-11", { issuer: "Their Co", amount: 1, due_date: "2026-11-01" }, "due");
     await choose(theirs);
-    await expect(read()).rejects.toThrow("Bill isn't chosen yet");
+    await expect(read()).rejects.toThrow("bill isn't chosen yet");
     await db.client.user.delete({ where: { userId: other.userId } });
   });
 });

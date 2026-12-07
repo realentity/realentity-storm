@@ -1,4 +1,4 @@
-import { DataTypeSchema, ENTITY_FIELD, type DataType, type EntityField, type FieldKind } from "@realentity/storm-shared";
+import { DataTypeSchema, ENTITY_FIELD, keyAcronym, type DataType, type EntityField, type FieldKind } from "@realentity/storm-shared";
 
 type Item = Record<string, unknown>;
 
@@ -72,17 +72,27 @@ function leaf(name: string): string {
   return name.split(".").at(-1) ?? name;
 }
 
-/** Leaf values by dotted path; `{ amount, currency }` noted as money (amount's path → currency's path). */
-function collect(value: Item, prefix: string, depth: number, seen: Map<string, unknown[]>, money: Map<string, string>): void {
+/**
+ * Leaf values by dotted path, each key read as its acronym (M74-T4b2: `dueDate` is `due_date`, as data.save reads it);
+ * `{ amount, currency }` noted as money (amount's path → currency's path).
+ */
+function collect(
+  value: Item,
+  prefix: string,
+  depth: number,
+  seen: Map<string, unknown[]>,
+  money: Map<string, string>,
+  read: (key: string) => string | null = keyAcronym,
+): void {
   const entries = Object.entries(value);
   const amount = entries.find(([k, v]) => /^(amount|value|price)$/i.test(k) && valueKind(v) === "number");
   const currency = entries.find(([k, v]) => /^(currency|currencyCode|priceCurrency)$/i.test(k) && typeof v === "string");
-  if (amount && currency) money.set(`${prefix}${amount[0]}`, `${prefix}${currency[0]}`);
+  if (amount && currency) money.set(`${prefix}${read(amount[0])}`, `${prefix}${read(currency[0])}`);
   for (const [key, inner] of entries) {
-    const name = `${prefix}${key}`;
+    const name = `${prefix}${read(key) ?? ""}`;
     if (!ENTITY_FIELD.test(name)) continue;
     if (inner && typeof inner === "object" && !Array.isArray(inner) && depth < 3) {
-      collect(inner as Item, `${name}.`, depth + 1, seen, money);
+      collect(inner as Item, `${name}.`, depth + 1, seen, money, read);
       continue;
     }
     const values = seen.get(name) ?? [];
@@ -136,9 +146,9 @@ export function draftField(values: unknown[]): EntityField | null {
   return { type: kind, required: false, mine: false };
 }
 
-/** Leaf values by dotted path of a value, as a draft type reads them. */
+/** Leaf values by dotted path of a stored value, by its keys as they are (M74-T4b2: only those that are acronyms, as a field can be). */
 export function leafValues(value: Record<string, unknown>): Map<string, unknown[]> {
   const seen = new Map<string, unknown[]>();
-  collect(value, "", 0, seen, new Map());
+  collect(value, "", 0, seen, new Map(), (key) => key);
   return seen;
 }

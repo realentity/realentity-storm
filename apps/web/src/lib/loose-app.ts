@@ -1,3 +1,4 @@
+import { titleFromAcronym } from "@realentity/storm-shared";
 import { parse } from "yaml";
 
 /** The App as the YAML says, read loosely: the tabs show what is there even while it has problems. */
@@ -17,7 +18,14 @@ export interface LooseType {
   mine?: unknown;
   description?: unknown;
   fields: [string, Record<string, unknown>][];
-  stages?: { field?: unknown; initial?: unknown; states: string[]; moves: { from: string[]; to: string[]; by: string[] }[] };
+  stages?: {
+    field?: unknown;
+    initial?: unknown;
+    states: string[];
+    /** M74-T4b2: a state's own title, where it has one. */
+    titles: Record<string, string>;
+    moves: { from: string[]; to: string[]; by: string[] }[];
+  };
 }
 
 export function loose(source: string): LooseApp {
@@ -47,6 +55,7 @@ export function loose(source: string): LooseApp {
                 field: stages.field,
                 initial: stages.initial,
                 states: asStrings(stages.states),
+                titles: Object.fromEntries(Object.entries(asObject(stages.titles)).filter((e): e is [string, string] => typeof e[1] === "string")),
                 moves: (Array.isArray(stages.moves) ? stages.moves : []).map((m) => {
                   const move = asObject(m);
                   return { from: asStrings(move.from), to: asStrings(move.to), by: move.by === undefined ? ["me"] : asStrings(move.by) };
@@ -59,6 +68,16 @@ export function loose(source: string): LooseApp {
     pages: (Array.isArray(root.pages) ? root.pages : []).map(asObject),
     uses: Object.keys(asObject(root.uses)),
   };
+}
+
+/** M74-T4b2: what people read for a type: its title, else the one made from its acronym. */
+export function looseTypeTitle(name: string, type: LooseType | undefined): string {
+  return typeof type?.title === "string" && type.title.trim() ? type.title : titleFromAcronym(name);
+}
+
+/** M74-T4b2: what people read for a state: its stage's title for it, else the one made from its acronym. */
+export function looseStateTitle(type: LooseType | undefined, state: string): string {
+  return type?.stages?.titles[state] ?? titleFromAcronym(state);
 }
 
 export function asObject(value: unknown): Record<string, unknown> {

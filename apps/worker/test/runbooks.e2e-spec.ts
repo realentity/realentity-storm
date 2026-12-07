@@ -76,19 +76,19 @@ describe("examples/apps/server-ops.yaml: runbooks", () => {
       new ExecutorRegistry([new ReadStep(db.client), new SaveStep(db.client), new MapStep(), new HttpRequestStep({ resolve, blocked: new BlockList() }, vault), telegram]),
     );
     // Added on their forms: a monitor, its restart hook with its token (sealed, as the api seals it), an incident open.
-    await db.client.dataEntity.create({ data: { appId, type: "Monitor", key: "web", value: { name: "web" }, mine: { kind: "http", url: "https://web.example" } } });
-    const authorization = vault.sealFor(sealedAt(appId, "Runbook", "Restart web", "authorization"), TOKEN);
+    await db.client.dataEntity.create({ data: { appId, type: "monitor", key: "web", value: { name: "web" }, mine: { kind: "http", url: "https://web.example" } } });
+    const authorization = vault.sealFor(sealedAt(appId, "runbook", "Restart web", "authorization"), TOKEN);
     await db.client.dataEntity.create({
       data: {
         appId,
-        type: "Runbook",
+        type: "runbook",
         key: "Restart web",
         value: { name: "Restart web" },
         mine: { monitor: "web", method: "POST", url: `http://hooks.test:${hooks.port}/restart/web`, authorization } as unknown as Prisma.InputJsonObject,
       },
     });
     await db.client.dataEntity.create({
-      data: { appId, type: "Incident", key: "web-1", value: { id: "web-1", title: "web is down", source: "monitor", subject: "web" }, stage: "open" },
+      data: { appId, type: "incident", key: "web-1", value: { id: "web-1", title: "web is down", source: "monitor", subject: "web" }, stage: "open" },
     });
   });
 
@@ -104,7 +104,7 @@ describe("examples/apps/server-ops.yaml: runbooks", () => {
   });
 
   const incident = async (key = "web-1") => {
-    const row = await db.client.dataEntity.findUniqueOrThrow({ where: { appId_type_key: { appId, type: "Incident", key } } });
+    const row = await db.client.dataEntity.findUniqueOrThrow({ where: { appId_type_key: { appId, type: "incident", key } } });
     return { item: entityItem(row.value, row.mine), stage: row.stage };
   };
   const proposals = (runId: string): Promise<Proposal[]> => db.client.proposal.findMany({ where: { runId }, orderBy: [{ itemIndex: "asc" }] });
@@ -127,7 +127,7 @@ describe("examples/apps/server-ops.yaml: runbooks", () => {
   const opened = async () => {
     const versionId = await createVersion(db.client, userId, exampleYaml("fix_offer.yaml"), compiler, { app: definition });
     const { item } = await incident();
-    const triggerData = { app: "Server ops", appId, type: "Incident", key: "web-1", item, before: null, changed: ["title"], stage: { from: null, to: "open" }, by: "pipeline" };
+    const triggerData = { app: "Server ops", appId, type: "incident", key: "web-1", item, before: null, changed: ["title"], stage: { from: null, to: "open" }, by: "pipeline" };
     return runner.start(versionId, { trigger: "event", triggerData });
   };
 
@@ -149,7 +149,7 @@ describe("examples/apps/server-ops.yaml: runbooks", () => {
 
   it("a hook without a token is sent without an Authorization header", async () => {
     await db.client.dataEntity.update({
-      where: { appId_type_key: { appId, type: "Runbook", key: "Restart web" } },
+      where: { appId_type_key: { appId, type: "runbook", key: "Restart web" } },
       data: { mine: { monitor: "web", method: "POST", url: `http://hooks.test:${hooks.port}/restart/web?key=k1` } },
     });
     const runId = await opened();
@@ -173,11 +173,11 @@ describe("examples/apps/server-ops.yaml: runbooks", () => {
 
   it("Fix on an incident whose monitor has no runbook says so", async () => {
     await db.client.dataEntity.create({
-      data: { appId, type: "Incident", key: "db-1", value: { id: "db-1", title: "The database is out of reach", source: "database", subject: "connection" }, stage: "open" },
+      data: { appId, type: "incident", key: "db-1", value: { id: "db-1", title: "The database is out of reach", source: "database", subject: "connection" }, stage: "open" },
     });
     const versionId = await createVersion(db.client, userId, exampleYaml("fix.yaml"), compiler, { app: definition });
     const { item } = await incident("db-1");
-    const runId = await runner.start(versionId, { trigger: "event", triggerData: { app: "Server ops", appId, type: "Incident", key: "db-1", item, action: "Fix" } });
+    const runId = await runner.start(versionId, { trigger: "event", triggerData: { app: "Server ops", appId, type: "incident", key: "db-1", item, action: "Fix" } });
     await finish(runId);
     expect(hooks.received).toEqual([]);
     expect(telegram.calls.map((c) => c.text)).toEqual(["No runbook for connection: add one on its monitor's page, under Runbooks."]);

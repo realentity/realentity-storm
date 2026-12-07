@@ -11,11 +11,11 @@ import { ReadStep } from "../src/steps/entity-steps";
 import { catalog, Counting, createVersion } from "./support/test-steps";
 
 const JOB_SEARCH: AppDefinition = AppDefinitionSchema.parse({
-  title: "Job Search",
+  title: "job Search",
   types: {
-    Job: {
+    job: {
       key: "url",
-      title: "position",
+      titleField: "position",
       fields: {
         url: { type: "url", required: true },
         position: { type: "text", required: true },
@@ -96,11 +96,11 @@ describe("M30: entities", () => {
 
   const save = (items: Record<string, unknown>[], extra: Record<string, unknown> = {}, dryRun = false) =>
     new SaveStep(db.client).execute(
-      catalog.get("data.save")!.input.parse({ items, type: "Job", ...extra }),
+      catalog.get("data.save")!.input.parse({ items, type: "job", ...extra }),
       context(dryRun),
     ) as Promise<Saved>;
   const read = (input: Record<string, unknown>) =>
-    new ReadStep(db.client).execute(catalog.get("data.read")!.input.parse({ type: "Job", ...input }), context()) as Promise<{
+    new ReadStep(db.client).execute(catalog.get("data.read")!.input.parse({ type: "job", ...input }), context()) as Promise<{
       items: Record<string, unknown>[];
       count: number;
     }>;
@@ -126,9 +126,9 @@ describe("M30: entities", () => {
       {
         event: "entity.changed",
         data: {
-          app: "Job Search",
+          app: "job Search",
           appId: expect.any(String) as unknown,
-          type: "Job",
+          type: "job",
           key: "https://jobs.test/1",
           item: job(1, { salary: 5000 }),
           before: job(1),
@@ -194,7 +194,7 @@ describe("M30: entities", () => {
     expect(saved.added.map((i) => i.tags)).toEqual([["Remote", "Go"], ["Onsite"]]);
     // A row from before the field was a list (as Tasks' tag was an enum).
     await db.client.dataEntity.update({
-      where: { appId_type_key: { appId, type: "Job", key: "https://jobs.test/2" } },
+      where: { appId_type_key: { appId, type: "job", key: "https://jobs.test/2" } },
       data: { value: { ...job(2), tags: "remote" } },
     });
     const remote = await read({ where: [{ field: "tags", op: "contains", value: "REMOTE" }], sort: "position" });
@@ -227,7 +227,7 @@ describe("M30: entities", () => {
     const watcher = (name: string, app: string, field?: string) => `
 title: ${name}
 app: ${app}
-trigger: { on: entity.changed, type: Job${field ? `, field: ${field}` : ""} }
+trigger: { on: entity.changed, type: job${field ? `, field: ${field}` : ""} }
 steps:
   - id: note
     type: test.note
@@ -254,7 +254,7 @@ steps:
       const event = (changed: string[], pipelineId = "00000000-0000-4000-8000-000000000002"): EventJob => ({
         userId,
         event: "entity.changed",
-        data: { app: "Job Search", appId, type: "Job", key: "https://jobs.test/1", item: job(1), before: job(1), changed, by: "pipeline" },
+        data: { app: "job Search", appId, type: "job", key: "https://jobs.test/1", item: job(1), before: job(1), changed, by: "pipeline" },
         source: { runId: "00000000-0000-4000-8000-000000000001", pipelineId, depth: 0 },
       });
       const started = async (e: EventJob) => {

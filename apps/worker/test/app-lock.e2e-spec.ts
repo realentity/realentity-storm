@@ -17,19 +17,19 @@ jest.setTimeout(60_000);
 
 const PAPERS = `title: Papers
 types:
-  Paper:
+  paper:
     key: title
     fields:
       title: { type: text, required: true }
       shop: { type: text }
       receipt: { type: file }
 pages:
-  - list: Paper
+  - list: paper
     add: true
-  - form: Paper
+  - form: paper
     fields: [receipt]
 `;
-const RENAMED = PAPERS.replace("  Paper:\n", "  Sheet:\n").replace("list: Paper", "list: Sheet").replace("form: Paper", "form: Sheet");
+const RENAMED = PAPERS.replace("  paper:\n", "  sheet:\n").replace("list: paper", "list: sheet").replace("form: paper", "form: sheet");
 const NO_RECEIPT = PAPERS.slice(0, PAPERS.indexOf("      receipt:"));
 
 const PDF = Buffer.from("%PDF-1.4\n% a receipt\n%%EOF\n");
@@ -55,7 +55,7 @@ describe("data.save while its App or its items change", () => {
     appId = app.appId;
     const version = await db.client.appVersion.create({ data: { appId, version: 1, definition: {}, source: PAPERS } });
     await db.client.app.update({ where: { appId }, data: { currentVersionId: version.appVersionId } });
-    await db.client.dataEntity.create({ data: { appId, type: "Paper", key: "One", value: { title: "One" } } });
+    await db.client.dataEntity.create({ data: { appId, type: "paper", key: "One", value: { title: "One" } } });
   });
 
   afterEach(async () => {
@@ -65,10 +65,10 @@ describe("data.save while its App or its items change", () => {
 
   afterAll(() => db.close());
 
-  const ONE = () => ({ appId_type_key: { appId, type: "Paper", key: "One" } });
+  const ONE = () => ({ appId_type_key: { appId, type: "paper", key: "One" } });
   const one = () => db.client.dataEntity.findUniqueOrThrow({ where: ONE() });
   const onDisk = async () => (await readdir(join(root, "app-files")).catch(() => [])).length;
-  const kept = async (name: string) => recordFile(db.client, appId, "Paper", "receipt", await storeFile(root, PDF, name, "file"));
+  const kept = async (name: string) => recordFile(db.client, appId, "paper", "receipt", await storeFile(root, PDF, name, "file"));
   const context = (): StepContext => ({
     runId: randomUUID(),
     userId,
@@ -83,11 +83,11 @@ describe("data.save while its App or its items change", () => {
     // What others can read when the App's pipelines are told.
     emit: async (_event, data) => {
       const key = String(data.key);
-      told.push({ key, saved: (await db.client.dataEntity.findUnique({ where: { appId_type_key: { appId, type: "Paper", key } } }))?.value });
+      told.push({ key, saved: (await db.client.dataEntity.findUnique({ where: { appId_type_key: { appId, type: "paper", key } } }))?.value });
     },
   });
   const save = (items: Record<string, unknown>[], more: object = {}) =>
-    new SaveStep(db.client, root).execute(catalog.get("data.save")!.input.parse({ type: "Paper", items, ...more }), context()) as Promise<{
+    new SaveStep(db.client, root).execute(catalog.get("data.save")!.input.parse({ type: "paper", items, ...more }), context()) as Promise<{
       saved: number;
       invalid: { problems: string[] }[];
     }>;
@@ -102,14 +102,14 @@ describe("data.save while its App or its items change", () => {
   const editing = (edit: (tx: Prisma.TransactionClient) => Promise<unknown>) =>
     holding(db.client, async (tx) => {
       await lockAppShared(tx, appId, 5_000);
-      await lockItems(tx, appId, ["Paper"], ["One"]);
+      await lockItems(tx, appId, ["paper"], ["One"]);
       await edit(tx);
     });
 
   it("waits for a save of the App, then saves by the new version: nothing into a type that is gone", async () => {
     const saved = await saving(RENAMED);
     const step = save([{ title: "Two" }]);
-    const refused = expect(step).rejects.toThrow('"Papers" has no type "Paper"');
+    const refused = expect(step).rejects.toThrow('"Papers" has no type "paper"');
     await waiting(db.client);
     await saved.letGo();
     await refused;
@@ -130,7 +130,7 @@ describe("data.save while its App or its items change", () => {
 
   it("a save of the App waits for it, and reads what it saved", async () => {
     // Held up at an item another change has, so it keeps the App's lock.
-    const edit = await holding(db.client, (tx) => lockItems(tx, appId, ["Paper"], ["One"]));
+    const edit = await holding(db.client, (tx) => lockItems(tx, appId, ["paper"], ["One"]));
     const step = save([{ title: "One", shop: "Northwind" }]);
     await waiting(db.client);
     const app = db.client.$transaction(
@@ -208,10 +208,10 @@ describe("data.save while its App or its items change", () => {
     const message = { uid: 1, attachments: [{ filename: "receipt.pdf" }] };
     const app = await saving(NO_RECEIPT);
     const step = new FileKeepStep(db.client, new AppFileStore(root), mail).execute(
-      { type: "Paper", field: "receipt", mailbox: "INBOX", message, max: 5 },
+      { type: "paper", field: "receipt", mailbox: "INBOX", message, max: 5 },
       context(),
     );
-    const refused = expect(step).rejects.toThrow("Paper.receipt isn't a file or an image");
+    const refused = expect(step).rejects.toThrow("paper.receipt isn't a file or an image");
     await waiting(db.client);
     expect(await onDisk()).toBe(1);
     await app.letGo();

@@ -8,15 +8,15 @@ test("an encrypted field: set, shown only as set, replaced and cleared", async (
     data: {
       source: `title: ${name}
 types:
-  Secret:
+  secret:
     key: name
     fields:
       name: { type: text, required: true }
       value: { type: text, mine: true, encrypted: true }
 pages:
-  - list: Secret
+  - list: secret
     add: true
-  - form: Secret
+  - form: secret
     fields: [value]
 `,
     },
@@ -24,7 +24,7 @@ pages:
   expect(created.status(), await created.text()).toBe(201);
   const appId = ((await created.json()) as { appId: string }).appId;
 
-  await page.goto(`/a/${appId}/Secret`);
+  await page.goto(`/a/${appId}/secret`);
   await page.getByTestId("add-entity").click();
   const add = page.getByTestId("add-form");
   await add.getByLabel("Name").fill("API_TOKEN");

@@ -11,6 +11,7 @@ import {
   setField,
   setAppProperty,
   setTypeProperty,
+  titleFromAcronym,
   TYPE_NAME,
   VIEW_ICONS,
   type AppIssue,
@@ -18,7 +19,8 @@ import {
 } from "@realentity/storm-shared";
 import { IconPlus, IconTrash } from "@tabler/icons-react";
 import { useEffect, useRef, useState, type KeyboardEvent } from "react";
-import { text, type LooseApp, type LooseType } from "../lib/loose-app";
+import { looseStateTitle, looseTypeTitle, text, type LooseApp, type LooseType } from "../lib/loose-app";
+import { newPart } from "../lib/naming";
 import { HELP } from "../lib/help";
 import { VIEW_ICON } from "../lib/view";
 import { Issues } from "./AppIssues";
@@ -64,8 +66,10 @@ export function TypesDesigner({
   const [newType, setNewType] = useState("");
   const renamedNote = (type: string) =>
     entities[type]
-      ? `The ${entities[type]} ${type} entities already kept keep the old name: pipelines write the new one from now on.`
+      ? `The ${entities[type]} ${looseTypeTitle(type, app.types.find(([t]) => t === type)?.[1])} entities already kept keep the old name: pipelines write the new one from now on.`
       : undefined;
+  // M74-T4b2: a new type named as people read it; its acronym made from that.
+  const adding = newPart(newType, app.types.map(([t]) => t));
   return (
     <div className="card-body d-flex flex-column gap-4" data-testid="types-tab">
       {!editable && <div className="alert alert-warning mb-0">The YAML has errors: fix them on the YAML tab to change the types here.</div>}
@@ -76,7 +80,7 @@ export function TypesDesigner({
             <button
               type="button"
               className="btn btn-primary"
-              onClick={() => onEdit((s) => addType(s, "Item"))}
+              onClick={() => onEdit((s) => addType(s, "item"))}
               data-testid="add-first-type"
             >
               <IconPlus size={16} className="me-1" />
@@ -96,7 +100,7 @@ export function TypesDesigner({
           editable={editable}
           renamedNote={renamedNote(name)}
           marked={marked}
-          typeNames={app.types.map(([t]) => t)}
+          typeNames={app.types.map(([t, def]) => [t, looseTypeTitle(t, def)] as const)}
           uses={app.uses}
         />
       ))}
@@ -105,24 +109,34 @@ export function TypesDesigner({
           className="d-flex gap-2 align-items-center"
           onSubmit={(e) => {
             e.preventDefault();
-            onEdit((s) => addType(s, newType));
+            if (!("key" in adding)) return;
+            const { key, title } = adding;
+            onEdit((s) => (title ? setTypeProperty(addType(s, key), key, "title", title) : addType(s, key)));
             setNewType("");
           }}
         >
           <input
             className="form-control w-auto"
-            placeholder="NewType"
+            placeholder="New type, e.g. Job offer"
             value={newType}
             onChange={(e) => setNewType(e.target.value)}
             aria-label="New type's name"
             title={HELP.newType}
             data-testid="new-type-name"
           />
-          <button type="submit" className="btn" disabled={!TYPE_NAME.test(newType)} data-testid="add-type-row">
+          <button type="submit" className="btn" disabled={!("key" in adding)} data-testid="add-type-row">
             <IconPlus size={16} className="me-1" />
             Add a type
           </button>
-          <span className="text-secondary small">A capital letter, then letters and digits</span>
+          <span className="text-secondary small" data-testid="new-type-key">
+            {"key" in adding ? (
+              <>
+                as <code>{adding.key}</code>
+              </>
+            ) : (
+              adding.problem
+            )}
+          </span>
         </form>
       )}
     </div>
@@ -143,8 +157,8 @@ function TypeTable({
 }: Readonly<{
   name: string;
   type: LooseType;
-  /** M55: the App's types, a ref's to pick from. */
-  typeNames: string[];
+  /** M55: the App's types, a ref's to pick from: acronym and title. */
+  typeNames: (readonly [string, string])[];
   /** M66: another App's types it reads: a ref may point at one. */
   uses: string[];
   issues: AppIssue[];
@@ -158,6 +172,14 @@ function TypeTable({
   const textFields = type.fields.filter(([, def]) => def.type === "text").map(([f]) => f);
   const [newField, setNewField] = useState("");
   const [newKind, setNewKind] = useState<string>("text");
+  // M74-T4b2: a new field named as people read it; its acronym made from that, what was typed its label.
+  const addingField = newPart(newField, fieldNames);
+  const addNewField = () => {
+    if (!("key" in addingField)) return;
+    const { key, title } = addingField;
+    onEdit((s) => (title ? setField(addField(s, name, key, newKind), name, key, { label: title }) : addField(s, name, key, newKind)));
+    setNewField("");
+  };
   const fieldIssues = (field: string) =>
     issues.filter((i) => i.path === `types.${name}.fields.${field}` || i.path.startsWith(`types.${name}.fields.${field}.`));
   const typeIssues = issues.filter((i) => !i.path.startsWith(`types.${name}.fields.`));
@@ -165,7 +187,7 @@ function TypeTable({
     <div data-testid="designer-type" data-type-name={name}>
       {marked?.has(name) && (
         <div className="badge bg-azure-lt text-azure mb-2" data-testid="builder-mark">
-          {name} changed by the builder
+          {looseTypeTitle(name, type)} changed by the builder
         </div>
       )}
       <div className="d-flex align-items-center gap-2 mb-2 flex-wrap">
@@ -178,6 +200,16 @@ function TypeTable({
           ariaLabel={`${name}'s name`}
           help={HELP.typeName}
           testId="type-name"
+        />
+        <CommitInput
+          value={text(type.title)}
+          className="form-control w-auto"
+          placeholder={titleFromAcronym(name)}
+          onCommit={(v) => onEdit((s) => setTypeProperty(s, name, "title", v.trim() || undefined))}
+          disabled={!editable}
+          ariaLabel={`${name}'s title`}
+          help={HELP.typeTitle}
+          testId="type-title"
         />
         <label className="form-check form-switch mb-0 ms-2">
           <input
@@ -336,7 +368,7 @@ function TypeTable({
                     <CommitInput
                       value={text(def.label)}
                       className="form-control form-control-sm"
-                      placeholder={field}
+                      placeholder={titleFromAcronym(field)}
                       onCommit={(v) => onEdit((s) => setField(s, name, field, { label: v || undefined }))}
                       disabled={!editable}
                       help={HELP.fieldLabel}
@@ -466,14 +498,14 @@ function TypeTable({
                         data-testid="field-ref"
                       >
                         <option value="">points at…</option>
-                        {typeNames.map((t) => (
+                        {typeNames.map(([t, title]) => (
                           <option key={t} value={t}>
-                            a {t}
+                            a {title}
                           </option>
                         ))}
                         {uses.map((u) => (
                           <option key={`use:${u}`} value={u}>
-                            a {u} (from another App)
+                            a {titleFromAcronym(u)} (from another App)
                           </option>
                         ))}
                       </select>
@@ -516,7 +548,7 @@ function TypeTable({
                 <td>
                   <code>{text(type.stages.field)}</code>
                 </td>
-                <td colSpan={6}>its stage: {type.stages.states.join(", ")} (on the Stages tab)</td>
+                <td colSpan={6}>its stage: {type.stages.states.map((s) => looseStateTitle(type, s)).join(", ")} (on the Stages tab)</td>
               </tr>
             )}
             {editable && (
@@ -524,14 +556,11 @@ function TypeTable({
                 <td>
                   <input
                     className="form-control form-control-sm font-monospace"
-                    placeholder="newField"
+                    placeholder="New field, e.g. Due date"
                     value={newField}
                     onChange={(e) => setNewField(e.target.value)}
                     onKeyDown={(e) => {
-                      if (e.key === "Enter" && ENTITY_FIELD.test(newField)) {
-                        onEdit((s) => addField(s, name, newField, newKind));
-                        setNewField("");
-                      }
+                      if (e.key === "Enter") addNewField();
                     }}
                     aria-label={`New field of ${name}`}
                     title={HELP.newField}
@@ -558,16 +587,22 @@ function TypeTable({
                   <button
                     type="button"
                     className="btn btn-sm"
-                    disabled={!ENTITY_FIELD.test(newField)}
-                    onClick={() => {
-                      onEdit((s) => addField(s, name, newField, newKind));
-                      setNewField("");
-                    }}
+                    disabled={!("key" in addingField)}
+                    onClick={addNewField}
                     data-testid="add-field"
                   >
                     <IconPlus size={16} className="me-1" />
                     Add a field
                   </button>
+                  <span className="text-secondary small ms-2" data-testid="new-field-key">
+                    {"key" in addingField ? (
+                      <>
+                        as <code>{addingField.key}</code>
+                      </>
+                    ) : (
+                      addingField.problem
+                    )}
+                  </span>
                 </td>
               </tr>
             )}

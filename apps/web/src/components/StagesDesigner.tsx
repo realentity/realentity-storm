@@ -13,6 +13,8 @@ import {
   type AppIssue,
   type StageActor,
   type StageEdge,
+  titleFromAcronym,
+  TYPE_NAME,
 } from "@realentity/storm-shared";
 import {
   IconArrowLeft,
@@ -26,13 +28,14 @@ import {
   IconZoomReset,
 } from "@tabler/icons-react";
 import { useEffect, useRef, useState, type PointerEvent, type ReactNode } from "react";
-import { text, type LooseApp, type LooseType } from "../lib/loose-app";
+import { looseStateTitle, looseTypeTitle, text, type LooseApp, type LooseType } from "../lib/loose-app";
+import { newPart } from "../lib/naming";
+import { setStateTitle } from "../lib/state-titles";
 import { HELP } from "../lib/help";
 import { Issues } from "./AppIssues";
 import { Help } from "./Help";
 import { CommitInput, type DesignerEdit } from "./TypesDesigner";
 
-const STATE = /^\S.{0,39}$/;
 const BOX_W = 120;
 const BOX_H = 40;
 const GAP_X = 84;
@@ -88,7 +91,7 @@ export function StagesDesigner({
           />
         ) : (
           <div key={name} className="d-flex align-items-center gap-2">
-            <strong>{name}</strong>
+            <strong>{looseTypeTitle(name, type)}</strong>
             <span className="text-secondary">has no stages.</span>
             {editable && (
               <button type="button" className="btn btn-sm" onClick={() => onEdit((s) => addStages(s, name))} data-testid="add-stages">
@@ -124,6 +127,10 @@ function TypeStages({
   const [newState, setNewState] = useState("");
   const [full, setFull] = useState(false);
   const initial = text(stages.initial);
+  // M74-T4b2: a state as people read it; its acronym is what the YAML and the api hold.
+  const t = (state: string) => looseStateTitle(type, state);
+  const typeTitle = looseTypeTitle(name, type);
+  const adding = newPart(newState, stages.states);
   const pickedMove = picked && "move" in picked ? picked.move : null;
   const pickedState = picked && "state" in picked && stages.states.includes(picked.state) ? picked.state : null;
   const edge = pickedMove ? edges.find((e) => e.from === pickedMove.from && e.to === pickedMove.to) : undefined;
@@ -140,7 +147,7 @@ function TypeStages({
 
   const panel =
     edge !== undefined ? (
-      <PickedCard title={`Move: ${edge.from} → ${edge.to}`} onClose={() => setPicked(null)} testId="selected-move">
+      <PickedCard title={`Move: ${t(edge.from)} → ${t(edge.to)}`} onClose={() => setPicked(null)} testId="selected-move">
         <div className="text-secondary small mb-1">Who may make it</div>
         <div className="d-flex gap-3 mb-2">
           {STAGE_ACTORS.map((actor) => (
@@ -161,7 +168,7 @@ function TypeStages({
         <div className="d-flex gap-2 align-items-center">
           {edges.some((e) => e.from === edge.to && e.to === edge.from) && (
             <button type="button" className="btn btn-link btn-sm p-0" onClick={() => setPicked({ move: { from: edge.to, to: edge.from } })}>
-              Also {edge.to} → {edge.from}
+              Also {t(edge.to)} → {t(edge.from)}
             </button>
           )}
           {editable && (
@@ -178,10 +185,10 @@ function TypeStages({
         </div>
       </PickedCard>
     ) : pickedState ? (
-      <PickedCard title={`State: ${pickedState}`} onClose={() => setPicked(null)} testId="selected-state">
+      <PickedCard title={`State: ${t(pickedState)}`} onClose={() => setPicked(null)} testId="selected-state">
         <div className="small mb-2">
           {pickedState === initial ? (
-            <span className="text-success">A new {name} starts here.</span>
+            <span className="text-success">A new {typeTitle} starts here.</span>
           ) : (
             editable && (
               <button type="button" className="btn btn-sm" onClick={() => onEdit((s) => setInitialState(s, name, pickedState))}>
@@ -205,7 +212,7 @@ function TypeStages({
                     className="btn btn-link btn-sm p-0 align-baseline"
                     onClick={() => setPicked({ move: { from: e.from, to: e.to } })}
                   >
-                    {end === "from" ? e.to : e.from}
+                    {t(end === "from" ? e.to : e.from)}
                   </button>
                 </span>
               ))}
@@ -218,6 +225,7 @@ function TypeStages({
   const diagram = (
     <Diagram
       states={stages.states}
+      titleOf={t}
       initial={initial}
       edges={edges}
       picked={picked}
@@ -236,14 +244,14 @@ function TypeStages({
   return (
     <div data-testid="designer-stages">
       <div className="d-flex align-items-center gap-2 mb-2 flex-wrap">
-        <h3 className="mb-0 me-2">{name}</h3>
+        <h3 className="mb-0 me-2">{typeTitle}</h3>
         <span className="text-secondary small">
           by the field <Help text={HELP.stageField} />
         </span>
         <CommitInput
           value={text(stages.field)}
           className="form-control form-control-sm font-monospace w-auto"
-          valid={(v) => /^[A-Za-z_][\w-]{0,63}$/.test(v)}
+          valid={(v) => TYPE_NAME.test(v)}
           onCommit={(v) => onEdit((s) => setStagesProperty(s, name, "field", v))}
           disabled={!editable}
           ariaLabel={`${name}'s stage field`}
@@ -271,7 +279,7 @@ function TypeStages({
           data-testid="stages-full"
         >
           <div className="d-flex align-items-center gap-2">
-            <h3 className="mb-0">{name}&apos;s stages</h3>
+            <h3 className="mb-0">{typeTitle}&apos;s stages</h3>
             <Legend />
             <button type="button" className="btn btn-sm ms-auto" onClick={() => setFull(false)} data-testid="stages-full-close">
               <IconX size={16} className="me-1" />
@@ -285,19 +293,29 @@ function TypeStages({
       ) : (
         diagram
       )}
-      {editable && <AddMove states={stages.states} onAdd={(from, to, by) => setEdge(from, to, by)} />}
+      {editable && <AddMove states={stages.states} titleOf={t} onAdd={(from, to, by) => setEdge(from, to, by)} />}
       <div className="d-flex flex-wrap gap-2 mt-3 align-items-center" data-testid="states">
         {stages.states.map((state, i) => (
           <div key={state} className="d-flex align-items-center gap-1 border rounded px-1 py-1" data-testid="state">
             <CommitInput
               value={state}
               className="form-control form-control-sm border-0"
-              valid={(v) => STATE.test(v)}
+              valid={(v) => TYPE_NAME.test(v)}
               onCommit={(to) => onEdit((s) => renameState(s, name, state, to))}
               disabled={!editable}
               ariaLabel={`State ${state}`}
               help={HELP.stateName}
               testId="state-name"
+            />
+            <CommitInput
+              value={stages.titles[state] ?? ""}
+              className="form-control form-control-sm border-0"
+              placeholder={titleFromAcronym(state)}
+              onCommit={(v) => onEdit((s) => setStateTitle(s, name, state, v))}
+              disabled={!editable}
+              ariaLabel={`State ${state}'s title`}
+              help={HELP.stateTitle}
+              testId="state-title"
             />
             {editable && (
               <>
@@ -347,23 +365,34 @@ function TypeStages({
             className="d-flex gap-1"
             onSubmit={(e) => {
               e.preventDefault();
-              onEdit((s) => addState(s, name, newState.trim()));
+              if (!("key" in adding)) return;
+              const { key, title } = adding;
+              onEdit((s) => (title ? setStateTitle(addState(s, name, key), name, key, title) : addState(s, name, key)));
               setNewState("");
             }}
           >
             <input
               className="form-control form-control-sm w-auto"
-              placeholder="a state"
+              placeholder="a state, e.g. In review"
               value={newState}
               onChange={(e) => setNewState(e.target.value)}
               aria-label={`New state of ${name}`}
               title={HELP.newState}
               data-testid="new-state"
             />
-            <button type="submit" className="btn btn-sm" disabled={!STATE.test(newState.trim())} data-testid="add-state">
+            <button type="submit" className="btn btn-sm" disabled={!("key" in adding)} data-testid="add-state">
               <IconPlus size={16} className="me-1" />
               Add
             </button>
+            <span className="text-secondary small align-self-center" data-testid="new-state-key">
+              {"key" in adding ? (
+                <>
+                  as <code>{adding.key}</code>
+                </>
+              ) : (
+                adding.problem
+              )}
+            </span>
           </form>
         )}
       </div>
@@ -422,7 +451,11 @@ function Legend() {
 }
 
 /** The add-a-move form: what dragging does, for the keyboard. */
-function AddMove({ states, onAdd }: Readonly<{ states: string[]; onAdd: (from: string, to: string, by: StageActor[]) => void }>) {
+function AddMove({
+  states,
+  titleOf,
+  onAdd,
+}: Readonly<{ states: string[]; titleOf: (state: string) => string; onAdd: (from: string, to: string, by: StageActor[]) => void }>) {
   const [from, setFrom] = useState("");
   const [to, setTo] = useState("");
   const [by, setBy] = useState<StageActor[]>(["me"]);
@@ -440,7 +473,7 @@ function AddMove({ states, onAdd }: Readonly<{ states: string[]; onAdd: (from: s
         <option value="">…</option>
         {states.map((s) => (
           <option key={s} value={s}>
-            {s}
+            {titleOf(s)}
           </option>
         ))}
       </select>
@@ -458,7 +491,7 @@ function AddMove({ states, onAdd }: Readonly<{ states: string[]; onAdd: (from: s
           .filter((s) => s !== from)
           .map((s) => (
             <option key={s} value={s}>
-              {s}
+              {titleOf(s)}
             </option>
           ))}
       </select>
@@ -541,6 +574,7 @@ function stageLayout(states: string[], edges: StageEdge[]): { boxes: Map<string,
 
 function Diagram({
   states,
+  titleOf,
   initial,
   edges,
   picked,
@@ -551,6 +585,8 @@ function Diagram({
   onFull,
 }: Readonly<{
   states: string[];
+  /** M74-T4b2: what a state's box says: its title. */
+  titleOf: (state: string) => string;
   initial: string;
   edges: StageEdge[];
   picked: Picked;
@@ -782,7 +818,7 @@ function Diagram({
                     onClick={() => onPick(chosen ? null : { move: { from: e.from, to: e.to } })}
                   >
                     <title>
-                      {e.from} → {e.to}: {e.by.join(" or ")}
+                      {titleOf(e.from)} → {titleOf(e.to)}: {e.by.join(" or ")}
                     </title>
                   </path>
                 </g>
@@ -807,7 +843,7 @@ function Diagram({
                   data-testid="stage-box"
                   data-state={state}
                 >
-                  <title>{`${state}: drag to another state for a move; click for its card`}</title>
+                  <title>{`${titleOf(state)}: drag to another state for a move; click for its card`}</title>
                   <rect
                     width={BOX_W}
                     height={BOX_H}
@@ -830,7 +866,7 @@ function Diagram({
                     fontWeight={chosen ? 600 : 400}
                     style={{ fill: "var(--tblr-body-color)" }}
                   >
-                    {state.length > 15 ? `${state.slice(0, 14)}…` : state}
+                    {titleOf(state).length > 15 ? `${titleOf(state).slice(0, 14)}…` : titleOf(state)}
                   </text>
                   {state === initial && (
                     <text x={6} y={-5} fontSize="10" style={{ fill: "var(--tblr-green)" }}>

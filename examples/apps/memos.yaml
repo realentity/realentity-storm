@@ -10,7 +10,7 @@ app:
   setup:
     - { kind: telegram, label: "Telegram, for /memo (the page works without it)" }
 types:
-  Memo:
+  memo:
     key: id
     titleField: title
     fields:
@@ -21,22 +21,22 @@ types:
       # M65: tags, typed one per line on the form or as #words on Telegram; matched without case.
       tags: { type: list, of: text }
 pages:
-  - list: Memo
+  - list: memo
     menu: { label: Memos, icon: bookmark }
     add: true
     columns: [photo, title, { field: tags, control: chips }, "@firstSeen"]
     # The tags in use with their counts, and the days memos were kept on, for the calendar beside the list.
     sources:
-      tags: { from: Memo, distinct: tags }
-      days: { from: Memo, distinct: "@firstSeen", by: day }
+      tags: { from: memo, distinct: tags }
+      days: { from: memo, distinct: "@firstSeen", by: day }
     controls:
       - { control: chips, source: tags, filters: tags, multiple: true }
       - { control: calendar, source: days, filters: "@firstSeen" }
     search: [title, text, tags]
     sort: -@firstSeen
-  - view: Memo
+  - view: memo
     fields: [title, text, photo, tags]
-  - form: Memo
+  - form: memo
     fields: [title, text, photo, tags]
 
 pipelines:
@@ -50,7 +50,7 @@ pipelines:
     steps:
       - id: photo
         type: file.keep
-        with: { type: Memo, field: photo, telegram: "{{trigger.file}}" }
+        with: { type: memo, field: photo, telegram: "{{trigger.file}}" }
       - id: memo
         type: data.map
         with:
@@ -73,7 +73,7 @@ pipelines:
             )
       - id: save
         type: data.save
-        with: { type: Memo, items: "{{memo.items}}" }
+        with: { type: memo, items: "{{memo.items}}" }
       - id: kept
         type: notify.telegram
         when: "{{save.added}}"

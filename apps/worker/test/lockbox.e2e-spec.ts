@@ -119,14 +119,14 @@ describe("Lockbox sync", () => {
       db.client.dataEntity.create({
         data: {
           appId: app.appId,
-          type: "Entry",
+          type: "entry",
           key,
           value: {
             id: key,
             project: "Acme",
             ...fields,
             ...(secret
-              ? { secret: vault.sealFor(sealedAt(app.appId, "Entry", key, "secret"), secret) as unknown as Prisma.InputJsonObject }
+              ? { secret: vault.sealFor(sealedAt(app.appId, "entry", key, "secret"), secret) as unknown as Prisma.InputJsonObject }
               : {}),
           },
         },
@@ -145,7 +145,7 @@ describe("Lockbox sync", () => {
       data: { credentialId, userId, name: "acme-github", kind: "API_KEY", allowedHosts: hosts, ...seal(keys, credentialId, TOKEN) },
     });
     await db.client.dataEntity.create({
-      data: { appId: app.appId, type: "GitHubOwner", key: "acme", value: { name: "acme" }, mine: { kind, token: credentialId } },
+      data: { appId: app.appId, type: "github_owner", key: "acme", value: { name: "acme" }, mine: { kind, token: credentialId } },
     });
 
     // The pipeline as shipped, pointed at the fake; auto-approve on (Sync is the approval).
@@ -177,7 +177,7 @@ describe("Lockbox sync", () => {
     const sync = async (bundle: Record<string, unknown>) => {
       const runId = await runner.start(versionId, {
         trigger: "manual",
-        triggerData: { app: "Lockbox", type: "Bundle", key: bundle.name, item: bundle, action: "Sync" },
+        triggerData: { app: "Lockbox", type: "bundle", key: bundle.name, item: bundle, action: "Sync" },
       });
       const status = await runner.advance(runId);
       return { status, run: await db.client.run.findUniqueOrThrow({ where: { runId } }), runId };

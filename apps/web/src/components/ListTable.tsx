@@ -3,6 +3,7 @@ import {
   entityValueAt,
   fieldOf,
   groupValue,
+  titleFromAcronym,
   type EntityGroup,
   type PageColumn,
   type ResolvedListPage,
@@ -128,7 +129,7 @@ export function ListTable({
                           <Fragment key={to}>{moves(row, to)}</Fragment>
                         ) : (
                           <span key={to} className="btn btn-sm me-1 disabled">
-                            {to}
+                            {titleFromAcronym(to)}
                           </span>
                         ),
                       )}

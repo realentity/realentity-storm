@@ -126,7 +126,7 @@ test("table-growth.yaml built on cards compiles the same as the template", async
   await fill("counts", "connection", "{{cred:database}}");
   await fill("counts", "sql", "SELECT 'orders' AS name, count(*) AS rows FROM orders\nUNION ALL SELECT 'users', count(*) FROM users");
   await add("data.save", "latest");
-  await fill("latest", "type", "Table");
+  await fill("latest", "type", "table");
   await fill("latest", "complete", "yes");
   // The data picker: counts' items.
   await card(page, "latest").locator('[data-input="items"]').getByTestId("data-picker").click();

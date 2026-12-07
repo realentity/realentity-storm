@@ -13,7 +13,7 @@ import { checkAppSource } from "./app-source";
 
 const SOURCE = `title: Jobs
 types:
-  Job:
+  job:
     key: url
     stages:
       field: status
@@ -27,10 +27,10 @@ types:
       title: { type: text }
       salary: { type: number }
 pages:
-  - list: Job
+  - list: job
     columns: [title, status]
     group: { by: status, totals: [{ field: salary, when: { status: [applied, interview] } }] }
-  - view: Job
+  - view: job
     actions:
       - { label: Apply, run: apply, when: { status: new } }
 `;
@@ -38,7 +38,7 @@ pages:
 const valid = (source: string) => {
   const { definition, errors } = checkAppSource(source);
   expect(errors).toEqual([]);
-  return definition!.types.Job.stages!;
+  return definition!.types.job.stages!;
 };
 
 describe("stageEdges", () => {
@@ -60,16 +60,16 @@ describe("stageEdges", () => {
 // M35-U1: the diagram's edits give the YAML expected
 describe("the stages diagram's edits (M35-T3)", () => {
   it("adds an arrow as its own move, written as by hand", () => {
-    const edited = setStageEdge(SOURCE, "Job", "skipped", "new", ["me"]);
+    const edited = setStageEdge(SOURCE, "job", "skipped", "new", ["me"]);
     expect(edited).toBe(SOURCE.replace("   # a mistake undone\n", "   # a mistake undone\n        - { from: skipped, to: [new] }\n"));
     valid(edited);
-    expect(setStageEdge(SOURCE, "Job", "interview", "skipped", ["pipeline"])).toContain(
+    expect(setStageEdge(SOURCE, "job", "interview", "skipped", ["pipeline"])).toContain(
       "- { from: interview, to: [skipped], by: [pipeline] }",
     );
   });
 
   it("changes who makes an arrow by splitting it out of its group, the rest of the line as it was", () => {
-    const edited = setStageEdge(SOURCE, "Job", "new", "applied", ["me"]);
+    const edited = setStageEdge(SOURCE, "job", "new", "applied", ["me"]);
     expect(edited).toBe(
       SOURCE.replace(
         "        - { from: new, to: [skipped, applied], by: [me, pipeline] }\n",
@@ -81,7 +81,7 @@ describe("the stages diagram's edits (M35-T3)", () => {
   });
 
   it("removes an arrow from a group of several states, keeping the comment on the line", () => {
-    const edited = setStageEdge(SOURCE, "Job", "applied", "interview", []);
+    const edited = setStageEdge(SOURCE, "job", "applied", "interview", []);
     const edges = stageEdges(valid(edited).moves);
     expect(edges).not.toContainEqual(expect.objectContaining({ from: "applied", to: "interview" }));
     expect(edges).toContainEqual({ from: "interview", to: "applied", by: ["me"] });
@@ -89,17 +89,17 @@ describe("the stages diagram's edits (M35-T3)", () => {
   });
 
   it("adds, orders and makes a state the first", () => {
-    let edited = addState(SOURCE, "Job", "offer");
+    let edited = addState(SOURCE, "job", "offer");
     expect(edited).toContain("states: [new, skipped, applied, interview, offer]");
-    edited = moveState(edited, "Job", "offer", -1);
+    edited = moveState(edited, "job", "offer", -1);
     expect(edited).toContain("states: [new, skipped, applied, offer, interview]");
-    edited = setInitialState(edited, "Job", "skipped");
+    edited = setInitialState(edited, "job", "skipped");
     expect(valid(edited).initial).toBe("skipped");
-    expect(() => addState(SOURCE, "Job", "new")).toThrow(/already/);
+    expect(() => addState(SOURCE, "job", "new")).toThrow(/already/);
   });
 
   it("renames a state in its list, the moves and the pages' conditions on the stage", () => {
-    const edited = renameState(SOURCE, "Job", "applied", "sent");
+    const edited = renameState(SOURCE, "job", "applied", "sent");
     expect(edited).toBe(
       SOURCE.replace("states: [new, skipped, applied, interview]", "states: [new, skipped, sent, interview]")
         .replace("to: [skipped, applied]", "to: [skipped, sent]")
@@ -110,12 +110,12 @@ describe("the stages diagram's edits (M35-T3)", () => {
         .replace("when: { status: [applied, interview] }", "when: { status: [sent, interview] }"),
     );
     valid(edited);
-    expect(renameState(SOURCE, "Job", "new", "fresh")).toContain("when: { status: fresh }");
-    expect(valid(renameState(SOURCE, "Job", "new", "fresh")).initial).toBe("fresh");
+    expect(renameState(SOURCE, "job", "new", "fresh")).toContain("when: { status: fresh }");
+    expect(valid(renameState(SOURCE, "job", "new", "fresh")).initial).toBe("fresh");
   });
 
   it("removes a state with its arrows; the first one moves on", () => {
-    const edited = removeState(SOURCE, "Job", "new");
+    const edited = removeState(SOURCE, "job", "new");
     const stages = valid(edited.replace("when: { status: new }", "when: { status: skipped }"));
     expect(stages.states).toEqual(["skipped", "applied", "interview"]);
     expect(stages.initial).toBe("skipped");
@@ -129,13 +129,13 @@ describe("the stages diagram's edits (M35-T3)", () => {
     const plain = SOURCE.replace(/ {4}stages:\n(?: {6}.*\n| {8}.*\n)+/, "")
       .replace(", status]", "]")
       .replace(/ {4}group: .*\n/, "")
-      .replace(/ {2}- view: Job\n(?: {4}.*\n| {6}.*\n)+/, "");
+      .replace(/ {2}- view: job\n(?: {4}.*\n| {6}.*\n)+/, "");
     expect(checkAppSource(plain).errors).toEqual([]);
-    const edited = addStages(plain, "Job");
+    const edited = addStages(plain, "job");
     expect(edited).toContain(
       "    key: url\n    stages:\n      field: status\n      initial: new\n      states: [new, done]\n      moves:\n        - { from: new, to: [done] }\n    fields:\n",
     );
     expect(valid(edited).states).toEqual(["new", "done"]);
-    expect(removeStages(edited, "Job")).toBe(plain);
+    expect(removeStages(edited, "job")).toBe(plain);
   });
 });

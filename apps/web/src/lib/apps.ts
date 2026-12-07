@@ -8,7 +8,7 @@ import { parseDocument } from "yaml";
 export const EMPTY_APP = `title: My App
 icon: list
 types:
-  Item:
+  item:
     key: name
     fields:
       name: { type: text, required: true }

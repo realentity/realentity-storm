@@ -13,7 +13,7 @@ const READING = `title: Reading list
 icon: book
 # what I read
 types:
-  Book:
+  book:
     key: url
     titleField: title
     fields:
@@ -26,7 +26,7 @@ const COLLECT = {
   policy: { allowedDomains: ["books.example.org"] },
   steps: [
     { id: "feed", type: "http.fetch", with: { url: "https://books.example.org/new.atom" } },
-    { id: "save", type: "data.save", with: { items: "{{feed.items}}", type: "Book" } },
+    { id: "save", type: "data.save", with: { items: "{{feed.items}}", type: "book" } },
   ],
 };
 const FEED = {
@@ -95,25 +95,25 @@ describe("the builder's part tools", () => {
     // A field added to the App and the pipeline's url changed: each at its place, the rest (its comment too) kept.
     llm.requests.length = 0;
     llm.answer(
-      edit("Reading list", [{ op: "add", at: "types.Book.fields.year", value: { type: "number" } }], "Books get their year"),
+      edit("Reading list", [{ op: "add", at: "types.book.fields.year", value: { type: "number" } }], "Books get their year"),
       edit("Book feed", [{ op: "set", at: "steps.feed.with.url", value: "https://books.example.org/all.atom" }], "The whole feed"),
       say("Year added, and the whole feed."),
     );
     const changed = await send(chat.chatId, "Keep each book's year, and read the whole feed.");
     const results = [toolResults(llm.requests[1])[0], toolResults(llm.requests[2])[0]];
-    expect(results[0].content).toMatch(/^Applied: add types\.Book\.fields\.year\.\nCompiled\./);
+    expect(results[0].content).toMatch(/^Applied: add types\.book\.fields\.year\.\nCompiled\./);
     expect(results[0].content).toContain("Changed since the draft's last version:");
     expect(results[1].content).toMatch(/^Applied: change steps\.feed\.with\.url\.\nCompiled\./);
     const proposal = lastAnswer(changed).appProposal!;
     expect(proposal.app.source).toContain("# what I read");
-    expect(parse(proposal.app.source)).toEqual({ ...(parse(READING) as object), types: { Book: { ...(parse(READING) as { types: { Book: object } }).types.Book, fields: { ...(parse(READING) as { types: { Book: { fields: object } } }).types.Book.fields, year: { type: "number" } } } } });
+    expect(parse(proposal.app.source)).toEqual({ ...(parse(READING) as object), types: { book: { ...(parse(READING) as { types: { book: object } }).types.book, fields: { ...(parse(READING) as { types: { book: { fields: object } } }).types.book.fields, year: { type: "number" } } } } });
     expect(proposal.pipelines).toHaveLength(1);
     expect(proposal.pipelines[0].source).toContain("https://books.example.org/all.atom");
 
     // One version per turn: what the turn ended with.
     const draft = await draftOf(changed);
     expect(draft.version).toBe(2);
-    expect(parse(draft.source)).toMatchObject({ types: { Book: { fields: { year: { type: "number" } } } } });
+    expect(parse(draft.source)).toMatchObject({ types: { book: { fields: { year: { type: "number" } } } } });
   });
 
   // M74-T2d: title:, never name:; a pipeline names its App by its acronym, never by its title
@@ -141,7 +141,7 @@ describe("the builder's part tools", () => {
     // A part in the editor written with name: has no title: it is no part.
     llm.requests.length = 0;
     llm.answer(callTools({ name: "read_part", input: { part: "Notes" } }), say("Not there."));
-    await send(chat.chatId, "Show me Notes.", { source: "name: Notes\ntypes:\n  Note:\n    key: id\n    fields:\n      id: { type: text }\n" });
+    await send(chat.chatId, "Show me Notes.", { source: "name: Notes\ntypes:\n  note:\n    key: id\n    fields:\n      id: { type: text }\n" });
     expect(toolResults(llm.requests[1])[0]).toEqual(expect.objectContaining({ is_error: true, content: 'No part "Notes" here. The parts: "Reading list".' }));
   });
 
@@ -154,18 +154,18 @@ describe("the builder's part tools", () => {
     llm.answer(
       callTools({ name: "read_part", input: { part: "Reading list" } }),
       callTools({ name: "read_part", input: { part: "Book feed" } }),
-      edit("Reading list", [{ op: "set", at: "types.Book.fields.isbn", value: { type: "text" } }]),
-      edit("Reading list", [{ op: "set", at: "types.Book.key", value: "isbn" }]),
+      edit("Reading list", [{ op: "set", at: "types.book.fields.isbn", value: { type: "text" } }]),
+      edit("Reading list", [{ op: "set", at: "types.book.key", value: "isbn" }]),
       say("Neither held."),
     );
     const after = await send(chat.chatId, "Key the books by isbn.");
     expect(toolResults(llm.requests[1])[0]).toMatchObject({ content: expect.stringMatching(/^"Reading list" as it is in this chat's draft:\ntitle: Reading list/) as unknown });
     expect(toolResults(llm.requests[2])[0]).toEqual(expect.objectContaining({ is_error: true, content: 'No part "Book feed" here. The parts: "Reading list".' }));
     expect(toolResults(llm.requests[3])[0]).toEqual(
-      expect.objectContaining({ is_error: true, content: 'No edit applied:\n- types.Book.fields.isbn: no "isbn" in types.Book.fields (there are: url, title)' }),
+      expect.objectContaining({ is_error: true, content: 'No edit applied:\n- types.book.fields.isbn: no "isbn" in types.book.fields (there are: url, title)' }),
     );
-    expect(toolResults(llm.requests[4])[0]).toMatchObject({ is_error: true, content: expect.stringMatching(/^Not changed: with these edits the part doesn't hold\. .*\nIt doesn't hold together:\n- types\.Book\.key: "isbn" is not one of the fields/) as unknown });
-    expect(lastAnswer(after)).toMatchObject({ appProposal: null, compileErrors: [{ path: "types.Book.key" }] });
+    expect(toolResults(llm.requests[4])[0]).toMatchObject({ is_error: true, content: expect.stringMatching(/^Not changed: with these edits the part doesn't hold\. .*\nIt doesn't hold together:\n- types\.book\.key: "isbn" is not one of the fields/) as unknown });
+    expect(lastAnswer(after)).toMatchObject({ appProposal: null, compileErrors: [{ path: "types.book.key" }] });
     expect((await draftOf(after)).version).toBe(1);
   });
 
@@ -188,7 +188,7 @@ describe("the builder's part tools", () => {
     await agent.post("/api/pipelines").send({ source: JSON.stringify(COLLECT) }).expect(201);
     const chat = await newChat({ appId: app.appId });
     llm.answer(
-      edit("Reading list", [{ op: "add", at: "types.Book.fields.author", value: { type: "text" } }]),
+      edit("Reading list", [{ op: "add", at: "types.book.fields.author", value: { type: "text" } }]),
       edit("Book feed", [{ op: "set", at: "steps[feed].with.url", value: "https://books.example.org/all.atom" }]),
       say("Author added, and the whole feed."),
     );
@@ -197,7 +197,7 @@ describe("the builder's part tools", () => {
     // The saved pipeline, changed from what it is, joins the App's draft: the turn keeps both changes.
     expect(toolResults(llm.requests[2])[0].content).toMatch(/^Applied: change steps\[feed\]\.with\.url\.\nCompiled\./);
     const proposal = lastAnswer(changed).appProposal!;
-    expect(parse(proposal.app.source)).toMatchObject({ types: { Book: { fields: { author: { type: "text" } } } } });
+    expect(parse(proposal.app.source)).toMatchObject({ types: { book: { fields: { author: { type: "text" } } } } });
     expect(proposal.pipelines).toMatchObject([{ name: "Book feed", isNew: false }]);
     expect(proposal.pipelines[0].source).toContain("https://books.example.org/all.atom");
 
@@ -251,7 +251,7 @@ describe("the builder's part tools", () => {
     llm.answer(edit("Book feed", [{ op: "set", at: "steps.feed.with.url", value: "https://books.example.org/all.atom" }]), say("The whole feed."));
     const changed = await send(chat.chatId, "Read the whole feed.", { source: unsaved });
     const proposal = lastAnswer(changed).appProposal!;
-    expect(parse(proposal.app.source)).toMatchObject({ types: { Book: { fields: { isbn: { type: "text" } } } } });
+    expect(parse(proposal.app.source)).toMatchObject({ types: { book: { fields: { isbn: { type: "text" } } } } });
     expect(proposal.pipelines[0].source).toContain("https://books.example.org/all.atom");
   });
 
@@ -262,15 +262,15 @@ describe("the builder's part tools", () => {
     llm.requests.length = 0;
     llm.answer(
       edit("Reading list", [
-        { op: "add", at: "types.Book.fields.author", value: { type: "text" } },
-        { op: "set", at: "types.Book.key", value: "isbn" },
+        { op: "add", at: "types.book.fields.author", value: { type: "text" } },
+        { op: "set", at: "types.book.key", value: "isbn" },
       ]),
-      edit("Reading list", [{ op: "add", at: "types.Book.fields.year", value: { type: "number" } }]),
+      edit("Reading list", [{ op: "add", at: "types.book.fields.year", value: { type: "number" } }]),
       say("The year."),
     );
     const after = await send(chat.chatId, "Add the year.");
     expect(toolResults(llm.requests[1])[0]).toMatchObject({ is_error: true, content: expect.stringMatching(/^Not changed: with these edits the part doesn't hold\. Send them again, fixed/) as unknown });
-    const { fields } = (parse(lastAnswer(after).appProposal!.app.source) as { types: { Book: { fields: object } } }).types.Book;
+    const { fields } = (parse(lastAnswer(after).appProposal!.app.source) as { types: { book: { fields: object } } }).types.book;
     expect(Object.keys(fields)).toEqual(["url", "title", "year"]);
   });
 

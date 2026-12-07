@@ -112,7 +112,7 @@ describe("checks and monitors", () => {
 
   /** A monitor as its page adds one: the name, the rest yours (mine). */
   const monitor = (name: string, mine: Record<string, unknown>) =>
-    db.client.dataEntity.create({ data: { appId, type: "Monitor", key: name, value: { name }, mine: mine as Prisma.InputJsonObject } });
+    db.client.dataEntity.create({ data: { appId, type: "monitor", key: name, value: { name }, mine: mine as Prisma.InputJsonObject } });
   const entity = async (type: string, key: string) => {
     const row = await db.client.dataEntity.findUniqueOrThrow({ where: { appId_type_key: { appId, type, key } } });
     return { ...(row.value as Record<string, unknown>), stage: row.stage };
@@ -132,14 +132,14 @@ describe("checks and monitors", () => {
     };
 
     await run();
-    expect(await entity("Monitor", "nas")).toMatchObject({ status: "up", ms: expect.any(Number) as unknown });
-    expect(await entity("Monitor", "nas")).not.toHaveProperty("error");
-    expect(await entity("Monitor", "db")).toMatchObject({ status: "down", error: `port ${closedPort} refused the connection` });
-    expect(await entity("Monitor", "router")).toMatchObject({ status: "up", ms: 3 });
+    expect(await entity("monitor", "nas")).toMatchObject({ status: "up", ms: expect.any(Number) as unknown });
+    expect(await entity("monitor", "nas")).not.toHaveProperty("error");
+    expect(await entity("monitor", "db")).toMatchObject({ status: "down", error: `port ${closedPort} refused the connection` });
+    expect(await entity("monitor", "router")).toMatchObject({ status: "up", ms: 3 });
     // A metadata address is never checked, even typed by you.
-    expect(await entity("Monitor", "metadata")).toMatchObject({ status: "down", error: expect.stringContaining("never checked") as unknown });
-    expect(await entity("Monitor", "old")).toEqual({ name: "old", stage: null });
-    const incidents = await db.client.dataEntity.findMany({ where: { appId, type: "Incident" }, orderBy: { key: "asc" } });
+    expect(await entity("monitor", "metadata")).toMatchObject({ status: "down", error: expect.stringContaining("never checked") as unknown });
+    expect(await entity("monitor", "old")).toEqual({ name: "old", stage: null });
+    const incidents = await db.client.dataEntity.findMany({ where: { appId, type: "incident" }, orderBy: { key: "asc" } });
     expect(incidents.map((i) => [(i.value as { subject: string }).subject, i.stage])).toEqual([
       ["db", "open"],
       ["metadata", "open"],
@@ -152,16 +152,16 @@ describe("checks and monitors", () => {
 
     // Still down: no new incident, nothing told. The port opens: resolved, told once.
     await run();
-    expect(await db.client.dataEntity.count({ where: { appId, type: "Incident" } })).toBe(2);
+    expect(await db.client.dataEntity.count({ where: { appId, type: "incident" } })).toBe(2);
     expect(telegram.calls).toHaveLength(2);
     await db.client.dataEntity.update({
-      where: { appId_type_key: { appId, type: "Monitor", key: "db" } },
+      where: { appId_type_key: { appId, type: "monitor", key: "db" } },
       data: { mine: { kind: "tcp", host: "nas.home.example", port: tcpPort } },
     });
     await run();
-    expect(await entity("Monitor", "db")).toMatchObject({ status: "up" });
+    expect(await entity("monitor", "db")).toMatchObject({ status: "up" });
     const db1 = incidents.find((i) => (i.value as { subject: string }).subject === "db")!;
-    expect(await entity("Incident", db1.key)).toMatchObject({ stage: "resolved", minutes: expect.any(Number) as unknown });
+    expect(await entity("incident", db1.key)).toMatchObject({ stage: "resolved", minutes: expect.any(Number) as unknown });
     expect(telegram.calls.at(-1)?.text).toMatch(/^Up again: db, after \d+ minutes\.$/);
     expect(await db.client.dataPoint.count({ where: { userId, collection: "monitor-ms", key: "nas" } })).toBe(3);
   });
@@ -188,7 +188,7 @@ describe("checks and monitors", () => {
       expect(await http({ url }, false)).toMatchObject({
         state: "down",
         refused: true,
-        error: "nas.home.example is 127.0.0.1, a private address: only an address you typed in a field of mine (a Monitor's) may be private",
+        error: "nas.home.example is 127.0.0.1, a private address: only an address you typed in a field of mine (a monitor's) may be private",
       });
       expect(await http({ url: "http://metadata.google.internal/computeMetadata/v1/" })).toMatchObject({ state: "down", refused: true });
       healthy = false;

@@ -5,7 +5,7 @@ import { createTestApp, type TestApp } from "./support/test-app";
 
 const DISKS = `title: Disks
 types:
-  Disk:
+  disk:
     key: id
     fields:
       id: { type: text, required: true }
@@ -18,14 +18,14 @@ steps:
   - id: save
     type: data.save
     with:
-      type: Disk
+      type: disk
       items:
         - { id: a, price: 399 }
 `;
 
 const BILLS = `title: Bills
 types:
-  Bill:
+  bill:
     key: id
     fields:
       id: { type: text, required: true }
@@ -36,7 +36,7 @@ app: bills
 steps:
   - id: read
     type: data.read
-    with: { type: Bill }
+    with: { type: bill }
 `;
 
 // M74-T3: the installer: a copy's acronym, what a file names outside itself, each pipeline saved as itself
@@ -97,17 +97,17 @@ describe("the installer (M74-T3)", () => {
     const bills = (await agent.post("/api/bundles").send({ text: BILLS }).expect(201)).body as BundleCheckView;
     const [billsId, payId] = bills.items.map((i) => i.id!);
     const app = `${DISKS}uses:
-  Bill:
-    from: { app: bills, type: Bill }
+  bill:
+    from: { app: bills, type: bill }
     fields: [amount]
-  Other:
-    from: { app: nope, type: Bill }
+  other:
+    from: { app: nope, type: bill }
     fields: [amount]
-  Again:
-    from: { app: bills, type: Bill }
+  again:
+    from: { app: bills, type: bill }
     fields: [amount]
-  Missing:
-    from: { app: bills, type: Nothing }
+  missing:
+    from: { app: bills, type: nothing }
     fields: [amount]
 `;
     // One of no App naming the file's App's pipeline by its path: in the file, though the App is new.
@@ -136,10 +136,10 @@ steps:
     expect(view.outside).toEqual([
       { kind: "pipeline", ref: "bills/pay", from: "After paying", found: { id: payId, title: "Bills · Pay" } },
       { kind: "pipeline", ref: "ghost", from: "After paying", found: null },
-      { kind: "type", ref: "bills/Bill", from: "Disks", found: { id: billsId, title: "Bills · Bill" } },
-      { kind: "type", ref: "nope/Bill", from: "Disks", found: null },
+      { kind: "type", ref: "bills/bill", from: "Disks", found: { id: billsId, title: "Bills · bill" } },
+      { kind: "type", ref: "nope/bill", from: "Disks", found: null },
       // Bills is there, without that type.
-      { kind: "type", ref: "bills/Nothing", from: "Disks", found: null },
+      { kind: "type", ref: "bills/nothing", from: "Disks", found: null },
     ]);
 
     // Imported, it is bound as shown: by id.
@@ -154,12 +154,12 @@ steps:
     const installed = (await agent.post("/api/bundles").send({ text: file(DISKS, PRICES) }).expect(201)).body as BundleCheckView;
     const pricesId = installed.items[1].id!;
     const app = `${DISKS}pages:
-  - list: Disk
+  - list: disk
     actions:
       - { label: Price, run: disk_prices }
 uses:
-  Self:
-    from: { app: disks, type: Disk }
+  self:
+    from: { app: disks, type: disk }
     fields: [price]
 `;
     const watch = `title: Watch
@@ -190,7 +190,7 @@ steps:
   - id: save
     type: data.save
     with:
-      type: Disk
+      type: disk
       items:
         - { id: ${id}, price: 1 }
 `;

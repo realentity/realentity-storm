@@ -7,7 +7,7 @@ test("an App keeps its entities, refuses a version that breaks its pipeline, and
   const app = `title: ${name}
 icon: cpu
 types:
-  Disk:
+  disk:
     key: id                # one per shop's product id
     titleField: name
     fields:
@@ -34,7 +34,7 @@ steps:
   - id: save
     type: data.save
     with:
-      type: Disk
+      type: disk
       items:
         - { id: a, name: "WD Purple 8TB", price: "399", currency: BGN, url: "https://shop.example.org/a" }
         - { id: b, name: "Seagate SkyHawk 8TB", price: 419.5, currency: BGN, url: "https://shop.example.org/b" }
@@ -52,7 +52,7 @@ steps:
   await expect(entities).toContainText("399");
   await expect(page.getByRole("link", { name: pipeline.name })).toBeVisible();
   // M34-T4: url is in the items, not in the type: suggested, as a url.
-  await expect(page.getByTestId("app-drift")).toContainText("Disk.url");
+  await expect(page.getByTestId("app-drift")).toContainText("Disk · url");
   await expect(page.getByTestId("app-drift")).toContainText("url");
   await expect(page.getByTestId("describe-change")).toBeVisible();
 
@@ -60,11 +60,11 @@ steps:
   // M35-T1: the designer says so while typing, before Save.
   await page.getByTestId("edit-app").click();
   await page.getByTestId("tab-yaml").click();
-  await page.getByTestId("app-source").fill(app.replace("  Disk:", "  Drive:"));
+  await page.getByTestId("app-source").fill(app.replace("  disk:", "  drive:"));
   await expect(page.getByTestId("broken-pipelines")).toContainText(pipeline.name);
   await page.getByTestId("save-app").click();
   await expect(page.getByRole("alert")).toContainText(`It would break "${pipeline.name}"`);
-  await expect(page.getByRole("alert")).toContainText('has no type "Disk"');
+  await expect(page.getByRole("alert")).toContainText('has no type "disk"');
 
   // A type from what the source really gives.
   await page.getByTestId("tab-types").click();
@@ -77,29 +77,31 @@ steps:
   await expect(draftRow("url").getByTestId("draft-kind")).toContainText("url");
   // "399" and 419.5 next to a currency: money, its currency the code.
   await expect(draftRow("price").getByTestId("draft-kind")).toContainText("money · always · in currency");
+  // M74-T4b2: named as people read it, kept by its acronym.
   await page.getByLabel("Type name").fill("Offer");
+  await expect(page.getByTestId("draft-type-key")).toHaveText("as offer");
   await page.getByTestId("add-type").click();
-  await expect(page.getByTestId("type-name").last()).toHaveValue("Offer");
+  await expect(page.getByTestId("type-name").last()).toHaveValue("offer");
   await page.getByTestId("tab-yaml").click();
-  await expect(page.getByTestId("app-source")).toHaveValue(/\n {2}Offer:\n {4}key: id\n/);
+  await expect(page.getByTestId("app-source")).toHaveValue(/\n {2}offer:\n {4}key: id\n/);
   await page
     .getByTestId("app-source")
     .fill(app.replace("wanted: { type: yesno, mine: true }", "wanted: { type: yesno, mine: true }\n      url: { type: url }"));
   await page.getByTestId("save-app").click();
-  await expect(page.getByText("Disk.url added (url)")).toBeVisible();
+  await expect(page.getByText("disk.url added (url)")).toBeVisible();
 });
 
 // M35-T1: the designer: an App from a template, shown as types, stages and pages; a problem on its tab and at its line
 test("the designer shows an App by its tabs and a problem where it is", async ({ page }) => {
   await page.goto("/apps/new");
   await page.getByTestId("start-template").filter({ hasText: "Bills" }).click();
-  await expect(page.getByTestId("type-name")).toHaveValue("Bill");
+  await expect(page.getByTestId("type-name")).toHaveValue("bill");
   await expect(page.locator(`[data-testid="field-name"][value="amount"]`)).toBeVisible();
   await expect(page.getByTestId("app-check")).toContainText("No problems");
 
   await page.getByTestId("tab-stages").click();
-  await expect(page.getByTestId("stages-tab")).toContainText("due");
-  await expect(page.getByTestId("stages-tab")).toContainText("paid");
+  await expect(page.getByTestId("stages-tab")).toContainText("Due");
+  await expect(page.getByTestId("stages-tab")).toContainText("Paid");
   await page.getByTestId("tab-pages").click();
   await expect(page.getByTestId("pages-tab")).toContainText("list");
 

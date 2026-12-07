@@ -79,7 +79,7 @@ describe("examples", () => {
       ['Try "Check prices": a dry run, which sends and saves nothing', false],
       ['Switch "Check prices" on', false],
     ]);
-    expect(first.items[0].link).toBe(`/a/${app.appId}/Product`);
+    expect(first.items[0].link).toBe(`/a/${app.appId}/product`);
     expect(first.done).toBe(false);
 
     const saved = (await agent.get(`/api/pipelines/${pipeline.pipelineId}`).expect(200)).body as {
@@ -95,7 +95,7 @@ describe("examples", () => {
     const other = (
       await agent
         .post("/api/apps")
-        .send({ source: "title: Plain\ntypes:\n  Item:\n    key: name\n    fields:\n      name: { type: text, required: true }\n" })
+        .send({ source: "title: Plain\ntypes:\n  item:\n    key: name\n    fields:\n      name: { type: text, required: true }\n" })
         .expect(201)
     ).body as { appId: string };
     expect((await agent.get(`/api/examples/apps/${other.appId}/checklist`).expect(200)).body).toEqual({ example: null, items: [], done: true });

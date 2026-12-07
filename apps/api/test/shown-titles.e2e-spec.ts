@@ -33,7 +33,7 @@ const TEST_STEPS: StepDefinition[] = [
   },
 ];
 
-const APP = "title: Mail\nacronym: mail\ntypes:\n  Note:\n    key: id\n    fields:\n      id: { type: text }\n";
+const APP = "title: Mail\nacronym: mail\ntypes:\n  note:\n    key: id\n    fields:\n      id: { type: text }\n";
 const PIPELINE = (title: string, acronym: string) =>
   `title: ${title}\nacronym: ${acronym}\napp: mail\nsteps:\n  - id: reply\n    type: test.send\n    with: { to: "ana@acme.test", body: "Thanks" }\n`;
 const SHOWN = "Mail · Answers";

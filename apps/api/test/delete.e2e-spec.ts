@@ -6,12 +6,12 @@ import { createTestApp, type TestApp } from "./support/test-app";
 
 const APP = (buttons = false) => `title: Shelf
 types:
-  Book:
+  book:
     key: isbn
     fields:
       isbn: { type: text, required: true }
       title: { type: text }
-${buttons ? "pages:\n  - list: Book\n    actions:\n      - { label: Fetch, run: books_in }\n" : ""}`;
+${buttons ? "pages:\n  - list: book\n    actions:\n      - { label: Fetch, run: books_in }\n" : ""}`;
 
 const SAVER = `title: Books in
 app: shelf
@@ -19,7 +19,7 @@ steps:
   - id: save
     type: data.save
     with:
-      type: Book
+      type: book
       items:
         - { isbn: "978-0", title: Dune }
 `;
@@ -84,7 +84,7 @@ describe("deleting Apps and pipelines", () => {
   it("an App goes with its versions and entities; refused while pipelines belong to it", async () => {
     const app = (await agent.post("/api/apps").send({ source: APP() }).expect(201)).body as AppDetailView;
     const pipeline = (await agent.post("/api/pipelines").send({ source: SAVER }).expect(201)).body as PipelineDetailView;
-    await db.client.dataEntity.create({ data: { appId: app.appId, type: "Book", key: "978-0", value: { isbn: "978-0" } } });
+    await db.client.dataEntity.create({ data: { appId: app.appId, type: "book", key: "978-0", value: { isbn: "978-0" } } });
 
     const refused = await agent.delete(`/api/apps/${app.appId}`).expect(409);
     expect((refused.body as { message: string }).message).toBe('"Books in" belongs to "Shelf": delete or move it first');
@@ -101,7 +101,7 @@ describe("deleting Apps and pipelines", () => {
     const app = (await agent.post("/api/apps").send({ source: APP(true) }).expect(201)).body as AppDetailView;
     const pipeline = (await agent.post("/api/pipelines").send({ source: SAVER }).expect(201)).body as PipelineDetailView;
     const versionId = pipeline.current!.pipelineVersionId;
-    await db.client.dataEntity.create({ data: { appId: app.appId, type: "Book", key: "978-0", value: { isbn: "978-0" } } });
+    await db.client.dataEntity.create({ data: { appId: app.appId, type: "book", key: "978-0", value: { isbn: "978-0" } } });
 
     // A run still going: refused.
     const going = await db.client.run.create({ data: { userId, pipelineVersionId: versionId, status: "RUNNING", trigger: "manual" } });

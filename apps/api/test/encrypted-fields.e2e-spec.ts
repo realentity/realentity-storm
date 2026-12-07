@@ -7,16 +7,16 @@ import { createTestApp, type TestApp } from "./support/test-app";
 const APP = (valueField: string) => `
 title: Deploy
 types:
-  Secret:
+  secret:
     key: name
     fields:
       name: { type: text, required: true }
       value: ${valueField}
       note: { type: text, mine: true }
 pages:
-  - list: Secret
+  - list: secret
     add: true
-  - form: Secret
+  - form: secret
     fields: [value, note]
 `;
 const ENCRYPTED = APP("{ type: text, mine: true, encrypted: true }");
@@ -46,24 +46,24 @@ describe("encrypted fields on an App's pages", () => {
 
   const create = async (source: string) => ((await agent.post("/api/apps").send({ source }).expect(201)).body as AppDetailView).appId;
   const row = (appId: string, key: string) =>
-    db.client.dataEntity.findUniqueOrThrow({ where: { appId_type_key: { appId, type: "Secret", key } } });
+    db.client.dataEntity.findUniqueOrThrow({ where: { appId_type_key: { appId, type: "secret", key } } });
 
   it("seals what the form sets and answers only that it is set", async () => {
     const appId = await create(ENCRYPTED);
     await agent
-      .post(`/api/apps/${appId}/pages/Secret`)
+      .post(`/api/apps/${appId}/pages/secret`)
       .send({ values: { name: "API_TOKEN", value: "s3cret-token", note: "deploy" } })
       .expect(201);
     const stored = await row(appId, "API_TOKEN");
     expect(JSON.stringify(stored)).not.toContain("s3cret-token");
     const sealed = (stored.mine as Record<string, unknown>).value;
-    expect(isSealed(sealed) && sealed.$sealed.at).toBe(sealedAt(appId, "Secret", "API_TOKEN", "value"));
+    expect(isSealed(sealed) && sealed.$sealed.at).toBe(sealedAt(appId, "secret", "API_TOKEN", "value"));
 
-    const page = (await agent.get(`/api/apps/${appId}/pages/Secret/API_TOKEN`).expect(200)).body as AppEntityView;
+    const page = (await agent.get(`/api/apps/${appId}/pages/secret/API_TOKEN`).expect(200)).body as AppEntityView;
     expect(page.mine).toEqual({ value: "***", note: "deploy" });
     expect(page.row.value.value).toBe("***");
     expect(page.page.form).toContainEqual(expect.objectContaining({ field: "value", encrypted: true }));
-    const list = await agent.get(`/api/apps/${appId}/types/Secret/entities`).expect(200);
+    const list = await agent.get(`/api/apps/${appId}/types/secret/entities`).expect(200);
     expect(JSON.stringify(list.body)).not.toContain("ciphertext");
     // entity.changed carries the sealed value, never the text.
     const events = await db.client.$queryRaw<{ data: unknown }[]>`SELECT data FROM pgboss.job`;
@@ -73,10 +73,10 @@ describe("encrypted fields on an App's pages", () => {
   it("replaces it, tells a change only when it differs, and clears it", async () => {
     const appId = await create(ENCRYPTED);
     await agent
-      .post(`/api/apps/${appId}/pages/Secret`)
+      .post(`/api/apps/${appId}/pages/secret`)
       .send({ values: { name: "API_TOKEN", value: "one" } })
       .expect(201);
-    const url = `/api/apps/${appId}/pages/Secret/API_TOKEN/values`;
+    const url = `/api/apps/${appId}/pages/secret/API_TOKEN/values`;
     await db.client.$executeRaw`DELETE FROM pgboss.job`;
     await agent
       .put(url)
@@ -100,14 +100,14 @@ describe("encrypted fields on an App's pages", () => {
   it("a field with a value can't become encrypted, nor stop being it: a save never changes data (M72-T7e)", async () => {
     const appId = await create(PLAIN);
     await agent
-      .post(`/api/apps/${appId}/pages/Secret`)
+      .post(`/api/apps/${appId}/pages/secret`)
       .send({ values: { name: "API_TOKEN", value: "was-plain" } })
       .expect(201);
-    const set = (value: string | null) => agent.put(`/api/apps/${appId}/pages/Secret/API_TOKEN/values`).send({ values: { value } }).expect(200);
+    const set = (value: string | null) => agent.put(`/api/apps/${appId}/pages/secret/API_TOKEN/values`).send({ values: { value } }).expect(200);
     const refused = async (source: string) => {
       const before = await row(appId, "API_TOKEN");
       const { errors } = (await agent.put(`/api/apps/${appId}`).send({ source }).expect(409)).body as AppSaveRefusal;
-      expect(errors).toEqual([{ path: "Secret.value", message: "can't change like this: 1 item has a value. Add a new field instead" }]);
+      expect(errors).toEqual([{ path: "secret.value", message: "can't change like this: 1 item has a value. Add a new field instead" }]);
       expect(await row(appId, "API_TOKEN")).toEqual(before);
     };
     await refused(ENCRYPTED);

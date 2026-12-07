@@ -9,7 +9,7 @@ import { createTestApp, type TestApp } from "./support/test-app";
 
 const READING = `title: Reading list
 types:
-  Book:
+  book:
     key: url
     titleField: title
     stages: { field: status, initial: new, states: [new, read], moves: [{ from: new, to: [read] }] }
@@ -18,7 +18,7 @@ types:
       title: { type: text, required: true }
       author: { type: text }
 pages:
-  - { list: Book, columns: [title, author] }
+  - { list: book, columns: [title, author] }
 `;
 const COLLECT = {
   title: "Book feed",
@@ -26,7 +26,7 @@ const COLLECT = {
   policy: { allowedDomains: ["books.example.org"] },
   steps: [
     { id: "feed", type: "http.fetch", with: { url: "https://books.example.org/new.atom" } },
-    { id: "save", type: "data.save", with: { items: "{{feed.items}}", type: "Book" } },
+    { id: "save", type: "data.save", with: { items: "{{feed.items}}", type: "book" } },
   ],
 };
 /** A pipeline that sends, so the compiler puts its gate in. */
@@ -44,11 +44,11 @@ const replies = (mailbox: string) => ({
   ],
   limits: { "email.send": "20/day" },
 });
-const ADD_YEAR = { op: "add", at: "types.Book.fields.year", value: { type: "number" } };
-const LABEL = { op: "add", at: "types.Book.fields.author.label", value: "Written by" };
-const UNLABEL = { op: "remove", at: "types.Book.fields.author.label" };
-const YEAR = "types.Book.fields.year";
-const LABELLED = '"Reading list": types.Book.fields.author.label added';
+const ADD_YEAR = { op: "add", at: "types.book.fields.year", value: { type: "number" } };
+const LABEL = { op: "add", at: "types.book.fields.author.label", value: "Written by" };
+const UNLABEL = { op: "remove", at: "types.book.fields.author.label" };
+const YEAR = "types.book.fields.year";
+const LABELLED = '"Reading list": types.book.fields.author.label added';
 
 const create = (kind: "app" | "pipeline", part: unknown, changes: string | null = null) => callTools({ name: "create_part", input: { summary: "A part", kind, changes, part } });
 const editing = (part: string, ...edits: unknown[]) => ({ name: "edit_part", input: { summary: "A change", part, edits } });
@@ -101,12 +101,12 @@ describe("the builder held to its plan", () => {
 
   it("only what the plan touches: nothing said, no call more; the App's other parts and Storm's own field don't count", async () => {
     const chatId = await aboutReading();
-    const stage = { op: "set", at: "types.Book.stages.states", value: ["new", "read", "kept"] };
-    llm.answer(callTools(changing(inReading(YEAR, "types.Book.stages.states")), editing("Reading list", ADD_YEAR, stage)), say("The year, and kept."));
+    const stage = { op: "set", at: "types.book.stages.states", value: ["new", "read", "kept"] };
+    llm.answer(callTools(changing(inReading(YEAR, "types.book.stages.states")), editing("Reading list", ADD_YEAR, stage)), say("The year, and kept."));
     const changed = await send(chatId, "Add the year, and a kept stage.");
     expect(checkOf(changed)).toEqual(CLEAN);
     expect(llm.requests).toHaveLength(2);
-    expect(changed.plan?.plan.touches).toEqual(inReading(YEAR, "types.Book.stages.states"));
+    expect(changed.plan?.plan.touches).toEqual(inReading(YEAR, "types.book.stages.states"));
   });
 
   it("what is beyond it goes back once: taken out, the user sees only the second answer", async () => {
@@ -244,9 +244,9 @@ describe("the builder held to its plan", () => {
       const chatId = await planned();
       llm.answer(create("app", "title: Reading list"), say("I couldn't."));
       await send(chatId, "Agreed.");
-      const more = READING.replace("pages:\n", "  Author:\n    key: name\n    fields: { name: { type: text } }\npages:\n");
+      const more = READING.replace("pages:\n", "  author:\n    key: name\n    fields: { name: { type: text } }\npages:\n");
       llm.answer(create("app", more), create("pipeline", { ...COLLECT, title: "Second feed" }), say("Built."), say("Built."));
-      expect(checkOf(await send(chatId, "Try again."))?.beyond).toEqual(['"Reading list": the type Author', 'the new pipeline "Second feed"']);
+      expect(checkOf(await send(chatId, "Try again."))?.beyond).toEqual(['"Reading list": the type author', 'the new pipeline "Second feed"']);
 
       const other = await planned();
       llm.answer(create("app", READING.replace("Reading list", "Library")), say("Built."), say("Built."));

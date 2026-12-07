@@ -69,7 +69,7 @@ describe("the builder's eval: equivalent to an example (M67)", () => {
     loose.steps.push(
       { id: "shape", type: "data.map", with: { items: "{{fetch.messages}}", value: "{{item.subject}}" } },
       { id: "tell", type: "notify.telegram", with: { message: "Replied." } },
-      { id: "look", type: "data.read", with: { type: "Note" } },
+      { id: "look", type: "data.read", with: { type: "note" } },
     );
     const { inReplyTo: _, ...unthreaded } = send.with;
     loose.steps.find((s) => s.id === send.id)!.with = { ...unthreaded, to: "{{item.replyTo}}" };
@@ -167,10 +167,10 @@ describe("the builder's eval: equivalent to an example (M67)", () => {
     expect(appDifferences(bills, app((raw) => (type(raw).fields[field].mine = true)), catalog)).toEqual([]);
     const papers = exampleApp("papers");
     const raw = structuredClone(papers.app) as unknown as Raw;
-    raw.types.Paper.fields.seller.mine = false;
-    expect(appDifferences(papers, { app: AppDefinitionSchema.parse(raw), pipelines: papers.pipelines }, catalog)).toEqual(['Paper: fields of mine missing: ["ref"]']);
-    expect(appDifferences(bills, app((raw) => ((raw as unknown as Raw).types.Extra = { key: "id", fields: { id: { type: "text" } } })), catalog)).toEqual([
-      expect.stringMatching(/^types: expected \[.*\], got \[.*"Extra".*\]$/),
+    raw.types.paper.fields.seller.mine = false;
+    expect(appDifferences(papers, { app: AppDefinitionSchema.parse(raw), pipelines: papers.pipelines }, catalog)).toEqual(['paper: fields of mine missing: ["ref"]']);
+    expect(appDifferences(bills, app((raw) => ((raw as unknown as Raw).types.extra = { key: "id", fields: { id: { type: "text" } } })), catalog)).toEqual([
+      expect.stringMatching(/^types: expected \[.*\], got \[.*"extra".*\]$/),
     ]);
     // A text setting more is fine; a credential more, or one less, is not.
     expect(appDifferences(bills, app((raw) => (raw.needs = { ...(raw.needs as object), extra: { kind: "text" } })), catalog)).toEqual([]);
@@ -182,8 +182,8 @@ describe("the builder's eval: equivalent to an example (M67)", () => {
     expect(appDifferences(tables, fewer2, catalog)).toEqual(['credential slots: expected ["credential:database"], got []']);
     // An email or Google account slot is the default account otherwise: either is fine.
     expect(appDifferences(bills, app((raw) => (raw.needs = { ...(raw.needs as object), mail: { kind: "email" }, google: { kind: "google" } })), catalog)).toEqual([]);
-    expect(appDifferences(bills, app((raw) => (raw.uses = { Card: { from: { app: "cards", type: "Card" }, fields: ["number"] } })), catalog)).toEqual([
-      'uses: expected [], got ["Card ← cards › Card"]',
+    expect(appDifferences(bills, app((raw) => (raw.uses = { card: { from: { app: "cards", type: "card" }, fields: ["number"] } })), catalog)).toEqual([
+      'uses: expected [], got ["card ← cards › card"]',
     ]);
 
     // A pipeline left out; one that differs, named by the example's.
@@ -197,11 +197,11 @@ describe("the builder's eval: equivalent to an example (M67)", () => {
     const quotes = exampleApp("quotes");
     type Moves = { from: string | string[]; to: string[]; by: string[] }[];
     const withMoves = (edit: (moves: Moves) => Moves, states?: string[]) => {
-      const raw = structuredClone(quotes.app) as unknown as { types: { Quote: { fields: Record<string, unknown>; stages: { field: string; states: string[]; moves: Moves } } } };
+      const raw = structuredClone(quotes.app) as unknown as { types: { quote: { fields: Record<string, unknown>; stages: { field: string; states: string[]; moves: Moves } } } };
       // As written: the stage isn't one of its fields (parsing adds it).
-      delete raw.types.Quote.fields[raw.types.Quote.stages.field];
-      raw.types.Quote.stages.moves = edit(raw.types.Quote.stages.moves);
-      if (states) raw.types.Quote.stages.states = states;
+      delete raw.types.quote.fields[raw.types.quote.stages.field];
+      raw.types.quote.stages.moves = edit(raw.types.quote.stages.moves);
+      if (states) raw.types.quote.stages.states = states;
       return { app: AppDefinitionSchema.parse(raw), pipelines: quotes.pipelines };
     };
     // Mine left out, mine made a pipeline's too, a pipeline's more, staying put: the same.
@@ -209,19 +209,19 @@ describe("the builder's eval: equivalent to an example (M67)", () => {
     expect(appDifferences(quotes, withMoves((moves) => moves.map((m) => ({ ...m, by: ["me", "pipeline"] }))), catalog)).toEqual([]);
     expect(appDifferences(quotes, withMoves((moves) => [...moves, { from: "quoted", to: ["quoted"], by: ["pipeline"] }]), catalog)).toEqual([]);
     // A pipeline's move left out, or a state more: not.
-    expect(appDifferences(quotes, withMoves((moves) => moves.slice(1)), catalog)).toEqual(['Quote: moves by a pipeline missing: ["asked→quoted"]']);
+    expect(appDifferences(quotes, withMoves((moves) => moves.slice(1)), catalog)).toEqual(['quote: moves by a pipeline missing: ["asked→quoted"]']);
     const more = withMoves((moves) => moves, ["asked", "quoted", "accepted", "declined", "expired"]);
-    expect(appDifferences(quotes, more, catalog)).toEqual([expect.stringMatching(/^Quote: expected .*"states"/)]);
+    expect(appDifferences(quotes, more, catalog)).toEqual([expect.stringMatching(/^quote: expected .*"states"/)]);
   });
 
   it("a trigger by what it points at: not a command's help text, a field by its kind, another pipeline by its short name", () => {
     const papers = exampleApp("papers");
     const apps = { expected: papers.app, actual: papers.app };
-    const onField = papers.pipelines.find((p) => typeof p.trigger === "object" && "on" in p.trigger && p.trigger.on === "entity.changed" && p.trigger.field === "warrantyUntil")!;
-    const fields = papers.app.types.Paper.fields;
-    const otherDate = Object.keys(fields).find((f) => f !== "warrantyUntil" && fields[f].type === fields.warrantyUntil.type)!;
-    const otherKind = Object.keys(fields).find((f) => fields[f].type !== fields.warrantyUntil.type)!;
-    const withField = (field: string) => ({ ...onField, trigger: { on: "entity.changed" as const, type: "Paper", field } });
+    const onField = papers.pipelines.find((p) => typeof p.trigger === "object" && "on" in p.trigger && p.trigger.on === "entity.changed" && p.trigger.field === "warranty_until")!;
+    const fields = papers.app.types.paper.fields;
+    const otherDate = Object.keys(fields).find((f) => f !== "warranty_until" && fields[f].type === fields.warranty_until.type)!;
+    const otherKind = Object.keys(fields).find((f) => fields[f].type !== fields.warranty_until.type)!;
+    const withField = (field: string) => ({ ...onField, trigger: { on: "entity.changed" as const, type: "paper", field } });
     expect(pipelineDifferences(onField, withField(otherDate), catalog, apps)).toEqual([]);
     expect(pipelineDifferences(onField, withField(otherKind), catalog, apps)).toEqual([expect.stringMatching(/^trigger: /)]);
 

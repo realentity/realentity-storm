@@ -42,8 +42,8 @@ class BillReader implements LlmClient {
     const found = /Total (\d+\.\d{2}) ([A-Z]{3}), due (\d{4}-\d{2}-\d{2}), invoice ([\w-]+)/.exec(request.prompt);
     const issuer = /"from":\s*"[^@"]+@([^"]+)"/.exec(request.prompt)?.[1] ?? "";
     const values = found
-      ? { isBill: "yes", issuer, amount: found[1], currency: found[2], dueDate: found[3], period: found[3].slice(0, 7), reference: found[4] }
-      : { isBill: "no", issuer: "", amount: "", currency: "", dueDate: "", period: "", reference: "" };
+      ? { isBill: "yes", issuer, amount: found[1], currency: found[2], due_date: found[3], period: found[3].slice(0, 7), reference: found[4] }
+      : { isBill: "no", issuer: "", amount: "", currency: "", due_date: "", period: "", reference: "" };
     return Promise.resolve({ output: request.schema.parse({ values: Object.entries(values).map(([name, value]) => ({ name, value })) }), usage });
   }
 }
@@ -112,7 +112,7 @@ describe("examples/apps/bills.yaml", () => {
     await server.stop();
   });
 
-  const bills = () => db.client.dataEntity.findMany({ where: { appId, type: "Bill" }, orderBy: { key: "asc" } });
+  const bills = () => db.client.dataEntity.findMany({ where: { appId, type: "bill" }, orderBy: { key: "asc" } });
   /** A run to its end, every reminder approved at its gate as the inbox does it. */
   const run = async (versionId: string) => {
     const runId = await runner.start(versionId, { trigger: "manual" });
@@ -152,9 +152,9 @@ describe("examples/apps/bills.yaml", () => {
       [
         "evn.test|E-1001",
         "due",
-        expect.objectContaining({ issuer: "evn.test", issuerKey: "evn.test", amount: 84.2, currency: "BGN", dueDate: "2026-11-20", month: "2026-11-01", period: "2026-11" }),
+        expect.objectContaining({ issuer: "evn.test", issuer_key: "evn.test", amount: 84.2, currency: "BGN", due_date: "2026-11-20", month: "2026-11-01", period: "2026-11" }),
       ],
-      ["telco.test|T-77", "due", expect.objectContaining({ issuerKey: "telco.test", amount: 120.5, currency: "EUR", reference: "T-77", from: "noreply@telco.test" })],
+      ["telco.test|T-77", "due", expect.objectContaining({ issuer_key: "telco.test", amount: 120.5, currency: "EUR", reference: "T-77", from: "noreply@telco.test" })],
     ]);
 
     // Paid by the user; the same bill again (a reminder email) is the same Bill, still paid, and no second reminder.
@@ -214,7 +214,7 @@ describe("examples/apps/bills.yaml", () => {
     const day = (n: number) => new Date(Date.now() + n * 86_400_000).toISOString().slice(0, 10);
     const bill = (issuer: string, amount: number, dueDate: string, paid = false) =>
       db.client.dataEntity.create({
-        data: { appId, type: "Bill", key: `${issuer}|${dueDate}`, value: { billKey: `${issuer}|${dueDate}`, issuer, amount, currency: "BGN", dueDate }, stage: paid ? "paid" : "due" },
+        data: { appId, type: "bill", key: `${issuer}|${dueDate}`, value: { bill_key: `${issuer}|${dueDate}`, issuer, amount, currency: "BGN", due_date: dueDate }, stage: paid ? "paid" : "due" },
       });
     await bill("telco", 30, day(-2));
     await bill("evn", 84.2, day(0));
@@ -227,7 +227,7 @@ describe("examples/apps/bills.yaml", () => {
       `Bills:\n• telco: 30.00 BGN, overdue since ${day(-2)}\n• evn: 84.20 BGN, due today\n• water: 21.50 BGN, due ${day(2)}`,
     ]);
 
-    await db.client.dataEntity.updateMany({ where: { appId, type: "Bill" }, data: { stage: "paid" } });
+    await db.client.dataEntity.updateMany({ where: { appId, type: "bill" }, data: { stage: "paid" } });
     await run(dueSoon);
     expect(telegram.calls).toHaveLength(1);
   });

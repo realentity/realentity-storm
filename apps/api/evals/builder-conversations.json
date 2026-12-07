@@ -12,7 +12,7 @@
     "installed": { "file": "apps/tasks.yaml" },
     "about": true,
     "description": "Give tasks a priority too: low, normal or high.",
-    "changes": { "app": ["^Task\\.priority added"], "alsoFine": ["page of Task changed$", "^form of Task changed$"] }
+    "changes": { "app": ["^task\\.priority added"], "alsoFine": ["page of task changed$", "^form of task changed$"] }
   },
   {
     "name": "a pipeline of an App changed in place: only its time (M70-V2)",
@@ -29,7 +29,7 @@
     "about": true,
     "editor": { "find": "description: What you have to do, by due date, open until done", "replace": "description: My to-dos, by when they are due" },
     "description": "Also let me mark a task as important, yes or no.",
-    "changes": { "app": ["^Task\\.important added"], "alsoFine": ["page of Task changed$", "^form of Task changed$"] }
+    "changes": { "app": ["^task\\.important added"], "alsoFine": ["page of task changed$", "^form of task changed$"] }
   },
   {
     "name": "an App I have, looked up and added to instead of made again (M70-V3)",

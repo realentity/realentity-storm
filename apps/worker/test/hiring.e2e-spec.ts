@@ -72,9 +72,9 @@ describe("examples/apps/hiring.yaml", () => {
     await db.client.app.update({ where: { appId: app.appId }, data: { currentVersionId: version.appVersionId } });
     appId = app.appId;
     await db.client.dataEntity.create({
-      data: { appId, type: "Role", key: "Backend developer", value: { name: "Backend developer" }, mine: { description: "Node.js services, PostgreSQL.", mustHave: "3 years of Node.js" } },
+      data: { appId, type: "role", key: "Backend developer", value: { name: "Backend developer" }, mine: { description: "Node.js services, PostgreSQL.", must_have: "3 years of Node.js" } },
     });
-    await db.client.dataEntity.create({ data: { appId, type: "Role", key: "Old role", value: { name: "Old role" }, mine: { description: "Gone.", closed: true } } });
+    await db.client.dataEntity.create({ data: { appId, type: "role", key: "Old role", value: { name: "Old role" }, mine: { description: "Gone.", closed: true } } });
 
     inbox = [
       email(1, "ana@mail.example", "Ana Petrova", "Application: Backend developer", ["ana-cv.pdf"]),
@@ -140,7 +140,7 @@ describe("examples/apps/hiring.yaml", () => {
 
   const candidates = async () =>
     Object.fromEntries(
-      (await db.client.dataEntity.findMany({ where: { appId, type: "Candidate" }, orderBy: { key: "asc" } })).map((r) => [r.key, { stage: r.stage, ...entityItem(r.value, r.mine) }]),
+      (await db.client.dataEntity.findMany({ where: { appId, type: "candidate" }, orderBy: { key: "asc" } })).map((r) => [r.key, { stage: r.stage, ...entityItem(r.value, r.mine) }]),
     );
   /** Each gate, decided as the inbox does: the shortlist picks `invite`; each email approved unless `hold` says no. */
   const decide = async (runId: string, invite: string[], hold: (to: string) => boolean = () => false) => {
@@ -220,7 +220,7 @@ describe("examples/apps/hiring.yaml", () => {
   });
 
   it("no open role: applications aren't read", async () => {
-    await db.client.dataEntity.updateMany({ where: { appId, type: "Role" }, data: { mine: { description: "x", closed: true } } });
+    await db.client.dataEntity.updateMany({ where: { appId, type: "role" }, data: { mine: { description: "x", closed: true } } });
     await decide(await run(), []);
     expect(extract.calls).toEqual([]);
     expect(await candidates()).toEqual({});

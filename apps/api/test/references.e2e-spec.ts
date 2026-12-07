@@ -5,7 +5,7 @@ import { createTestApp, type TestApp } from "./support/test-app";
 
 const APP = (name = "Shelf") => `title: ${name}
 types:
-  Book:
+  book:
     key: isbn
     fields:
       isbn: { type: text, required: true }
@@ -19,7 +19,7 @@ steps:
   - id: save
     type: data.save
     with:
-      type: Book
+      type: book
       items:
         - { isbn: "978-0", title: Dune }
 `;
@@ -108,7 +108,7 @@ steps:
     // An App's buttons: the pipelines they run, by id, with its version.
     const withButton = APP().replace(
       "      title: { type: text }\n",
-      "      title: { type: text }\npages:\n  - list: Book\n    actions:\n      - { label: Fetch now, run: books_in }\n",
+      "      title: { type: text }\npages:\n  - list: book\n    actions:\n      - { label: Fetch now, run: books_in }\n",
     );
     await agent.put(`/api/apps/${app.appId}`).send({ source: withButton }).expect(200);
     const appVersion = await db.client.appVersion.findFirstOrThrow({ where: { appId: app.appId }, orderBy: { version: "desc" } });
@@ -136,9 +136,9 @@ steps:
     // A change that breaks it is still refused, under the new name.
     const broken = await agent
       .put(`/api/apps/${app.appId}`)
-      .send({ source: APP("Library").replace("Book:", "Volume:") })
+      .send({ source: APP("Library").replace("book:", "volume:") })
       .expect(409);
-    expect(JSON.stringify(broken.body)).toContain('\\"Library\\" has no type \\"Book\\"');
+    expect(JSON.stringify(broken.body)).toContain('\\"Library\\" has no type \\"book\\"');
   });
 
   // M39-T3 (M39-I2's api part): a button runs the pipeline its App's version was saved with, renamed since or not
@@ -147,14 +147,14 @@ steps:
     const saver = await create(SAVER());
     const withButton = APP().replace(
       "      title: { type: text }\n",
-      "      title: { type: text }\npages:\n  - list: Book\n    actions:\n      - { label: Fetch now, run: books_in }\n",
+      "      title: { type: text }\npages:\n  - list: book\n    actions:\n      - { label: Fetch now, run: books_in }\n",
     );
     await agent.put(`/api/apps/${app.appId}`).send({ source: withButton }).expect(200);
     await agent
       .post(`/api/pipelines/${saver.pipelineId}/versions`)
       .send({ source: SAVER("Books fetched") })
       .expect(201);
-    const run = (await agent.post(`/api/apps/${app.appId}/actions/Book/0`).send({}).expect(202)).body as { pipelineId: string };
+    const run = (await agent.post(`/api/apps/${app.appId}/actions/book/0`).send({}).expect(202)).body as { pipelineId: string };
     expect(run.pipelineId).toBe(saver.pipelineId);
   });
 
@@ -168,7 +168,7 @@ steps:
     );
     const withButton = APP().replace(
       "      title: { type: text }\n",
-      "      title: { type: text }\npages:\n  - list: Book\n    actions:\n      - { label: Fetch now, run: books_in }\n",
+      "      title: { type: text }\npages:\n  - list: book\n    actions:\n      - { label: Fetch now, run: books_in }\n",
     );
     await agent.put(`/api/apps/${app.appId}`).send({ source: withButton }).expect(200);
     await agent

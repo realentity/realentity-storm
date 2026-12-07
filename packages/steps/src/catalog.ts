@@ -500,7 +500,7 @@ export const CORE_STEPS: StepDefinition[] = [
       complete: z.boolean().default(false).describe("the items are the whole list: saved ones missing from it are removed"),
       type: z
         .string()
-        .regex(TYPE_NAME, "a type of the pipeline's App, e.g. Job")
+        .regex(TYPE_NAME, "a type of the pipeline's App, e.g. job")
         .optional()
         .describe("an entity type of the pipeline's App instead of a collection"),
       stage: z
@@ -544,7 +544,7 @@ export const CORE_STEPS: StepDefinition[] = [
     sideEffect: false,
     saasSafe: true,
     input: z.object({
-      type: z.string().regex(TYPE_NAME, "a type of the pipeline's App, e.g. Job"),
+      type: z.string().regex(TYPE_NAME, "a type of the pipeline's App, e.g. job"),
       where: z.array(FilterCondition).min(1).optional(),
       sort: z
         .string()
@@ -918,9 +918,9 @@ export const CORE_STEPS: StepDefinition[] = [
       content: z.unknown().optional(),
       files: z.array(z.unknown()).max(5).optional().describe('an entity\'s file or image fields, e.g. ["{{item.scan}}"]'),
       fields: z
-        .record(z.string().regex(/^[a-z][a-zA-Z0-9]{0,39}$/), z.string().min(1).max(300))
+        .record(z.string().regex(/^[a-z][a-zA-Z0-9_]{0,39}$/, "a name, e.g. due_date"), z.string().min(1).max(300))
         .refine((fields) => Object.keys(fields).length >= 1 && Object.keys(fields).length <= 20, "1 to 20 fields")
-        .describe('e.g. { start: "when the interview starts", company: "the company" }'),
+        .describe('e.g. { starts_at: "when the interview starts", company: "the company" }: named as a type\'s fields, when data.save keeps them'),
       instruction: z.string().max(2000).optional(),
       timeZone: TimeZone,
     }),
@@ -1515,7 +1515,7 @@ export const CORE_STEPS: StepDefinition[] = [
         .default({})
         .describe('values in the list address that become params, e.g. { category: "net" }'),
       fields: z
-        .array(z.string().regex(/^[a-z][a-zA-Z0-9]{0,39}$/))
+        .array(z.string().regex(/^[a-z][a-zA-Z0-9_]{0,39}$/, "a name, e.g. due_date"))
         .min(1)
         .max(15)
         .default(["url", "title", "company", "location", "posted"]),

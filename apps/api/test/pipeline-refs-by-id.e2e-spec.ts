@@ -14,11 +14,11 @@ import { createTestApp, type TestApp } from "./support/test-app";
 const appSource = (run = "") => `title: Reading list
 icon: book
 types:
-  Book:
+  book:
     key: title
     fields:
       title: { type: text, required: true }
-${run ? `pages:\n  - list: Book\n    actions:\n      - { label: Start, run: ${run} }\n` : ""}`;
+${run ? `pages:\n  - list: book\n    actions:\n      - { label: Start, run: ${run} }\n` : ""}`;
 const pipelineSource = (title: string, text = "First", more = "") => `title: ${title}
 ${more}steps:
   - id: tell
@@ -69,7 +69,7 @@ describe("references to pipelines, by id", () => {
     expect(await appRefs(app.appId)).toEqual({ pipelines: {} });
     const unrelated = await newPipeline(pipelineSource("Weekly digest", "Something else entirely"));
     expect(await appRefs(app.appId)).toEqual({ pipelines: {} });
-    await agent.post(`/api/apps/${app.appId}/actions/Book/0`).send({}).expect(404);
+    await agent.post(`/api/apps/${app.appId}/actions/book/0`).send({}).expect(404);
 
     // Its next save asks; the answer is a version of its own, though the text is the same.
     const asked = (await agent.put(`/api/apps/${app.appId}`).send({ source: appSource("weekly_digest") }).expect(409)).body as ReferenceConflictView;

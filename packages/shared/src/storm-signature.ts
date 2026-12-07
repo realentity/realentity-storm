@@ -86,6 +86,14 @@ export function acronymFromTitle(title: string): string | null {
 }
 
 /**
+ * M74-T4b2: the acronym a key of outside data is read as ("dueDate", "DueDate" and "due-date" are "due_date"; "URLPath"
+ * is "url_path"); null when it has no letter or digit.
+ */
+export function keyAcronym(key: string): string | null {
+  return acronymFromTitle(key.replace(/([A-Z])(?=[A-Z][a-z])/g, "$1 ").replace(/([a-z0-9])([A-Z])/g, "$1 $2"));
+}
+
+/**
  * M74-T4b1: the title a part without one of its own shows, made from its acronym: its words, the first capitalised
  * ("due_date" and "dueDate" are "Due date").
  */

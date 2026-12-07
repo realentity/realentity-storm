@@ -208,7 +208,7 @@ describe("M12: the Storm bot and webhooks", () => {
 
     // M74-T2c2: as a text names it: by its acronym, `app/pipeline` for one in an App
     it("/run starts a pipeline by its acronym too, and one in an App as app/pipeline", async () => {
-      await agent.post("/api/apps").send({ source: "title: Mail\ntypes:\n  Note:\n    key: id\n    fields:\n      id: { type: text }\n" }).expect(201);
+      await agent.post("/api/apps").send({ source: "title: Mail\ntypes:\n  note:\n    key: id\n    fields:\n      id: { type: text }\n" }).expect(201);
       const pipeline = await createPipeline(REPLY.replace("title: Replies", "title: Answers\nacronym: answer_mail\napp: mail"));
       expect(pipeline.acronym).toBe("answer_mail");
       await telegram(message("/run answer_mail")).expect(200);
@@ -670,7 +670,7 @@ describe("M12: the Storm bot and webhooks", () => {
     });
 
     it("a pipeline of an App waits only for the App's slots it uses: Turn on for one that uses none, the slot named for one that does", async () => {
-      const source = 'title: Ops tg\ntypes:\n  Incident:\n    key: id\n    fields: { id: { type: text } }\nneeds:\n  database: { kind: credential, type: database, label: "The database to check" }\n';
+      const source = 'title: Ops tg\ntypes:\n  incident:\n    key: id\n    fields: { id: { type: text } }\nneeds:\n  database: { kind: credential, type: database, label: "The database to check" }\n';
       await agent.post("/api/apps").send({ source }).expect(201);
       try {
         llm.answer(propose({ ...MORNING, app: "ops_tg" }), say("Here it is."));

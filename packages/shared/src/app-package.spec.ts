@@ -11,12 +11,12 @@ app:
     - { kind: telegram, label: "Telegram, for the news" }
   starter: true
 types:
-  Book:
+  book:
     key: isbn           # one per edition
     fields:
       isbn: { type: text, required: true }
 pages:
-  - list: Book
+  - list: book
     actions:
       - { label: Fetch, run: fetch }
       - { label: Elsewhere, run: other_app/another }

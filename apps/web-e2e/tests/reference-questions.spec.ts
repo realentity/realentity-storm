@@ -4,11 +4,11 @@ import { acronymOf, createPipeline, unique } from "./support";
 
 const appSource = (name: string, run = "") => `title: ${name}
 types:
-  Book:
+  book:
     key: title
     fields:
       title: { type: text, required: true }
-${run ? `pages:\n  - list: Book\n    actions:\n      - { label: Start, run: ${run} }\n` : ""}`;
+${run ? `pages:\n  - list: book\n    actions:\n      - { label: Start, run: ${run} }\n` : ""}`;
 const pipelineSource = (name: string, more = "") => `title: ${name}
 ${more}steps:
   - id: tell

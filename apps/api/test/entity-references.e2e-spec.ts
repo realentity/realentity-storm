@@ -6,25 +6,25 @@ import { createTestApp, type TestApp } from "./support/test-app";
 const APP = `
 title: Lockbox refs
 types:
-  Project:
+  project:
     mine: true
     key: name
     fields:
       name: { type: text, required: true }
-  Entry:
+  entry:
     mine: true
     key: id
     titleField: name
     fields:
       id: { type: text, auto: true }
       name: { type: text, required: true }
-      project: { type: ref, to: Project, required: true }
+      project: { type: ref, to: project, required: true }
 pages:
-  - list: Entry
+  - list: entry
     filters: [project]
-  - view: Project
+  - view: project
     related:
-      - { type: Entry, by: project, add: true }
+      - { type: entry, by: project, add: true }
 `;
 
 // M55-I1: a ref saved only to an entity that is there; a list filtered by it; what points at an entity, before deleting it
@@ -42,7 +42,7 @@ describe("references between an App's types", () => {
 
   beforeEach(async () => {
     appId = ((await agent.post("/api/apps").send({ source: APP }).expect(201)).body as AppDetailView).appId;
-    for (const name of ["Acme", "Globex"]) await agent.post(`/api/apps/${appId}/pages/Project`).send({ values: { name } }).expect(201);
+    for (const name of ["Acme", "Globex"]) await agent.post(`/api/apps/${appId}/pages/project`).send({ values: { name } }).expect(201);
   });
 
   afterEach(async () => {
@@ -55,7 +55,7 @@ describe("references between an App's types", () => {
     await api.close();
   });
 
-  const add = (values: Record<string, unknown>) => agent.post(`/api/apps/${appId}/pages/Entry`).send({ values });
+  const add = (values: Record<string, unknown>) => agent.post(`/api/apps/${appId}/pages/entry`).send({ values });
 
   it("saves a ref only to one that is there, and filters a list by it, its choices the projects", async () => {
     const refused = await add({ name: "DB", project: "Initech" }).expect(400);
@@ -65,7 +65,7 @@ describe("references between an App's types", () => {
 
     const list = (
       await agent
-        .get(`/api/apps/${appId}/pages/Entry`)
+        .get(`/api/apps/${appId}/pages/entry`)
         .query({ filter: JSON.stringify({ project: "Acme" }) })
         .expect(200)
     ).body as AppListView;
@@ -73,7 +73,7 @@ describe("references between an App's types", () => {
     expect(list.page.filters).toEqual([
       expect.objectContaining({
         field: "project",
-        ref: "Project",
+        ref: "project",
         values: [
           { value: "Acme", label: "Acme" },
           { value: "Globex", label: "Globex" },
@@ -85,34 +85,34 @@ describe("references between an App's types", () => {
   it("says what points at an entity, and deletes it only when asked again", async () => {
     await add({ name: "DB", project: "Acme" }).expect(201);
     await add({ name: "LOG", project: "Acme" }).expect(201);
-    const page = (await agent.get(`/api/apps/${appId}/pages/Project/Acme`).expect(200)).body as AppEntityView;
-    expect(page.referencedBy).toEqual([{ type: "Entry", label: "Entry", count: 2 }]);
-    expect(page.page.related).toEqual([expect.objectContaining({ type: "Entry", by: "project" })]);
+    const page = (await agent.get(`/api/apps/${appId}/pages/project/Acme`).expect(200)).body as AppEntityView;
+    expect(page.referencedBy).toEqual([{ type: "entry", label: "Entry", count: 2 }]);
+    expect(page.page.related).toEqual([expect.objectContaining({ type: "entry", by: "project" })]);
 
-    const refused = await agent.delete(`/api/apps/${appId}/pages/Project/Acme`).expect(409);
+    const refused = await agent.delete(`/api/apps/${appId}/pages/project/Acme`).expect(409);
     expect((refused.body as { message: string }).message).toBe("2 Entrys point at it");
-    await agent.delete(`/api/apps/${appId}/pages/Project/Acme`).query({ force: "true" }).expect(204);
-    await agent.delete(`/api/apps/${appId}/pages/Project/Globex`).expect(204);
+    await agent.delete(`/api/apps/${appId}/pages/project/Acme`).query({ force: "true" }).expect(204);
+    await agent.delete(`/api/apps/${appId}/pages/project/Globex`).expect(204);
   });
 });
 
 const PATHS_APP = `
 title: Lockbox paths
 types:
-  Project:
+  project:
     mine: true
     key: name
     fields:
       name: { type: text, required: true }
-  Path:
+  path:
     mine: true
     key: id
     titleField: name
     fields:
       id: { type: text, auto: true }
-      project: { type: ref, to: Project, required: true }
+      project: { type: ref, to: project, required: true }
       name: { type: text, required: true }
-  Entry:
+  entry:
     mine: true
     key: id
     titleField: name
@@ -120,18 +120,18 @@ types:
       id: { type: text, auto: true }
       name: { type: text, required: true }
       kind: { type: enum, values: [variable, secret], required: true }
-      project: { type: ref, to: Project, required: true }
-      path: { type: ref, to: Path, match: project, required: true }
+      project: { type: ref, to: project, required: true }
+      path: { type: ref, to: path, match: project, required: true }
       value: { type: longtext, required: true, when: { kind: variable } }
-  Bundle:
+  bundle:
     mine: true
     key: name
     fields:
       name: { type: text, required: true }
-      project: { type: ref, to: Project, required: true }
-      paths: { type: list, of: ref, to: Path, match: project, required: true }
+      project: { type: ref, to: project, required: true }
+      paths: { type: list, of: ref, to: path, match: project, required: true }
 pages:
-  - list: Entry
+  - list: entry
     search: [name, path]
 `;
 
@@ -151,13 +151,13 @@ describe("matching refs and lists of refs", () => {
 
   beforeEach(async () => {
     appId = ((await agent.post("/api/apps").send({ source: PATHS_APP }).expect(201)).body as AppDetailView).appId;
-    for (const name of ["Acme", "Globex"]) await agent.post(`/api/apps/${appId}/pages/Project`).send({ values: { name } }).expect(201);
+    for (const name of ["Acme", "Globex"]) await agent.post(`/api/apps/${appId}/pages/project`).send({ values: { name } }).expect(201);
     for (const [project, name] of [
       ["Acme", "/api"],
       ["Acme", "/_backend"],
       ["Globex", "/web"],
     ]) {
-      const added = (await agent.post(`/api/apps/${appId}/pages/Path`).send({ values: { project, name } }).expect(201))
+      const added = (await agent.post(`/api/apps/${appId}/pages/path`).send({ values: { project, name } }).expect(201))
         .body as AppEntityView;
       paths[name] = added.row.key;
     }
@@ -176,42 +176,42 @@ describe("matching refs and lists of refs", () => {
   const add = (type: string, values: Record<string, unknown>) => agent.post(`/api/apps/${appId}/pages/${type}`).send({ values });
 
   it("takes a path of the entry's project only, names it by its title, and asks for a value only of a variable", async () => {
-    const other = await add("Entry", { name: "DB", kind: "secret", project: "Acme", path: paths["/web"] }).expect(400);
+    const other = await add("entry", { name: "DB", kind: "secret", project: "Acme", path: paths["/web"] }).expect(400);
     expect((other.body as { errors: unknown[] }).errors).toEqual([{ path: "path", message: "isn't one of this project's Paths" }]);
-    const noValue = await add("Entry", { name: "LOG", kind: "variable", project: "Acme", path: paths["/api"] }).expect(400);
+    const noValue = await add("entry", { name: "LOG", kind: "variable", project: "Acme", path: paths["/api"] }).expect(400);
     expect((noValue.body as { errors: unknown[] }).errors).toEqual([{ path: "value", message: "is required" }]);
     // A secret isn't asked for a variable's value.
-    const db = (await add("Entry", { name: "DB", kind: "secret", project: "Acme", path: paths["/api"] }).expect(201)).body as AppEntityView;
+    const db = (await add("entry", { name: "DB", kind: "secret", project: "Acme", path: paths["/api"] }).expect(201)).body as AppEntityView;
     expect(db.row.titles).toEqual({ project: "Acme", path: "/api" });
 
     // Its project changed, the path it has isn't of it.
     const moved = await agent
-      .put(`/api/apps/${appId}/pages/Entry/${db.row.key}/values`)
+      .put(`/api/apps/${appId}/pages/entry/${db.row.key}/values`)
       .send({ values: { project: "Globex" } })
       .expect(400);
     expect((moved.body as { errors: unknown[] }).errors).toEqual([{ path: "path", message: "isn't one of this project's Paths" }]);
 
-    const found = (await agent.get(`/api/apps/${appId}/pages/Entry`).query({ q: "/api" }).expect(200)).body as AppListView;
+    const found = (await agent.get(`/api/apps/${appId}/pages/entry`).query({ q: "/api" }).expect(200)).body as AppListView;
     expect(found.rows.map((r) => r.value.name)).toEqual(["DB"]);
   });
 
   it("keeps a bundle's paths in order, each its project's, and counts it as pointing at each", async () => {
-    const other = await add("Bundle", { name: "b", project: "Acme", paths: `${paths["/_backend"]}\n${paths["/web"]}` }).expect(400);
+    const other = await add("bundle", { name: "b", project: "Acme", paths: `${paths["/_backend"]}\n${paths["/web"]}` }).expect(400);
     expect((other.body as { errors: unknown[] }).errors).toEqual([{ path: "paths", message: "isn't one of this project's Paths" }]);
-    const bundle = (await add("Bundle", { name: "b", project: "Acme", paths: [paths["/_backend"], paths["/api"]] }).expect(201))
+    const bundle = (await add("bundle", { name: "b", project: "Acme", paths: [paths["/_backend"], paths["/api"]] }).expect(201))
       .body as AppEntityView;
     expect(bundle.row.value.paths).toEqual([paths["/_backend"], paths["/api"]]);
     expect(bundle.row.titles).toEqual({ project: "Acme", paths: "/_backend, /api" });
 
-    const path = (await agent.get(`/api/apps/${appId}/pages/Path/${paths["/api"]}`).expect(200)).body as AppEntityView;
-    expect(path.referencedBy).toEqual([{ type: "Bundle", label: "Bundle", count: 1 }]);
+    const path = (await agent.get(`/api/apps/${appId}/pages/path/${paths["/api"]}`).expect(200)).body as AppEntityView;
+    expect(path.referencedBy).toEqual([{ type: "bundle", label: "Bundle", count: 1 }]);
   });
 });
 
 const OWNERS_APP = `
 title: Lockbox owners
 types:
-  Owner:
+  owner:
     mine: true
     key: name
     fields:
@@ -262,7 +262,7 @@ describe("credential fields", () => {
   it("takes one of the user's credentials allowed on its host, names it, and tells pipelines a handle to it", async () => {
     const elsewhere = await credential("elsewhere", "example.com");
     const github = await credential("acme-github", "api.github.com");
-    const add = (token: string) => agent.post(`/api/apps/${appId}/pages/Owner`).send({ values: { name: "acme", token } });
+    const add = (token: string) => agent.post(`/api/apps/${appId}/pages/owner`).send({ values: { name: "acme", token } });
 
     const wrongHost = await add(elsewhere).expect(400);
     expect((wrongHost.body as { errors: unknown[] }).errors).toEqual([
@@ -273,7 +273,7 @@ describe("credential fields", () => {
 
     const owner = (await add(github).expect(201)).body as AppEntityView;
     expect(owner.row.titles).toEqual({ token: "acme-github" });
-    const list = (await agent.get(`/api/apps/${appId}/pages/Owner`).expect(200)).body as AppListView;
+    const list = (await agent.get(`/api/apps/${appId}/pages/owner`).expect(200)).body as AppListView;
     expect(list.rows[0].titles).toEqual({ token: "acme-github" });
 
     // entity.changed holds a sealed handle, never the credential's id (nor its value).

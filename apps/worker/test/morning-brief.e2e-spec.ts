@@ -75,9 +75,9 @@ describe("morning brief", () => {
       db.client.dataEntity.create({
         data: {
           appId,
-          type: "Bill",
+          type: "bill",
           key: `${issuer}|${dueDate}`,
-          value: { billKey: `${issuer}|${dueDate}`, issuer, issuerKey: issuer, amount, currency: "BGN", dueDate, month: `${dueDate.slice(0, 7)}-01` },
+          value: { bill_key: `${issuer}|${dueDate}`, issuer, issuer_key: issuer, amount, currency: "BGN", due_date: dueDate, month: `${dueDate.slice(0, 7)}-01` },
           stage: paid ? "paid" : "due",
         },
       });

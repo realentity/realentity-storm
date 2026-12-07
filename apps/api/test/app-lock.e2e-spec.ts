@@ -13,20 +13,20 @@ import { createTestApp, type TestApp } from "./support/test-app";
 const NOTE = "      note: { type: text, mine: true }\n";
 const PAPERS = `title: Papers
 types:
-  Paper:
+  paper:
     key: title
     fields:
       title: { type: text, required: true }
       receipt: { type: file }
 ${NOTE}pages:
-  - list: Paper
+  - list: paper
     add: true
-  - form: Paper
+  - form: paper
     fields: [receipt, note]
 `;
 const NO_NOTE = PAPERS.replace(NOTE, "").replace("[receipt, note]", "[receipt]");
 const NO_RECEIPT = PAPERS.replace("      receipt: { type: file }\n", "").replace("[receipt, note]", "[note]");
-const RENAMED = PAPERS.replace("  Paper:\n", "  Sheet:\n").replace("list: Paper", "list: Sheet").replace("form: Paper", "form: Sheet");
+const RENAMED = PAPERS.replace("  paper:\n", "  sheet:\n").replace("list: paper", "list: sheet").replace("form: paper", "form: sheet");
 const withIcon = (source: string) => source.replace("types:\n", "icon: book\ntypes:\n");
 
 const PDF = Buffer.from("%PDF-1.4\n% a receipt\n%%EOF\n");
@@ -49,7 +49,7 @@ describe("an App saved while its data changes", () => {
 
   beforeEach(async () => {
     appId = ((await agent.post("/api/apps").send({ source: PAPERS }).expect(201)).body as AppDetailView).appId;
-    await db.client.dataEntity.create({ data: { appId, type: "Paper", key: "One", value: { title: "One" } } });
+    await db.client.dataEntity.create({ data: { appId, type: "paper", key: "One", value: { title: "One" } } });
   });
 
   afterEach(async () => {
@@ -67,15 +67,15 @@ describe("an App saved while its data changes", () => {
     await rm(documentsDir, { recursive: true, force: true });
   });
 
-  const ONE = () => ({ appId_type_key: { appId, type: "Paper", key: "One" } });
+  const ONE = () => ({ appId_type_key: { appId, type: "paper", key: "One" } });
   const one = () => db.client.dataEntity.findUniqueOrThrow({ where: ONE() });
   const onDisk = async () => (await readdir(join(documentsDir, "app-files")).catch(() => [])).length;
   const alone = (tx: Prisma.TransactionClient) => lockAppAlone(tx, appId, 5_000);
   const shared = (tx: Prisma.TransactionClient) => lockAppShared(tx, appId, 5_000);
   /** Sent now: supertest sends a request only once it is waited for. */
   const sent = (call: request.Test): Promise<request.Response> => call.then((response) => response);
-  const setValues = (values: object) => sent(agent.put(`/api/apps/${appId}/pages/Paper/One/values`).send({ values }));
-  const upload = () => sent(agent.post(`/api/apps/${appId}/files`).field("type", "Paper").field("field", "receipt").attach("file", PDF, "receipt.pdf"));
+  const setValues = (values: object) => sent(agent.put(`/api/apps/${appId}/pages/paper/One/values`).send({ values }));
+  const upload = () => sent(agent.post(`/api/apps/${appId}/files`).field("type", "paper").field("field", "receipt").attach("file", PDF, "receipt.pdf"));
   const saveApp = (source: string) => sent(agent.put(`/api/apps/${appId}`).send({ source }));
   /** In the middle of a save of the App as this. */
   const saving = (source: string) =>
@@ -99,9 +99,9 @@ describe("an App saved while its data changes", () => {
     await db.client.dataRecord.create({ data: { userId, collection: "papers", key: "Two", value: { title: "Two" } } });
     const save = await saving(RENAMED);
     const changes = [
-      sent(agent.post(`/api/apps/${appId}/pages/Paper`).send({ values: { title: "Three" } })),
-      sent(agent.delete(`/api/apps/${appId}/pages/Paper/One`)),
-      sent(agent.post(`/api/apps/${appId}/import`).send({ collection: "papers", type: "Paper" })),
+      sent(agent.post(`/api/apps/${appId}/pages/paper`).send({ values: { title: "Three" } })),
+      sent(agent.delete(`/api/apps/${appId}/pages/paper/One`)),
+      sent(agent.post(`/api/apps/${appId}/import`).send({ collection: "papers", type: "paper" })),
     ];
     await waiting(db.client, 3);
     await save.letGo();
@@ -119,18 +119,18 @@ describe("an App saved while its data changes", () => {
     await change.letGo();
     const response = await save;
     expect(response.status).toBe(409);
-    expect((response.body as AppSaveRefusal).errors).toEqual([{ path: "Paper.note", message: "can't be removed: 1 item has a value" }]);
+    expect((response.body as AppSaveRefusal).errors).toEqual([{ path: "paper.note", message: "can't be removed: 1 item has a value" }]);
     expect(await db.client.appVersion.count({ where: { appId } })).toBe(1);
   });
 
   it("a field added from the data is added to the App as it is after the save it waited for", async () => {
-    for (const key of ["Two", "Three"]) await db.client.dataEntity.create({ data: { appId, type: "Paper", key, value: { title: key, shop: "Northwind" } } });
+    for (const key of ["Two", "Three"]) await db.client.dataEntity.create({ data: { appId, type: "paper", key, value: { title: key, shop: "Northwind" } } });
     const save = await saving(withIcon(PAPERS));
-    const add = sent(agent.post(`/api/apps/${appId}/drift`).send({ type: "Paper", field: "shop" }));
+    const add = sent(agent.post(`/api/apps/${appId}/drift`).send({ type: "paper", field: "shop" }));
     await waiting(db.client);
     await save.letGo();
     const added = (await add).body as AppDetailView;
-    expect([added.version, added.icon, added.definition.types.Paper.fields.shop.type]).toEqual([3, "book", "text"]);
+    expect([added.version, added.icon, added.definition.types.paper.fields.shop.type]).toEqual([3, "book", "text"]);
   });
 
   it("changes of the data run beside each other; another App's, and what isn't the data, never wait", async () => {
@@ -177,7 +177,7 @@ describe("an App saved while its data changes", () => {
   it("an edit is made on the one before it, not over it", async () => {
     const first = await holding(db.client, async (tx) => {
       await shared(tx);
-      await lockItems(tx, appId, ["Paper"], ["One"]);
+      await lockItems(tx, appId, ["paper"], ["One"]);
       await tx.dataEntity.update({ where: ONE(), data: { mine: { other: "First" } } });
     });
     const second = setValues({ note: "Second" });
@@ -192,10 +192,10 @@ describe("an App saved while its data changes", () => {
     await expect(db.client.$transaction((tx) => lockAppShared(tx, appId, 100))).rejects.toThrow(AppBusyError);
     await expect(db.client.$transaction((tx) => lockAppAlone(tx, appId, 100))).rejects.toThrow(AppBusyError);
     await save.letGo();
-    const item = await holding(db.client, (tx) => lockItems(tx, appId, ["Paper"]));
+    const item = await holding(db.client, (tx) => lockItems(tx, appId, ["paper"]));
     const tooLong = db.client.$transaction(async (tx) => {
       await lockAppShared(tx, appId, 100);
-      await lockItems(tx, appId, ["Paper"], ["One"]);
+      await lockItems(tx, appId, ["paper"], ["One"]);
     });
     await expect(tooLong).rejects.toThrow(AppBusyError);
     await item.letGo();

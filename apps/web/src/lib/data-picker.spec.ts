@@ -55,8 +55,8 @@ const CATALOG: StepTypeView[] = [
 const APP = AppDefinitionSchema.parse({
   title: "People",
   types: {
-    Contact: { key: "email", mine: true, fields: { email: { type: "email", required: true }, age: { type: "number" } } },
-    Lead: { key: "email", fields: { email: { type: "email", required: true } } },
+    contact: { key: "email", mine: true, fields: { email: { type: "email", required: true }, age: { type: "number" } } },
+    lead: { key: "email", fields: { email: { type: "email", required: true } } },
   },
 });
 
@@ -85,7 +85,7 @@ steps:
     type: llm.generate
   - id: leads
     type: data.read
-    with: { type: Lead }
+    with: { type: lead }
   - id: send
     type: email.send
     forEach: "{{fetch.messages}}"
@@ -121,7 +121,7 @@ describe("the data picker (M36-T4)", () => {
     expect(refs(ctx, 3, "body")).toEqual(expect.arrayContaining(["{{item.from}}", "{{item.subject}}"]));
     const readEach = context(PIPELINE.replace('forEach: "{{fetch.messages}}"', 'forEach: "{{leads.items}}"'));
     expect(refs(readEach, 3, "body")).toContain("{{item.email}}");
-    const action = context(PIPELINE.replace("{ on: email.classified }", "{ on: entity.action, type: Contact }"));
+    const action = context(PIPELINE.replace("{ on: email.classified }", "{ on: entity.action, type: contact }"));
     expect(refs(action, 4, "text")).toEqual(expect.arrayContaining(["{{trigger.item.email}}", "{{trigger.item.age}}"]));
   });
 
@@ -137,7 +137,7 @@ describe("the data picker (M36-T4)", () => {
     const leads = context(PIPELINE.replace('forEach: "{{fetch.messages}}"', 'forEach: "{{leads.items}}"'));
     expect(refs(leads, 3, "to")).not.toContain("{{item.email}}");
     const contacts = context(
-      PIPELINE.replace("{ type: Lead }", "{ type: Contact }").replace('forEach: "{{fetch.messages}}"', 'forEach: "{{leads.items}}"'),
+      PIPELINE.replace("{ type: lead }", "{ type: contact }").replace('forEach: "{{fetch.messages}}"', 'forEach: "{{leads.items}}"'),
     );
     expect(refs(contacts, 3, "to")).toContain("{{item.email}}");
     // A webhook's body never is.
@@ -150,7 +150,7 @@ describe("the data picker (M36-T4)", () => {
 
 // M37-I1: the cards after a try pick from what it really gave
 describe("the picker after a try (M37-T3)", () => {
-  const SOURCE = PIPELINE.replace("{ type: Lead }", "{ type: Other }").replace(
+  const SOURCE = PIPELINE.replace("{ type: lead }", "{ type: other }").replace(
     'forEach: "{{fetch.messages}}"',
     'forEach: "{{leads.items}}"',
   );

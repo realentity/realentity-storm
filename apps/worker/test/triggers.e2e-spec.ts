@@ -225,12 +225,12 @@ describe("M12: event and webhook triggers", () => {
     const appId = "00000000-0000-4000-8000-0000000000c3";
     const shelf = AppDefinitionSchema.parse({
       title: "Shelf",
-      types: { Book: { key: "isbn", fields: { isbn: { type: "text", required: true } } } },
+      types: { book: { key: "isbn", fields: { isbn: { type: "text", required: true } } } },
     });
     const watcher = await createVersion(
       db.client,
       userId,
-      `title: Watch books\napp: shelf\ntrigger: { on: entity.changed, type: Book }\nsteps:\n  - id: note\n    type: test.note\n    with: { text: "{{trigger.key}}" }\n`,
+      `title: Watch books\napp: shelf\ntrigger: { on: entity.changed, type: book }\nsteps:\n  - id: note\n    type: test.note\n    with: { text: "{{trigger.key}}" }\n`,
       undefined,
       { app: shelf },
     );
@@ -241,7 +241,7 @@ describe("M12: event and webhook triggers", () => {
     const changed = (app: string, id: string): EventJob => ({
       userId,
       event: "entity.changed",
-      data: { app, appId: id, type: "Book", key: "978-0", changed: ["title"] },
+      data: { app, appId: id, type: "book", key: "978-0", changed: ["title"] },
       source: { depth: 0 },
     });
     expect(await triggers.fire(changed("Library", appId))).toHaveLength(1);
