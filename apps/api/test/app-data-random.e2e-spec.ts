@@ -26,6 +26,7 @@ import {
 } from "./support/data-check";
 import { exampleTypes, Random, RandomApps } from "./support/random-apps";
 import { createTestApp, type TestApp } from "./support/test-app";
+import { fieldIdOf, typeIdOf } from "./support/type-ids";
 
 /** How many Apps, each changed a few times; more with STORM_RANDOM_APPS, others with STORM_RANDOM_SEED. */
 const APPS = Number(process.env.STORM_RANDOM_APPS ?? 30);
@@ -34,7 +35,6 @@ const ROUNDS = 4;
 /** Where a save, or a data action, is made to fail, at one of the rows it writes there. */
 const SAVE_FAILS = ["AppVersions", "AppSavePoints", "Apps"] as const;
 const ACTION_FAILS = ["DataEntities", "AppFiles", "AppDataActions"] as const;
-const TYPES = ["bill", "client", "job", "note", "task_item"];
 const FIELDS = ["alpha", "beta", "gamma", "delta", "box", "box.one", "bag", "extra"];
 const PDF = Buffer.from("%PDF-1.4\n% a receipt\n%%EOF\n");
 
@@ -123,8 +123,14 @@ describe("random changes of an App and of its data", () => {
 
   /** Everything a save or a data action could change, of every App, and what is on disk. */
   const everything = async () => ({
-    items: await db.client.dataEntity.findMany({ orderBy: { dataEntityId: "asc" } }),
-    files: await db.client.appFile.findMany({ orderBy: { appFileId: "asc" } }),
+    // M74-T5b1: stored by their type's (and field's) ids; looked at with their acronyms too.
+    items: (await db.client.dataEntity.findMany({ orderBy: { dataEntityId: "asc" }, include: { type: { select: { acronym: true } } } })).map(({ type, ...row }) => ({
+      ...row,
+      type: type.acronym,
+    })),
+    files: (
+      await db.client.appFile.findMany({ orderBy: { appFileId: "asc" }, include: { type: { select: { acronym: true } }, field: { select: { acronym: true } } } })
+    ).map(({ type, field, ...row }) => ({ ...row, type: type.acronym, field: field.acronym })),
     versions: await db.client.appVersion.findMany({ orderBy: { appVersionId: "asc" } }),
     savePoints: await db.client.appSavePoint.findMany({ orderBy: { appSavePointId: "asc" } }),
     apps: await db.client.app.findMany({ orderBy: { appId: "asc" } }),
@@ -167,7 +173,7 @@ describe("random changes of an App and of its data", () => {
     const files: { appFileId: string; type: string; field: string; key: string | null; kind: "file" | "image" }[] = [];
     const items: ItemRow[] = [];
     for (const [type, spec] of Object.entries(app.types)) {
-      const there = await db.client.dataEntity.count({ where: { appId, type } });
+      const there = await db.client.dataEntity.count({ where: { appId, type: { acronym: type } } });
       for (let n = there > 0 ? random.below(3) : many ? 520 : random.below(9); n > 0; n--) {
         const key = `${random.pick(["k", "К", "k/", "k %"])}${randomUUID().slice(0, 8)}`;
         const file = (field: string, kind: "file" | "image"): Json => {
@@ -185,24 +191,15 @@ describe("random changes of an App and of its data", () => {
           files.push({ appFileId: randomUUID(), type, field, key: null, kind: f.type });
       }
     }
-    // What a type the App doesn't have left behind.
-    const gone = TYPES.filter((type) => !Object.hasOwn(app.types, type));
-    if (gone.length > 0 && random.chance(0.15)) {
-      const key = `left-${randomUUID().slice(0, 8)}`;
-      items.push({
-        dataEntityId: randomUUID(),
-        type: random.pick(gone),
-        key,
-        value: { id: key, alpha: key },
-        mine: {},
-        stage: null,
-        stageDates: {},
-      });
-    }
+    // M74-T5b1: none is left behind by a type the App doesn't have: an item is of its type by id, and a type with items
+    // isn't removed.
+    const typeIds = new Map<string, string>();
+    for (const type of new Set(items.map((i) => i.type))) typeIds.set(type, await typeIdOf(db.client, appId, type));
     await db.client.dataEntity.createMany({
-      data: items.map(({ value, mine, stageDates, ...item }) => ({
+      data: items.map(({ type, value, mine, stageDates, ...item }) => ({
         ...item,
         appId,
+        typeId: typeIds.get(type)!,
         value: json(value),
         mine: json(mine),
         stageDates: json(stageDates),
@@ -210,9 +207,15 @@ describe("random changes of an App and of its data", () => {
       })),
     });
     const content = (kind: "file" | "image") => (kind === "image" ? png : PDF);
+    const fieldIds = new Map<string, { typeId: string; fieldId: string }>();
+    for (const f of files) {
+      if (!fieldIds.has(`${f.type}.${f.field}`))
+        fieldIds.set(`${f.type}.${f.field}`, { typeId: await typeIdOf(db.client, appId, f.type), fieldId: await fieldIdOf(db.client, appId, f.type, f.field) });
+    }
     await db.client.appFile.createMany({
-      data: files.map(({ kind, ...f }) => ({
+      data: files.map(({ kind, type, field, ...f }) => ({
         ...f,
+        ...fieldIds.get(`${type}.${field}`)!,
         appId,
         filename: kind === "image" ? "a.png" : "a.pdf",
         mime: kind === "image" ? "image/png" : "application/pdf",
@@ -231,11 +234,16 @@ describe("random changes of an App and of its data", () => {
       ? { id: f.appFileId, name: "a.png", mime: "image/png", size: png.length }
       : { id: f.appFileId, name: "a.pdf", mime: "application/pdf", size: PDF.length };
 
-  /** A save that was taken: none of the data changed, and none of it lost its type or field, or its meaning. */
+  /**
+   * A save that was taken: none of the data changed, and none of it lost its type or field, or its meaning. M74-T5b1: but
+   * the files of a field (or type) it removed, which go with it.
+   */
   const taken = async (start: Everything, appId: string, before: AppSpec, after: AppSpec) => {
     const end = await everything();
+    const kept = (f: Everything["files"][number]) => f.appId !== appId || Object.hasOwn(after.types[f.type]?.fields ?? {}, f.field);
+    const expected = { ...start, files: start.files.filter(kept) };
     for (const part of ["items", "files", "history", "disk"] as const)
-      if (!same(end[part], start[part])) expect({ part, rows: end[part] }).toEqual({ part, rows: start[part] });
+      if (!same(end[part], expected[part])) expect({ part, rows: end[part] }).toEqual({ part, rows: expected[part] });
     expect(end.versions.length).toBe(start.versions.length + 1);
     const items = dataOf(end, appId).items;
     const lost = lostBy(before, after, items);

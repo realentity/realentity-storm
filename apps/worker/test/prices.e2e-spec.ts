@@ -15,6 +15,7 @@ import { type HttpFetchOptions } from "../src/steps/http-steps";
 import { AlertStep, MapStep } from "../src/steps/map-alert-steps";
 import { ProductStep } from "../src/steps/product-step";
 import { Counting, createVersion } from "./support/test-steps";
+import { keepTypes, typeIdOf } from "./support/type-ids";
 
 jest.setTimeout(60_000);
 
@@ -89,6 +90,7 @@ describe("examples/apps/prices.yaml", () => {
     const created = await db.client.app.create({ data: { userId, name: "Prices", acronym: acronymFromTitle("Prices")! } });
     const version = await db.client.appVersion.create({ data: { appId: created.appId, version: 1, definition: {}, source } });
     await db.client.app.update({ where: { appId: created.appId }, data: { currentVersionId: version.appVersionId } });
+    await keepTypes(db.client, created.appId);
     appId = created.appId;
     telegram = new Counting("notify.telegram", () => ({ sent: true }));
     runner = new PipelineRunner(
@@ -121,11 +123,11 @@ describe("examples/apps/prices.yaml", () => {
   });
 
   /** A Product of the user's, as its form keeps it: the name is its key, the rest `mine`. */
-  const product = (name: string, fields: { target_price?: number; currency?: string; enabled?: boolean } = {}) =>
-    db.client.dataEntity.create({ data: { appId, type: "product", key: name, value: { name }, mine: fields } });
-  const shop = (name: string, productName: string, url: string, variant?: string) =>
-    db.client.dataEntity.create({ data: { appId, type: "shop", key: name, value: { name }, mine: { product: productName, url, ...(variant ? { variant } : {}) } } });
-  const offers = () => db.client.dataEntity.findMany({ where: { appId, type: "offer" }, orderBy: { key: "asc" } });
+  const product = async (name: string, fields: { target_price?: number; currency?: string; enabled?: boolean } = {}) =>
+    db.client.dataEntity.create({ data: { appId, typeId: await typeIdOf(db.client, appId, "product"), key: name, value: { name }, mine: fields } });
+  const shop = async (name: string, productName: string, url: string, variant?: string) =>
+    db.client.dataEntity.create({ data: { appId, typeId: await typeIdOf(db.client, appId, "shop"), key: name, value: { name }, mine: { product: productName, url, ...(variant ? { variant } : {}) } } });
+  const offers = () => db.client.dataEntity.findMany({ where: { appId, type: { acronym: "offer" } }, orderBy: { key: "asc" } });
   /** A run to its end; what it told on Telegram. */
   const check = async (dryRun = false): Promise<string[]> => {
     const before = telegram.calls.length;
@@ -180,7 +182,7 @@ describe("examples/apps/prices.yaml", () => {
     ]);
 
     // A shop the user removed: its Offer goes.
-    await db.client.dataEntity.deleteMany({ where: { appId, type: "shop", key: "Jacket at two" } });
+    await db.client.dataEntity.deleteMany({ where: { appId, type: { acronym: "shop" }, key: "Jacket at two" } });
     await check();
     expect((await offers()).map((o) => o.removedAt === null)).toEqual([true, false]);
   });
@@ -198,7 +200,7 @@ describe("examples/apps/prices.yaml", () => {
     expect(shops.requested).not.toContain("one.localhost/x");
 
     // The page has no variants: the one asked for is a problem, with no price before it.
-    const jacket = await db.client.dataEntity.findFirstOrThrow({ where: { appId, type: "offer", key: `Jacket | ${shops.url("one.localhost", "/jacket")} | size: M, color: Black` } });
+    const jacket = await db.client.dataEntity.findFirstOrThrow({ where: { appId, type: { acronym: "offer" }, key: `Jacket | ${shops.url("one.localhost", "/jacket")} | size: M, color: Black` } });
     expect(jacket.value).toMatchObject({ variant: "size: M, color: Black", problem: expect.stringMatching(/no variant with size M, color Black/) as string });
     expect(jacket.value).not.toHaveProperty("price");
 
@@ -209,13 +211,13 @@ describe("examples/apps/prices.yaml", () => {
       "Prices: can't read Jacket at one.localhost: no variant with size M, color Black (the variants have no size; the variants have no color); " +
         "Kettle at one.localhost: the page is gone (404)",
     ]);
-    const kettle = await db.client.dataEntity.findFirstOrThrow({ where: { appId, type: "offer", key: `Kettle | ${shops.url("one.localhost", "/kettle")}` } });
+    const kettle = await db.client.dataEntity.findFirstOrThrow({ where: { appId, type: { acronym: "offer" }, key: `Kettle | ${shops.url("one.localhost", "/kettle")}` } });
     expect(kettle.value).toMatchObject({ price: 49.9, problem: "the page is gone (404)" });
 
     // M72-T7e: back, the problem goes (data.save keeps a field an item leaves out, so it sends null).
     shops.set("one.localhost", "/kettle", 47.5);
     await check();
-    const back = await db.client.dataEntity.findFirstOrThrow({ where: { appId, type: "offer", key: `Kettle | ${shops.url("one.localhost", "/kettle")}` } });
+    const back = await db.client.dataEntity.findFirstOrThrow({ where: { appId, type: { acronym: "offer" }, key: `Kettle | ${shops.url("one.localhost", "/kettle")}` } });
     expect(back.value).toMatchObject({ price: 47.5, priced: true });
     expect(back.value).not.toHaveProperty("problem");
   });

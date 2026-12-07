@@ -11,6 +11,7 @@ import { KeyRotation } from "../src/secrets/key-rotation";
 import { SaveStep } from "../src/steps/data-steps";
 import { ReadStep } from "../src/steps/entity-steps";
 import { holding, waiting } from "./support/holding";
+import { itemKey, keepTypes, typeIdOf } from "./support/type-ids";
 
 jest.setTimeout(60_000);
 
@@ -48,6 +49,7 @@ describe("encrypted fields in pipelines", () => {
     const app = await db.client.app.create({ data: { userId, name: "Secrets", acronym: acronymFromTitle("Secrets")! } });
     const version = await db.client.appVersion.create({ data: { appId: app.appId, version: 1, definition: {}, source: SECRETS } });
     await db.client.app.update({ where: { appId: app.appId }, data: { currentVersionId: version.appVersionId } });
+    await keepTypes(db.client, app.appId);
     appId = app.appId;
   });
 
@@ -82,7 +84,7 @@ describe("encrypted fields in pipelines", () => {
       items: Record<string, unknown>[];
     }>;
   const stored = async (key: string) =>
-    (await db.client.dataEntity.findUniqueOrThrow({ where: { appId_type_key: { appId, type: "secret", key } } })).value as Record<
+    (await db.client.dataEntity.findUniqueOrThrow({ where: await itemKey(db.client, appId, "secret", key) })).value as Record<
       string,
       unknown
     >;
@@ -123,7 +125,7 @@ describe("encrypted fields in pipelines", () => {
     const saved = await save([{ name: "LEAK", note: handle }]);
     expect(saved.invalid[0].problems).toEqual(["note is an encrypted value: only an encrypted field keeps it"]);
     // Copied by hand from one row to another: data.read doesn't give it.
-    await db.client.dataEntity.create({ data: { appId, type: "secret", key: "MOVED", value: { name: "MOVED", value: handle as object } } });
+    await db.client.dataEntity.create({ data: { appId, typeId: await typeIdOf(db.client, appId, "secret"), key: "MOVED", value: { name: "MOVED", value: handle as object } } });
     const moved = (await read()).items.find((i) => i.name === "MOVED");
     expect(moved).toEqual({ name: "MOVED" });
   });
@@ -136,7 +138,7 @@ describe("encrypted fields in pipelines", () => {
     const change = await holding(db.client, async (tx) => {
       await lockItems(tx, ANY_OWNER, appId, ["secret"], ["API_TOKEN"]);
       const value = { ...before, note: "changed" } as Prisma.InputJsonObject;
-      await tx.dataEntity.update({ where: { appId_type_key: { appId, type: "secret", key: "API_TOKEN" } }, data: { value } });
+      await tx.dataEntity.update({ where: await itemKey(tx, appId, "secret", "API_TOKEN"), data: { value } });
     });
     const rotation = new KeyRotation(db.client, both).run();
     await waiting(db.client);
@@ -155,9 +157,9 @@ describe("encrypted fields in pipelines", () => {
     const both = ring(2, { 1: v1, 2: randomBytes(32) });
     const before = (await stored("API_TOKEN")).value as SealedValue;
     const rewrapped = sealField(both, before.$sealed.at, "s3cret");
-    const rotation = await holding(db.client, (tx) =>
+    const rotation = await holding(db.client, async (tx) =>
       tx.dataEntity.update({
-        where: { appId_type_key: { appId, type: "secret", key: "API_TOKEN" } },
+        where: await itemKey(db.client, appId, "secret", "API_TOKEN"),
         data: { value: { name: "API_TOKEN", value: rewrapped as unknown as Prisma.InputJsonObject } },
       }),
     );
@@ -181,7 +183,7 @@ describe("encrypted fields in pipelines", () => {
     await db.client.dataEntity.create({
       data: {
         appId,
-        type: "secret",
+        typeId: await typeIdOf(db.client, appId, "secret"),
         key: "OTHER",
         value: {
           name: "OTHER",

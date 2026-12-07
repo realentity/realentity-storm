@@ -19,6 +19,7 @@ import { FileReadStep } from "../src/steps/file-steps";
 import { MapStep } from "../src/steps/map-alert-steps";
 import { pdfWithText } from "./support/pdf";
 import { Counting, createVersion } from "./support/test-steps";
+import { keepTypes, typeIdOf } from "./support/type-ids";
 
 jest.setTimeout(60_000);
 
@@ -70,11 +71,12 @@ describe("examples/apps/hiring.yaml", () => {
     const app = await db.client.app.create({ data: { userId, name: "Hiring", acronym: acronymFromTitle("Hiring")! } });
     const version = await db.client.appVersion.create({ data: { appId: app.appId, version: 1, definition: {}, source: appSource } });
     await db.client.app.update({ where: { appId: app.appId }, data: { currentVersionId: version.appVersionId } });
+    await keepTypes(db.client, app.appId);
     appId = app.appId;
     await db.client.dataEntity.create({
-      data: { appId, type: "role", key: "Backend developer", value: { name: "Backend developer" }, mine: { description: "Node.js services, PostgreSQL.", must_have: "3 years of Node.js" } },
+      data: { appId, typeId: await typeIdOf(db.client, appId, "role"), key: "Backend developer", value: { name: "Backend developer" }, mine: { description: "Node.js services, PostgreSQL.", must_have: "3 years of Node.js" } },
     });
-    await db.client.dataEntity.create({ data: { appId, type: "role", key: "Old role", value: { name: "Old role" }, mine: { description: "Gone.", closed: true } } });
+    await db.client.dataEntity.create({ data: { appId, typeId: await typeIdOf(db.client, appId, "role"), key: "Old role", value: { name: "Old role" }, mine: { description: "Gone.", closed: true } } });
 
     inbox = [
       email(1, "ana@mail.example", "Ana Petrova", "Application: Backend developer", ["ana-cv.pdf"]),
@@ -140,7 +142,7 @@ describe("examples/apps/hiring.yaml", () => {
 
   const candidates = async () =>
     Object.fromEntries(
-      (await db.client.dataEntity.findMany({ where: { appId, type: "candidate" }, orderBy: { key: "asc" } })).map((r) => [r.key, { stage: r.stage, ...entityItem(r.value, r.mine) }]),
+      (await db.client.dataEntity.findMany({ where: { appId, type: { acronym: "candidate" } }, orderBy: { key: "asc" } })).map((r) => [r.key, { stage: r.stage, ...entityItem(r.value, r.mine) }]),
     );
   /** Each gate, decided as the inbox does: the shortlist picks `invite`; each email approved unless `hold` says no. */
   const decide = async (runId: string, invite: string[], hold: (to: string) => boolean = () => false) => {
@@ -220,7 +222,7 @@ describe("examples/apps/hiring.yaml", () => {
   });
 
   it("no open role: applications aren't read", async () => {
-    await db.client.dataEntity.updateMany({ where: { appId, type: "role" }, data: { mine: { description: "x", closed: true } } });
+    await db.client.dataEntity.updateMany({ where: { appId, type: { acronym: "role" } }, data: { mine: { description: "x", closed: true } } });
     await decide(await run(), []);
     expect(extract.calls).toEqual([]);
     expect(await candidates()).toEqual({});

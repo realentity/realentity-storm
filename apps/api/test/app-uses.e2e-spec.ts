@@ -116,7 +116,7 @@ describe("an App's uses of other Apps' types (M66)", () => {
     await db.client.user.delete({ where: { userId: other.userId } });
   });
 
-  it("a choice made stays: the App it names installed later doesn't take it; the chosen type renamed away: said so; a type that isn't there: refused", async () => {
+  it("a choice made stays: the App it names installed later doesn't take it; the chosen type removed: unfilled again; a type that isn't there: refused", async () => {
     const household = await install(BILLS("Household").replace("  bill:", "  payment:"));
     const report = await install(REPORT());
     await agent.put(`/api/apps/${report}/uses`).send({ bill: { appId: household, type: "payment" } }).expect(200);
@@ -128,8 +128,9 @@ describe("an App's uses of other Apps' types (M66)", () => {
     await agent.put(`/api/apps/${household}`).send({ source: both }).expect(200);
     expect((await uses(report))[0].fits.map((f) => `${f.app} › ${f.type}`)).toEqual(["Bills › bill", "Household › invoice", "Household › payment"]);
 
+    // M74-T5b1: a use holds the type it reads by id; that type removed, the choice goes with it.
     await agent.put(`/api/apps/${household}`).send({ source: BILLS("Household").replace("  bill:", "  invoice:") }).expect(200);
-    expect(await uses(report)).toEqual([expect.objectContaining({ source: expect.objectContaining({ type: "payment" }) as unknown, problems: ["Household has no type payment any more"] })]);
+    expect(await uses(report)).toEqual([expect.objectContaining({ source: null, problems: [] })]);
     const refused = (await agent.put(`/api/apps/${report}/uses`).send({ bill: { appId: household, type: "payment" } }).expect(400)).body as { errors: unknown[] };
     expect(refused.errors).toEqual([{ path: "bill", message: "Household has no type payment" }]);
   });
@@ -235,12 +236,15 @@ describe("an App's uses of other Apps' types (M66)", () => {
     // A new App's draft: no one reads it yet.
     expect(((await agent.post("/api/apps/check").send({ source: BILLS("Other bills") }).expect(201)).body as AppCheckView).usedBy).toEqual([]);
 
-    // Saved anyway: the App that reads it shows the use needs attention.
+    const drawn = (await agent.get(`/api/apps/${report}/map`).expect(200)).body as AppMapView;
+    expect(drawn.uses).toEqual([{ id: "use:bill", use: "bill", label: "Bill", detail: "from Bills › Bill" }]);
+
+    // Saved anyway: the use's type goes, and the App that reads it waits for a choice again (M74-T5b1).
     await agent.put(`/api/apps/${bills}`).send({ source: BILLS("Bills").replace("  bill:", "  invoice:") }).expect(200);
-    expect((await uses(report))[0].problems).toEqual(["Bills has no type bill any more"]);
+    expect((await uses(report))[0]).toEqual(expect.objectContaining({ source: null, problems: [] }));
 
     const map = (await agent.get(`/api/apps/${report}/map`).expect(200)).body as AppMapView;
-    expect(map.uses).toEqual([{ id: "use:bill", use: "bill", label: "Bill", detail: "from Bills › Bill" }]);
+    expect(map.uses).toEqual([{ id: "use:bill", use: "bill", label: "Bill", detail: "not chosen yet" }]);
   });
 
   // M74-T4c: the other App's type by its own title wherever people read it: the choices, the map, what reads it

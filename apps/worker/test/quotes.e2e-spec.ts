@@ -10,6 +10,7 @@ import { SaveStep } from "../src/steps/data-steps";
 import { ReadStep } from "../src/steps/entity-steps";
 import { MapStep } from "../src/steps/map-alert-steps";
 import { Counting, createVersion } from "./support/test-steps";
+import { itemKey, keepTypes, typeIdOf } from "./support/type-ids";
 
 jest.setTimeout(60_000);
 
@@ -32,13 +33,14 @@ describe("examples/apps/quotes.yaml", () => {
     userId = (await db.client.user.findUniqueOrThrow({ where: { email: TestEnvironment.ADMIN_EMAIL } })).userId;
   });
 
-  const create = (type: string, key: string, value: Record<string, unknown>, mine?: Record<string, unknown>, stage?: string) =>
-    db.client.dataEntity.create({ data: { appId, type, key, value: value as Prisma.InputJsonObject, ...(mine ? { mine: mine as Prisma.InputJsonObject } : {}), ...(stage ? { stage } : {}) } });
+  const create = async (type: string, key: string, value: Record<string, unknown>, mine?: Record<string, unknown>, stage?: string) =>
+    db.client.dataEntity.create({ data: { appId, typeId: await typeIdOf(db.client, appId, type), key, value: value as Prisma.InputJsonObject, ...(mine ? { mine: mine as Prisma.InputJsonObject } : {}), ...(stage ? { stage } : {}) } });
 
   beforeEach(async () => {
     const app = await db.client.app.create({ data: { userId, name: "Quotes", acronym: acronymFromTitle("Quotes")! } });
     const version = await db.client.appVersion.create({ data: { appId: app.appId, version: 1, definition: {}, source: appSource } });
     await db.client.app.update({ where: { appId: app.appId }, data: { currentVersionId: version.appVersionId } });
+    await keepTypes(db.client, app.appId);
     appId = app.appId;
     inbox = [];
     send = new Counting("email.send", (input) => ({ messageId: `<ask-${send.calls.length}@mail.example>`, accepted: [input.to], from: "me@mail.example" }));
@@ -68,11 +70,11 @@ describe("examples/apps/quotes.yaml", () => {
   });
 
   const item = async (type: string, key: string) => {
-    const row = await db.client.dataEntity.findUniqueOrThrow({ where: { appId_type_key: { appId, type, key } } });
+    const row = await db.client.dataEntity.findUniqueOrThrow({ where: await itemKey(db.client, appId, type, key) });
     return entityItem(row.value, row.mine);
   };
   const stages = async () =>
-    Object.fromEntries((await db.client.dataEntity.findMany({ where: { appId, type: "quote" }, orderBy: { key: "asc" } })).map((r) => [r.key, r.stage]));
+    Object.fromEntries((await db.client.dataEntity.findMany({ where: { appId, type: { acronym: "quote" } }, orderBy: { key: "asc" } })).map((r) => [r.key, r.stage]));
   /** Each gate the run waits at, decided as the inbox does, until the run ends. */
   const decideAll = async (runId: string, approve: (payload: { to: string }) => boolean = () => true) => {
     for (let status = await runner.advance(runId); status !== "DONE"; status = await runner.advance(runId)) {

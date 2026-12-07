@@ -12,6 +12,7 @@ import { NO_ATTENTION, type StepContext } from "../src/runner/step-executor";
 import { AppFileStore, FileKeepStep } from "../src/steps/app-file-steps";
 import { SaveStep } from "../src/steps/data-steps";
 import { holding, waiting } from "./support/holding";
+import { itemKey, keepTypes, typeIdOf } from "./support/type-ids";
 
 jest.setTimeout(60_000);
 
@@ -55,7 +56,9 @@ describe("data.save while its App or its items change", () => {
     appId = app.appId;
     const version = await db.client.appVersion.create({ data: { appId, version: 1, definition: {}, source: PAPERS } });
     await db.client.app.update({ where: { appId }, data: { currentVersionId: version.appVersionId } });
-    await db.client.dataEntity.create({ data: { appId, type: "paper", key: "One", value: { title: "One" } } });
+    await keepTypes(db.client, appId);
+    await db.client.dataEntity.create({ data: { appId, typeId: await typeIdOf(db.client, appId, "paper"), key: "One", value: { title: "One" } } });
+    oneKey = await itemKey(db.client, appId, "paper", "One");
   });
 
   afterEach(async () => {
@@ -65,7 +68,8 @@ describe("data.save while its App or its items change", () => {
 
   afterAll(() => db.close());
 
-  const ONE = () => ({ appId_type_key: { appId, type: "paper", key: "One" } });
+  let oneKey: Awaited<ReturnType<typeof itemKey>>;
+  const ONE = () => oneKey;
   const one = () => db.client.dataEntity.findUniqueOrThrow({ where: ONE() });
   const onDisk = async () => (await readdir(join(root, "app-files")).catch(() => [])).length;
   const kept = async (name: string) => recordFile(db.client, ANY_OWNER, appId, "paper", "receipt", await storeFile(root, PDF, name, "file"));
@@ -83,7 +87,7 @@ describe("data.save while its App or its items change", () => {
     // What others can read when the App's pipelines are told.
     emit: async (_event, data) => {
       const key = String(data.key);
-      told.push({ key, saved: (await db.client.dataEntity.findUnique({ where: { appId_type_key: { appId, type: "paper", key } } }))?.value });
+      told.push({ key, saved: (await db.client.dataEntity.findUnique({ where: await itemKey(db.client, appId, "paper", key) }))?.value });
     },
   });
   const save = (items: Record<string, unknown>[], more: object = {}) =>
@@ -97,6 +101,7 @@ describe("data.save while its App or its items change", () => {
       await lockAppAlone(tx, appId, 5_000);
       const version = await tx.appVersion.create({ data: { appId, version: 2, definition: {}, source } });
       await tx.app.update({ where: { appId }, data: { currentVersionId: version.appVersionId } });
+      await keepTypes(tx, appId);
     });
   /** In the middle of an edit of the item. */
   const editing = (edit: (tx: Prisma.TransactionClient) => Promise<unknown>) =>

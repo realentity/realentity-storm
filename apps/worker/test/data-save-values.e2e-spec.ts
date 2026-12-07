@@ -12,6 +12,7 @@ import { NO_ATTENTION, type StepContext } from "../src/runner/step-executor";
 import { CredentialVault } from "../src/secrets/credential-vault";
 import { SaveStep } from "../src/steps/data-steps";
 import { pdfWithText } from "./support/pdf";
+import { fieldIdOf, itemKey, keepTypes } from "./support/type-ids";
 
 jest.setTimeout(60_000);
 
@@ -54,6 +55,7 @@ describe("data.save over what pipelines wrote before", () => {
     const app = await db.client.app.create({ data: { userId, name: "Cases", acronym: acronymFromTitle("Cases")! } });
     const version = await db.client.appVersion.create({ data: { appId: app.appId, version: 1, definition: {}, source: CASES } });
     await db.client.app.update({ where: { appId: app.appId }, data: { currentVersionId: version.appVersionId } });
+    await keepTypes(db.client, app.appId);
     appId = app.appId;
   });
 
@@ -84,7 +86,7 @@ describe("data.save over what pipelines wrote before", () => {
       context(),
     ) as Promise<Saved>;
   const value = async (key = "c1") =>
-    (await db.client.dataEntity.findUniqueOrThrow({ where: { appId_type_key: { appId, type: "case", key } } })).value as Record<string, unknown>;
+    (await db.client.dataEntity.findUniqueOrThrow({ where: await itemKey(db.client, appId, "case", key) })).value as Record<string, unknown>;
   const kept = async () => recordFile(db.client, ANY_OWNER, appId, "case", "report", await storeFile(root, pdfWithText("Report"), "report.pdf", "file"));
   const onDisk = async () => (await readdir(join(root, "app-files")).catch(() => [])).length;
 
@@ -130,6 +132,8 @@ describe("data.save over what pipelines wrote before", () => {
 
   it("a value of another kind leaves the one there, and is said; so does a file that isn't this field's", async () => {
     const report = await whole();
+    // A field the type had once.
+    await fieldIdOf(db.client, appId, "case", "other");
     const other = await recordFile(db.client, ANY_OWNER, appId, "case", "other", await storeFile(root, pdfWithText("Other"), "other.pdf", "file"));
     const result = await save([{ id: "c1", due: "soon", amount: "a lot", kind: "question", report: other }]);
     expect(result.invalid).toEqual([
@@ -176,7 +180,7 @@ describe("data.save over what pipelines wrote before", () => {
       saved: 0,
       invalid: [{ key: null, saved: false, problems: [`id isn't given: the item has "ID"; map it to id before the save (data.map)`] }],
     });
-    expect(await db.client.dataEntity.count({ where: { appId, type: "case" } })).toBe(0);
+    expect(await db.client.dataEntity.count({ where: { appId, type: { acronym: "case" } } })).toBe(0);
   });
 
   it("an item given twice in one save: the second over the first, each value sealed and attached", async () => {

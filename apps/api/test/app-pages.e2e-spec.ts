@@ -3,6 +3,7 @@ import { type AppDetailView, type AppEntityView, type AppListView, type AppMenuI
 import { TestEnvironment } from "@realentity/storm-testing";
 import type request from "supertest";
 import { createTestApp, type TestApp } from "./support/test-app";
+import { typeIdOf } from "./support/type-ids";
 
 const BILLS = `
 title: Bills
@@ -70,9 +71,10 @@ describe("app pages", () => {
 
   beforeEach(async () => {
     appId = ((await agent.post("/api/apps").send({ source: BILLS }).expect(201)).body as AppDetailView).appId;
+    const typeId = await typeIdOf(db.client, appId, "bill");
     const bill = (id: string, value: Prisma.InputJsonObject, extra: Partial<Prisma.DataEntityCreateManyInput> = {}) => ({
       appId,
-      type: "bill",
+      typeId,
       key: id,
       value: { id, ...value },
       ...extra,
@@ -232,7 +234,7 @@ steps:
 
   // M65-I2: sources (distinct values with counts, items) and filters by type, together with search.
   it("returns its sources, and filters by a list's values, a day or a range, several values as any", async () => {
-    await db.client.dataEntity.createMany({ data: [{ appId, type: "payee", key: "Water", value: { name: "Water" } }, { appId, type: "payee", key: "Acme", value: { name: "Acme" } }] });
+    await db.client.dataEntity.createMany({ data: [{ appId, typeId: await typeIdOf(db.client, appId, "payee"), key: "Water", value: { name: "Water" } }, { appId, typeId: await typeIdOf(db.client, appId, "payee"), key: "Acme", value: { name: "Acme" } }] });
     const view = await list();
     expect(view.sources).toEqual({
       labels: { kind: "values", field: "labels", values: [{ value: "Home", label: "Home", count: 1 }, { value: "streaming", label: "streaming", count: 1 }, { value: "utilities", label: "utilities", count: 1 }] },
@@ -285,7 +287,8 @@ pages:
     sort: title
 `;
     const chores = ((await agent.post("/api/apps").send({ source }).expect(201)).body as AppDetailView).appId;
-    const task = (id: string, title: string, tag?: unknown) => ({ appId: chores, type: "task", key: id, value: { id, title, ...(tag === undefined ? {} : { tag }) } as Prisma.InputJsonObject });
+    const typeId = await typeIdOf(db.client, chores, "task");
+    const task = (id: string, title: string, tag?: unknown) => ({ appId: chores, typeId, key: id, value: { id, title, ...(tag === undefined ? {} : { tag }) } as Prisma.InputJsonObject });
     await db.client.dataEntity.createMany({
       data: [task("a", "Buy milk", ["errands", "Home"]), task("b", "Call the plumber", "home"), task("c", "Read")],
     });

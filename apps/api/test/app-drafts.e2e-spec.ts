@@ -10,6 +10,7 @@ import { PipelinesService } from "../src/pipelines/pipelines.service";
 import { holding, waiting } from "./support/holding";
 import { callTools, planFor, say, ScriptedChat, statePlan } from "./support/scripted-chat";
 import { createTestApp, type TestApp } from "./support/test-app";
+import { typeIdOf } from "./support/type-ids";
 
 const MIGRATION = join(__dirname, "../../../packages/db/prisma/migrations/20270607000000_app_drafts/migration.sql");
 const BY_ID = join(__dirname, "../../../packages/db/prisma/migrations/20270613000000_app_drafts_by_id/migration.sql");
@@ -209,7 +210,7 @@ describe("App drafts (M72-T2)", () => {
 
     // M72-T7e: the field added meanwhile goes, but not once it has data.
     const key = "https://books.example.org/1";
-    await db.client.dataEntity.create({ data: { appId, type: "book", key, value: { url: key, title: "T", isbn: "1" } } });
+    await db.client.dataEntity.create({ data: { appId, typeId: await typeIdOf(db.client, appId, "book"), key, value: { url: key, title: "T", isbn: "1" } } });
     const isbn = (await saveApp(proposed, { overChanges: true }).expect(409)).body as AppSaveRefusal;
     expect(isbn.errors).toEqual([{ path: "book.isbn", message: "can't be removed: 1 item has a value" }]);
     expect(await drafts()).toHaveLength(1);
@@ -346,9 +347,9 @@ describe("App drafts (M72-T2)", () => {
     const { author: _author, ...fields } = BOOK.fields;
     const noAuthor = { ...READING, types: { book: { ...BOOK, fields } } };
     const issue = { path: "book.author", message: "can't be removed: 1 item has a value" };
-    const book = (appId: string) => {
+    const book = async (appId: string) => {
       const key = "https://books.example.org/1";
-      return db.client.dataEntity.create({ data: { appId, type: "book", key, value: { url: key, title: "T", author: "A" } } });
+      return db.client.dataEntity.create({ data: { appId, typeId: await typeIdOf(db.client, appId, "book"), key, value: { url: key, title: "T", author: "A" } } });
     };
 
     it("is an error of its check, sent back to the builder; Save all refuses it the same, whatever is agreed to, and nothing changes", async () => {

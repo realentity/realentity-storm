@@ -10,6 +10,7 @@ import { DedupeStep, FilterStep, SaveStep } from "../src/steps/data-steps";
 import { ReadStep } from "../src/steps/entity-steps";
 import { MapStep } from "../src/steps/map-alert-steps";
 import { Counting, createVersion } from "./support/test-steps";
+import { keepTypes, typeIdOf } from "./support/type-ids";
 
 jest.setTimeout(60_000);
 
@@ -39,9 +40,10 @@ describe("examples/apps/tenders.yaml", () => {
     const app = await db.client.app.create({ data: { userId, name: "Tenders", acronym: acronymFromTitle("Tenders")! } });
     const version = await db.client.appVersion.create({ data: { appId: app.appId, version: 1, definition: {}, source: appSource } });
     await db.client.app.update({ where: { appId: app.appId }, data: { currentVersionId: version.appVersionId } });
+    await keepTypes(db.client, app.appId);
     appId = app.appId;
     await db.client.dataEntity.create({
-      data: { appId, type: "profile", key: "Acme Studio", value: { name: "Acme Studio" }, mine: { about: "Web software for public bodies.", avoid: "Hardware." } },
+      data: { appId, typeId: await typeIdOf(db.client, appId, "profile"), key: "Acme Studio", value: { name: "Acme Studio" }, mine: { about: "Web software for public bodies.", avoid: "Hardware." } },
     });
     const portal = new Counting("browser.extract", () => ({
       items: [
@@ -106,7 +108,7 @@ describe("examples/apps/tenders.yaml", () => {
 
   const tenders = async () =>
     Object.fromEntries(
-      (await db.client.dataEntity.findMany({ where: { appId, type: "tender" }, orderBy: { key: "asc" } })).map((r) => [r.key, { stage: r.stage, ...entityItem(r.value, r.mine) }]),
+      (await db.client.dataEntity.findMany({ where: { appId, type: { acronym: "tender" } }, orderBy: { key: "asc" } })).map((r) => [r.key, { stage: r.stage, ...entityItem(r.value, r.mine) }]),
     );
   const run = async () =>
     runner.start(await createVersion(db.client, userId, exampleYaml("tenders.yaml"), compiler, { app: definition }), { trigger: "schedule", triggerData: {} });
@@ -172,7 +174,7 @@ describe("examples/apps/tenders.yaml", () => {
   });
 
   it("no profile: nothing is scored, nor kept (scored once there is one)", async () => {
-    await db.client.dataEntity.deleteMany({ where: { appId, type: "profile" } });
+    await db.client.dataEntity.deleteMany({ where: { appId, type: { acronym: "profile" } } });
     await decide(await run(), []);
     expect(extract.calls).toEqual([]);
     expect(score.calls).toEqual([]);

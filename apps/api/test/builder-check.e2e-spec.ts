@@ -5,6 +5,7 @@ import { AppDraftsService } from "../src/builder/app-drafts.service";
 import { MAX_CALLS_PER_TURN } from "../src/builder/builder";
 import { callTools, planFor, say, ScriptedChat, statePlan, toolResults, userText } from "./support/scripted-chat";
 import { createTestApp, type TestApp } from "./support/test-app";
+import { typeIdOf } from "./support/type-ids";
 
 // M72-T4: what the builder changed is checked with what it affects, as Save checks it: when the message ends, and with
 // its check tool. Errors go back to it once; warnings are the user's. Nothing is written or run.
@@ -310,7 +311,7 @@ describe("the builder's check", () => {
   it("what only a save finds: data that doesn't allow the change, and another pipeline's command", async () => {
     const secret = READING.replace("author: { type: text }", "author: { type: text, encrypted: true }");
     const appId = await install(secret);
-    await db.client.dataEntity.create({ data: { appId, type: "book", key: "a", value: {}, mine: { author: "sealed" } } });
+    await db.client.dataEntity.create({ data: { appId, typeId: await typeIdOf(db.client, appId, "book"), key: "a", value: {}, mine: { author: "sealed" } } });
     const on = async (definition: object) => {
       const saved = await pipeline(definition);
       await agent.patch(`/api/pipelines/${saved.pipelineId}`).send({ enabled: true }).expect(200);

@@ -9,6 +9,7 @@ import { Triggers } from "../src/runner/triggers";
 import { SaveStep } from "../src/steps/data-steps";
 import { ReadStep } from "../src/steps/entity-steps";
 import { catalog, Counting, createVersion } from "./support/test-steps";
+import { itemKey, keepTypes } from "./support/type-ids";
 
 const JOB_SEARCH: AppDefinition = AppDefinitionSchema.parse({
   title: "job Search",
@@ -64,6 +65,7 @@ describe("M30: entities", () => {
       data: { appId: app.appId, version: 1, definition: JOB_SEARCH as never, source: JSON.stringify(JOB_SEARCH) },
     });
     await db.client.app.update({ where: { appId: app.appId }, data: { currentVersionId: version.appVersionId } });
+    await keepTypes(db.client, app.appId);
     appId = app.appId;
   });
 
@@ -194,7 +196,7 @@ describe("M30: entities", () => {
     expect(saved.added.map((i) => i.tags)).toEqual([["Remote", "Go"], ["Onsite"]]);
     // A row from before the field was a list (as Tasks' tag was an enum).
     await db.client.dataEntity.update({
-      where: { appId_type_key: { appId, type: "job", key: "https://jobs.test/2" } },
+      where: await itemKey(db.client, appId, "job", "https://jobs.test/2"),
       data: { value: { ...job(2), tags: "remote" } },
     });
     const remote = await read({ where: [{ field: "tags", op: "contains", value: "REMOTE" }], sort: "position" });

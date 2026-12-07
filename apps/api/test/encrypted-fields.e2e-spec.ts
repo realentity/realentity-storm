@@ -3,6 +3,7 @@ import { QUEUES } from "@realentity/storm-queue";
 import { type AppSaveRefusal, isSealed, sealedAt, type AppDetailView, type AppEntityView } from "@realentity/storm-shared";
 import type request from "supertest";
 import { createTestApp, type TestApp } from "./support/test-app";
+import { itemKey } from "./support/type-ids";
 
 const APP = (valueField: string) => `
 title: Deploy
@@ -45,8 +46,8 @@ describe("encrypted fields on an App's pages", () => {
   });
 
   const create = async (source: string) => ((await agent.post("/api/apps").send({ source }).expect(201)).body as AppDetailView).appId;
-  const row = (appId: string, key: string) =>
-    db.client.dataEntity.findUniqueOrThrow({ where: { appId_type_key: { appId, type: "secret", key } } });
+  const row = async (appId: string, key: string) =>
+    db.client.dataEntity.findUniqueOrThrow({ where: await itemKey(db.client, appId, "secret", key) });
 
   it("seals what the form sets and answers only that it is set", async () => {
     const appId = await create(ENCRYPTED);

@@ -10,6 +10,7 @@ import { SaveStep } from "../src/steps/data-steps";
 import { ReadStep } from "../src/steps/entity-steps";
 import { MapStep } from "../src/steps/map-alert-steps";
 import { Counting, createVersion } from "./support/test-steps";
+import { itemKey, keepTypes, typeIdOf } from "./support/type-ids";
 
 jest.setTimeout(60_000);
 
@@ -56,6 +57,7 @@ describe("examples/apps/meetings.yaml", () => {
     const app = await db.client.app.create({ data: { userId, name: "Meetings", acronym: acronymFromTitle("Meetings")! } });
     const version = await db.client.appVersion.create({ data: { appId: app.appId, version: 1, definition: {}, source: appSource } });
     await db.client.app.update({ where: { appId: app.appId }, data: { currentVersionId: version.appVersionId } });
+    await keepTypes(db.client, app.appId);
     appId = app.appId;
     inbox = [];
     chosen = "2026-11-25T10:00:00+01:00";
@@ -104,12 +106,12 @@ describe("examples/apps/meetings.yaml", () => {
   });
 
   const meeting = async () => {
-    const row = await db.client.dataEntity.findUnique({ where: { appId_type_key: { appId, type: "meeting", key: THREAD } } });
+    const row = await db.client.dataEntity.findUnique({ where: await itemKey(db.client, appId, "meeting", THREAD) });
     return row && { item: entityItem(row.value, row.mine), stage: row.stage };
   };
-  const proposedOne = () =>
+  const proposedOne = async () =>
     db.client.dataEntity.create({
-      data: { appId, type: "meeting", key: THREAD, value: { thread_id: THREAD, subject: "Can we meet?", name: "Ana", email: "ana@client.example", proposed_at: "2026-11-18T09:00:00.000Z" }, stage: "proposed" },
+      data: { appId, typeId: await typeIdOf(db.client, appId, "meeting"), key: THREAD, value: { thread_id: THREAD, subject: "Can we meet?", name: "Ana", email: "ana@client.example", proposed_at: "2026-11-18T09:00:00.000Z" }, stage: "proposed" },
     });
   const finish = async (runId: string) => {
     const status = await runner.advance(runId);

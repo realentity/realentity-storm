@@ -3,6 +3,7 @@ import { QUEUES } from "@realentity/storm-queue";
 import { type AppDetailView, type AppEntityView, type PipelineDetailView, type RunDetailView } from "@realentity/storm-shared";
 import type request from "supertest";
 import { createTestApp, type TestApp } from "./support/test-app";
+import { itemKey, typeIdOf } from "./support/type-ids";
 
 const APP = `
 title: Job Search
@@ -79,7 +80,7 @@ describe("entity actions", () => {
     await db.client.dataEntity.create({
       data: {
         appId,
-        type: "job",
+        typeId: await typeIdOf(db.client, appId, "job"),
         key: url,
         value: { url, title: "Developer" },
         stage: "new",
@@ -255,7 +256,7 @@ pages:
 
     // A pipeline writes the same task: its tag and due date; my due date stays over its.
     await db.client.dataEntity.update({
-      where: { appId_type_key: { appId: tasks.appId, type: "task", key: "Renew the passport" } },
+      where: await itemKey(db.client, tasks.appId, "task", "Renew the passport"),
       data: { value: { title: "Renew the passport", due: "2026-12-15", tag: "home" } },
     });
     const task = `${at}/${encodeURIComponent("Renew the passport")}`;

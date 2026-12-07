@@ -20,8 +20,10 @@ test("a list's chart: a line per key with a legend, values on hover, the list be
   try {
     const { userId } = await db.client.app.findUniqueOrThrow({ where: { appId } });
     const tables = { orders: 18_234, users: 4_120, sessions: 9_650 };
+    // M74-T5b1: of its type, by id.
+    const { typeId } = await db.client.appType.findUniqueOrThrow({ where: { appId_acronym: { appId, acronym: "table" } } });
     await db.client.dataEntity.createMany({
-      data: Object.entries(tables).map(([key, rows]) => ({ appId, type: "table", key, value: { name: key, rows } })),
+      data: Object.entries(tables).map(([key, rows]) => ({ appId, typeId, key, value: { name: key, rows } })),
     });
     const start = Date.now() - 7 * 86_400_000;
     const data = [];

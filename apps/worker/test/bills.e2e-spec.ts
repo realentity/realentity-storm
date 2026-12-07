@@ -19,6 +19,7 @@ import { MapStep } from "../src/steps/map-alert-steps";
 import { addEmailAccount, startMailServer, type TestMailServer } from "./support/greenmail";
 import { pdfWithText } from "./support/pdf";
 import { Counting, createVersion } from "./support/test-steps";
+import { keepTypes, typeIdOf } from "./support/type-ids";
 
 jest.setTimeout(90_000);
 
@@ -75,6 +76,7 @@ describe("examples/apps/bills.yaml", () => {
     const created = await db.client.app.create({ data: { userId, name: "Bills", acronym: acronymFromTitle("Bills")! } });
     const version = await db.client.appVersion.create({ data: { appId: created.appId, version: 1, definition: {}, source } });
     await db.client.app.update({ where: { appId: created.appId }, data: { currentVersionId: version.appVersionId } });
+    await keepTypes(db.client, created.appId);
     appId = created.appId;
     llm = new BillReader();
     const router = new ModelRouter(() => Promise.resolve(null));
@@ -112,7 +114,7 @@ describe("examples/apps/bills.yaml", () => {
     await server.stop();
   });
 
-  const bills = () => db.client.dataEntity.findMany({ where: { appId, type: "bill" }, orderBy: { key: "asc" } });
+  const bills = () => db.client.dataEntity.findMany({ where: { appId, type: { acronym: "bill" } }, orderBy: { key: "asc" } });
   /** A run to its end, every reminder approved at its gate as the inbox does it. */
   const run = async (versionId: string) => {
     const runId = await runner.start(versionId, { trigger: "manual" });
@@ -212,9 +214,9 @@ describe("examples/apps/bills.yaml", () => {
 
   it("Bills due soon: the unpaid ones due in three days, and the overdue ones, every morning", async () => {
     const day = (n: number) => new Date(Date.now() + n * 86_400_000).toISOString().slice(0, 10);
-    const bill = (issuer: string, amount: number, dueDate: string, paid = false) =>
+    const bill = async (issuer: string, amount: number, dueDate: string, paid = false) =>
       db.client.dataEntity.create({
-        data: { appId, type: "bill", key: `${issuer}|${dueDate}`, value: { bill_key: `${issuer}|${dueDate}`, issuer, amount, currency: "BGN", due_date: dueDate }, stage: paid ? "paid" : "due" },
+        data: { appId, typeId: await typeIdOf(db.client, appId, "bill"), key: `${issuer}|${dueDate}`, value: { bill_key: `${issuer}|${dueDate}`, issuer, amount, currency: "BGN", due_date: dueDate }, stage: paid ? "paid" : "due" },
       });
     await bill("telco", 30, day(-2));
     await bill("evn", 84.2, day(0));
@@ -227,7 +229,7 @@ describe("examples/apps/bills.yaml", () => {
       `Bills:\n• telco: 30.00 BGN, overdue since ${day(-2)}\n• evn: 84.20 BGN, due today\n• water: 21.50 BGN, due ${day(2)}`,
     ]);
 
-    await db.client.dataEntity.updateMany({ where: { appId, type: "bill" }, data: { stage: "paid" } });
+    await db.client.dataEntity.updateMany({ where: { appId, type: { acronym: "bill" } }, data: { stage: "paid" } });
     await run(dueSoon);
     expect(telegram.calls).toHaveLength(1);
   });

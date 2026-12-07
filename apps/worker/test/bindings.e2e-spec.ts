@@ -5,6 +5,7 @@ import { TestEnvironment } from "@realentity/storm-testing";
 import { PipelineRunner } from "../src/runner/pipeline-runner";
 import { ExecutorRegistry } from "../src/runner/step-executor";
 import { Counting, createVersion } from "./support/test-steps";
+import { keepTypes } from "./support/type-ids";
 
 const APP = (name: string) => `
 title: ${name}
@@ -58,6 +59,7 @@ describe("bindings in runs", () => {
     const app = await db.client.app.create({ data: { userId, name: name, acronym: acronymFromTitle(name)! } });
     const version = await db.client.appVersion.create({ data: { appId: app.appId, version: 1, definition: {}, source } });
     await db.client.app.update({ where: { appId: app.appId }, data: { currentVersionId: version.appVersionId } });
+    await keepTypes(db.client, app.appId);
     if (repository !== null) await db.client.binding.create({ data: { appId: app.appId, slot: "repository", text: repository } });
     return createVersion(db.client, userId, TELL(name), compiler, { app: readAppSource(source) });
   };

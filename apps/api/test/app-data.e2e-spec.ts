@@ -10,6 +10,7 @@ import { AppsService } from "../src/apps/apps.service";
 import { PrismaService } from "../src/database/prisma.service";
 import { holding, waiting } from "./support/holding";
 import { createTestApp, type TestApp } from "./support/test-app";
+import { typeIdOf } from "./support/type-ids";
 
 const BILLS = `title: Bills
 types:
@@ -74,8 +75,8 @@ describe("an App saved, and its data with it", () => {
   });
 
   const onDisk = async () => (await readdir(join(documentsDir, "app-files")).catch(() => [])).sort();
-  const item = (key: string, value: object = {}, more: object = {}) =>
-    db.client.dataEntity.create({ data: { appId, type: "bill", key, value: { id: key, ...value }, ...more } });
+  const item = async (key: string, value: object = {}, more: object = {}) =>
+    db.client.dataEntity.create({ data: { appId, typeId: await typeIdOf(db.client, appId, "bill"), key, value: { id: key, ...value }, ...more } });
   const rows = (id = appId) => db.client.dataEntity.findMany({ where: { appId: id }, orderBy: { key: "asc" } });
   const files = () => db.client.appFile.findMany({ where: { appId }, orderBy: { dateCreated: "asc" } });
   const upload = async () =>
@@ -106,7 +107,7 @@ describe("an App saved, and its data with it", () => {
     const scan = await upload();
     await setValues("b", { scan: scan.id, token: "secret" });
     const other = ((await agent.post("/api/apps").send({ source: BILLS.replace("title: Bills", "title: Others") }).expect(201)).body as AppDetailView).appId;
-    await db.client.dataEntity.create({ data: { appId: other, type: "bill", key: "a", value: { id: "a", vat: "1" } } });
+    await db.client.dataEntity.create({ data: { appId: other, typeId: await typeIdOf(db.client, other, "bill"), key: "a", value: { id: "a", vat: "1" } } });
     const told = jest.spyOn(JobQueue.prototype, "enqueueEvent");
 
     const has = "1 item has a value";
@@ -146,17 +147,19 @@ describe("an App saved, and its data with it", () => {
     expect(await data()).toEqual(before);
   });
 
-  it("a file field without a value may go: a file its item still names elsewhere stays, and can be read", async () => {
+  // M74-T5b1: a file is its field's (by id): the field removed, its files go, even one its item names elsewhere; the
+  // items stay as they were, and the bytes are swept from disk later.
+  it("a file field without a value may go, and its files with it; the items stay as they were", async () => {
     await item("a");
     const scan = await upload();
     await setValues("a", { scan: scan.id });
     await db.client.dataEntity.updateMany({ where: { appId, key: "a" }, data: { value: { id: "a", copy: { ...scan } } } });
     await setValues("a", { scan: null });
     const before = await data();
-    expect(before.disk).toEqual([`${scan.id}.pdf`]);
+    expect([before.files.length, before.disk]).toEqual([1, [`${scan.id}.pdf`]]);
     await save(without(BILLS, "scan")).expect(200);
-    expect(await data()).toEqual(before);
-    await agent.get(`/api/app-files/${scan.id}`).expect(200);
+    expect(await data()).toEqual({ ...before, files: [] });
+    await agent.get(`/api/app-files/${scan.id}`).expect(404);
   });
 
   it("an import is checked the same: a problem of its App, none of the file saved; a copy isn't about that data", async () => {
@@ -176,7 +179,7 @@ describe("an App saved, and its data with it", () => {
     const apps = api.app.get(AppsService);
     const late = apps.save.bind(apps);
     jest.spyOn(apps, "save").mockImplementationOnce(async (...args) => {
-      await db.client.dataEntity.create({ data: { appId, type: "bill", key: "b", value: { id: "b", vat: "2" } } });
+      await db.client.dataEntity.create({ data: { appId, typeId: await typeIdOf(db.client, appId, "bill"), key: "b", value: { id: "b", vat: "2" } } });
       return late(...args);
     });
     const refusal = (await agent.post("/api/bundles").send({ text, mode: "update" }).expect(409)).body as AppSaveRefusal;
@@ -213,7 +216,8 @@ describe("an App saved, and its data with it", () => {
 
   it("every item is looked at, however many or large: in whole batches, and one larger than a batch by itself", async () => {
     const key = (i: number) => `k${String(i).padStart(4, "0")}`;
-    await db.client.dataEntity.createMany({ data: Array.from({ length: 1000 }, (_, i) => ({ appId, type: "bill", key: key(i), value: { id: key(i) } })) });
+    const typeId = await typeIdOf(db.client, appId, "bill");
+    await db.client.dataEntity.createMany({ data: Array.from({ length: 1000 }, (_, i) => ({ appId, typeId, key: key(i), value: { id: key(i) } })) });
     await save(without(BILLS, "vat")).expect(200);
     await save(BILLS).expect(200);
 
