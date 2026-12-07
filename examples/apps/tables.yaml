@@ -13,20 +13,20 @@ app:
   setup:
     - { kind: telegram, label: "Telegram, for the alerts" }
 types:
-  Table:
+  table:
     key: name
     fields:
       name: { type: text, required: true }
       rows: { type: number }
 pages:
-  - list: Table
+  - list: table
     menu: { label: Tables, icon: chart }
     columns: [name, rows, "@lastSeen"]
     sort: -rows
     chart: { history: table-rows, label: Rows }
     actions:
       - { label: Count now, run: table_growth }
-  - view: Table
+  - view: table
     history: { collection: table-rows, label: Rows }
 
 pipelines:
@@ -50,7 +50,7 @@ pipelines:
             UNION ALL SELECT 'users', count(*) FROM users
       - id: latest
         type: data.save
-        with: { items: "{{counts.items}}", type: Table, complete: true }
+        with: { items: "{{counts.items}}", type: table, complete: true }
       - id: trend
         type: data.history
         with: { items: "{{counts.items}}", collection: table-rows, key: name, value: rows, keep: 168 }

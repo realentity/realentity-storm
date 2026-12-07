@@ -9,7 +9,7 @@ import { Counting, createVersion } from "./support/test-steps";
 const APP = (name: string) => `
 title: ${name}
 types:
-  Incident:
+  incident:
     key: id
     fields: { id: { type: text } }
 needs:

@@ -34,7 +34,7 @@ const ROUNDS = 4;
 /** Where a save, or a data action, is made to fail, at one of the rows it writes there. */
 const SAVE_FAILS = ["AppVersions", "AppSavePoints", "Apps"] as const;
 const ACTION_FAILS = ["DataEntities", "AppFiles", "AppDataActions"] as const;
-const TYPES = ["Bill", "Client", "Job", "Note", "Task"];
+const TYPES = ["bill", "client", "job", "note", "task_item"];
 const FIELDS = ["alpha", "beta", "gamma", "delta", "box", "box.one", "bag", "extra"];
 const PDF = Buffer.from("%PDF-1.4\n% a receipt\n%%EOF\n");
 

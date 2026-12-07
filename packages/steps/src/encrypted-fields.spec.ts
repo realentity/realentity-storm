@@ -5,7 +5,7 @@ import { PipelineCompiler } from "./compiler";
 const secrets = {
   title: "GitHub Secrets",
   types: {
-    Secret: {
+    secret: {
       key: "name",
       fields: {
         name: { type: "text", required: true },
@@ -26,7 +26,7 @@ describe("encrypted fields (M52)", () => {
   describe("an App's definition", () => {
     it("takes encrypted on a text or longtext field", () => {
       const app = AppDefinitionSchema.parse(secrets);
-      expect(encryptedFields(app.types.Secret)).toEqual(["value", "note"]);
+      expect(encryptedFields(app.types.secret)).toEqual(["value", "note"]);
     });
 
     it("refuses it on another kind, the key, the title and a currency", () => {
@@ -34,7 +34,7 @@ describe("encrypted fields (M52)", () => {
         issues({
           title: "Bad",
           types: {
-            Thing: {
+            thing: {
               key: "name",
               titleField: "label",
               fields: {
@@ -49,10 +49,10 @@ describe("encrypted fields (M52)", () => {
         }),
       ).toEqual(
         expect.arrayContaining([
-          "types.Thing.fields.name.encrypted: the key names the entity, so it can't be encrypted",
-          "types.Thing.fields.label.encrypted: the title field is shown, so it can't be encrypted",
-          "types.Thing.fields.code.encrypted: a currency is shown, so it can't be encrypted",
-          "types.Thing.fields.pin.encrypted: only text and longtext can be encrypted, not number",
+          "types.thing.fields.name.encrypted: the key names the entity, so it can't be encrypted",
+          "types.thing.fields.label.encrypted: the title field is shown, so it can't be encrypted",
+          "types.thing.fields.code.encrypted: a currency is shown, so it can't be encrypted",
+          "types.thing.fields.pin.encrypted: only text and longtext can be encrypted, not number",
         ]),
       );
     });
@@ -61,13 +61,13 @@ describe("encrypted fields (M52)", () => {
       expect(
         issues({
           ...secrets,
-          pages: [{ list: "Secret", columns: ["name", "value"], search: ["note"], sort: "-value", group: { by: "value" } }],
+          pages: [{ list: "secret", columns: ["name", "value"], search: ["note"], sort: "-value", group: { by: "value" } }],
         }),
       ).toEqual([
-        "pages.0.columns.1: Secret.value is encrypted: it can't be a column",
-        "pages.0.search.0: Secret.note is encrypted: it can't be searched",
-        "pages.0.sort: Secret.value is encrypted: it can't be sorted by",
-        "pages.0.group.by: Secret.value is encrypted: it can't be grouped by",
+        "pages.0.columns.1: secret.value is encrypted: it can't be a column",
+        "pages.0.search.0: secret.note is encrypted: it can't be searched",
+        "pages.0.sort: secret.value is encrypted: it can't be sorted by",
+        "pages.0.group.by: secret.value is encrypted: it can't be grouped by",
       ]);
     });
 
@@ -76,15 +76,15 @@ describe("encrypted fields (M52)", () => {
         issues({
           ...secrets,
           pages: [
-            { form: "Secret", fields: ["repository", "value"] },
-            { view: "Secret", fields: ["repository", "value"] },
+            { form: "secret", fields: ["repository", "value"] },
+            { view: "secret", fields: ["repository", "value"] },
           ],
         }),
       ).toEqual([]);
     });
 
     it("leaves it out of a list's default columns and search", () => {
-      const page = listPageOf(AppDefinitionSchema.parse(secrets), "Secret");
+      const page = listPageOf(AppDefinitionSchema.parse(secrets), "secret");
       expect(page.columns.map((c) => c.field)).toEqual(["name", "repository"]);
       expect(page.search).toEqual(["name", "repository"]);
     });
@@ -92,7 +92,7 @@ describe("encrypted fields (M52)", () => {
 });
 
 describe("an encrypted field's value (M52)", () => {
-  const type = AppDefinitionSchema.parse(secrets).types.Secret;
+  const type = AppDefinitionSchema.parse(secrets).types.secret;
 
   it("is never cut short: a value too long is refused", () => {
     expect(checkFormValues(type, ["value"], { value: "x".repeat(1001) }).problems).toEqual([
@@ -106,7 +106,7 @@ describe("an encrypted field in a pipeline (M52-T5, T7)", () => {
   const compiler = new PipelineCompiler(defaultCatalog());
   const app = AppDefinitionSchema.parse(secrets);
   const pipeline = (steps: object[]) => ({ title: "Sync", app: "github_secrets", policy: { allowedDomains: ["api.github.com"] }, steps });
-  const read = { id: "read", type: "data.read", with: { type: "Secret" } };
+  const read = { id: "read", type: "data.read", with: { type: "secret" } };
   const errors = (steps: object[]) => {
     const result = compiler.compile(pipeline(steps), { app });
     return result.ok ? [] : result.errors.map((e) => `${e.path}: ${e.message}`);
@@ -128,7 +128,7 @@ describe("an encrypted field in a pipeline (M52-T5, T7)", () => {
             body: { encrypted_value: "{{item.value}}", hash: "{{item.value.hash}}" },
           },
         },
-        { id: "copy", type: "data.save", with: { type: "Secret", items: "{{read.items}}" } },
+        { id: "copy", type: "data.save", with: { type: "secret", items: "{{read.items}}" } },
         { id: "tell", type: "notify.telegram", forEach: "{{read.items}}", with: { text: "{{item.name}} changed: {{item.value.hash}}" } },
       ]),
     ).toEqual([]);
@@ -142,7 +142,7 @@ describe("an encrypted field in a pipeline (M52-T5, T7)", () => {
         { id: "sort", type: "llm.summarize", forEach: "{{read.items}}", with: { content: "{{item.note}}" } },
         { id: "put", type: "http.request", forEach: "{{read.items}}", with: { method: "POST", url: "{{item.value}}" } },
         { id: "deep", type: "notify.telegram", forEach: "{{read.items}}", with: { text: "{{item.value.ciphertext}}" } },
-        { id: "where", type: "data.read", with: { type: "Secret", where: [{ field: "value", op: "eq", value: "x" }], sort: "-note" } },
+        { id: "where", type: "data.read", with: { type: "secret", where: [{ field: "value", op: "eq", value: "x" }], sort: "-note" } },
       ]),
     ).toEqual(
       expect.arrayContaining([
@@ -150,8 +150,8 @@ describe("an encrypted field in a pipeline (M52-T5, T7)", () => {
         "steps[2].with.content: {{item.note}} is encrypted: only http.request sends it (in headers, query or body), and data.save keeps it; it never reaches llm.summarize",
         "steps[3].with.url: {{item.value}} is encrypted: http.request takes it only in headers, query, body",
         'steps[4].with.text: {{item.value.ciphertext}}: "value" is encrypted: only its hash can be read ({{…value.hash}})',
-        "steps[5].with.where[0].field: Secret.value is encrypted: it can't be a condition",
-        "steps[5].with.sort: Secret.note is encrypted: it can't be sorted by",
+        "steps[5].with.where[0].field: secret.value is encrypted: it can't be a condition",
+        "steps[5].with.sort: secret.note is encrypted: it can't be sorted by",
       ]),
     );
   });
@@ -168,7 +168,7 @@ describe("transforms in a reference (M52-T9)", () => {
     return result.ok ? [] : result.errors.map((e) => `${e.path}: ${e.message}`);
   };
   const key = { id: "key", type: "http.fetch", with: { url: "https://api.github.com/repos/me/infra/actions/secrets/public-key" } };
-  const read = { id: "read", type: "data.read", with: { type: "Secret" } };
+  const read = { id: "read", type: "data.read", with: { type: "secret" } };
   const put = (body: object, headers: object = {}) => ({
     id: "put",
     type: "http.request",

@@ -17,7 +17,7 @@ jest.setTimeout(60_000);
 const SECRETS = `
 title: Secrets
 types:
-  Secret:
+  secret:
     key: name
     fields:
       name: { type: text, required: true }
@@ -74,15 +74,15 @@ describe("encrypted fields in pipelines", () => {
   const vault = (k: KeyRing = keys) => new CredentialVault(db.client, k);
   const save = (items: Record<string, unknown>[], k: KeyRing = keys) =>
     new SaveStep(db.client, undefined, vault(k)).execute(
-      catalog.get("data.save")!.input.parse({ type: "Secret", items }),
+      catalog.get("data.save")!.input.parse({ type: "secret", items }),
       context(),
     ) as Promise<Saved>;
   const read = () =>
-    new ReadStep(db.client).execute(catalog.get("data.read")!.input.parse({ type: "Secret" }), context()) as Promise<{
+    new ReadStep(db.client).execute(catalog.get("data.read")!.input.parse({ type: "secret" }), context()) as Promise<{
       items: Record<string, unknown>[];
     }>;
   const stored = async (key: string) =>
-    (await db.client.dataEntity.findUniqueOrThrow({ where: { appId_type_key: { appId, type: "Secret", key } } })).value as Record<
+    (await db.client.dataEntity.findUniqueOrThrow({ where: { appId_type_key: { appId, type: "secret", key } } })).value as Record<
       string,
       unknown
     >;
@@ -93,7 +93,7 @@ describe("encrypted fields in pipelines", () => {
     expect(JSON.stringify(value)).not.toContain("s3cret-token");
     expect(value.note).toBe("for the deploy");
     expect(isSealed(value.value)).toBe(true);
-    expect(openField(keys, value.value as SealedValue, sealedAt(appId, "Secret", "API_TOKEN", "value"))).toBe("s3cret-token");
+    expect(openField(keys, value.value as SealedValue, sealedAt(appId, "secret", "API_TOKEN", "value"))).toBe("s3cret-token");
   });
 
   it("tells a change only when the value changed, and keeps it when a save doesn't give it", async () => {
@@ -113,7 +113,7 @@ describe("encrypted fields in pipelines", () => {
     expect(isSealed(item.value)).toBe(true);
     await save([{ name: "COPY", value: item.value }]);
     const copy = (await stored("COPY")).value as SealedValue;
-    expect(copy.$sealed.at).toBe(sealedAt(appId, "Secret", "COPY", "value"));
+    expect(copy.$sealed.at).toBe(sealedAt(appId, "secret", "COPY", "value"));
     expect(openField(keys, copy)).toBe("s3cret");
   });
 
@@ -123,7 +123,7 @@ describe("encrypted fields in pipelines", () => {
     const saved = await save([{ name: "LEAK", note: handle }]);
     expect(saved.invalid[0].problems).toEqual(["note is an encrypted value: only an encrypted field keeps it"]);
     // Copied by hand from one row to another: data.read doesn't give it.
-    await db.client.dataEntity.create({ data: { appId, type: "Secret", key: "MOVED", value: { name: "MOVED", value: handle as object } } });
+    await db.client.dataEntity.create({ data: { appId, type: "secret", key: "MOVED", value: { name: "MOVED", value: handle as object } } });
     const moved = (await read()).items.find((i) => i.name === "MOVED");
     expect(moved).toEqual({ name: "MOVED" });
   });
@@ -134,9 +134,9 @@ describe("encrypted fields in pipelines", () => {
     const before = await stored("API_TOKEN");
     const both = ring(2, { 1: v1, 2: randomBytes(32) });
     const change = await holding(db.client, async (tx) => {
-      await lockItems(tx, appId, ["Secret"], ["API_TOKEN"]);
+      await lockItems(tx, appId, ["secret"], ["API_TOKEN"]);
       const value = { ...before, note: "changed" } as Prisma.InputJsonObject;
-      await tx.dataEntity.update({ where: { appId_type_key: { appId, type: "Secret", key: "API_TOKEN" } }, data: { value } });
+      await tx.dataEntity.update({ where: { appId_type_key: { appId, type: "secret", key: "API_TOKEN" } }, data: { value } });
     });
     const rotation = new KeyRotation(db.client, both).run();
     await waiting(db.client);
@@ -157,7 +157,7 @@ describe("encrypted fields in pipelines", () => {
     const rewrapped = sealField(both, before.$sealed.at, "s3cret");
     const rotation = await holding(db.client, (tx) =>
       tx.dataEntity.update({
-        where: { appId_type_key: { appId, type: "Secret", key: "API_TOKEN" } },
+        where: { appId_type_key: { appId, type: "secret", key: "API_TOKEN" } },
         data: { value: { name: "API_TOKEN", value: rewrapped as unknown as Prisma.InputJsonObject } },
       }),
     );
@@ -181,18 +181,18 @@ describe("encrypted fields in pipelines", () => {
     await db.client.dataEntity.create({
       data: {
         appId,
-        type: "Secret",
+        type: "secret",
         key: "OTHER",
         value: {
           name: "OTHER",
           value: sealField(
             ring(1, { 1: randomBytes(32) }),
-            sealedAt(appId, "Secret", "OTHER", "value"),
+            sealedAt(appId, "secret", "OTHER", "value"),
             "x",
           ) as unknown as Prisma.InputJsonObject,
         },
       },
     });
-    expect((await checkCredentials(db.client, both)).failed).toContainEqual({ name: "Secret OTHER: value", keyVersion: 1 });
+    expect((await checkCredentials(db.client, both)).failed).toContainEqual({ name: "secret OTHER: value", keyVersion: 1 });
   });
 });

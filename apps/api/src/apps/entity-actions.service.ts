@@ -24,6 +24,8 @@ import {
   isWebhookTrigger,
   listPageOf,
   readAppSource,
+  titleFromAcronym,
+  typeTitle,
   viewPageOf,
   type AppDefinition,
   type AppRefs,
@@ -273,7 +275,9 @@ export class EntityActionsService {
       const rows = await this.prisma.client.dataEntity.findMany({ where: { appId, type: name, removedAt: null } });
       const holds = (value: unknown) => (Array.isArray(value) ? value.includes(key) : value === key);
       const count = rows.filter((r) => fields.some((f) => holds(entityValueAt(entityItem(r.value, r.mine), f)))).length;
-      if (count > 0) said.push(`${count} ${count === 1 ? name : `${name}s`}`);
+      // M74-T4b2: by the type's title, what people read.
+      const shown = typeTitle(other, name);
+      if (count > 0) said.push(`${count} ${count === 1 ? shown : `${shown}s`}`);
     }
     return said;
   }
@@ -314,14 +318,16 @@ export class EntityActionsService {
         where = { appId: chosen.appId, type: chosen.typeName };
       }
       const there = await this.prisma.client.dataEntity.findMany({ where: { ...where, key: { in: keys }, removedAt: null } });
+      // M74-T4b2: the type it points at by its title (a use by the one its name makes): "the Bills", never "the bills".
+      const shown = `${Object.hasOwn(app.types, field.to) ? typeTitle(app.types[field.to], field.to) : titleFromAcronym(field.to)}s`;
       const missing = keys.filter((k) => !there.some((t) => t.key === k));
       if (missing.length > 0) {
-        errors.push({ path: name, message: `isn't one of the ${field.to}s${Array.isArray(value) ? `: ${missing.join(", ")}` : ""}` });
+        errors.push({ path: name, message: `isn't one of the ${shown}${Array.isArray(value) ? `: ${missing.join(", ")}` : ""}` });
         continue;
       }
       const wanted = field.match ? entityValueAt(as, field.match) : undefined;
       const other = field.match ? there.filter((t) => entityValueAt(entityItem(t.value, t.mine), field.match!) !== wanted) : [];
-      if (other.length > 0) errors.push({ path: name, message: `isn't one of this ${field.match}'s ${field.to}s` });
+      if (other.length > 0) errors.push({ path: name, message: `isn't one of this ${field.match}'s ${shown}` });
     }
     if (errors.length > 0) throw new BadRequestException({ message: "Some values can't be saved", errors });
   }

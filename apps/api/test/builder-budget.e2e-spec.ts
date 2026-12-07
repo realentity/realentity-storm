@@ -10,7 +10,7 @@ import { createTestApp, type TestApp } from "./support/test-app";
 
 const READING = `title: Reading list
 types:
-  Book:
+  book:
     key: url
     titleField: title
     fields:
@@ -23,7 +23,7 @@ const COLLECT = {
   policy: { allowedDomains: ["books.example.org"] },
   steps: [
     { id: "feed", type: "http.fetch", with: { url: "https://books.example.org/new.atom" } },
-    { id: "save", type: "data.save", with: { items: "{{feed.items}}", type: "Book" } },
+    { id: "save", type: "data.save", with: { items: "{{feed.items}}", type: "book" } },
   ],
 };
 const { app: _, ...FEED } = { ...COLLECT, title: "Release feed", steps: COLLECT.steps.slice(0, 1) };

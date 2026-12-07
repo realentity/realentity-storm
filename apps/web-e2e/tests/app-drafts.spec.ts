@@ -105,7 +105,7 @@ test("a saved App's draft asks on Save about the other Apps that read what it ch
   const name = unique("Read releases");
   const v1 = `title: ${name}
 types:
-  Release:
+  release:
     key: title
     fields:
       title: { type: text, required: true }
@@ -124,12 +124,12 @@ types:
     data: {
       source: `title: ${report}
 types:
-  Line:
+  line:
     key: id
     fields: { id: { type: text } }
 uses:
-  Release:
-    from: { app: ${acronymOf(name)}, type: Release }
+  release:
+    from: { app: ${acronymOf(name)}, type: release }
     fields: [title, size]
 `,
     },
@@ -148,14 +148,14 @@ uses:
   await page.getByTestId("save-draft").click();
   const conflict = page.getByTestId("draft-conflict");
   await expect(conflict).toContainText("changed since this draft began");
-  await expect(conflict.getByTestId("used-by-list")).toHaveText(`${report} reads its Release (title, size): it has no field "size"`);
+  await expect(conflict.getByTestId("used-by-list")).toHaveText(`${report} reads its release (title, size): it has no field "size"`);
   await conflict.getByRole("button", { name: "Keep them, don't save" }).click();
   await expect(conflict).toHaveCount(0);
   await page.getByTestId("save-draft").click();
   await conflict.getByTestId("save-draft-over-changes").click();
   await page.waitForURL(new RegExp(`/apps/${appId}$`));
-  const app = (await (await page.request.get(`/api/apps/${appId}`)).json()) as { definition: { types: { Release: { fields: object } } } };
-  expect(Object.keys(app.definition.types.Release.fields)).toEqual(["title"]);
+  const app = (await (await page.request.get(`/api/apps/${appId}`)).json()) as { definition: { types: { release: { fields: object } } } };
+  expect(Object.keys(app.definition.types.release.fields)).toEqual(["title"]);
 });
 
 test("a draft opened in the designer: a change made there kept as its version, then saved with its pipelines", async ({ page }) => {

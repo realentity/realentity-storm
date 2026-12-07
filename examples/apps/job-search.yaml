@@ -16,7 +16,7 @@ app:
     - { kind: telegram, label: "Telegram, for the best postings and the replies" }
     - { kind: email, label: "An email account, to read the employers' replies" }
 types:
-  Job:
+  job:
     key: url                     # one Job per posting's address
     titleField: title
     stages:                      # where you are with each job; pipelines move it forward only, you move it as you like
@@ -41,25 +41,25 @@ types:
       posted: { type: text }       # sites show "3 November" or "2 days ago": text until a recipe gives a date
       description: { type: longtext }
       score: { type: number }
-      scoreReason: { type: longtext, label: Why }
+      score_reason: { type: longtext, label: Why }
       source: { type: text }
-      externalId: { type: text }
+      external_id: { type: text }
       comments: { type: longtext, mine: true }    # mine: set on its page, never by a pipeline
 pages:
-  - list: Job
+  - list: job
     menu: { label: Job Search }
     columns: [title, company, location, score, status, "@firstSeen"]
     filters: [status]
     sort: -score
     group: { by: status }
     moves: true
-  - view: Job
+  - view: job
     sections:
       - { title: Job, fields: [title, company, location, posted, url, source] }
-      - { title: Score, fields: [score, scoreReason] }
+      - { title: Score, fields: [score, score_reason] }
       - { title: Description, fields: [description] }
   # The jobs found in a period and what came of them; by score band: do better scores get more replies and interviews?
-  - report: Job
+  - report: job
     menu: { label: Job report, icon: chart }
     periods: [90, 30, 365]
     tiles:
@@ -97,7 +97,7 @@ pipelines:
           maxItems: 300
       - id: fresh
         type: data.dedupe
-        with: { from: "{{search.items}}", key: url, againstType: Job }
+        with: { from: "{{search.items}}", key: url, againstType: job }
       - id: agencies
         type: llm.classify
         when: "{{fresh.items}}"
@@ -110,7 +110,7 @@ pipelines:
         type: data.read
         when: "{{agencies.kept}}"
         with:
-          type: Job
+          type: job
           where: [{ field: status, op: in, value: [applied, responded, interview, offer, rejected] }]
           sort: -@stages.applied
           limit: 100
@@ -144,19 +144,25 @@ pipelines:
             Senior or lead software engineer: back-end or full-stack, TypeScript or Node.js, remote or hybrid, a product
             company. Not: on-call heavy roles, short contracts.
           examples: "{{outcomes.items}}"
+      - id: scored
+        type: data.map
+        with:
+          from: "{{score.scored}}"
+          # llm.score gives each its scoreReason; a Job keeps it as score_reason (data.save matches keys exactly).
+          expression: '$map($, function($j) { $merge([$sift($j, function($v, $k) { $k != "scoreReason" }), { "score_reason": $j.scoreReason }]) })'
       - id: save
         type: data.save
-        with: { items: "{{score.scored}}", type: Job }
+        with: { items: "{{scored.items}}", type: job }
       - id: skipped
         type: data.save
-        with: { items: "{{agencies.dropped}}", type: Job, stage: skipped }
+        with: { items: "{{agencies.dropped}}", type: job, stage: skipped }
       - id: best
         type: data.filter
         with: { items: "{{save.added}}", where: [{ field: score, op: gte, value: 70 }] }
       - id: tell
         type: notify.telegram
         forEach: "{{best.items}}"
-        with: { text: "{{item.score}}: {{item.title}} at {{item.company}}, {{item.location}}.\n{{item.scoreReason}}\n{{item.url}}" }
+        with: { text: "{{item.score}}: {{item.title}} at {{item.company}}, {{item.location}}.\n{{item.score_reason}}\n{{item.url}}" }
 
   application_replies:
     # M16; M71 on generic steps: every 15 minutes, emails about your open applications move their Jobs on (responded,
@@ -169,7 +175,7 @@ pipelines:
       - id: open
         type: data.read
         with:
-          type: Job
+          type: job
           where: [{ field: status, op: in, value: [applied, responded, interview] }]
           sort: -@stages.applied
           limit: 30
@@ -228,7 +234,7 @@ pipelines:
             )
       - id: save
         type: data.save
-        with: { items: "{{moves.items}}", type: Job }
+        with: { items: "{{moves.items}}", type: job }
       - id: news
         type: data.map
         with:

@@ -10,7 +10,7 @@ import { createTestApp, type TestApp } from "./support/test-app";
 
 const READING = `title: Reading list
 types:
-  Book:
+  book:
     key: url
     titleField: title
     fields:
@@ -23,7 +23,7 @@ const pipeline = (name: string, more: object = {}) => ({
   policy: { allowedDomains: ["books.example.org"] },
   steps: [
     { id: "feed", type: "http.fetch", with: { url: "https://books.example.org/new.atom" } },
-    { id: "save", type: "data.save", with: { items: "{{feed.items}}", type: "Book" } },
+    { id: "save", type: "data.save", with: { items: "{{feed.items}}", type: "book" } },
   ],
   ...more,
 });
@@ -189,7 +189,7 @@ describe("the builder's build", () => {
       create("pipeline", pipeline("New books", { app: "Reading list" })),
       // M72-T10: it writes another part again under this one's name: a build renames nothing.
       create("pipeline", pipeline("New books"), "Old books"),
-      edit("Reading list", [{ op: "remove", at: "types.Book.title" }]),
+      edit("Reading list", [{ op: "remove", at: "types.book.title" }]),
       callTools({ name: "state_plan", input: PLAN }, { name: "build", input: { summary: "x", parts: [OLD] } }, { name: "remove_part", input: { summary: "x", part: "Reading list" } }),
     ];
     llm.answer(build(APP, NEW), create("app", READING), say("Books."), ...tries, create("pipeline", pipeline("New books")), say("The new ones."), say("Done."));

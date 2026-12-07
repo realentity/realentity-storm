@@ -29,7 +29,7 @@ steps:
   - id: save
     type: data.save
     with:
-      type: Bill
+      type: bill
       items:
         - ${bill("a", "EVN", 84.2, day(-1))}
         - ${bill("b", "Water", 21.5, day(2))}
@@ -48,8 +48,8 @@ steps:
   await expect(rows.nth(1).getByTestId("due-badge")).toHaveText("in 2 d");
   await expect(rows.nth(2).getByTestId("due-badge")).toHaveCount(0);
 
-  await rows.nth(0).getByTestId("row-move").filter({ hasText: "paid" }).click();
+  await rows.nth(0).getByTestId("row-move").filter({ hasText: "Paid" }).click();
   await expect(totals.nth(1)).toHaveText("Unpaid: 921.50 BGN");
   await expect(rows.nth(0).getByTestId("due-badge")).toHaveCount(0);
-  await expect(rows.nth(0).getByTestId("row-move")).toHaveText("due");
+  await expect(rows.nth(0).getByTestId("row-move")).toHaveText("Due");
 });

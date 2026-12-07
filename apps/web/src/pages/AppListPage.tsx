@@ -1,3 +1,4 @@
+import { titleFromAcronym } from "@realentity/storm-shared";
 import { useState } from "react";
 import { IconPlus } from "@tabler/icons-react";
 import { useNavigate, useParams, useSearchParams } from "react-router-dom";
@@ -101,14 +102,14 @@ export function AppListPage() {
             {page.create && (
               <button type="button" className="btn btn-primary" onClick={() => setAdding(true)} data-testid="add-entity">
                 <IconPlus size={18} className="me-1" />
-                New {type}
+                New {titleFromAcronym(type)}
               </button>
             )}
           </>
         }
       />
       {adding && page.create && (
-        <Modal title={`New ${type}`} onClose={() => (setAdding(false), adder.clearError())}>
+        <Modal title={`New ${titleFromAcronym(type)}`} onClose={() => (setAdding(false), adder.clearError())}>
           <ErrorAlert error={adder.error} />
           <EntityForm
             fields={page.create}
@@ -205,8 +206,9 @@ export function AppListPage() {
                     disabled={mover.busy}
                     onClick={() => void mover.run(() => api.apps.move(appId, type, row.key, to)).then((moved) => moved && list.reload())}
                     data-testid="row-move"
+                    data-state={to}
                   >
-                    {to}
+                    {titleFromAcronym(to)}
                   </button>
                 )}
               />

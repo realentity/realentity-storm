@@ -9,7 +9,7 @@ import { catalog } from "./support/test-steps";
 const APPLICATIONS = AppDefinitionSchema.parse({
   title: "Applications",
   types: {
-    Job: {
+    job: {
       key: "url",
       stages: {
         field: "status",
@@ -23,7 +23,7 @@ const APPLICATIONS = AppDefinitionSchema.parse({
       },
       fields: { url: { type: "url", required: true }, title: { type: "text" } },
     },
-    Company: { mine: true, key: "name", fields: { name: { type: "text", required: true } } },
+    company: { mine: true, key: "name", fields: { name: { type: "text", required: true } } },
   },
 });
 
@@ -77,7 +77,7 @@ describe("M32: stages", () => {
       return Promise.resolve();
     },
   };
-  const save = (items: Record<string, unknown>[], type = "Job") =>
+  const save = (items: Record<string, unknown>[], type = "job") =>
     new SaveStep(db.client).execute(catalog.get("data.save")!.input.parse({ items, type }), { ...context, userId }) as Promise<Saved>;
   const job = (status?: string) => ({ url: "https://jobs.test/1", title: "Dev", ...(status ? { status } : {}) });
   const entity = () => db.client.dataEntity.findFirstOrThrow({ where: { key: "https://jobs.test/1" } });
@@ -88,7 +88,7 @@ describe("M32: stages", () => {
     const { dataEntityId, stageDates } = await entity();
     const stored = { ...(stageDates as object), gone: "2026-01-01T00:00:00.000Z" };
     await db.client.dataEntity.update({ where: { dataEntityId }, data: { stageDates: stored } });
-    const read = (await new ReadStep(db.client).execute(catalog.get("data.read")!.input.parse({ type: "Job", stageDates: true }), { ...context, userId })) as {
+    const read = (await new ReadStep(db.client).execute(catalog.get("data.read")!.input.parse({ type: "job", stageDates: true }), { ...context, userId })) as {
       items: Record<string, unknown>[];
     };
     expect(read.items.map((item) => item["@stages"])).toEqual([stageDates]);
@@ -121,7 +121,7 @@ describe("M32: stages", () => {
     expect(saved.value).toEqual({ url: "https://jobs.test/1", title: "Developer" });
 
     const read = (await new ReadStep(db.client).execute(
-      catalog.get("data.read")!.input.parse({ type: "Job", where: [{ field: "status", op: "eq", value: "interview" }] }),
+      catalog.get("data.read")!.input.parse({ type: "job", where: [{ field: "status", op: "eq", value: "interview" }] }),
       {
         ...context,
         userId,
@@ -131,6 +131,6 @@ describe("M32: stages", () => {
   });
 
   it("refuses to write a type of mine", async () => {
-    await expect(save([{ name: "Acme" }], "Company")).rejects.toThrow("Company is a type of mine: pipelines read it, only the user writes it");
+    await expect(save([{ name: "Acme" }], "company")).rejects.toThrow("company is a type of mine: pipelines read it, only the user writes it");
   });
 });

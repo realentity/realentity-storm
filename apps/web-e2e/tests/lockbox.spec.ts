@@ -12,19 +12,19 @@ test("Lockbox: variables and secrets added by path on their project's page, a bu
   expect(created.status(), await created.text()).toBe(201);
   const appId = ((await created.json()) as { appId: string }).appId;
   for (const project of ["Acme", "Globex"]) {
-    const added = await page.request.post(`/api/apps/${appId}/pages/Project`, { data: { values: { name: project } } });
+    const added = await page.request.post(`/api/apps/${appId}/pages/project`, { data: { values: { name: project } } });
     expect(added.status(), await added.text()).toBe(201);
   }
-  const globexPath = await page.request.post(`/api/apps/${appId}/pages/Path`, { data: { values: { project: "Globex", name: "/web" } } });
+  const globexPath = await page.request.post(`/api/apps/${appId}/pages/path`, { data: { values: { project: "Globex", name: "/web" } } });
   expect(globexPath.status(), await globexPath.text()).toBe(201);
 
   // Acme's paths, added on its page.
-  await page.goto(`/a/${appId}/Project/Acme`);
-  const paths = page.getByTestId("related-Path");
-  const entries = page.getByTestId("related-Entry");
+  await page.goto(`/a/${appId}/project/Acme`);
+  const paths = page.getByTestId("related-path");
+  const entries = page.getByTestId("related-entry");
   await expect(entries).toContainText("No path yet: add one first.");
   for (const path of ["/_backend", "/api"]) {
-    await paths.getByTestId("related-add-Path").click();
+    await paths.getByTestId("related-add-path").click();
     const form = page.getByTestId("related-form");
     await form.getByLabel("Name").fill(path);
     await form.getByRole("button", { name: "Add" }).click();
@@ -61,7 +61,7 @@ test("Lockbox: variables and secrets added by path on their project's page, a bu
   await expect(backend.getByTestId("related-row")).toHaveCount(1);
 
   // M57: a GitHub owner, its token a credential added from its form (GitHub's host set, the token's permissions shown).
-  await page.goto(`/a/${appId}/GitHubOwner`);
+  await page.goto(`/a/${appId}/github_owner`);
   await page.getByTestId("add-entity").click();
   let owner = page.getByTestId("add-form");
   await owner.getByLabel("Name").fill("acme");
@@ -78,10 +78,10 @@ test("Lockbox: variables and secrets added by path on their project's page, a bu
   await expect(owner.getByLabel("Token").locator("option:checked")).toHaveText(/acme-github/);
   await owner.getByRole("button", { name: "Add" }).click();
   await expect(page.getByTestId("entity-fields")).toContainText("acme-github");
-  await page.goto(`/a/${appId}/Project/Acme`);
+  await page.goto(`/a/${appId}/project/Acme`);
 
   // A bundle: its paths picked in order (moved), its owner picked, an organization's fields only.
-  await page.getByTestId("related-Bundle").getByTestId("related-add-Bundle").click();
+  await page.getByTestId("related-bundle").getByTestId("related-add-bundle").click();
   form = page.getByTestId("related-form");
   await form.getByLabel("Name").fill("acme production");
   await form.getByLabel("Environment").selectOption("production");
@@ -99,11 +99,11 @@ test("Lockbox: variables and secrets added by path on their project's page, a bu
   await form.getByTestId("ref-owner").selectOption({ label: "acme" });
   await form.getByLabel("Visibility").selectOption("private");
   await form.getByRole("button", { name: "Add" }).click();
-  await page.getByTestId("related-Bundle").getByRole("link", { name: "acme production" }).click();
+  await page.getByTestId("related-bundle").getByRole("link", { name: "acme production" }).click();
   await expect(page.getByTestId("entity-fields")).toContainText("/_backend, /api");
 
   // On Entries: an entry's path is picked among its project's, by name.
-  await page.goto(`/a/${appId}/Entry`);
+  await page.goto(`/a/${appId}/entry`);
   await expect(page.getByTestId("entity-row").filter({ hasText: "DATABASE_URL" })).toContainText("/api");
   await page.getByTestId("add-entity").click();
   const add = page.getByTestId("add-form");
@@ -112,7 +112,7 @@ test("Lockbox: variables and secrets added by path on their project's page, a bu
   await expect(add.getByTestId("ref-path").locator("option")).toHaveText(["Choose one…", "/web"]);
 
   // Deleting Acme says what points at it.
-  await page.goto(`/a/${appId}/Project/Acme`);
+  await page.goto(`/a/${appId}/project/Acme`);
   await page.getByTestId("delete-entity").click();
   await expect(page.getByTestId("delete-referenced")).toContainText("2 Path");
 });

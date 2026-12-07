@@ -10,7 +10,7 @@ test("an App opens from Home on its list, which filters and groups its entities 
       source: `title: ${name}
 icon: receipt
 types:
-  Bill:
+  bill:
     key: id
     titleField: payee
     fields:
@@ -23,12 +23,12 @@ types:
       link: { type: text }
       site: { type: url }
 pages:
-  - list: Bill
+  - list: bill
     menu: { label: "${label}" }
     columns: [payee, amount, due, status, link]
     sort: due
     group: { by: status, totals: [amount] }
-  - view: Bill
+  - view: bill
     sections:
       - { title: Payment, fields: [amount, due, status] }
       - { title: From, fields: [payee, link, site] }
@@ -45,7 +45,7 @@ steps:
   - id: save
     type: data.save
     with:
-      type: Bill
+      type: bill
       items:
         - { id: e1, payee: Electricity, amount: 120.5, currency: BGN, due: "2026-11-10", status: due, link: "javascript:alert(1)", site: "https://power.example.org/bill" }
         - { id: w1, payee: Water, amount: 30, currency: BGN, due: "2026-11-20", status: paid }
@@ -90,6 +90,6 @@ steps:
   await expect(page.getByTestId("entity-link")).toHaveAttribute("rel", "noopener noreferrer");
   // Back to the list: the breadcrumb's last link.
   await page.getByTestId("breadcrumb").getByRole("link").last().click();
-  await expect(page).toHaveURL(/\/a\/[0-9a-f-]{36}\/Bill$/);
+  await expect(page).toHaveURL(/\/a\/[0-9a-f-]{36}\/bill$/);
   await expect(page.getByTestId("entity-row").first()).toBeVisible();
 });

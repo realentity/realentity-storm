@@ -5,6 +5,7 @@ import {
   kindOfField,
   LIST_FILTER_KINDS,
   setPageProperty,
+  typeTitle,
   type AppDefinition,
   type FieldKind,
   type FilterControl,
@@ -282,7 +283,7 @@ export function ControlsDesigner({
                       {!Object.hasOwn(app.types, from) && <option value={from}>{from}</option>}
                       {Object.keys(app.types).map((t) => (
                         <option key={t} value={t}>
-                          {t}
+                          {typeTitle(app.types[t], t)}
                         </option>
                       ))}
                     </select>

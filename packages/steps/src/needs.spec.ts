@@ -130,7 +130,7 @@ describe("needs (M50)", () => {
   it("leaves a slot its App declares to the App: each install fills it", () => {
     const app = AppDefinitionSchema.parse({
       title: "Ops",
-      types: { Incident: { key: "id", fields: { id: { type: "text" } } } },
+      types: { incident: { key: "id", fields: { id: { type: "text" } } } },
       needs: { github: { kind: "credential", for: "api.github.com" }, repository: { kind: "text", example: "me/infra" } },
     });
     const result = ok(compiler.compile({ title: "P", app: "ops", steps: [ISSUE] }, { app }));

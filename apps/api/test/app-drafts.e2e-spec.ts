@@ -23,16 +23,16 @@ const BOOK = {
     author: { type: "text" },
   },
 };
-const READING = { title: "Reading list", icon: "book", types: { Book: BOOK } };
+const READING = { title: "Reading list", icon: "book", types: { book: BOOK } };
 /** The App with one field more. */
-const withField = (field: string, app = READING) => ({ ...app, types: { Book: { ...app.types.Book, fields: { ...app.types.Book.fields, [field]: { type: "text" } } } } });
+const withField = (field: string, app = READING) => ({ ...app, types: { book: { ...app.types.book, fields: { ...app.types.book.fields, [field]: { type: "text" } } } } });
 const COLLECT = {
   title: "Book feed",
   app: "reading_list",
   policy: { allowedDomains: ["books.example.org"] },
   steps: [
     { id: "feed", type: "http.fetch", with: { url: "https://books.example.org/new.atom" } },
-    { id: "save", type: "data.save", with: { items: "{{feed.items}}", type: "Book" } },
+    { id: "save", type: "data.save", with: { items: "{{feed.items}}", type: "book" } },
   ],
 };
 const proposeApp = (app: unknown, pipelines: unknown[], summary = "A reading list", changes: string | null = null) =>
@@ -79,7 +79,7 @@ describe("App drafts (M72-T2)", () => {
   /** A new chat whose brief was agreed: it may propose. */
   const briefedChat = async () => {
     const chat = await newChat();
-    llm.first(...statePlan(planFor({ name: "Reading list", types: ["Book"] }, "Book feed", "By author")));
+    llm.first(...statePlan(planFor({ name: "Reading list", types: ["book"] }, "Book feed", "By author")));
     await send(chat.chatId, "I have an idea.");
     return chat;
   };
@@ -95,8 +95,8 @@ describe("App drafts (M72-T2)", () => {
   // M72-T10 (references by id): the App is saved ahead of its pipelines; what they name of each other is bound among them.
   // M74-T2c2: by their acronyms.
   it("Save all binds the App's buttons and its pipelines' triggers to the pipelines it saves, by id", async () => {
-    const withButton = { ...READING, pages: [{ list: "Book", actions: [{ label: "Fetch", run: "book_feed" }] }] };
-    const after = { title: "After the feed", app: "reading_list", trigger: { on: "run.finished", pipeline: "book_feed" }, steps: [{ id: "read", type: "data.read", with: { type: "Book" } }] };
+    const withButton = { ...READING, pages: [{ list: "book", actions: [{ label: "Fetch", run: "book_feed" }] }] };
+    const after = { title: "After the feed", app: "reading_list", trigger: { on: "run.finished", pipeline: "book_feed" }, steps: [{ id: "read", type: "data.read", with: { type: "book" } }] };
     llm.answer(proposeApp(withButton, [after, COLLECT]), say("Here it is."));
     const chat = await send((await briefedChat()).chatId, "Keep my books.");
     await saveApp(chat).expect(201);
@@ -209,9 +209,9 @@ describe("App drafts (M72-T2)", () => {
 
     // M72-T7e: the field added meanwhile goes, but not once it has data.
     const key = "https://books.example.org/1";
-    await db.client.dataEntity.create({ data: { appId, type: "Book", key, value: { url: key, title: "T", isbn: "1" } } });
+    await db.client.dataEntity.create({ data: { appId, type: "book", key, value: { url: key, title: "T", isbn: "1" } } });
     const isbn = (await saveApp(proposed, { overChanges: true }).expect(409)).body as AppSaveRefusal;
-    expect(isbn.errors).toEqual([{ path: "Book.isbn", message: "can't be removed: 1 item has a value" }]);
+    expect(isbn.errors).toEqual([{ path: "book.isbn", message: "can't be removed: 1 item has a value" }]);
     expect(await drafts()).toHaveLength(1);
     await db.client.dataEntity.deleteMany({ where: { appId } });
     await saveApp(proposed, { overChanges: true }).expect(201);
@@ -274,15 +274,15 @@ describe("App drafts (M72-T2)", () => {
   });
 
   it("a field renamed with the pipeline that uses it: saved together, though the saved pipeline alone would break", async () => {
-    const list = { title: "By author", app: "reading_list", steps: [{ id: "books", type: "data.read", with: { type: "Book", sort: "author" } }] };
+    const list = { title: "By author", app: "reading_list", steps: [{ id: "books", type: "data.read", with: { type: "book", sort: "author" } }] };
     llm.answer(proposeApp(READING, [list]), say("Here it is."));
     await saveApp(await send((await briefedChat()).chatId, "List my books.")).expect(201);
     const { appId } = await db.client.app.findFirstOrThrow({ where: { userId, name: "Reading list" } });
 
     const { author, ...fields } = BOOK.fields;
-    const renamed = { ...READING, types: { Book: { ...BOOK, fields: { ...fields, writer: author } } } };
+    const renamed = { ...READING, types: { book: { ...BOOK, fields: { ...fields, writer: author } } } };
     llm.reset();
-    llm.answer(changeApp(renamed, [{ ...list, steps: [{ ...list.steps[0], with: { type: "Book", sort: "writer" } }] }]), say("Renamed."));
+    llm.answer(changeApp(renamed, [{ ...list, steps: [{ ...list.steps[0], with: { type: "book", sort: "writer" } }] }]), say("Renamed."));
     const changed = await send((await newChat({ appId })).chatId, "Call the author the writer.");
     expect(changed.messages.at(-1)!.appProposal).not.toBeNull();
     const saved = await saveApp(changed);
@@ -313,7 +313,7 @@ describe("App drafts (M72-T2)", () => {
 
   // M72-T6: the comparison didn't see these: the App's change was skipped, and the draft was saved without it.
   it("a change of a type's moves alone is saved, and one of its mine alone is checked: refused when a pipeline writes it", async () => {
-    const staged = (moves: object[]) => ({ ...READING, types: { Book: { ...BOOK, stages: { field: "status", initial: "new", states: ["new", "read"], moves } } } });
+    const staged = (moves: object[]) => ({ ...READING, types: { book: { ...BOOK, stages: { field: "status", initial: "new", states: ["new", "read"], moves } } } });
     const moves = [{ from: "new", to: ["read"] }];
     llm.answer(proposeApp(staged(moves), [COLLECT]), say("Here it is."));
     await saveApp(await send((await briefedChat()).chatId, "Keep my books.")).expect(201);
@@ -325,16 +325,16 @@ describe("App drafts (M72-T2)", () => {
     const changed = await send((await newChat({ appId })).chatId, "Let me move a book back.");
     await saveApp(changed).expect(201);
     const version = await db.client.appVersion.findFirstOrThrow({ where: { appId }, orderBy: { version: "desc" } });
-    expect(version).toMatchObject({ version: 2, changeSummary: "Book moves between stages changed" });
-    expect(changed.messages.at(-1)!.appProposal!.app.changes).toEqual(["Book moves between stages changed"]);
+    expect(version).toMatchObject({ version: 2, changeSummary: "book moves between stages changed" });
+    expect(changed.messages.at(-1)!.appProposal!.app.changes).toEqual(["book moves between stages changed"]);
 
     // Its feed, deleted while the change is made and saved again after, writes what is now mine.
     llm.reset();
     const feed = await db.client.pipeline.findFirstOrThrow({ where: { userId, name: "Book feed" } });
     await agent.delete(`/api/pipelines/${feed.pipelineId}`).expect(204);
-    llm.answer(changeApp({ ...back, types: { Book: { ...back.types.Book, mine: true } } }, []), say("Only you add books."));
+    llm.answer(changeApp({ ...back, types: { book: { ...back.types.book, mine: true } } }, []), say("Only you add books."));
     const mine = await send((await newChat({ appId })).chatId, "Only I add books.");
-    expect(mine.messages.at(-1)!.appProposal!.app.changes).toEqual(["Book mine: false → true"]);
+    expect(mine.messages.at(-1)!.appProposal!.app.changes).toEqual(["book mine: false → true"]);
     await agent.post("/api/pipelines").send({ source: JSON.stringify(COLLECT) }).expect(201);
     expect(((await saveApp(mine).expect(409)).body as { message: string }).message).toContain('It would break "Book feed"');
     expect(await db.client.appVersion.count({ where: { appId } })).toBe(2);
@@ -344,11 +344,11 @@ describe("App drafts (M72-T2)", () => {
   // M72-T7e
   describe("a change the saved data doesn't allow", () => {
     const { author: _author, ...fields } = BOOK.fields;
-    const noAuthor = { ...READING, types: { Book: { ...BOOK, fields } } };
-    const issue = { path: "Book.author", message: "can't be removed: 1 item has a value" };
+    const noAuthor = { ...READING, types: { book: { ...BOOK, fields } } };
+    const issue = { path: "book.author", message: "can't be removed: 1 item has a value" };
     const book = (appId: string) => {
       const key = "https://books.example.org/1";
-      return db.client.dataEntity.create({ data: { appId, type: "Book", key, value: { url: key, title: "T", author: "A" } } });
+      return db.client.dataEntity.create({ data: { appId, type: "book", key, value: { url: key, title: "T", author: "A" } } });
     };
 
     it("is an error of its check, sent back to the builder; Save all refuses it the same, whatever is agreed to, and nothing changes", async () => {
@@ -434,10 +434,10 @@ describe("App drafts (M72-T2)", () => {
   it("a pipeline of the App outside the draft that it would break: refused, nothing saved", async () => {
     const appId = await savedApp();
     const { author, ...fields } = BOOK.fields;
-    llm.answer(changeApp({ ...READING, types: { Book: { ...BOOK, fields: { ...fields, writer: author } } } }, [{ ...COLLECT, description: "New books" }]), say("Renamed."));
+    llm.answer(changeApp({ ...READING, types: { book: { ...BOOK, fields: { ...fields, writer: author } } } }, [{ ...COLLECT, description: "New books" }]), say("Renamed."));
     const changed = await send((await newChat({ appId })).chatId, "Call the author the writer.");
     // Saved by hand since, and it uses the field.
-    const list = { title: "By author", app: "reading_list", steps: [{ id: "books", type: "data.read", with: { type: "Book", sort: "author" } }] };
+    const list = { title: "By author", app: "reading_list", steps: [{ id: "books", type: "data.read", with: { type: "book", sort: "author" } }] };
     await agent.post("/api/pipelines").send({ source: JSON.stringify(list) }).expect(201);
     const refused = await saveApp(changed).expect(409);
     expect((refused.body as { message: string }).message).toContain('It would break "By author"');
@@ -524,7 +524,7 @@ describe("App drafts (M72-T2)", () => {
     const later = await newChat({ appId });
     llm.answer(changeApp(withField("pages"), [{ ...COLLECT, description: "New books" }], "The pages"), say("Added."));
     await send(later.chatId, "Add the pages.");
-    llm.answer(proposeApp({ ...READING, title: "Films", types: { Film: BOOK } }, [], "Films"), say("Here."));
+    llm.answer(proposeApp({ ...READING, title: "Films", types: { film: BOOK } }, [], "Films"), say("Here."));
     const films = await send((await briefedChat()).chatId, "And my films.");
 
     // As it was before drafts: the proposals on the messages only.

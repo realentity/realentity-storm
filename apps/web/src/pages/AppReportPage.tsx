@@ -1,4 +1,4 @@
-import { type AppReportView, type ReportCell, type ReportSums } from "@realentity/storm-shared";
+import { titleFromAcronym, type AppReportView, type ReportCell, type ReportSums } from "@realentity/storm-shared";
 import { useState } from "react";
 import { useParams } from "react-router-dom";
 import { AppHeader } from "../components/AppHeader";
@@ -56,7 +56,9 @@ export function AppReportPage() {
       <ErrorAlert error={report.error} />
       {data.count === 0 ? (
         <Empty>
-          {data.days === null ? `No ${type} yet.` : `No ${type} with a ${data.page.date.label.toLowerCase()} in the last ${data.days} days.`}
+          {data.days === null
+            ? `No ${titleFromAcronym(type)} yet.`
+            : `No ${titleFromAcronym(type)} with a ${data.page.date.label.toLowerCase()} in the last ${data.days} days.`}
         </Empty>
       ) : (
         <Report data={data} />

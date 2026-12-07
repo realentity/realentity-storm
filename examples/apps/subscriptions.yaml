@@ -16,7 +16,7 @@ app:
     - { kind: llm, label: "The LLM, to read each email and review them" }
     - { kind: telegram, label: "Telegram, for the reminders and the review" }
 types:
-  Subscription:
+  subscription:
     key: id                        # the service's name, in lowercase letters and digits: each email about it is the same Subscription
     titleField: service
     stages:
@@ -37,31 +37,31 @@ types:
       currency: { type: text }
       period: { type: enum, values: [weekly, monthly, yearly, other] }
       monthly: { type: money, currency: currency, label: A month }
-      lastCharged: { type: date, label: Charged }
-      nextRenewal: { type: date, label: Renews }
-      trialEnds: { type: date, label: Trial ends }
+      last_charged: { type: date, label: Charged }
+      next_renewal: { type: date, label: Renews }
+      trial_ends: { type: date, label: Trial ends }
       from: { type: email }
       subject: { type: text }
       notes: { type: longtext, mine: true }        # how much you use it: the review reads it
 pages:
-  - list: Subscription
+  - list: subscription
     menu: { label: Subscriptions, icon: bell }
-    columns: [service, plan, price, period, monthly, { field: nextRenewal, due: { days: 7, unless: { status: cancelled } } }, status]
+    columns: [service, plan, price, period, monthly, { field: next_renewal, due: { days: 7, unless: { status: cancelled } } }, status]
     filters: [status, period]
     sort: -monthly
     group: { by: status, totals: [monthly] }
     moves: true
     actions:
       - { label: Review, run: subscription_review }
-  - view: Subscription
+  - view: subscription
     sections:
       - { title: Subscription, fields: [service, plan, price, period, monthly] }
-      - { title: Dates, fields: [lastCharged, nextRenewal, trialEnds] }
+      - { title: Dates, fields: [last_charged, next_renewal, trial_ends] }
       - { title: Email, fields: [from, subject] }
     history: { collection: subscription-prices, label: Price, stepped: true }
     actions:
       - { label: How to cancel, run: cancel_subscription, when: { status: active }, confirm: "Get the steps to cancel this subscription and mark it cancelling?" }
-  - form: Subscription
+  - form: subscription
     fields: [notes]
 
 pipelines:
@@ -89,7 +89,7 @@ pipelines:
           keep: [subscription]
       - id: existing
         type: data.read
-        with: { type: Subscription, limit: 500 }
+        with: { type: subscription, limit: 500 }
       - id: read
         type: llm.extract
         forEach: "{{triage.kept}}"
@@ -102,9 +102,9 @@ pipelines:
             price: the price per period, a number like 9.99
             currency: the price's currency code, like EUR
             period: one of weekly, monthly, yearly, other
-            lastCharged: when I was charged, if this is a receipt, a date
-            nextRenewal: when it renews or I'm charged next, a date
-            trialEnds: when the trial ends, if it is a trial, a date
+            last_charged: when I was charged, if this is a receipt, a date
+            next_renewal: when it renews or I'm charged next, a date
+            trial_ends: when the trial ends, if it is a trial, a date
             status: one of trial, active, cancelled
       - id: subscriptions
         type: data.map
@@ -136,7 +136,7 @@ pipelines:
         with: { items: "{{prices.items}}", where: [{ field: history.direction, op: eq, value: up }] }
       - id: save
         type: data.save
-        with: { items: "{{subscriptions.items}}", type: Subscription }
+        with: { items: "{{subscriptions.items}}", type: subscription }
       - id: added
         type: notify.telegram
         forEach: "{{save.added}}"
@@ -168,7 +168,7 @@ pipelines:
     # renewal_reminder first: this one names it.
     title: Renewal watch
     description: Schedules a reminder before a trial ends or a yearly subscription renews.
-    trigger: { on: entity.changed, type: Subscription }
+    trigger: { on: entity.changed, type: subscription }
     steps:
       - id: ahead
         type: data.map
@@ -182,10 +182,10 @@ pipelines:
                 ($d := $toMillis($date) - $days * $day;
                 $d + 9 * 60 * 60 * 1000 > $t ? $fromMillis($d, "[Y0001]-[M01]-[D01]") & "T09:00" : $toMillis($date) + $day > $t ? $fromMillis($t + 10 * 60 * 1000))
               };
-              $trial := status = "trial" and trialEnds ? $before(trialEnds, 2);
-              $yearly := status = "active" and period = "yearly" and nextRenewal ? $before(nextRenewal, 7);
-              $trial ? { "remindAt": $trial, "what": "Its trial ends", "date": trialEnds }
-                : $yearly ? { "remindAt": $yearly, "what": "It renews for a year", "date": nextRenewal }
+              $trial := status = "trial" and trial_ends ? $before(trial_ends, 2);
+              $yearly := status = "active" and period = "yearly" and next_renewal ? $before(next_renewal, 7);
+              $trial ? { "remindAt": $trial, "what": "Its trial ends", "date": trial_ends }
+                : $yearly ? { "remindAt": $yearly, "what": "It renews for a year", "date": next_renewal }
             )
       - id: later
         type: flow.later
@@ -215,7 +215,7 @@ pipelines:
     steps:
       - id: paying
         type: data.read
-        with: { type: Subscription, where: [{ field: status, op: in, value: [trial, active] }], sort: -monthly }
+        with: { type: subscription, where: [{ field: status, op: in, value: [trial, active] }], sort: -monthly }
       - id: totals
         type: data.map
         with:
@@ -245,7 +245,7 @@ pipelines:
     # it yourself; the email confirming it moves it to cancelled.
     title: How to cancel
     description: How to cancel a subscription, from its button; it moves to cancelling.
-    trigger: { on: entity.action, type: Subscription }
+    trigger: { on: entity.action, type: subscription }
     steps:
       - id: subscription
         type: data.map
@@ -263,7 +263,7 @@ pipelines:
           context: { subscription: "{{trigger.item}}" }
       - id: moved
         type: data.save
-        with: { items: "{{subscription.items}}", type: Subscription, stage: cancelling }
+        with: { items: "{{subscription.items}}", type: subscription, stage: cancelling }
       - id: tell
         type: notify.telegram
         with: { text: "Cancelling {{trigger.item.service}}:\n\n{{steps.text}}" }

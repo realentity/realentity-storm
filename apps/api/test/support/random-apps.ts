@@ -32,7 +32,7 @@ export class Random {
   }
 }
 
-const TYPES = ["Bill", "Client", "Job", "Note", "Task"];
+const TYPES = ["bill", "client", "job", "note", "task_item"];
 // Nested ones, and what would hold them: never both in one version, but one in the next of the other.
 const FIELDS = ["alpha", "beta", "gamma", "delta", "box", "box.one", "box.two", "box.in.deep", "bag", "bag.one"];
 const STATES = ["new", "open", "sent", "paid", "done", "lost"];

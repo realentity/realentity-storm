@@ -20,7 +20,7 @@ const SECRET = "ghp_s3cret-value-1234";
 const APP = `
 title: Deploy secrets
 types:
-  Secret:
+  secret:
     key: name
     fields:
       name: { type: text, required: true }
@@ -34,7 +34,7 @@ policy: { allowedDomains: [api.test] }
 steps:
   - id: read
     type: data.read
-    with: { type: Secret }
+    with: { type: secret }
   - id: note
     type: test.note
     with: { text: "Read: {{read.items}}" }
@@ -101,11 +101,11 @@ describe("encrypted fields sent by http.request", () => {
     const version = await db.client.appVersion.create({ data: { appId: app.appId, version: 1, definition: {}, source: APP } });
     await db.client.app.update({ where: { appId: app.appId }, data: { currentVersionId: version.appVersionId } });
     const vault = new CredentialVault(db.client, keys);
-    const sealed = vault.sealFor(sealedAt(app.appId, "Secret", "DEPLOY_TOKEN", "value"), SECRET);
+    const sealed = vault.sealFor(sealedAt(app.appId, "secret", "DEPLOY_TOKEN", "value"), SECRET);
     await db.client.dataEntity.create({
       data: {
         appId: app.appId,
-        type: "Secret",
+        type: "secret",
         key: "DEPLOY_TOKEN",
         value: { name: "DEPLOY_TOKEN", value: sealed as unknown as Prisma.InputJsonObject },
       },
@@ -163,11 +163,11 @@ describe("encrypted fields sent by http.request", () => {
     const version = await db.client.appVersion.create({ data: { appId: app.appId, version: 1, definition: {}, source: APP } });
     await db.client.app.update({ where: { appId: app.appId }, data: { currentVersionId: version.appVersionId } });
     const vault = new CredentialVault(db.client, keys);
-    const sealed = vault.sealFor(sealedAt(app.appId, "Secret", "DEPLOY_TOKEN", "value"), SECRET);
+    const sealed = vault.sealFor(sealedAt(app.appId, "secret", "DEPLOY_TOKEN", "value"), SECRET);
     await db.client.dataEntity.create({
       data: {
         appId: app.appId,
-        type: "Secret",
+        type: "secret",
         key: "DEPLOY_TOKEN",
         value: { name: "DEPLOY_TOKEN", value: sealed as unknown as Prisma.InputJsonObject },
       },
@@ -182,7 +182,7 @@ steps:
     with: { text: "${publicKey}" }
   - id: read
     type: data.read
-    with: { type: Secret }
+    with: { type: secret }
   - id: put
     type: http.request
     forEach: "{{read.items}}"
@@ -238,7 +238,7 @@ steps:
   it("refuses a value that holds a {{cred:…}} reference: it never brings a credential in", async () => {
     api.received = [];
     const vault = new CredentialVault(db.client, keys);
-    const handle = vault.sealFor(sealedAt("app", "Secret", "X", "value"), "x{{cred:github}}");
+    const handle = vault.sealFor(sealedAt("app", "secret", "X", "value"), "x{{cred:github}}");
     const resolve = () => Promise.resolve([{ address: "127.0.0.1", family: 4 }]);
     const step = new HttpRequestStep({ resolve, blocked: new BlockList() }, vault);
     const input = catalog

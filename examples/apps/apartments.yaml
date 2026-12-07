@@ -14,24 +14,24 @@ app:
     compared.
   setup:
     - { kind: recipe, name: listings.example/rent, label: "A listing site's recipe, listings.example/rent (Recipes: import or teach)" }
-    - { kind: entities, type: Search, label: "What you look for, added on its page" }
+    - { kind: entities, type: search, label: "What you look for, added on its page" }
     - { kind: llm, label: "The LLM, to mark and compare listings" }
     - { kind: telegram, label: "Telegram, for new matches and price drops" }
     - { kind: email, label: "An email account, to ask agents for viewings" }
     - { kind: google-calendar, label: "Google Calendar, for the viewings" }
 types:
-  Search:
+  search:
     mine: true                     # what you look for: the listings are marked against it
     key: name
     fields:
       name: { type: text, required: true }
       areas: { type: list }        # districts or streets you want
-      maxPrice: { type: money, currency: currency, label: Up to }
+      max_price: { type: money, currency: currency, label: Up to }
       currency: { type: text }
-      minRooms: { type: number, label: Rooms }
-      mustHave: { type: longtext, label: Must have }  # a balcony, pets allowed, near a metro
+      min_rooms: { type: number, label: Rooms }
+      must_have: { type: longtext, label: Must have }  # a balcony, pets allowed, near a metro
       enabled: { type: yesno, label: Looking }
-  Agent:
+  agent:
     mine: true                     # agents and owners you write to: their address is the only one Storm writes to
     key: name
     fields:
@@ -40,7 +40,7 @@ types:
       agency: { type: text }
       phone: { type: text }
       notes: { type: longtext }    # when you can see a place: the request for a viewing offers it
-  Listing:
+  listing:
     key: url
     titleField: title
     stages:
@@ -67,12 +67,12 @@ types:
       agency: { type: text }
       source: { type: text }
       fit: { type: enum, values: [match, maybe, no] }
-      fitReason: { type: longtext, label: Why }
+      fit_reason: { type: longtext, label: Why }
       agent: { type: text, mine: true }            # the Agent's name: a request for a viewing goes to their address
-      viewingAt: { type: datetime, mine: true, label: Viewing }
+      viewing_at: { type: datetime, mine: true, label: Viewing }
       notes: { type: longtext, mine: true }
 pages:
-  - list: Listing
+  - list: listing
     menu: { label: Apartments, icon: home }
     columns: [title, price, area, rooms, size, fit, status]
     filters: [status, fit]
@@ -82,19 +82,19 @@ pages:
     actions:
       - { label: Check now, run: listings }
       - { label: Compare favorites, run: compare_favorites }
-  - view: Listing
+  - view: listing
     sections:
       - { title: Listing, fields: [title, price, area, rooms, size, floor, agency, url] }
-      - { title: Fit, fields: [fit, fitReason] }
+      - { title: Fit, fields: [fit, fit_reason] }
     history: { collection: listing-prices, label: Price, stepped: true }
     actions:
       - { label: Ask for a viewing, run: ask_for_viewing, when: { status: favorite }, confirm: "Draft a request for a viewing to this listing's agent? You see it before it goes." }
-  - form: Listing
-    fields: [agent, viewingAt, notes]
-  - list: Search
+  - form: listing
+    fields: [agent, viewing_at, notes]
+  - list: search
     menu: { label: What I look for, icon: star }
-    columns: [name, areas, maxPrice, minRooms, enabled]
-  - list: Agent
+    columns: [name, areas, max_price, min_rooms, enabled]
+  - list: agent
     menu: { label: Agents, icon: bookmark }
     columns: [name, agency, email, phone]
     sort: name
@@ -123,10 +123,10 @@ pipelines:
         with: { items: "{{search.items}}", collection: listing-prices, key: url, value: price }
       - id: fresh
         type: data.dedupe
-        with: { from: "{{search.items}}", key: url, againstType: Listing }
+        with: { from: "{{search.items}}", key: url, againstType: listing }
       - id: wishes
         type: data.read
-        with: { type: Search, where: [{ field: enabled, op: eq, value: true }] }
+        with: { type: search, where: [{ field: enabled, op: eq, value: true }] }
       - id: fit
         type: llm.classify
         when: "{{fresh.items}}"
@@ -157,7 +157,7 @@ pipelines:
                     "rooms": $num($v.rooms),
                     "size": $num($v.size),
                     "fit": $r.label,
-                    "fitReason": $r.reason,
+                    "fit_reason": $r.reason,
                     "status": $r.label = "no" ? "rejected" : "new"
                   }])
                 )
@@ -165,17 +165,17 @@ pipelines:
             )
       - id: save
         type: data.save
-        with: { items: "{{listings.items}}", type: Listing }
+        with: { items: "{{listings.items}}", type: listing }
       - id: matches
         type: data.filter
         with: { items: "{{save.added}}", where: [{ field: fit, op: eq, value: match }] }
       - id: tell
         type: notify.telegram
         forEach: "{{matches.items}}"
-        with: { text: "New: {{item.title}}, {{item.price}} {{item.currency}}, {{item.area}}.\n{{item.fitReason}}\n{{item.url}}" }
+        with: { text: "New: {{item.title}}, {{item.price}} {{item.currency}}, {{item.area}}.\n{{item.fit_reason}}\n{{item.url}}" }
       - id: watched
         type: data.read
-        with: { type: Listing, where: [{ field: status, op: in, value: [favorite, contacted, viewing, offer] }] }
+        with: { type: listing, where: [{ field: status, op: in, value: [favorite, contacted, viewing, offer] }] }
       - id: drops
         type: data.map
         with:
@@ -193,7 +193,7 @@ pipelines:
     # Agent's, which you wrote, never one the listing's page gave.
     title: Ask for a viewing
     description: A request for a viewing to a listing's agent, from its button, sent after you approve it.
-    trigger: { on: entity.action, type: Listing }
+    trigger: { on: entity.action, type: listing }
     limits:
       email.send: 10/day
     steps:
@@ -202,10 +202,10 @@ pipelines:
         with:
           from: "{{trigger.item}}"
           # The Listing as a pipeline writes it: without its stage and your fields.
-          expression: '$sift($, function($v, $k) { $not($k in ["status", "agent", "viewingAt", "notes"]) })'
+          expression: '$sift($, function($v, $k) { $not($k in ["status", "agent", "viewing_at", "notes"]) })'
       - id: agents
         type: data.read
-        with: { type: Agent, where: [{ field: name, op: eq, value: "{{trigger.item.agent}}" }], limit: 1 }
+        with: { type: agent, where: [{ field: name, op: eq, value: "{{trigger.item.agent}}" }], limit: 1 }
       - id: draft
         type: llm.generate
         forEach: "{{agents.items}}"
@@ -225,14 +225,14 @@ pipelines:
       - id: moved
         type: data.save
         forEach: "{{agents.items}}"
-        with: { items: "{{listing.items}}", type: Listing, stage: contacted }
+        with: { items: "{{listing.items}}", type: listing, stage: contacted }
 
   viewing:
     # When you set a Listing's viewing time in the Apartments App (its form): an event in your calendar, after you Act at
     # its gate, and the Listing moves to viewing. A time already past, or one cleared, does nothing.
     title: Viewing
     description: A viewing time you set goes into your calendar.
-    trigger: { on: entity.changed, type: Listing, field: viewingAt }
+    trigger: { on: entity.changed, type: listing, field: viewing_at }
     steps:
       - id: ahead
         type: data.map
@@ -240,20 +240,20 @@ pipelines:
           from: "{{trigger.item}}"
           # Still ahead: the Listing as a pipeline writes it, without its stage and your fields.
           expression: |-
-            viewingAt and $toMillis(viewingAt) > $toMillis($now()) ? $sift($, function($v, $k) { $not($k in ["status", "agent", "viewingAt", "notes"]) })
+            viewing_at and $toMillis(viewing_at) > $toMillis($now()) ? $sift($, function($v, $k) { $not($k in ["status", "agent", "viewing_at", "notes"]) })
       - id: event
         type: calendar.create
         forEach: "{{ahead.items}}"
         with:
           title: "Viewing: {{trigger.item.title}}"
-          start: "{{trigger.item.viewingAt}}"
+          start: "{{trigger.item.viewing_at}}"
           durationMinutes: 45
           location: "{{trigger.item.area}}"
           description: "{{trigger.item.url}}"
       - id: moved
         type: data.save
         forEach: "{{ahead.items}}"
-        with: { items: "{{ahead.items}}", type: Listing, stage: viewing }
+        with: { items: "{{ahead.items}}", type: listing, stage: viewing }
 
   compare_favorites:
     # From the Apartments list's button: your favorites side by side against what you look
@@ -264,13 +264,13 @@ pipelines:
       - id: favorites
         type: data.read
         with:
-          type: Listing
+          type: listing
           where: [{ field: status, op: in, value: [favorite, contacted, viewing, offer] }]
           sort: price
           limit: 10
       - id: wishes
         type: data.read
-        with: { type: Search, where: [{ field: enabled, op: eq, value: true }] }
+        with: { type: search, where: [{ field: enabled, op: eq, value: true }] }
       - id: compare
         type: llm.generate
         when: "{{favorites.items}}"

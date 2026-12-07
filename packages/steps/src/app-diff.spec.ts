@@ -10,7 +10,7 @@ const TASK = {
   stages: { field: "status", initial: "new", states: ["new", "doing", "done"], moves: [{ from: "new", to: ["doing"] }, { from: "doing", to: ["done"] }] },
   fields: { name: { type: "text", required: true }, notes: { type: "longtext" }, due: { type: "date" } },
 };
-const app = (type: object = {}, extra: object = {}) => AppDefinitionSchema.parse({ title: "Tasks", types: { Task: { ...TASK, ...type } }, ...extra });
+const app = (type: object = {}, extra: object = {}) => AppDefinitionSchema.parse({ title: "Tasks", types: { task: { ...TASK, ...type } }, ...extra });
 
 /** Every place in a value, as a path to it. */
 function places(value: unknown, path: (string | number)[] = []): (string | number)[][] {
@@ -34,48 +34,48 @@ function without(value: AppDefinition, path: (string | number)[]): AppDefinition
 describe("what changed between two versions of an App", () => {
   it("a type's stages: their states, first one, moves, field and label", () => {
     const stages = (change: object) => diffApps(app(), app({ stages: { ...TASK.stages, ...change } }));
-    expect(stages({ states: ["new", "doing", "done", "dropped"] })).toEqual(["Task stage dropped added"]);
-    expect(stages({ states: ["new", "doing"], moves: [{ from: "new", to: ["doing"] }] })).toEqual(["Task stage done removed", "Task moves between stages changed"]);
-    expect(stages({ states: ["doing", "new", "done"] })).toEqual(["Task stages in another order"]);
-    expect(stages({ initial: "doing" })).toEqual(["Task first stage: new → doing"]);
-    expect(stages({ field: "state" })).toEqual(["Task stage field: status → state"]);
-    expect(stages({ label: "Where it is" })).toEqual(["Task stage label: none → Where it is"]);
-    expect(stages({ moves: [...TASK.stages.moves, { from: "done", to: ["new"] }] })).toEqual(["Task moves between stages changed"]);
+    expect(stages({ states: ["new", "doing", "done", "dropped"] })).toEqual(["task stage dropped added"]);
+    expect(stages({ states: ["new", "doing"], moves: [{ from: "new", to: ["doing"] }] })).toEqual(["task stage done removed", "task moves between stages changed"]);
+    expect(stages({ states: ["doing", "new", "done"] })).toEqual(["task stages in another order"]);
+    expect(stages({ initial: "doing" })).toEqual(["task first stage: new → doing"]);
+    expect(stages({ field: "state" })).toEqual(["task stage field: status → state"]);
+    expect(stages({ label: "Where it is" })).toEqual(["task stage label: none → Where it is"]);
+    expect(stages({ moves: [...TASK.stages.moves, { from: "done", to: ["new"] }] })).toEqual(["task moves between stages changed"]);
     const { stages: _, ...plain } = TASK;
-    const unstaged = AppDefinitionSchema.parse({ title: "Tasks", types: { Task: plain } });
-    expect(diffApps(app(), unstaged)).toEqual(["Task stages removed (new, doing, done)"]);
-    expect(diffApps(unstaged, app())).toEqual(["Task stages added (new, doing, done)"]);
+    const unstaged = AppDefinitionSchema.parse({ title: "Tasks", types: { task: plain } });
+    expect(diffApps(app(), unstaged)).toEqual(["task stages removed (new, doing, done)"]);
+    expect(diffApps(unstaged, app())).toEqual(["task stages added (new, doing, done)"]);
   });
 
   it("a type that becomes mine, or whose description changes", () => {
-    expect(diffApps(app(), app({ mine: true }))).toEqual(["Task mine: false → true"]);
-    expect(diffApps(app(), app({ description: "Something to do" }))).toEqual(["Task description: none → Something to do"]);
+    expect(diffApps(app(), app({ mine: true }))).toEqual(["task mine: false → true"]);
+    expect(diffApps(app(), app({ description: "Something to do" }))).toEqual(["task description: none → Something to do"]);
   });
 
   it("a field's setting that its kind doesn't say: named", () => {
     const labelled = app({ fields: { ...TASK.fields, notes: { type: "longtext", label: "Notes" } } });
-    expect(diffApps(app(), labelled)).toEqual(["Task.notes: label changed"]);
+    expect(diffApps(app(), labelled)).toEqual(["task.notes: label changed"]);
   });
 
   it("the order of types, fields and pages, which is how they are shown", () => {
     const { name, notes, due } = TASK.fields;
-    expect(diffApps(app(), app({ fields: { name, due, notes } }))).toEqual(["Task: fields in another order"]);
+    expect(diffApps(app(), app({ fields: { name, due, notes } }))).toEqual(["task: fields in another order"]);
     // A field added or removed leaves the others in their order.
-    expect(diffApps(app(), app({ fields: { name, extra: { type: "text" }, due } }))).toEqual(["Task.notes removed", "Task.extra added (text)"]);
+    expect(diffApps(app(), app({ fields: { name, extra: { type: "text" }, due } }))).toEqual(["task.notes removed", "task.extra added (text)"]);
     const other = { key: "name", fields: { name: { type: "text", required: true } } };
     const types = (...of: [string, object][]) => AppDefinitionSchema.parse({ title: "Tasks", types: Object.fromEntries(of) });
-    expect(diffApps(types(["Task", TASK], ["Tag", other]), types(["Tag", other], ["Task", TASK]))).toEqual(["types in another order"]);
-    const pages = [{ list: "Task", columns: ["name"] }, { view: "Task" }];
+    expect(diffApps(types(["task", TASK], ["tag", other]), types(["tag", other], ["task", TASK]))).toEqual(["types in another order"]);
+    const pages = [{ list: "task", columns: ["name"] }, { view: "task" }];
     expect(diffApps(app({}, { pages }), app({}, { pages: [...pages].reverse() }))).toEqual(["pages in another order"]);
   });
 
   // M74-T4b1: a type's title and the field it is named by, each in its own words; a state's title
   it("a type's title, its title field and a state's title", () => {
-    expect(diffApps(app(), app({ title: "Things to do" }))).toEqual(["Task title: none → Things to do"]);
-    expect(diffApps(app(), app({ titleField: "notes" }))).toEqual(["Task title field: the key → notes"]);
+    expect(diffApps(app(), app({ title: "Things to do" }))).toEqual(["task title: none → Things to do"]);
+    expect(diffApps(app(), app({ titleField: "notes" }))).toEqual(["task title field: the key → notes"]);
     const { stages } = TASK;
     expect(diffApps(app(), app({ stages: { ...stages, titles: { [stages.states[0]]: "Waiting" } } }))).toEqual([
-      `Task stage ${stages.states[0]} title: none → Waiting`,
+      `task stage ${stages.states[0]} title: none → Waiting`,
     ]);
   });
 

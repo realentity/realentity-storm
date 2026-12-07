@@ -187,7 +187,7 @@ describe("runs, proposals and controls", () => {
       const { proposalId } = await waitingAt("act");
       await agent
         .post(`/api/proposals/${proposalId}/approve`)
-        .send({ payload: { to: "Boss@Other.test", body: "Hi" }, approveNewTargets: ["Boss@Other.test"] })
+        .send({ payload: { to: "boss@Other.test", body: "Hi" }, approveNewTargets: ["boss@Other.test"] })
         .expect(200);
       expect((await db.client.proposal.findUniqueOrThrow({ where: { proposalId } })).approvedNewTargets).toEqual(["boss@other.test"]);
     });

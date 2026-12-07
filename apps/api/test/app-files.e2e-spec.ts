@@ -10,16 +10,16 @@ import { createTestApp, type TestApp } from "./support/test-app";
 const PAPERS = `
 title: Papers
 types:
-  Paper:
+  paper:
     key: title
     fields:
       title: { type: text, required: true }
       scan: { type: image }
       receipt: { type: file }
 pages:
-  - list: Paper
+  - list: paper
     add: true
-  - form: Paper
+  - form: paper
     fields: [scan, receipt]
 `;
 
@@ -59,8 +59,8 @@ describe("an App's files and images", () => {
   });
 
   const upload = (field: string, content: Buffer, filename: string) =>
-    agent.post(`/api/apps/${appId}/files`).field("type", "Paper").field("field", field).attach("file", content, filename);
-  const paper = (title: string) => `/api/apps/${appId}/pages/Paper/${encodeURIComponent(title)}`;
+    agent.post(`/api/apps/${appId}/files`).field("type", "paper").field("field", field).attach("file", content, filename);
+  const paper = (title: string) => `/api/apps/${appId}/pages/paper/${encodeURIComponent(title)}`;
   const stored = async () => (await readdir(join(documentsDir, "app-files")).catch(() => [])).sort();
 
   it("uploads on the form, attaches on save, shows an image with a thumbnail, and removes a file replaced, cleared or deleted with its entity", async () => {
@@ -70,7 +70,7 @@ describe("an App's files and images", () => {
 
     const added = (
       await agent
-        .post(`/api/apps/${appId}/pages/Paper`)
+        .post(`/api/apps/${appId}/pages/paper`)
         .send({ values: { title: "Washing machine", scan: scan.id, receipt: receipt.id } })
         .expect(201)
     ).body as AppEntityView;
@@ -108,14 +108,14 @@ describe("an App's files and images", () => {
     await upload("receipt", Buffer.from("MZ\x90\x00binary"), "receipt.exe").expect(400);
     await upload("receipt", Buffer.from([0x68, 0x69, 0x00, 0xff]), "receipt.txt").expect(400);
     await upload("title", PDF, "receipt.pdf").expect(400);
-    await agent.post(`/api/apps/${appId}/files`).field("type", "Nope").field("field", "scan").attach("file", photo, "a.jpg").expect(400);
+    await agent.post(`/api/apps/${appId}/files`).field("type", "nope").field("field", "scan").attach("file", photo, "a.jpg").expect(400);
 
     // A file of one field isn't another's, nor one entity's another's.
     const scan = (await upload("scan", photo, "a.jpg").expect(201)).body as FileRef;
-    await agent.post(`/api/apps/${appId}/pages/Paper`).send({ values: { title: "Oven", receipt: scan.id } }).expect(400);
-    await agent.post(`/api/apps/${appId}/pages/Paper`).send({ values: { title: "Oven", scan: scan.id } }).expect(201);
-    await agent.post(`/api/apps/${appId}/pages/Paper`).send({ values: { title: "Fridge", scan: scan.id } }).expect(400);
-    await agent.post(`/api/apps/${appId}/pages/Paper`).send({ values: { title: "Kettle", scan: "1b671a64-40d5-491e-99b0-da01e8a64ba1" } }).expect(400);
+    await agent.post(`/api/apps/${appId}/pages/paper`).send({ values: { title: "Oven", receipt: scan.id } }).expect(400);
+    await agent.post(`/api/apps/${appId}/pages/paper`).send({ values: { title: "Oven", scan: scan.id } }).expect(201);
+    await agent.post(`/api/apps/${appId}/pages/paper`).send({ values: { title: "Fridge", scan: scan.id } }).expect(400);
+    await agent.post(`/api/apps/${appId}/pages/paper`).send({ values: { title: "Kettle", scan: "1b671a64-40d5-491e-99b0-da01e8a64ba1" } }).expect(400);
 
     const unsaved = (await upload("scan", photo, "b.jpg").expect(201)).body as FileRef;
     await db.client.appFile.update({ where: { appFileId: unsaved.id }, data: { dateCreated: new Date(Date.now() - 25 * 3_600_000) } });

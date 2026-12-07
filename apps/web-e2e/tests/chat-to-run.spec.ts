@@ -40,14 +40,14 @@ test("from the chat to a run: briefed, proposed, saved, tried and run", async ({
   await page.goto(`/pipelines/${pipeline.pipelineId}`);
   await page.getByRole("button", { name: "Dry run" }).click();
   await expect(page.getByText("DONE").first()).toBeVisible({ timeout: 20_000 });
-  await page.goto(`/a/${appId}/Release`);
+  await page.goto(`/a/${appId}/release`);
   await expect(page.getByTestId("entity-row")).toHaveCount(0);
 
   // Run from its list's button: what the feed gave is kept, each release new, to read.
   await page.getByRole("button", { name: "Check now" }).click();
   await page.waitForURL(/\/runs\//);
   await expect(page.getByText("DONE").first()).toBeVisible({ timeout: 20_000 });
-  await page.goto(`/a/${appId}/Release`);
+  await page.goto(`/a/${appId}/release`);
   await expect(page.getByTestId("entity-row")).toHaveCount(2);
   await expect(page.getByTestId("entity-row").first()).toContainText("new");
 });

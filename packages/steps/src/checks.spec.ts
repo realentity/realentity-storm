@@ -38,8 +38,8 @@ describe("checks (M47)", () => {
     const written = ok(check("https://status.example.org/health"));
     expect(written.policy.privateHosts).toBeUndefined();
 
-    const incidents = { id: "read", type: "data.read", with: { type: "Incident" } };
-    const monitors = { id: "read", type: "data.read", with: { type: "Monitor" } };
+    const incidents = { id: "read", type: "data.read", with: { type: "incident" } };
+    const monitors = { id: "read", type: "data.read", with: { type: "monitor" } };
     // An Incident's url is written by pipelines (from a webhook's body): never a check's address.
     expect(errorsOf(check("{{item.url}}", [incidents], "{{read.items}}"))).toEqual([`steps[1].with.url: {{item.url}} isn't a field of mine: ${WHY}`]);
     // A Monitor's name is its key, which pipelines write too; its url is mine.
@@ -54,9 +54,9 @@ describe("checks (M47)", () => {
   it("takes {{trigger.item}}'s field of mine; never a webhook's body", () => {
     const run = (trigger: object, host: string) =>
       compiler.compile({ title: "P", app: "server_ops", trigger, steps: [{ id: "check", type: "net.check", with: { host, kind: "tcp", port: 443 } }] }, { app: serverOps });
-    expect(ok(run({ on: "entity.action", type: "Monitor" }, "{{trigger.item.host}}")).policy.privateHosts).toEqual(["check"]);
+    expect(ok(run({ on: "entity.action", type: "monitor" }, "{{trigger.item.host}}")).policy.privateHosts).toEqual(["check"]);
     expect(errorsOf(run({ webhook: "token" }, "{{trigger.body.host}}"))).toEqual([`steps[0].with.host: {{trigger.body.host}} isn't a field of mine: ${WHY}`]);
-    expect(errorsOf(run({ on: "entity.changed", type: "Incident" }, "{{trigger.item.subject}}"))).toEqual([
+    expect(errorsOf(run({ on: "entity.changed", type: "incident" }, "{{trigger.item.subject}}"))).toEqual([
       `steps[0].with.host: {{trigger.item.subject}} isn't a field of mine: ${WHY}`,
     ]);
   });
@@ -75,14 +75,14 @@ describe("an address of mine to read (M59-T6)", () => {
     const collect = ok(compiler.compile(parseYaml(exampleYaml("collect_links.yaml")), { app: newsletter }));
     expect(collect.policy.ownHosts).toEqual(["feeds"]);
     expect(collect.policy.allowedDomains).toEqual([]);
-    expect(ok(fetch("{{item.url}}", [{ id: "read", type: "data.read", with: { type: "Feed" } }], "{{read.items}}")).policy.ownHosts).toEqual(["feeds"]);
+    expect(ok(fetch("{{item.url}}", [{ id: "read", type: "data.read", with: { type: "feed" } }], "{{read.items}}")).policy.ownHosts).toEqual(["feeds"]);
   });
 
   it("anything else is read as before, on allowedDomains only", () => {
     // A Link's url is written by pipelines (from emails and feeds): not mine.
-    expect(ok(fetch("{{item.url}}", [{ id: "read", type: "data.read", with: { type: "Link" } }], "{{read.items}}")).policy.ownHosts).toBeUndefined();
+    expect(ok(fetch("{{item.url}}", [{ id: "read", type: "data.read", with: { type: "link" } }], "{{read.items}}")).policy.ownHosts).toBeUndefined();
     // Built from a field of mine: not exactly it.
-    expect(ok(fetch("{{item.url}}?x=1", [{ id: "read", type: "data.read", with: { type: "Feed" } }], "{{read.items}}")).policy.ownHosts).toBeUndefined();
+    expect(ok(fetch("{{item.url}}?x=1", [{ id: "read", type: "data.read", with: { type: "feed" } }], "{{read.items}}")).policy.ownHosts).toBeUndefined();
     const mail = { id: "mail", type: "email.fetch", with: { mailbox: "INBOX" } };
     expect(ok(fetch("{{item.text}}", [mail], "{{mail.messages}}")).policy.ownHosts).toBeUndefined();
   });
@@ -107,12 +107,12 @@ describe("a shop's page of mine to read (M71)", () => {
   it("marks the read of a Shop's url; Check prices needs no allowedDomains", () => {
     const check = ok(compiler.compile(parseYaml(exampleYaml("prices")), { app: prices }));
     expect([check.policy.ownHosts, check.policy.allowedDomains]).toEqual([["read"], []]);
-    expect(ok(read("Shop", "{{item.url}}")).policy.ownHosts).toEqual(["price"]);
+    expect(ok(read("shop", "{{item.url}}")).policy.ownHosts).toEqual(["price"]);
   });
 
   it("an Offer's url (a pipeline wrote it) or a url built from a Shop's is read on allowedDomains only", () => {
-    expect(ok(read("Offer", "{{item.url}}")).policy.ownHosts).toBeUndefined();
-    expect(ok(read("Shop", "{{item.url}}?ref=storm")).policy.ownHosts).toBeUndefined();
-    expect(errorsOf(read("Shop", "https://shop.example/p/7"))).toEqual(["steps[1].with.url: shop.example isn't in policy.allowedDomains: add it there to read from it"]);
+    expect(ok(read("offer", "{{item.url}}")).policy.ownHosts).toBeUndefined();
+    expect(ok(read("shop", "{{item.url}}?ref=storm")).policy.ownHosts).toBeUndefined();
+    expect(errorsOf(read("shop", "https://shop.example/p/7"))).toEqual(["steps[1].with.url: shop.example isn't in policy.allowedDomains: add it there to read from it"]);
   });
 });

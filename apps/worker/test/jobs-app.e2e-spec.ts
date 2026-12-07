@@ -148,10 +148,10 @@ describe("examples/apps/job-search.yaml", () => {
   const keep = async (items: Record<string, unknown>[], ...stages: string[]) => {
     const save = new SaveStep(db.client);
     const ctx = { ...context, userId };
-    await save.execute(catalog.get("data.save")!.input.parse({ items, type: "Job" }), ctx);
-    for (const stage of stages) await save.execute(catalog.get("data.save")!.input.parse({ items, type: "Job", stage }), ctx);
+    await save.execute(catalog.get("data.save")!.input.parse({ items, type: "job" }), ctx);
+    for (const stage of stages) await save.execute(catalog.get("data.save")!.input.parse({ items, type: "job", stage }), ctx);
   };
-  const entity = (key: string) => db.client.dataEntity.findUniqueOrThrow({ where: { appId_type_key: { appId, type: "Job", key: job(key).url } } });
+  const entity = (key: string) => db.client.dataEntity.findUniqueOrThrow({ where: { appId_type_key: { appId, type: "job", key: job(key).url } } });
   /** A pipeline of the App run to its end; what it told on Telegram. */
   const run = async (pipeline: string, dryRun = false): Promise<string[]> => {
     const versionId = await createVersion(db.client, userId, exampleYaml(pipeline), compiler, { app });
@@ -230,7 +230,8 @@ describe("examples/apps/job-search.yaml", () => {
       { title: "acme engineer", company: "Acme", scoredThen: 80, outcome: "interview" },
       { title: "globex engineer", company: "Globex", scoredThen: 80, outcome: "no answer in 3 weeks" },
     ]);
-    expect((await entity("hooli")).value).toMatchObject({ score: 75, scoreReason: "fits", location: "Remote" });
+    expect((await entity("hooli")).value).toMatchObject({ score: 75, score_reason: "fits", location: "Remote" });
+    expect((await entity("hooli")).value).not.toHaveProperty("scoreReason");
     // Nothing of what data.read says about an entity is kept with one.
     expect(JSON.stringify((await entity("acme")).value)).not.toContain("@");
 

@@ -39,6 +39,8 @@ export interface PlainIssue {
 export function plainIssues(issues: readonly z.core.$ZodIssue[], at: (string | number)[] = []): PlainIssue[] {
   return issues.flatMap((issue) => {
     const path = [...at, ...issue.path.map((p) => (typeof p === "symbol" ? String(p) : p))];
+    // M74-T4b2: a key a map refuses ("Bill" for a type), said as its own check says it ("…: snake_case").
+    if (issue.code === "invalid_key" && issue.issues.length > 0) return plainIssues(issue.issues, path);
     if (issue.code !== "invalid_union" || issue.errors.length === 0) return [{ path, message: issue.message }];
     const fit = (option: z.core.$ZodIssue[]) => option.filter((i) => i.path.length <= 1).length * 1000 + option.length;
     const closest = [...issue.errors].sort((a, b) => fit(a) - fit(b))[0];

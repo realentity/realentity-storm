@@ -4,11 +4,11 @@ import { acronymOf, createPipeline, unique } from "./support";
 
 const appSource = (name: string, run = "") => `title: ${name}
 types:
-  Book:
+  book:
     key: title
     fields:
       title: { type: text, required: true }
-${run ? `pages:\n  - list: Book\n    actions:\n      - { label: Start, run: ${run} }\n` : ""}`;
+${run ? `pages:\n  - list: book\n    actions:\n      - { label: Start, run: ${run} }\n` : ""}`;
 const pipelineSource = (name: string, more = "", steps = "") => `title: ${name}
 ${more}steps:
 ${steps}  - id: tell
@@ -182,7 +182,7 @@ test.describe("reference pickers", () => {
     const fetchName = unique("Fetch both");
     const digestName = unique("Digest both");
     const source = (name: string) =>
-      `${appSource(name)}pages:\n  - list: Book\n    actions:\n      - { label: Fetch, run: ${acronymOf(fetchName)} }\n      - { label: Digest, run: ${acronymOf(digestName)} }\n`;
+      `${appSource(name)}pages:\n  - list: book\n    actions:\n      - { label: Fetch, run: ${acronymOf(fetchName)} }\n      - { label: Digest, run: ${acronymOf(digestName)} }\n`;
     const app = await createApp(page, source(unique("Reading both")));
     const fetch = await createPipeline(page, pipelineSource(fetchName));
     const digest = await createPipeline(page, pipelineSource(digestName));

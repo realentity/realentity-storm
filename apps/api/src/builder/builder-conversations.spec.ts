@@ -55,7 +55,7 @@ describe("the builder's conversation cases (M67-T2)", () => {
     const field = named("one field more");
     expect(judge(field, outcome({ app: { app: tasksApp(PRIORITY), pipelines: [] } }))).toEqual([]);
     // On the form too: fine. Anything else changed, or the field left out: not.
-    const onForm = tasksApp(PRIORITY, ["form: Task\n    fields: [ title, notes, due, tag ]", "form: Task\n    fields: [ title, notes, due, priority, tag ]"]);
+    const onForm = tasksApp(PRIORITY, ["form: task\n    fields: [ title, notes, due, tag ]", "form: task\n    fields: [ title, notes, due, priority, tag ]"]);
     expect(judge(field, outcome({ app: { app: onForm, pipelines: [] } }))).toEqual([]);
     const more = tasksApp(PRIORITY, ["description: What you have to do, by due date, open until done", "description: To-dos"]);
     expect(judge(field, outcome({ app: { app: more, pipelines: [] } }))).toEqual([expect.stringMatching(/^the App changed beyond what was asked: description/)]);

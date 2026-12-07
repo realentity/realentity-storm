@@ -2,7 +2,8 @@ import {
   addDraftedFields,
   definitionToSource,
   ENTITY_FIELD,
-  TYPE_NAME,
+  setTypeProperty,
+  titleFromAcronym,
   type DraftedField,
   type DraftTypeView,
   type RunDetailView,
@@ -12,6 +13,7 @@ import { useState } from "react";
 import { Link } from "react-router-dom";
 import { hasItems } from "../lib/apps";
 import { api } from "../lib/endpoints";
+import { newPart } from "../lib/naming";
 import { useAction, useLoad } from "../lib/use-load";
 import { ErrorAlert, StatusBadge } from "./ui";
 import { type DesignerEdit } from "./TypesDesigner";
@@ -206,12 +208,14 @@ function DraftRows({
   const [target, setTarget] = useState("");
   const [typeName, setTypeName] = useState("Item");
   const [key, setKey] = useState(draft.type.key);
-  const into = target || typeName;
+  // M74-T4b2: a new type named as people read it; its acronym made from that.
+  const naming = newPart(typeName, types);
+  const into = target || ("key" in naming ? naming.key : "");
   const nameOf = (field: string) => renamed[field] ?? field;
   const isNew = target === "";
   const keyKept = kept.has(key);
   const badName = [...kept].some((f) => !ENTITY_FIELD.test(nameOf(f)));
-  const ready = kept.size > 0 && !badName && (isNew ? TYPE_NAME.test(typeName) && !types.includes(typeName) && keyKept : true);
+  const ready = kept.size > 0 && !badName && (isNew ? "key" in naming && keyKept : true);
 
   const add = () => {
     const fields: Record<string, DraftedField> = {};
@@ -227,7 +231,11 @@ function DraftRows({
       };
     }
     const title = draft.type.titleField && kept.has(draft.type.titleField) ? nameOf(draft.type.titleField) : undefined;
-    onEdit((s) => addDraftedFields(s, into, fields, isNew ? nameOf(key) : undefined, isNew ? title : undefined));
+    const typeTitle = isNew && "key" in naming ? naming.title : undefined;
+    onEdit((s) => {
+      const added = addDraftedFields(s, into, fields, isNew ? nameOf(key) : undefined, isNew ? title : undefined);
+      return typeTitle ? setTypeProperty(added, into, "title", typeTitle) : added;
+    });
     onDone();
   };
 
@@ -298,19 +306,28 @@ function DraftRows({
           <option value="">a new type</option>
           {types.map((t) => (
             <option key={t} value={t}>
-              {t}
+              {titleFromAcronym(t)}
             </option>
           ))}
         </select>
         {isNew && (
           <>
             <input
-              className={`form-control form-control-sm w-auto ${TYPE_NAME.test(typeName) && !types.includes(typeName) ? "" : "is-invalid"}`}
+              className={`form-control form-control-sm w-auto ${"key" in naming ? "" : "is-invalid"}`}
               value={typeName}
               onChange={(e) => setTypeName(e.target.value)}
               aria-label="Type name"
               data-testid="draft-type-name"
             />
+            <span className="text-secondary" data-testid="draft-type-key">
+              {"key" in naming ? (
+                <>
+                  as <code>{naming.key}</code>
+                </>
+              ) : (
+                naming.problem
+              )}
+            </span>
             <span>keyed by</span>
             <select
               className="form-select form-select-sm w-auto"

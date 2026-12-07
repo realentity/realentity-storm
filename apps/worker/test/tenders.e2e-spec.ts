@@ -41,7 +41,7 @@ describe("examples/apps/tenders.yaml", () => {
     await db.client.app.update({ where: { appId: app.appId }, data: { currentVersionId: version.appVersionId } });
     appId = app.appId;
     await db.client.dataEntity.create({
-      data: { appId, type: "Profile", key: "Acme Studio", value: { name: "Acme Studio" }, mine: { about: "Web software for public bodies.", avoid: "Hardware." } },
+      data: { appId, type: "profile", key: "Acme Studio", value: { name: "Acme Studio" }, mine: { about: "Web software for public bodies.", avoid: "Hardware." } },
     });
     const portal = new Counting("browser.extract", () => ({
       items: [
@@ -106,7 +106,7 @@ describe("examples/apps/tenders.yaml", () => {
 
   const tenders = async () =>
     Object.fromEntries(
-      (await db.client.dataEntity.findMany({ where: { appId, type: "Tender" }, orderBy: { key: "asc" } })).map((r) => [r.key, { stage: r.stage, ...entityItem(r.value, r.mine) }]),
+      (await db.client.dataEntity.findMany({ where: { appId, type: "tender" }, orderBy: { key: "asc" } })).map((r) => [r.key, { stage: r.stage, ...entityItem(r.value, r.mine) }]),
     );
   const run = async () =>
     runner.start(await createVersion(db.client, userId, exampleYaml("tenders.yaml"), compiler, { app: definition }), { trigger: "schedule", triggerData: {} });
@@ -172,7 +172,7 @@ describe("examples/apps/tenders.yaml", () => {
   });
 
   it("no profile: nothing is scored, nor kept (scored once there is one)", async () => {
-    await db.client.dataEntity.deleteMany({ where: { appId, type: "Profile" } });
+    await db.client.dataEntity.deleteMany({ where: { appId, type: "profile" } });
     await decide(await run(), []);
     expect(extract.calls).toEqual([]);
     expect(score.calls).toEqual([]);

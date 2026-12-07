@@ -11,7 +11,7 @@ app:
   setup:
     - { kind: telegram, label: "Telegram, for /task and the morning list" }
 types:
-  Task:
+  task:
     key: id
     titleField: title
     stages:
@@ -30,15 +30,15 @@ types:
       # value, reads as a one-item list.
       tag: { type: list, of: text }
 pages:
-  - list: Task
+  - list: task
     menu: { label: Tasks, icon: list }
     add: true
     columns: [title, { field: due, due: { days: 1, unless: { state: done } } }, { field: tag, control: chips }, state]
     filters: [state]
     # The tags in use, and the days tasks are due on, for the calendar beside the list.
     sources:
-      tags: { from: Task, distinct: tag }
-      dueDays: { from: Task, distinct: due, by: day }
+      tags: { from: task, distinct: tag }
+      dueDays: { from: task, distinct: due, by: day }
     controls:
       - { control: chips, source: tags, filters: tag, multiple: true }
       - { control: calendar, source: dueDays, filters: due }
@@ -47,9 +47,9 @@ pages:
     search: [title, notes, tag]
     sort: due
     moves: true
-  - view: Task
+  - view: task
     fields: [title, notes, due, tag]
-  - form: Task
+  - form: task
     fields: [title, notes, due, tag]
 
 pipelines:
@@ -63,7 +63,7 @@ pipelines:
       - id: open
         type: data.read
         with:
-          type: Task
+          type: task
           where: [{ field: state, op: eq, value: open }]
       - id: due
         type: data.map
@@ -110,7 +110,7 @@ pipelines:
             )
       - id: save
         type: data.save
-        with: { type: Task, items: "{{task.items}}" }
+        with: { type: task, items: "{{task.items}}" }
       - id: added
         type: notify.telegram
         when: "{{save.added}}"

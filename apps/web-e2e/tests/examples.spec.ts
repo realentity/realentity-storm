@@ -96,12 +96,12 @@ test("the starter: installed, tried, switched on and run; its releases on its pa
   await expect(tile.getByTestId("app-nothing-on")).toHaveCount(0);
 
   // Run from its list's button: its releases there, new, to mark read.
-  await page.goto(`/a/${appId}/Release`);
+  await page.goto(`/a/${appId}/release`);
   await expect(page.getByTestId("entity-row")).toHaveCount(0);
   await page.getByRole("button", { name: "Check now" }).click();
   await page.waitForURL(/\/runs\//);
   await expect(page.getByText("DONE").first()).toBeVisible({ timeout: 20_000 });
-  await page.goto(`/a/${appId}/Release`);
+  await page.goto(`/a/${appId}/release`);
   await expect(page.getByTestId("entity-row")).toHaveCount(2);
   await expect(page.getByTestId("entity-row").first()).toContainText("new");
   await page.getByTestId("entity-row").first().getByRole("button", { name: "read" }).click();
@@ -141,7 +141,7 @@ test("Tasks, Memos and Papers: installed from the gallery, one of each added on 
   const tasks = await install("tasks");
   await add(
     tasks,
-    "Task",
+    "task",
     async (form) => {
       await form.getByLabel("Title").fill("Renew the passport");
       await form.getByLabel("Due").fill("2026-12-01");
@@ -151,14 +151,14 @@ test("Tasks, Memos and Papers: installed from the gallery, one of each added on 
     "Renew the passport",
   );
   await expect(page.getByTestId("entity-fields")).toContainText(/errands.*travel/);
-  await page.getByTestId("stage-move").filter({ hasText: "done" }).click();
-  await expect(page.getByTestId("stage-value")).toHaveText("done");
+  await page.getByTestId("stage-move").filter({ hasText: "Done" }).click();
+  await expect(page.getByTestId("stage-value")).toHaveText("Done");
 
   const memos = await install("memos");
   const png = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==", "base64");
   await add(
     memos,
-    "Memo",
+    "memo",
     async (form) => {
       await form.getByLabel("Title").fill("Wi-Fi at the cottage");
       await form.getByLabel("Text").fill("Network: Cottage, password on the router's back.");
@@ -169,7 +169,7 @@ test("Tasks, Memos and Papers: installed from the gallery, one of each added on 
     "Wi-Fi at the cottage",
   );
   // M65-T7: its list: the tag as a chip, the tag's chip and the day on the calendar beside it.
-  await page.goto(`/a/${memos}/Memo`);
+  await page.goto(`/a/${memos}/memo`);
   await expect(page.getByTestId("entity-row").getByTestId("value-chips")).toHaveText("cottage");
   await expect(page.getByTestId("filter-tags").locator('[data-value="cottage"]')).toContainText("1");
   await expect(page.getByTestId("filter-@firstSeen").getByTestId("calendar-month")).toBeVisible();
@@ -177,7 +177,7 @@ test("Tasks, Memos and Papers: installed from the gallery, one of each added on 
   const papers = await install("papers");
   await add(
     papers,
-    "Paper",
+    "paper",
     async (form) => {
       await form.getByLabel("Title").fill("Washing machine");
       await form.getByLabel("Document").setInputFiles({ name: "receipt.pdf", mimeType: "application/pdf", buffer: Buffer.from("%PDF-1.4\n% a receipt\n%%EOF\n") });

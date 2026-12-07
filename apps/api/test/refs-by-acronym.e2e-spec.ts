@@ -6,11 +6,11 @@ import { createTestApp, type TestApp } from "./support/test-app";
 /** An App; `run`: its list's button. */
 const APP = (title: string, run = "", more = "") => `title: ${title}
 ${more}types:
-  Book:
+  book:
     key: title
     fields:
       title: { type: text, required: true }
-${run ? `pages:\n  - list: Book\n    actions:\n      - { label: Start, run: ${run} }\n` : ""}`;
+${run ? `pages:\n  - list: book\n    actions:\n      - { label: Start, run: ${run} }\n` : ""}`;
 /** A pipeline; `app`: its App's acronym; `trigger`: what starts it. */
 const PIPELINE = (title: string, app: string | null, trigger = "") => `title: ${title}
 ${app ? `app: ${app}\n` : ""}${trigger ? `trigger: ${trigger}\n` : ""}steps:
@@ -98,25 +98,25 @@ describe("references by acronym", () => {
     const app = await newApp(APP("Books"));
     const feed = await newPipeline(PIPELINE("Feed", "books"));
     await agent.put(`/api/apps/${app.appId}`).send({ source: APP("Books", "feed") }).expect(200);
-    const run = (await agent.post(`/api/apps/${app.appId}/actions/Book/0`).send({}).expect(202)).body as { pipelineId: string };
+    const run = (await agent.post(`/api/apps/${app.appId}/actions/book/0`).send({}).expect(202)).body as { pipelineId: string };
     expect(run.pipelineId).toBe(feed.pipelineId);
 
     // A button bound to none starts none, though another of the App's is bound.
-    const two = APP("Books").replace("types:", "pages:\n  - list: Book\n    actions:\n      - { label: Start, run: feed }\n      - { label: Later, run: later }\ntypes:");
+    const two = APP("Books").replace("types:", "pages:\n  - list: book\n    actions:\n      - { label: Start, run: feed }\n      - { label: Later, run: later }\ntypes:");
     await agent.put(`/api/apps/${app.appId}`).send({ source: two }).expect(200);
-    const pressed = await agent.post(`/api/apps/${app.appId}/actions/Book/1`).send({}).expect(404);
+    const pressed = await agent.post(`/api/apps/${app.appId}/actions/book/1`).send({}).expect(404);
     expect((pressed.body as { message: string }).message).toBe('No pipeline is chosen for "later": choose it in the App');
   });
 
   const PACKAGE = `app:
   title: Shelf
 types:
-  Book:
+  book:
     key: title
     fields:
       title: { type: text, required: true }
 pages:
-  - list: Book
+  - list: book
     actions:
       - { label: Fetch, run: fetch-books }
 pipelines:
@@ -149,7 +149,7 @@ pipelines:
     expect(copiedAfter.refs?.pipelines).toEqual({ "shelf_2/fetch_books_2": copied[1].pipelineId });
     const detail = (await agent.get(`/api/apps/${copyId}`).expect(200)).body as AppDetailView;
     expect(detail.source).toContain("run: fetch_books_2");
-    const run = (await agent.post(`/api/apps/${copyId}/actions/Book/0`).send({}).expect(202)).body as { pipelineId: string };
+    const run = (await agent.post(`/api/apps/${copyId}/actions/book/0`).send({}).expect(202)).body as { pipelineId: string };
     expect(run.pipelineId).toBe(copied[1].pipelineId);
   });
 
@@ -157,36 +157,36 @@ pipelines:
     const bills = await newApp(`title: Home bills
 acronym: bills
 types:
-  Bill:
-    key: billKey
+  bill:
+    key: bill_key
     fields:
-      billKey: { type: text }
+      bill_key: { type: text }
       amount: { type: money }
 `);
     await newApp(`title: Bills
 types:
-  Bill:
-    key: billKey
+  bill:
+    key: bill_key
     fields:
-      billKey: { type: text }
+      bill_key: { type: text }
       amount: { type: money }
 `);
     const report = await newApp(`title: Report
 types:
-  Expense:
+  expense:
     key: id
     fields: { id: { type: text } }
 uses:
-  Bill:
-    from: { app: bills, type: Bill }
+  bill:
+    from: { app: bills, type: bill }
     fields: [amount]
 `);
     const uses = (await agent.get(`/api/apps/${report.appId}/uses`).expect(200)).body as AppUseView[];
-    expect(uses[0].source).toMatchObject({ appId: bills.appId, app: "Home bills", type: "Bill" });
+    expect(uses[0].source).toMatchObject({ appId: bills.appId, app: "Home bills", type: "bill" });
     // A title there is no App's acronym: refused.
     await agent
       .post("/api/apps")
-      .send({ source: `title: Other report\ntypes:\n  Expense:\n    key: id\n    fields: { id: { type: text } }\nuses:\n  Bill:\n    from: { app: Home bills, type: Bill }\n    fields: [amount]\n` })
+      .send({ source: `title: Other report\ntypes:\n  expense:\n    key: id\n    fields: { id: { type: text } }\nuses:\n  bill:\n    from: { app: Home bills, type: bill }\n    fields: [amount]\n` })
       .expect(400);
   });
 });

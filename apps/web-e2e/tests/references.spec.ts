@@ -14,19 +14,19 @@ test("an App and its pipeline given new titles: what names them by acronym is un
   const pipelineName = unique("Books in");
   const app = `title: ${appName}
 types:
-  Book:
+  book:
     key: isbn
     fields:
       isbn: { type: text, required: true }
       title: { type: text }
 pages:
-  - list: Book
+  - list: book
     actions:
       - { label: Fetch now, run: ${acronymOf(pipelineName)} }
 `;
   const saved = await page.request.post("/api/bundles", {
     data: {
-      text: `${app}---\ntitle: ${pipelineName}\napp: ${acronymOf(appName)}\nsteps:\n  - id: save\n    type: data.save\n    with:\n      type: Book\n      items:\n        - { isbn: "978-0", title: Dune }\n`,
+      text: `${app}---\ntitle: ${pipelineName}\napp: ${acronymOf(appName)}\nsteps:\n  - id: save\n    type: data.save\n    with:\n      type: book\n      items:\n        - { isbn: "978-0", title: Dune }\n`,
     },
   });
   expect(saved.ok(), await saved.text()).toBe(true);
@@ -49,7 +49,7 @@ pages:
   const run = await startRun(page, pipelineId);
   await page.goto(`/runs/${run.runId}`);
   await expect(page.getByText("DONE").first()).toBeVisible({ timeout: 20_000 });
-  await page.goto(`/a/${appId}/Book`);
+  await page.goto(`/a/${appId}/book`);
   await expect(page.getByTestId("entity-row")).toHaveCount(1);
   await page.goto(`/pipelines/${pipelineId}/edit`);
   // M72-T10: the App it is in, by id, under its name now.
@@ -61,7 +61,7 @@ pages:
   await commit(page.getByTestId("pipeline-name"), fetched);
   await page.getByTestId("save").click();
   await page.waitForURL(`/pipelines/${pipelineId}`);
-  await page.goto(`/a/${appId}/Book`);
+  await page.goto(`/a/${appId}/book`);
   await page.getByRole("button", { name: "Fetch now" }).click();
   await expect(page).toHaveURL(/\/runs\//);
   const runs = (await (await page.request.get(`/api/runs?pipelineId=${pipelineId}`)).json()) as unknown[];

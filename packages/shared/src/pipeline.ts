@@ -1,6 +1,6 @@
 import { defaultTimeZone, isTimeZone } from "./time-zone";
 import { z } from "zod";
-import { AcronymSchema, ENTITY_FIELD, PipelineRefSchema, titleSchema, TYPE_NAME } from "./app";
+import { AcronymSchema, ENTITY_FIELD, ENTITY_FIELD_HINT, PipelineRefSchema, titleSchema, TYPE_NAME, TYPE_NAME_HINT } from "./app";
 import { HOST_PATTERN } from "./credentials";
 import { NeedsSchema } from "./needs";
 
@@ -121,8 +121,8 @@ export const EventTriggerSchema = z.discriminatedUnion("on", [
   z
     .object({
       on: z.literal("entity.changed"),
-      type: z.string().regex(TYPE_NAME),
-      field: z.string().regex(ENTITY_FIELD).optional().describe("only changes of this field"),
+      type: z.string().regex(TYPE_NAME, TYPE_NAME_HINT),
+      field: z.string().regex(ENTITY_FIELD, ENTITY_FIELD_HINT).optional().describe("only changes of this field"),
       stage: z.string().trim().min(1).max(40).optional().describe("only a move into this stage"),
     })
     .strict()
@@ -132,7 +132,7 @@ export const EventTriggerSchema = z.discriminatedUnion("on", [
     ),
   // M32
   z
-    .object({ on: z.literal("entity.action"), type: z.string().regex(TYPE_NAME).optional() })
+    .object({ on: z.literal("entity.action"), type: z.string().regex(TYPE_NAME, TYPE_NAME_HINT).optional() })
     .strict()
     .describe("an entity's button on its page. {{trigger.*}}: type, key, item, action"),
   /** M49: only from the user's own chat, and only while the pipeline is on; one pipeline per command. */

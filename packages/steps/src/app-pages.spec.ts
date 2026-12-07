@@ -1,7 +1,7 @@
 import { AppDefinitionSchema, groupValue, listPageOf, viewPageOf } from "@realentity/storm-shared";
 
 const types = {
-  Bill: {
+  bill: {
     key: "id",
     titleField: "payee",
     fields: {
@@ -28,9 +28,9 @@ const issues = (pages: unknown[]) => {
 // M31-U1
 describe("an App's pages (M31)", () => {
   it("gives every type a list and a view by default, from its fields", () => {
-    const list = listPageOf(app(), "Bill");
+    const list = listPageOf(app(), "bill");
     expect(list).toMatchObject({
-      type: "Bill",
+      type: "bill",
       label: "Bill",
       icon: "receipt",
       menu: true,
@@ -65,13 +65,13 @@ describe("an App's pages (M31)", () => {
     ]);
     expect(list.search).toEqual(["id", "payee", "currency", "status", "note"]);
     expect(list.sort).toEqual({ by: "@firstSeen", desc: true });
-    expect(viewPageOf(app(), "Bill").sections[0].fields.map((f) => f.field)).toEqual(Object.keys(types.Bill.fields));
+    expect(viewPageOf(app(), "bill").sections[0].fields.map((f) => f.field)).toEqual(Object.keys(types.bill.fields));
   });
 
   it("takes columns, filters, groups with totals, sections and history as written", () => {
     const written = app([
       {
-        list: "Bill",
+        list: "bill",
         menu: { label: "My bills" },
         columns: ["payee", { field: "amount", label: "Sum" }, "@firstSeen"],
         filters: ["status"],
@@ -79,9 +79,9 @@ describe("an App's pages (M31)", () => {
         group: { by: "due", period: "month", totals: ["amount"] },
         removed: true,
       },
-      { view: "Bill", sections: [{ title: "Money", fields: ["amount", "due"] }], history: { collection: "bill-amounts", stepped: true } },
+      { view: "bill", sections: [{ title: "Money", fields: ["amount", "due"] }], history: { collection: "bill-amounts", stepped: true } },
     ]);
-    const list = listPageOf(written, "Bill");
+    const list = listPageOf(written, "bill");
     expect(list.label).toBe("My bills");
     expect(list.columns).toEqual([
       { field: "payee", label: "Payee", as: "text" },
@@ -94,38 +94,38 @@ describe("an App's pages (M31)", () => {
       totals: [{ field: "amount", label: "Amount", as: "money", currency: "currency" }],
     });
     expect(list.sort).toEqual({ by: "due", desc: true });
-    expect(viewPageOf(written, "Bill")).toMatchObject({
+    expect(viewPageOf(written, "bill")).toMatchObject({
       sections: [{ title: "Money", fields: [{ field: "amount" }, { field: "due" }] }],
       history: { collection: "bill-amounts", label: "History", stepped: true },
     });
-    expect(listPageOf(app([{ list: "Bill", menu: false }]), "Bill").menu).toBe(false);
+    expect(listPageOf(app([{ list: "bill", menu: false }]), "bill").menu).toBe(false);
   });
 
   it("refuses pages on unknown types or fields, or a field used as its kind can't be", () => {
     expect(
       issues([
-        { list: "Invoice" },
+        { list: "invoice" },
         {
-          list: "Bill",
+          list: "bill",
           columns: ["payee", "salery"],
           filters: ["payee"],
           search: ["amount"],
           sort: "-nope",
           group: { by: "status", period: "month", totals: ["payee"] },
         },
-        { list: "Bill" },
-        { view: "Bill", fields: ["payee"], sections: [{ title: "A", fields: ["nope"] }] },
+        { list: "bill" },
+        { view: "bill", fields: ["payee"], sections: [{ title: "A", fields: ["nope"] }] },
       ]),
     ).toEqual([
-      'pages.0.list: there is no type "Invoice"',
-      'pages.1.columns.1: Bill has no field "salery"',
+      'pages.0.list: there is no type "invoice"',
+      'pages.1.columns.1: bill has no field "salery"',
       'pages.1.filters.0: a filter is an enum, a yes/no, a ref, a list or a date field: "payee" is text',
       'pages.1.search.0: search looks in text fields: "amount" is money',
-      'pages.1.sort: Bill has no field "nope"',
+      'pages.1.sort: bill has no field "nope"',
       'pages.1.group.period: a period groups a date field: "status" is enum',
       'pages.1.group.totals.0: a total is a number or money field: "payee" is text',
-      "pages.2: Bill already has a list page",
-      'pages.3.sections.0.fields.0: Bill has no field "nope"',
+      "pages.2: bill already has a list page",
+      'pages.3.sections.0.fields.0: bill has no field "nope"',
       "pages.3.sections: fields or sections, not both",
     ]);
   });
@@ -135,7 +135,7 @@ describe("an App's pages (M31)", () => {
     expect(
       issues([
         {
-          list: "Bill",
+          list: "bill",
           columns: [{ field: "payee", due: { days: 3 } }, { field: "due", due: { unless: { nope: "x" } } }],
           group: { by: "due", totals: [{ field: "amount", when: { nope: "x" } }] },
           moves: true,
@@ -143,11 +143,11 @@ describe("an App's pages (M31)", () => {
       ]),
     ).toEqual([
       'pages.0.columns.0: a due badge is on a date field: "payee" is text',
-      'pages.0.columns.1.due.unless.nope: Bill has no field "nope"',
-      "pages.0.moves: Bill has no stages to move",
-      'pages.0.group.totals.0.when.nope: Bill has no field "nope"',
+      'pages.0.columns.1.due.unless.nope: bill has no field "nope"',
+      "pages.0.moves: bill has no stages to move",
+      'pages.0.group.totals.0.when.nope: bill has no field "nope"',
     ]);
-    const list = listPageOf(app([{ list: "Bill", columns: [{ field: "due", due: { unless: { status: "paid" } } }], group: { by: "due", totals: ["amount", { field: "amount", label: "Unpaid", when: { status: "due" } }] } }]), "Bill");
+    const list = listPageOf(app([{ list: "bill", columns: [{ field: "due", due: { unless: { status: "paid" } } }], group: { by: "due", totals: ["amount", { field: "amount", label: "Unpaid", when: { status: "due" } }] } }]), "bill");
     expect(list.columns[0]).toEqual({ field: "due", label: "Due", as: "date", due: { days: 3, unless: { status: "paid" } } });
     expect(list.group?.totals.map((t) => [t.label, t.when])).toEqual([
       ["Amount", undefined],

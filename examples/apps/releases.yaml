@@ -12,7 +12,7 @@ app:
     - { kind: llm, label: "The LLM, to summarize" }
     - { kind: telegram, label: "Telegram, for the summaries" }
 types:
-  Release:
+  release:
     key: id
     titleField: title
     fields:
@@ -24,18 +24,18 @@ types:
       summary: { type: longtext }
       upgraded: { type: yesno, mine: true }
 pages:
-  - list: Release
+  - list: release
     menu: { label: Releases, icon: package }
     columns: [title, published, source, upgraded]
     filters: [upgraded]
     sort: -published
     actions:
       - { label: Check now, run: release_watch }
-  - view: Release
+  - view: release
     fields: [title, published, summary, url]
     actions:
       - { label: Upgrade notes, run: release_notes, confirm: "Send this release's upgrade notes to Telegram?" }
-  - form: Release
+  - form: release
     fields: [upgraded]
 
 pipelines:
@@ -71,7 +71,7 @@ pipelines:
           maxItems: 300
       - id: seen
         type: data.save
-        with: { items: "{{feeds.items}}", type: Release, fields: [title] }
+        with: { items: "{{feeds.items}}", type: release, fields: [title] }
       - id: summary
         type: llm.summarize
         when: "{{seen.added}}"
@@ -91,7 +91,7 @@ pipelines:
     # means, on Telegram. The Release is {{trigger.item}}: what the feed said, so it is summarized, never followed.
     title: Notes
     description: Upgrade notes for one release, from its button on its page.
-    trigger: { on: entity.action, type: Release }
+    trigger: { on: entity.action, type: release }
     steps:
       - id: notes
         type: llm.summarize

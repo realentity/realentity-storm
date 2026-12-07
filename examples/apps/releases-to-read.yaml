@@ -9,7 +9,7 @@ app:
   starter: true
   setup: []
 types:
-  Release:
+  release:
     key: id
     titleField: title
     stages:
@@ -27,7 +27,7 @@ types:
       source: { type: url, label: Project }
       note: { type: longtext, mine: true }
 pages:
-  - list: Release
+  - list: release
     menu: { label: Releases to read, icon: package }
     columns: [title, published, status]
     filters: [status]
@@ -35,7 +35,7 @@ pages:
     moves: true
     actions:
       - { label: Check now, run: releases_to_read }
-  - view: Release
+  - view: release
     fields: [title, published, url, source]
 
 pipelines:
@@ -59,4 +59,4 @@ pipelines:
           maxItems: 30
       - id: keep
         type: data.save
-        with: { items: "{{feeds.items}}", type: Release, fields: [title] }
+        with: { items: "{{feeds.items}}", type: release, fields: [title] }

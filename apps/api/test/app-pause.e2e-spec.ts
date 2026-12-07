@@ -6,7 +6,7 @@ import { createTestApp, type TestApp } from "./support/test-app";
 const APP = `
 title: Job Search
 types:
-  Job:
+  job:
     key: url
     titleField: title
     stages:
@@ -20,15 +20,15 @@ types:
       title: { type: text, required: true }
       comments: { type: longtext, mine: true }
       cv: { type: file }
-  Company:
+  company:
     mine: true
     key: name
     fields:
       name: { type: text, required: true }
 pages:
-  - form: Job
+  - form: job
     fields: [comments, cv]
-  - view: Job
+  - view: job
     actions:
       - { label: Apply, run: job_submit }
 `;
@@ -36,7 +36,7 @@ pages:
 const SUBMIT = `
 title: Job submit
 app: job_search
-trigger: { on: entity.action, type: Job }
+trigger: { on: entity.action, type: job }
 steps:
   - id: tell
     type: notify.telegram
@@ -58,7 +58,7 @@ describe("pausing an App", () => {
   let db: PrismaConnection;
   let appId: string;
   const url = "https://jobs.test/1";
-  const page = () => `/api/apps/${appId}/pages/Job/${encodeURIComponent(url)}`;
+  const page = () => `/api/apps/${appId}/pages/job/${encodeURIComponent(url)}`;
   const pause = async (paused: boolean) =>
     (await agent.put(`/api/apps/${appId}/paused`).send({ paused }).expect(200)).body as AppDetailView;
   const refused = (response: request.Response) =>
@@ -73,7 +73,7 @@ describe("pausing an App", () => {
   beforeEach(async () => {
     appId = ((await agent.post("/api/apps").send({ source: APP }).expect(201)).body as AppDetailView).appId;
     await db.client.dataEntity.create({
-      data: { appId, type: "Job", key: url, value: { url, title: "Developer" }, stage: "new", stageDates: {} },
+      data: { appId, type: "job", key: url, value: { url, title: "Developer" }, stage: "new", stageDates: {} },
     });
   });
 
@@ -103,7 +103,7 @@ describe("pausing an App", () => {
       runs: [{ runId: before.runId, pipeline: "Job submit", status: "QUEUED", dryRun: false }],
     });
     refused(await agent.post(`/api/pipelines/${submit.pipelineId}/runs`).send({}).expect(409));
-    refused(await agent.post(`/api/apps/${appId}/actions/Job/0`).send({ key: url }).expect(409));
+    refused(await agent.post(`/api/apps/${appId}/actions/job/0`).send({ key: url }).expect(409));
     const dry = (await agent.post(`/api/pipelines/${submit.pipelineId}/runs`).send({ dryRun: true }).expect(202)).body as RunDetailView;
     expect(dry.dryRun).toBe(true);
     // Another App's pipeline, or one of none, isn't held.
@@ -135,7 +135,7 @@ describe("pausing an App", () => {
     refused(await agent.put(`${page()}/stage`).send({ to: "favorite" }).expect(409));
     refused(
       await agent
-        .post(`/api/apps/${appId}/pages/Company`)
+        .post(`/api/apps/${appId}/pages/company`)
         .send({ values: { name: "Acme" } })
         .expect(409),
     );
@@ -143,15 +143,15 @@ describe("pausing an App", () => {
     refused(
       await agent
         .post(`/api/apps/${appId}/files`)
-        .field("type", "Job")
+        .field("type", "job")
         .field("field", "cv")
         .attach("file", Buffer.from("%PDF-1.4\n%%EOF\n"), "cv.pdf")
         .expect(409),
     );
-    refused(await agent.post(`/api/apps/${appId}/import`).send({ collection: "jobs", type: "Job" }).expect(409));
+    refused(await agent.post(`/api/apps/${appId}/import`).send({ collection: "jobs", type: "job" }).expect(409));
     expect(await db.client.appFile.count({ where: { appId } })).toBe(0);
-    expect(await db.client.dataEntity.findMany({ where: { appId, type: "Company" } })).toEqual([]);
-    expect(await db.client.dataEntity.findUniqueOrThrow({ where: { appId_type_key: { appId, type: "Job", key: url } } })).toMatchObject({
+    expect(await db.client.dataEntity.findMany({ where: { appId, type: "company" } })).toEqual([]);
+    expect(await db.client.dataEntity.findUniqueOrThrow({ where: { appId_type_key: { appId, type: "job", key: url } } })).toMatchObject({
       stage: "new",
       mine: {},
     });

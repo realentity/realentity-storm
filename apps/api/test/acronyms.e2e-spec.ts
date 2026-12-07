@@ -6,7 +6,7 @@ import { createTestApp, type TestApp } from "./support/test-app";
 const app = (name: string) => ({
   title: name,
   icon: "book",
-  types: { Book: { key: "url", titleField: "title", fields: { url: { type: "url", required: true }, title: { type: "text", required: true } } } },
+  types: { book: { key: "url", titleField: "title", fields: { url: { type: "url", required: true }, title: { type: "text", required: true } } } },
 });
 const feed = (name: string, appName?: string) => ({
   title: name,
@@ -14,7 +14,7 @@ const feed = (name: string, appName?: string) => ({
   policy: { allowedDomains: ["books.example.org"] },
   steps: [
     { id: "feed", type: "http.fetch", with: { url: "https://books.example.org/new.atom" } },
-    ...(appName ? [{ id: "save", type: "data.save", with: { items: "{{feed.items}}", type: "Book" } }] : []),
+    ...(appName ? [{ id: "save", type: "data.save", with: { items: "{{feed.items}}", type: "book" } }] : []),
   ],
 });
 
@@ -66,7 +66,7 @@ describe("acronyms of Apps and pipelines, and their resolvers (M74)", () => {
     const reading = await newApp("Reading list");
     const films = await newApp("Films");
     const inApp = await newPipeline(feed("Book feed", "Reading list"));
-    const alone = await newPipeline(feed("Book-feed"));
+    const alone = await newPipeline(feed("book-feed"));
     const bills = await newPipeline(feed("Сметки за ток"));
     expect(inApp).toMatchObject({ acronym: "book_feed", appId: reading.appId });
     expect(alone).toMatchObject({ acronym: "book_feed_2", appId: null });

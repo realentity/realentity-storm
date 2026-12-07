@@ -13,19 +13,19 @@ app:
   setup:
     - { kind: recipe, name: tenders.example/search, label: "The portal's recipe, tenders.example/search (Recipes: import or teach)" }
     - { kind: llm, label: "The LLM, to score the calls and fill the forms" }
-    - { kind: entities, type: Profile, label: "What you do and what you look for (Profile)" }
+    - { kind: entities, type: profile, label: "What you do and what you look for (Profile)" }
 types:
   # What you do and look for, written by you: what each call is scored against. One is enough.
-  Profile:
+  profile:
     mine: true
     key: name
     fields:
       name: { type: text, required: true, help: "Your company's or your own name" }
       about: { type: longtext, required: true, label: What we do, help: "Services, sectors, team size, references" }
-      lookFor: { type: longtext, label: We look for, help: "Kinds of calls, budgets, regions" }
+      look_for: { type: longtext, label: We look for, help: "Kinds of calls, budgets, regions" }
       avoid: { type: longtext, label: Not for us }
   # An open call: written by tenders, moved by it (prepared) and by you.
-  Tender:
+  tender:
     key: url
     titleField: title
     stages:
@@ -49,7 +49,7 @@ types:
       source: { type: text }
       notes: { type: longtext, mine: true }
 pages:
-  - list: Tender
+  - list: tender
     menu: { label: Tenders, icon: news }
     columns: [title, buyer, { field: deadline, due: { days: 14 } }, budget, score, status]
     filters: [status]
@@ -59,14 +59,14 @@ pages:
     moves: true
     actions:
       - { label: Check now, run: tenders }
-  - view: Tender
+  - view: tender
     sections:
       - { title: Call, fields: [buyer, deadline, budget, url, source] }
       - { title: Score, fields: [score, why] }
       - { title: Summary, fields: [summary, notes] }
-  - form: Tender
+  - form: tender
     fields: [notes]
-  - list: Profile
+  - list: profile
     menu: { label: Profile, icon: news }
     add: true
     columns: [name]
@@ -104,10 +104,10 @@ pipelines:
           expression: '[$append(portal, feed.{ "url": url, "title": title, "summary": summary, "source": source })]'
       - id: fresh
         type: data.dedupe
-        with: { from: "{{calls.items}}", key: url, againstType: Tender }
+        with: { from: "{{calls.items}}", key: url, againstType: tender }
       - id: profile
         type: data.read
-        with: { type: Profile, limit: 1 }
+        with: { type: profile, limit: 1 }
       - id: about
         type: data.map
         with:
@@ -115,7 +115,7 @@ pipelines:
           expression: |-
             $count($) > 0 ? $join([
               "We are " & $[0].name & ": " & $[0].about,
-              $[0].lookFor ? "We look for: " & $[0].lookFor,
+              $[0].look_for ? "We look for: " & $[0].look_for,
               $[0].avoid ? "Not for us: " & $[0].avoid
             ], "\n")
       - id: read
@@ -155,7 +155,7 @@ pipelines:
             )})^(>score)]
       - id: save
         type: data.save
-        with: { items: "{{scored.items}}", type: Tender }
+        with: { items: "{{scored.items}}", type: tender }
       - id: worth
         type: data.filter
         with: { items: "{{scored.items}}", where: [{ field: score, op: gte, value: 50 }] }
@@ -190,4 +190,4 @@ pipelines:
           expression: '[$filter(chosen, function($t, $i) { $exists(done[$i].url) }).$sift($, function($v, $k) { $k != "status" })]'
       - id: prepared
         type: data.save
-        with: { items: "{{filled.items}}", type: Tender, stage: prepared }
+        with: { items: "{{filled.items}}", type: tender, stage: prepared }

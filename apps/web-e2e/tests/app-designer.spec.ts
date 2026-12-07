@@ -1,5 +1,5 @@
 import { exampleYaml } from "@realentity/storm-shared/example-files";
-import { checkAppSource, listPageOf, viewPageOf } from "@realentity/storm-shared";
+import { checkAppSource, listPageOf, titleFromAcronym, viewPageOf } from "@realentity/storm-shared";
 import { expect, test, type Locator, type Page } from "@playwright/test";
 import { readFileSync } from "node:fs";
 import { acronymOf, createPipeline, startRun, unique } from "./support";
@@ -27,8 +27,8 @@ test("the designer builds a type in its table: fields, kinds, key, renames and U
   await page.getByTestId("app-icon").click();
   await page.locator('[data-testid="icon-option"][data-icon="cpu"]').click();
 
-  // The empty App's Item becomes Disk; its name field becomes id.
-  await commit(page, "type-name", "Disk");
+  // The empty App's item becomes disk; its name field becomes id.
+  await commit(page, "type-name", "disk");
   await commit(page, "field-name", "id");
   await expect(page.getByTestId("type-key")).toHaveValue("id");
 
@@ -62,7 +62,7 @@ test("the designer builds a type in its table: fields, kinds, key, renames and U
   expect(await yaml(page)).toBe(`title: ${name}
 icon: cpu
 types:
-  Disk:
+  disk:
     key: id
     titleField: title
     fields:
@@ -91,7 +91,7 @@ test("the designer leaves the types alone while the YAML has errors", async ({ p
   await page.goto("/apps/new");
   await page.getByTestId("start-empty").click();
   await page.getByTestId("tab-yaml").click();
-  await page.getByTestId("app-source").fill("title: Broken\ntypes:\n  Item: { key: name\n");
+  await page.getByTestId("app-source").fill("title: Broken\ntypes:\n  item: { key: name\n");
   await page.getByTestId("tab-types").click();
   await expect(page.getByTestId("types-tab")).toContainText("fix them on the YAML tab");
   await expect(page.getByTestId("add-field")).toHaveCount(0);
@@ -137,7 +137,7 @@ test("the stages diagram: states, a move drawn, who makes it, a state renamed ev
   await page.getByTestId("add-state").click();
   await drawMove(page, "done", "waiting");
   await expect(move(page, "done", "waiting")).toHaveAttribute("data-by", "me");
-  await expect(page.getByTestId("selected-move")).toContainText("done → waiting");
+  await expect(page.getByTestId("selected-move")).toContainText("Done → Waiting");
   await page.getByTestId("move-by-pipeline").check();
   await expect(move(page, "done", "waiting")).toHaveAttribute("data-by", "me,pipeline");
   await page.getByTestId("move-by-me").uncheck();
@@ -177,33 +177,35 @@ test("the Bills App made in the designer, as examples/apps/bills.yaml has it", a
   await page.getByTestId("app-icon").click();
   await page.locator('[data-testid="icon-option"][data-icon="receipt"]').click();
   await commit(page, "app-description", "Bills from email, by month, paid or not");
-  await commit(page, "type-name", "Bill");
-  await commit(page, "field-name", "billKey");
+  await commit(page, "type-name", "bill");
+  await commit(page, "field-name", "bill_key");
 
   const row = (field: string) => page.getByTestId("field-row").filter({ has: page.locator(`input[value="${field}"]`) });
-  const add = async (field: string, kind: string, label?: string) => {
-    await page.getByTestId("new-field-name").fill(field);
+  // M74-T4b2: a field named as people read it ("Issuer key"), kept by its acronym (issuer_key).
+  const add = async (typed: string, field: string, kind: string, label?: string) => {
+    await page.getByTestId("new-field-name").fill(typed);
+    await expect(page.getByTestId("new-field-key")).toHaveText(`as ${field}`);
     await page.getByTestId("new-field-kind").selectOption(kind);
     await page.getByTestId("add-field").click();
     await expect(row(field)).toHaveCount(1);
     if (label) {
-      await row(field).getByLabel(`Bill.${field}'s label`).fill(label);
-      await row(field).getByLabel(`Bill.${field}'s label`).press("Enter");
+      await row(field).getByLabel(`bill.${field}'s label`).fill(label);
+      await row(field).getByLabel(`bill.${field}'s label`).press("Enter");
     }
   };
-  await row("billKey").getByLabel("Bill.billKey's label").fill("Bill");
-  await row("billKey").getByLabel("Bill.billKey's label").press("Enter");
-  await add("issuer", "text");
-  await add("issuerKey", "text", "Sender");
-  await add("amount", "money");
-  await add("currency", "text");
-  await add("dueDate", "date", "Due");
-  await add("month", "date");
-  await add("period", "text");
-  await add("reference", "text");
-  await add("from", "email");
-  await add("subject", "text");
-  await add("messageId", "text");
+  await row("bill_key").getByLabel("bill.bill_key's label").fill("Bill");
+  await row("bill_key").getByLabel("bill.bill_key's label").press("Enter");
+  await add("Issuer", "issuer", "text");
+  await add("Issuer key", "issuer_key", "text", "Sender");
+  await add("amount", "amount", "money");
+  await add("Currency", "currency", "text");
+  await add("Due date", "due_date", "date", "Due");
+  await add("Month", "month", "date");
+  await add("Period", "period", "text");
+  await add("Reference", "reference", "text");
+  await add("From", "from", "email");
+  await add("Subject", "subject", "text");
+  await add("Message id", "message_id", "text");
   await row("issuer").getByTestId("field-required").check();
   await row("amount").getByTestId("field-required").check();
   await row("amount").getByTestId("field-currency").selectOption("currency");
@@ -224,11 +226,11 @@ test("the Bills App made in the designer, as examples/apps/bills.yaml has it", a
   await expect(list.getByTestId("page-default")).toBeVisible();
   await list.getByLabel("Bill's icon on its tab").selectOption("receipt");
   const columns = list.getByTestId("page-columns");
-  await keepOnly(columns, ["issuer", "amount", "dueDate"]);
+  await keepOnly(columns, ["issuer", "amount", "due_date"]);
   for (const field of ["reference", "status"]) await columns.getByTestId("page-columns-add").selectOption(field);
-  await list.getByTestId("page-due-field").selectOption("dueDate");
+  await list.getByTestId("page-due-field").selectOption("due_date");
   await list.getByTestId("page-due-unless").selectOption("status=paid");
-  await list.getByTestId("page-sort").selectOption("dueDate");
+  await list.getByTestId("page-sort").selectOption("due_date");
   await list.getByTestId("page-sort-order").selectOption("asc");
   await list.getByTestId("page-group").selectOption("month");
   await list.getByTestId("page-group-period").selectOption("month");
@@ -241,7 +243,7 @@ test("the Bills App made in the designer, as examples/apps/bills.yaml has it", a
 
   const view = page.getByTestId("type-pages").filter({ hasText: "Bill" }).getByTestId("page-view");
   await view.getByTestId("add-section").click();
-  await keepOnly(view.getByTestId("page-section-fields").first(), ["issuer", "amount", "dueDate", "period", "reference"]);
+  await keepOnly(view.getByTestId("page-section-fields").first(), ["issuer", "amount", "due_date", "period", "reference"]);
   await view.getByTestId("add-section").click();
   await commit(page, "page-section-title", "Email", 1);
   const email = view.getByTestId("page-section-fields").nth(1);
@@ -254,8 +256,8 @@ test("the Bills App made in the designer, as examples/apps/bills.yaml has it", a
   expect(made.errors).toEqual([]);
   expect(made.definition!.types).toEqual(template.definition!.types);
   expect(made.definition!.icon).toBe("receipt");
-  expect(listPageOf(made.definition!, "Bill")).toEqual(listPageOf(template.definition!, "Bill"));
-  expect(viewPageOf(made.definition!, "Bill")).toEqual(viewPageOf(template.definition!, "Bill"));
+  expect(listPageOf(made.definition!, "bill")).toEqual(listPageOf(template.definition!, "bill"));
+  expect(viewPageOf(made.definition!, "bill")).toEqual(viewPageOf(template.definition!, "bill"));
 
   await page.getByTestId("save-app").click();
   // Saved: its own page (the editor shows the name before the save is done).
@@ -281,18 +283,19 @@ test("a type from a pasted sample: rows kept, renamed, into a new type and an ex
   await draftRow("tracking").getByTestId("draft-keep").uncheck();
   await draftRow("name").getByLabel("Name for name").fill("title");
   await page.getByTestId("draft-type-name").fill("Disk");
+  await expect(page.getByTestId("draft-type-key")).toHaveText("as disk");
   await page.getByTestId("add-type").click();
-  await expect(page.getByTestId("type-name").last()).toHaveValue("Disk");
+  await expect(page.getByTestId("type-name").last()).toHaveValue("disk");
   await expect(page.getByTestId("app-check")).toContainText("No problems");
   const source = await yaml(page);
-  expect(source).toContain("  Disk:\n    key: id\n");
+  expect(source).toContain("  disk:\n    key: id\n");
   expect(source).toContain("      title: { type: text, required: true }\n");
   expect(source).toContain("      price: { type: money, required: true, currency: currency }\n");
   expect(source).not.toContain("tracking");
 
   // The same sample into Item: only what it doesn't have.
   await page.getByTestId("draft-sample-go").click();
-  await page.getByTestId("draft-into").selectOption("Item");
+  await page.getByTestId("draft-into").selectOption("item");
   await page.getByTestId("add-type").click();
   expect(await yaml(page)).toContain("      name: { type: text, required: true }\n      id: { type: text, required: true }\n");
 });
@@ -304,7 +307,7 @@ test("imports an App with its pipeline from a YAML file, and exports it back", a
 title: ${name}
 icon: book
 types:
-  Book:
+  book:
     key: isbn
     fields:
       isbn: { type: text, required: true }
@@ -316,7 +319,7 @@ steps:
   - id: save
     type: data.save
     with:
-      type: Book
+      type: book
       items:
         - { isbn: "978-0", title: Dune }
 `;
@@ -325,8 +328,8 @@ steps:
   await page.getByTestId("import-yaml").click();
 
   // A broken one first: said on its line, nothing to import.
-  await page.getByTestId("import-text").fill(`${app}---\n${pipeline(pipelineName).replace("type: Book", "type: Novel")}`);
-  await expect(page.getByTestId("import-check")).toContainText("Novel");
+  await page.getByTestId("import-text").fill(`${app}---\n${pipeline(pipelineName).replace("type: book", "type: novel")}`);
+  await expect(page.getByTestId("import-check")).toContainText("novel");
   await expect(page.getByTestId("import-check")).toContainText("Line 11:");
   await expect(page.getByTestId("import-save")).toBeDisabled();
 
@@ -380,7 +383,7 @@ test("the page's preview, with its entities: a column dragged, a sort and a grou
   const name = unique("Drives");
   const app = `title: ${name}
 types:
-  Drive:
+  drive:
     key: id
     titleField: name
     fields:
@@ -408,7 +411,7 @@ steps:
   - id: save
     type: data.save
     with:
-      type: Drive
+      type: drive
       items:
         - { id: a, name: Purple, brand: WD, size: 8 }
         - { id: b, name: SkyHawk, brand: Seagate, size: 12 }
@@ -436,11 +439,11 @@ steps:
   await expect(preview.getByTestId("entity-group").first()).toContainText("WD");
   await page.getByTestId("tab-yaml").click();
   const source = await page.getByTestId("app-source").inputValue();
-  expect(source).toContain("pages:\n  - list: Drive\n    columns: [size, name, id, brand]\n    sort: -size\n    group: { by: brand }\n");
+  expect(source).toContain("pages:\n  - list: drive\n    columns: [size, name, id, brand]\n    sort: -size\n    group: { by: brand }\n");
 
   await page.getByTestId("save-app").click();
   await page.waitForURL(`/apps/${appId}`);
-  await page.goto(`/a/${appId}/Drive`);
+  await page.goto(`/a/${appId}/drive`);
   await expect(page.getByTestId("entity-row")).toHaveCount(3);
   expect(await page.locator("thead th").allTextContents()).toEqual(["Size", "Name", "Id", "Brand", ""]);
   await expect(page.getByTestId("entity-group").first()).toContainText("WD");
@@ -467,8 +470,8 @@ test("the App's map: what starts its pipelines, what they write, its pages' butt
   await expect(node(pipelineName)).toBeVisible();
   await expect(node("on a schedule: 0 * * * *")).toBeVisible();
   const edge = (kind: string) => map.locator(`[data-testid="map-edge"][data-kind="${kind}"]`);
-  await expect(edge("writes")).toHaveAttribute("data-to", "type:Table");
-  await expect(map.locator('[data-testid="map-edge"][data-from="list:Table"][data-kind="starts"]')).toContainText("Count now");
+  await expect(edge("writes")).toHaveAttribute("data-to", "type:table");
+  await expect(map.locator('[data-testid="map-edge"][data-from="list:table"][data-kind="starts"]')).toContainText("Count now");
   await expect(edge("shows")).toHaveCount(2);
 
   // A box opens what it is.
@@ -514,12 +517,12 @@ for (const template of ["Bills", "Job Search"]) {
     await page.getByTestId("move-from").first().selectOption(from);
     await page.getByTestId("move-to").first().selectOption(to);
     await page.getByTestId("add-move").first().click();
-    await expect(page.getByTestId("selected-move")).toContainText(`Move: ${from} → ${to}`);
+    await expect(page.getByTestId("selected-move")).toContainText(`Move: ${titleFromAcronym(from!)} → ${titleFromAcronym(to!)}`);
     await page.getByTestId("picked-close").click();
     await expect(page.getByTestId("selected-move")).toHaveCount(0);
     // A state clicked: its own card.
     await diagram.locator(`[data-testid="stage-box"][data-state="${from}"]`).click();
-    await expect(page.getByTestId("selected-state")).toContainText(`State: ${from}`);
+    await expect(page.getByTestId("selected-state")).toContainText(`State: ${titleFromAcronym(from!)}`);
   });
 }
 
@@ -541,7 +544,7 @@ test("the designer sets a list of text's options, and a list page's chips, contr
   await page.getByTestId("tab-yaml").click();
   await page.getByTestId("app-source").fill(`title: ${name}
 types:
-  Memo:
+  memo:
     key: id
     titleField: title
     mine: true
@@ -562,7 +565,7 @@ types:
   expect(await yaml(page)).toContain("tags: { type: list, of: text }");
 
   await page.getByTestId("tab-pages").click();
-  const list = page.locator('[data-testid="type-pages"][data-type="Memo"]').getByTestId("page-list");
+  const list = page.locator('[data-testid="type-pages"][data-type="memo"]').getByTestId("page-list");
   await list.getByTestId("page-columns-add").selectOption("tags");
   await list.getByTestId("page-chips").locator('[data-field="tags"]').check();
   // Each control added as its kind is usually drawn, with a source of its own where it counts: a list's values, a date's days.
@@ -584,9 +587,9 @@ types:
   const source = await yaml(page);
   expect(source).toContain(`    columns: [title, id, kind, due, { field: tags, control: chips }]
     sources:
-      tags: { from: Memo, distinct: tags }
-      dueDays: { from: Memo, distinct: due, by: day }
-      kind: { from: Memo, distinct: kind }
+      tags: { from: memo, distinct: tags }
+      dueDays: { from: memo, distinct: due, by: day }
+      kind: { from: memo, distinct: kind }
     controls:
       - { control: chips, source: tags, filters: tags, multiple: true }
       - { control: calendar, source: dueDays, filters: due }
@@ -602,7 +605,7 @@ types:
   await page.getByTestId("save-app").click();
   await page.waitForURL(/\/apps\/[0-9a-f-]{36}$/);
   const appId = page.url().split("/apps/")[1];
-  await page.goto(`/a/${appId}/Memo`);
+  await page.goto(`/a/${appId}/memo`);
   await expect(page.getByTestId("filter-tags")).toBeVisible();
   await expect(page.getByTestId("filter-due").getByTestId("calendar-month")).toBeVisible();
   await expect(page.getByTestId("filter-kind").getByRole("button", { name: "idea" })).toBeVisible();
@@ -658,7 +661,7 @@ test("a first App and pipeline say where to start and what each tab holds", asyn
   await page.getByTestId("remove-type").click();
   await expect(page.getByTestId("no-types")).toBeVisible();
   await page.getByTestId("add-first-type").click();
-  await expect(page.getByTestId("type-name")).toHaveValue("Item");
+  await expect(page.getByTestId("type-name")).toHaveValue("item");
 
   await page.goto("/pipelines/new");
   await page.getByTestId("pipeline-tab-yaml").click();
@@ -671,7 +674,7 @@ test("a first App and pipeline say where to start and what each tab holds", asyn
 // M72-T7e: a save never changes data: one that the data doesn't allow says why, and changes nothing
 const SHELF = (name: string, fields: string, states = "[new, read, done]") => `title: ${name}
 types:
-  Book:
+  book:
     key: id
     mine: true
     stages:
@@ -689,9 +692,9 @@ async function shelf(page: Page, name: string) {
   const created = await page.request.post("/api/apps", { data: { source: SHELF(name, TEXT("author", "place")) } });
   expect(created.status(), await created.text()).toBe(201);
   const { appId } = (await created.json()) as { appId: string };
-  const added = await page.request.post(`/api/apps/${appId}/pages/Book`, { data: { values: { id: "Dune", author: "Herbert", place: "Attic" } } });
+  const added = await page.request.post(`/api/apps/${appId}/pages/book`, { data: { values: { id: "Dune", author: "Herbert", place: "Attic" } } });
   expect(added.status(), await added.text()).toBe(201);
-  const book = async () => ((await (await page.request.get(`/api/apps/${appId}/pages/Book/Dune`)).json()) as { row: { value: Record<string, unknown> } }).row.value;
+  const book = async () => ((await (await page.request.get(`/api/apps/${appId}/pages/book/Dune`)).json()) as { row: { value: Record<string, unknown> } }).row.value;
   return { appId, book };
 }
 
@@ -705,7 +708,7 @@ test("the designer says what the saved data doesn't allow, before Save and when 
   // Renamed, and the stage its book is in gone.
   await page.getByTestId("app-source").fill(SHELF(name, TEXT("writer", "place"), "[read, done]").replace("initial: new", "initial: read").replace("from: new", "from: read"));
   const issues = page.getByTestId("app-data-issues").getByRole("listitem");
-  const reasons = ["Book.author can't be removed: 1 item has a value", "Book stage new can't be removed: 1 item is in it"];
+  const reasons = ["book.author can't be removed: 1 item has a value", "book stage new can't be removed: 1 item is in it"];
   await expect(issues).toHaveText(reasons);
   await expect(page.getByTestId("app-check")).toContainText("2 problems");
   await page.getByTestId("save-app").click();
@@ -716,7 +719,7 @@ test("the designer says what the saved data doesn't allow, before Save and when 
 
   // A new field beside it, and another name on the page, are allowed.
   await page.getByTestId("app-source").fill(SHELF(name, `      author: { type: text, label: Written by }\n${TEXT("place", "writer")}`));
-  await expect(page.getByTestId("app-changes")).toContainText("Book.writer added");
+  await expect(page.getByTestId("app-changes")).toContainText("book.writer added");
   await expect(page.getByTestId("app-data-issues")).toHaveCount(0);
   await page.getByTestId("save-app").click();
   await expect(page).toHaveURL(new RegExp(`/apps/${appId}$`));
@@ -741,4 +744,104 @@ test("an import the saved data doesn't allow can't update the App; it can be ins
   await expect(page).toHaveURL(/\/apps\/[0-9a-f-]{36}$/);
   expect(page.url()).not.toContain(appId);
   expect(await book()).toEqual(before);
+});
+
+// M74-T4b2: a new type, field and state named as people read them: kept by their acronyms, the words kept as titles
+test("the designer names a new type, field and state by acronym, keeping the words typed as their titles", async ({ page }) => {
+  await page.goto("/apps/new");
+  await page.getByTestId("start-empty").click();
+  await commit(page, "app-name", unique("Reading"));
+
+  // A type: shown as the acronym it gets before it is added; a taken one is refused.
+  await page.getByTestId("new-type-name").fill("Item");
+  await expect(page.getByTestId("new-type-key")).toHaveText("item is taken");
+  await expect(page.getByTestId("add-type-row")).toBeDisabled();
+  await page.getByTestId("new-type-name").fill("Reading list (2026)");
+  await expect(page.getByTestId("new-type-key")).toHaveText("as reading_list_2026");
+  await page.getByTestId("add-type-row").click();
+  const type = page.locator('[data-testid="designer-type"][data-type-name="reading_list_2026"]');
+  await expect(type.getByTestId("type-name")).toHaveValue("reading_list_2026");
+  await expect(type.getByTestId("type-title")).toHaveValue("Reading list (2026)");
+
+  // A field: its acronym, the words as its label; one typed as a key in another way, only its acronym.
+  await type.getByTestId("new-field-name").fill("Due Date");
+  await expect(type.getByTestId("new-field-key")).toHaveText("as due_date");
+  await type.getByTestId("add-field").click();
+  await type.getByTestId("new-field-name").fill("pageCount");
+  await type.getByTestId("new-field-name").press("Enter");
+  await expect(type.locator('[data-testid="field-name"][value="due_date"]')).toHaveCount(1);
+  await expect(type.locator('[data-testid="field-name"][value="page_count"]')).toHaveCount(1);
+  await expect(type.getByLabel("reading_list_2026.due_date's label")).toHaveValue("Due Date");
+  await expect(type.getByLabel("reading_list_2026.page_count's label")).toHaveValue("");
+
+  // A state: its acronym; what people read, its title.
+  await page.getByTestId("tab-stages").click();
+  const stages = page.getByTestId("designer-stages");
+  await page.getByTestId("add-stages").last().click();
+  await stages.getByTestId("new-state").fill("Being read");
+  await expect(stages.getByTestId("new-state-key")).toHaveText("as being_read");
+  await stages.getByTestId("add-state").click();
+  await expect(stages.locator('[data-testid="stage-box"][data-state="being_read"]')).toContainText("Being read");
+  await stages.getByTestId("new-state").fill("Read twice!");
+  await stages.getByTestId("add-state").click();
+  await expect(stages.locator('[data-testid="stage-box"][data-state="read_twice"]')).toContainText("Read twice!");
+  await expect(page.getByTestId("app-check")).toContainText("No problems");
+
+  const source = await yaml(page);
+  const made = checkAppSource(source);
+  expect(made.errors).toEqual([]);
+  const reading = made.definition!.types.reading_list_2026;
+  expect(reading.title).toBe("Reading list (2026)");
+  expect(reading.fields.due_date.label).toBe("Due Date");
+  expect(reading.fields.page_count.label).toBeUndefined();
+  expect(reading.stages!.states).toEqual(expect.arrayContaining(["being_read", "read_twice"]));
+  expect(reading.stages!.titles).toEqual({ read_twice: "Read twice!" });
+  expect(made.definition!.types.item.title).toBeUndefined();
+});
+
+// M74-T4b2: a state is shown by its title on an entity's page and its list; what is sent and kept, its acronym
+test("an entity's stage shown by its title, moved by its acronym", async ({ page }) => {
+  const source = `title: ${unique("Reading")}
+types:
+  book:
+    key: title
+    mine: true
+    stages:
+      field: status
+      initial: to_read
+      states: [to_read, in_review, done]
+      titles: { in_review: Being read }
+      moves:
+        - { from: to_read, to: [in_review] }
+        - { from: in_review, to: [done] }
+    fields:
+      title: { type: text, required: true }
+pages:
+  - list: book
+    moves: true
+`;
+  const created = await page.request.post("/api/apps", { data: { source } });
+  expect(created.status(), await created.text()).toBe(201);
+  const { appId } = (await created.json()) as { appId: string };
+  expect((await page.request.post(`/api/apps/${appId}/pages/book`, { data: { values: { title: "Dune" } } })).status()).toBe(201);
+  const stageOf = async () => ((await (await page.request.get(`/api/apps/${appId}/pages/book/Dune`)).json()) as { stage: { value: string } }).stage.value;
+
+  await page.goto(`/a/${appId}/book`);
+  await expect(page.getByRole("button", { name: "New Book" })).toBeVisible();
+  const row = page.getByTestId("entity-row").first();
+  await expect(row.getByTestId("row-move")).toHaveAttribute("data-state", "in_review");
+
+  await page.goto(`/a/${appId}/book/Dune`);
+  await expect(page.getByTestId("stage-value")).toHaveText("To read");
+  await expect(page.getByTestId("stage-move")).toHaveText(["Being read"]);
+  await page.getByTestId("stage-move").click();
+  await expect(page.getByTestId("stage-value")).toHaveText("Being read");
+  expect(await stageOf()).toBe("in_review");
+  await expect(page.getByTestId("stage-move")).toHaveText(["Done"]);
+  await page.getByTestId("stage-move").click();
+  await expect(page.getByTestId("stage-value")).toHaveText("Done");
+  expect(await stageOf()).toBe("done");
+  // When it reached each state: by their titles.
+  await expect(page.locator("dt").filter({ hasText: "Being read" })).toHaveCount(1);
+  await expect(page.locator("dt").filter({ hasText: "To read" })).toHaveCount(1);
 });

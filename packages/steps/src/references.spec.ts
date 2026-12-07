@@ -25,7 +25,7 @@ const ENTRY = {
   fields: {
     id: { type: "text", auto: true },
     name: { type: "text", required: true, help: "As GitHub will have it" },
-    project: { type: "ref", to: "Project", required: true },
+    project: { type: "ref", to: "project", required: true },
     kind: { type: "enum", values: ["variable", "secret"] },
   },
 };
@@ -34,21 +34,21 @@ const ENTRY = {
 describe("references (M55)", () => {
   it("takes a ref to a type of the App, filtered by, listed on that type's page", () => {
     const definition = AppDefinitionSchema.parse(
-      app({ Project: PROJECT, Entry: ENTRY }, [
-        { list: "Entry", filters: ["project", "kind"] },
-        { view: "Project", related: [{ type: "Entry", by: "project", columns: ["name", "kind"], filters: ["kind"], add: true }] },
+      app({ project: PROJECT, entry: ENTRY }, [
+        { list: "entry", filters: ["project", "kind"] },
+        { view: "project", related: [{ type: "entry", by: "project", columns: ["name", "kind"], filters: ["kind"], add: true }] },
       ]),
     );
-    expect(listPageOf(definition, "Entry").filters.map((f) => [f.field, f.ref ?? null])).toEqual([
-      ["project", "Project"],
+    expect(listPageOf(definition, "entry").filters.map((f) => [f.field, f.ref ?? null])).toEqual([
+      ["project", "project"],
       ["kind", null],
     ]);
-    const [related] = viewPageOf(definition, "Project").related;
+    const [related] = viewPageOf(definition, "project").related;
     expect(related).toMatchObject({
-      type: "Entry",
+      type: "entry",
       by: "project",
       title: "name",
-      create: expect.arrayContaining([expect.objectContaining({ field: "project", ref: "Project" })]) as unknown,
+      create: expect.arrayContaining([expect.objectContaining({ field: "project", ref: "project" })]) as unknown,
     });
     expect(related.create!.find((f) => f.field === "name")?.help).toBe("As GitHub will have it");
   });
@@ -57,23 +57,23 @@ describe("references (M55)", () => {
     expect(
       issues(
         app({
-          Project: PROJECT,
-          Entry: {
+          project: PROJECT,
+          entry: {
             ...ENTRY,
             fields: {
               ...ENTRY.fields,
               project: { type: "ref" },
-              other: { type: "ref", to: "Nope" },
-              note: { type: "text", to: "Project" },
+              other: { type: "ref", to: "nope" },
+              note: { type: "text", to: "project" },
             },
           },
         }),
       ),
     ).toEqual(
       expect.arrayContaining([
-        "types.Entry.fields.project.to: a ref says which type it points at: to: Project",
-        "types.Entry.fields.note.to: only a ref (or a list of: ref) points at a type",
-        'types.Entry.fields.other.to: there is no type "Nope" (types: Project, Entry)',
+        "types.entry.fields.project.to: a ref says which type it points at: to: project",
+        "types.entry.fields.note.to: only a ref (or a list of: ref) points at a type",
+        'types.entry.fields.other.to: there is no type "nope" (types: project, entry)',
       ]),
     );
   });
@@ -82,23 +82,23 @@ describe("references (M55)", () => {
     expect(
       issues(
         app(
-          { Project: PROJECT, Entry: ENTRY, Log: { key: "id", fields: { id: { type: "text" }, project: { type: "ref", to: "Project" } } } },
+          { project: PROJECT, entry: ENTRY, log: { key: "id", fields: { id: { type: "text" }, project: { type: "ref", to: "project" } } } },
           [
             {
-              view: "Project",
+              view: "project",
               related: [
-                { type: "Entry", by: "kind" },
-                { type: "Nope", by: "project" },
-                { type: "Log", by: "project", add: true },
+                { type: "entry", by: "kind" },
+                { type: "nope", by: "project" },
+                { type: "log", by: "project", add: true },
               ],
             },
           ],
         ),
       ),
     ).toEqual([
-      "pages.0.related.0.by: Entry.kind isn't a ref to Project",
-      'pages.0.related.1.type: there is no type "Nope"',
-      "pages.0.related.2.add: Log isn't added by hand (a type of mine, or add: true on its list)",
+      "pages.0.related.0.by: entry.kind isn't a ref to project",
+      'pages.0.related.1.type: there is no type "nope"',
+      "pages.0.related.2.add: log isn't added by hand (a type of mine, or add: true on its list)",
     ]);
   });
 });
@@ -109,7 +109,7 @@ const PATH = {
   titleField: "name",
   fields: {
     id: { type: "text", auto: true },
-    project: { type: "ref", to: "Project", required: true },
+    project: { type: "ref", to: "project", required: true },
     name: { type: "text", required: true },
   },
 };
@@ -117,7 +117,7 @@ const ENTRY2 = {
   ...ENTRY,
   fields: {
     ...ENTRY.fields,
-    path: { type: "ref", to: "Path", match: "project", required: true },
+    path: { type: "ref", to: "path", match: "project", required: true },
     value: { type: "longtext", when: { kind: "variable" } },
     secret: { type: "longtext", encrypted: true, required: true, when: { kind: "secret" } },
   },
@@ -127,8 +127,8 @@ const BUNDLE = {
   key: "name",
   fields: {
     name: { type: "text", required: true },
-    project: { type: "ref", to: "Project", required: true },
-    paths: { type: "list", of: "ref", to: "Path", match: "project", required: true },
+    project: { type: "ref", to: "project", required: true },
+    paths: { type: "list", of: "ref", to: "path", match: "project", required: true },
   },
 };
 
@@ -136,12 +136,12 @@ const BUNDLE = {
 describe("matching refs, lists of refs, when, Add presets and groups (M56)", () => {
   it("resolves them for the form and the related list", () => {
     const definition = AppDefinitionSchema.parse(
-      app({ Project: PROJECT, Path: PATH, Entry: ENTRY2, Bundle: BUNDLE }, [
+      app({ project: PROJECT, path: PATH, entry: ENTRY2, bundle: BUNDLE }, [
         {
-          view: "Project",
+          view: "project",
           related: [
             {
-              type: "Entry",
+              type: "entry",
               by: "project",
               group: "path",
               filters: ["kind"],
@@ -150,43 +150,43 @@ describe("matching refs, lists of refs, when, Add presets and groups (M56)", () 
                 { label: "Add secret", set: { kind: "secret" } },
               ],
             },
-            { type: "Bundle", by: "project", add: true },
+            { type: "bundle", by: "project", add: true },
           ],
         },
       ]),
     );
-    const [entries, bundles] = viewPageOf(definition, "Project").related;
+    const [entries, bundles] = viewPageOf(definition, "project").related;
     expect(entries.adds).toEqual([
       { label: "Add variable", set: { kind: "variable" } },
       { label: "Add secret", set: { kind: "secret" } },
     ]);
-    expect(entries.group).toEqual({ field: "path", label: "Path", values: null, ref: "Path", match: "project" });
+    expect(entries.group).toEqual({ field: "path", label: "Path", values: null, ref: "path", match: "project" });
     const fields = Object.fromEntries(entries.create!.map((f) => [f.field, f]));
-    expect(fields.path).toMatchObject({ ref: "Path", match: "project" });
+    expect(fields.path).toMatchObject({ ref: "path", match: "project" });
     expect(fields.secret).toMatchObject({ when: { kind: "secret" }, encrypted: true });
     expect(bundles.adds).toEqual([{ label: "Add", set: {} }]);
-    expect(bundles.create!.find((f) => f.field === "paths")).toMatchObject({ kind: "list", ref: "Path", match: "project" });
+    expect(bundles.create!.find((f) => f.field === "paths")).toMatchObject({ kind: "list", ref: "path", match: "project" });
   });
 
   it("shows a field while the others are as its when says, and requires it only then", () => {
-    const definition = AppDefinitionSchema.parse(app({ Project: PROJECT, Path: PATH, Entry: ENTRY2 }));
-    const secret = definition.types.Entry.fields.secret;
+    const definition = AppDefinitionSchema.parse(app({ project: PROJECT, path: PATH, entry: ENTRY2 }));
+    const secret = definition.types.entry.fields.secret;
     expect(fieldApplies(secret, { kind: "secret" })).toBe(true);
     expect(fieldApplies(secret, { kind: "variable" })).toBe(false);
-    expect(fieldApplies(definition.types.Entry.fields.name, {})).toBe(true);
-    const variable = checkEntity(definition.types.Entry, { id: "a", name: "LOG", kind: "variable", project: "Acme", path: "p1" });
+    expect(fieldApplies(definition.types.entry.fields.name, {})).toBe(true);
+    const variable = checkEntity(definition.types.entry, { id: "a", name: "LOG", kind: "variable", project: "Acme", path: "p1" });
     expect(variable.rejected).toBe(false);
-    expect(checkEntity(definition.types.Entry, { id: "a", name: "DB", kind: "secret", project: "Acme", path: "p1" }).problems).toContain(
+    expect(checkEntity(definition.types.entry, { id: "a", name: "DB", kind: "secret", project: "Acme", path: "p1" }).problems).toContain(
       "secret is missing",
     );
   });
 
   it("keeps a list of refs as keys, each once, in order", () => {
-    expect(fieldValue({ type: "list", of: "ref", to: "Path", required: false, mine: false }, ["b", "a", "b", " c "])).toEqual({
+    expect(fieldValue({ type: "list", of: "ref", to: "path", required: false, mine: false }, ["b", "a", "b", " c "])).toEqual({
       ok: true,
       value: ["b", "a", "c"],
     });
-    expect(fieldValue({ type: "list", of: "ref", to: "Path", required: false, mine: false }, ["a", ""]).ok).toBe(false);
+    expect(fieldValue({ type: "list", of: "ref", to: "path", required: false, mine: false }, ["a", ""]).ok).toBe(false);
   });
 
   it("refuses a match, an of, a when and a related list's add or group that can't be", () => {
@@ -194,17 +194,17 @@ describe("matching refs, lists of refs, when, Add presets and groups (M56)", () 
       issues(
         app(
           {
-            Project: PROJECT,
-            Other: { key: "id", fields: { id: { type: "text" } } },
-            Path: { ...PATH, fields: { ...PATH.fields, project: { type: "ref", to: "Other" } } },
-            Entry: {
+            project: PROJECT,
+            other: { key: "id", fields: { id: { type: "text" } } },
+            path: { ...PATH, fields: { ...PATH.fields, project: { type: "ref", to: "other" } } },
+            entry: {
               ...ENTRY2,
               fields: {
                 ...ENTRY2.fields,
                 note: { type: "text", match: "project" },
                 tags: { type: "text", of: "ref" },
-                self: { type: "ref", to: "Path", match: "self" },
-                byText: { type: "ref", to: "Path", match: "name" },
+                self: { type: "ref", to: "path", match: "self" },
+                by_text: { type: "ref", to: "path", match: "name" },
                 shown: { type: "text", when: { name: "x" } },
                 odd: { type: "text", when: { kind: "maybe" } },
               },
@@ -212,23 +212,23 @@ describe("matching refs, lists of refs, when, Add presets and groups (M56)", () 
           },
           [
             {
-              view: "Project",
-              related: [{ type: "Entry", by: "project", group: "name", add: [{ label: "Add", set: { kind: "maybe", project: "x" } }] }],
+              view: "project",
+              related: [{ type: "entry", by: "project", group: "name", add: [{ label: "Add", set: { kind: "maybe", project: "x" } }] }],
             },
           ],
         ),
       ),
     ).toEqual(
       expect.arrayContaining([
-        "types.Entry.fields.note.match: only a ref picks among the ones that match",
-        "types.Entry.fields.tags.of: only a list holds refs: type: list, of: ref",
-        "types.Entry.fields.self.match: a ref matches another field of its type",
-        'types.Entry.fields.byText.match: "name" isn\'t a ref field of this type',
-        'types.Entry.fields.shown.when.name: a field shows by an enum or a yes/no field: "name" is text',
-        "types.Entry.fields.odd.when.kind: \"maybe\" isn't one of kind's values (variable, secret)",
-        "types.Entry.fields.path.match: Path.project isn't a ref to Project as Entry.project is",
-        "pages.0.related.0.add.0.set.kind: Entry.kind isn't one of variable, secret",
-        "pages.0.related.0.add.0.set.project: project is set to this Project already",
+        "types.entry.fields.note.match: only a ref picks among the ones that match",
+        "types.entry.fields.tags.of: only a list holds refs: type: list, of: ref",
+        "types.entry.fields.self.match: a ref matches another field of its type",
+        'types.entry.fields.by_text.match: "name" isn\'t a ref field of this type',
+        'types.entry.fields.shown.when.name: a field shows by an enum or a yes/no field: "name" is text',
+        "types.entry.fields.odd.when.kind: \"maybe\" isn't one of kind's values (variable, secret)",
+        "types.entry.fields.path.match: path.project isn't a ref to project as entry.project is",
+        "pages.0.related.0.add.0.set.kind: entry.kind isn't one of variable, secret",
+        "pages.0.related.0.add.0.set.project: project is set to this project already",
         'pages.0.related.0.group: a related list groups by an enum or a ref field: "name" is text',
       ]),
     );
@@ -236,15 +236,15 @@ describe("matching refs, lists of refs, when, Add presets and groups (M56)", () 
 
   it("is what Lockbox is built with", () => {
     const lockbox = readAppSource(exampleYaml("apps/lockbox.yaml"));
-    const entries = viewPageOf(lockbox, "Project").related.find((r) => r.type === "Entry")!;
-    expect(entries.group?.ref).toBe("Path");
+    const entries = viewPageOf(lockbox, "project").related.find((r) => r.type === "entry")!;
+    expect(entries.group?.ref).toBe("path");
     expect(entries.adds.map((a) => a.label)).toEqual(["Add variable", "Add secret"]);
-    const bundle = lockbox.types.Bundle.fields;
+    const bundle = lockbox.types.bundle.fields;
     expect(fieldApplies(bundle.visibility, { destination: "organization" })).toBe(true);
     expect(fieldApplies(bundle.repository, { destination: "organization" })).toBe(false);
     // M57: an owner's token is a credential for GitHub; the App needs none of its own.
-    expect(lockbox.types.GitHubOwner.fields.token).toMatchObject({ type: "credential", for: "api.github.com" });
-    expect(bundle.owner).toMatchObject({ type: "ref", to: "GitHubOwner" });
+    expect(lockbox.types.github_owner.fields.token).toMatchObject({ type: "credential", for: "api.github.com" });
+    expect(bundle.owner).toMatchObject({ type: "ref", to: "github_owner" });
     expect(lockbox.needs).toBeUndefined();
   });
 });
@@ -258,33 +258,33 @@ describe("credential fields (M57)", () => {
   };
 
   it("takes one for a host on a type of mine, kept as its id, a handle to pipelines", () => {
-    const definition = AppDefinitionSchema.parse(app({ Owner: OWNER }));
-    const [, token] = listPageOf(definition, "Owner").create!;
+    const definition = AppDefinitionSchema.parse(app({ owner: OWNER }));
+    const [, token] = listPageOf(definition, "owner").create!;
     expect(token).toMatchObject({ field: "token", kind: "credential", for: "api.github.com" });
     const id = "0b7e3c2a-1f4d-4c1e-9a7b-2d5e6f708192";
-    expect(fieldValue(definition.types.Owner.fields.token, id.toUpperCase())).toEqual({ ok: true, value: id });
-    expect(fieldValue(definition.types.Owner.fields.token, "github").ok).toBe(false);
-    expect(entityTypeInfo(definition.types.Owner)).toMatchObject({ fields: { token: { kind: "sealed" } } });
+    expect(fieldValue(definition.types.owner.fields.token, id.toUpperCase())).toEqual({ ok: true, value: id });
+    expect(fieldValue(definition.types.owner.fields.token, "github").ok).toBe(false);
+    expect(entityTypeInfo(definition.types.owner)).toMatchObject({ fields: { token: { kind: "sealed" } } });
   });
 
   it("refuses one without its host, on a type pipelines write, naming the entity, or a host on another kind", () => {
     expect(
       issues(
         app({
-          Owner: {
+          owner: {
             ...OWNER,
             titleField: "token",
             fields: { ...OWNER.fields, token: { type: "credential" }, site: { type: "text", for: "example.com" } },
           },
-          Log: { key: "id", fields: { id: { type: "text" }, token: { type: "credential", for: "api.github.com" } } },
+          log: { key: "id", fields: { id: { type: "text" }, token: { type: "credential", for: "api.github.com" } } },
         }),
       ),
     ).toEqual(
       expect.arrayContaining([
-        "types.Owner.fields.token.for: a credential says the host it is for: for: api.github.com",
-        "types.Owner.fields.token: a credential doesn't name the entity",
-        "types.Owner.fields.site.for: only a credential is for a host",
-        "types.Log.fields.token: a credential is only on a type of mine: pipelines never write which one it is",
+        "types.owner.fields.token.for: a credential says the host it is for: for: api.github.com",
+        "types.owner.fields.token: a credential doesn't name the entity",
+        "types.owner.fields.site.for: only a credential is for a host",
+        "types.log.fields.token: a credential is only on a type of mine: pipelines never write which one it is",
       ]),
     );
   });

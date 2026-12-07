@@ -200,9 +200,9 @@ const EditPartInput = z.object({
     .array(
       z.object({
         op: z.enum(["set", "add", "remove"]),
-        at: z.string().describe("The place, by name: types.Receipt.fields.vat, steps.fetch.with.sinceDays, pages[list: Receipt].columns."),
+        at: z.string().describe("The place, by name: types.receipt.fields.vat, steps.fetch.with.sinceDays, pages[list: receipt].columns."),
         value: z.unknown().optional().describe("For set and add: the value, as JSON."),
-        after: z.string().optional().describe("For add into a list: the element it goes after (fetch, list: Receipt, 2); default the end."),
+        after: z.string().optional().describe("For add into a list: the element it goes after (fetch, list: receipt, 2); default the end."),
       }),
     )
     .min(1)
@@ -273,8 +273,8 @@ export class Builder {
       description:
         "Change a part that is there with edits, each at one place by name: set a value that is there, add a new key or " +
         "a list's element, remove one. Nothing else in the part changes. Places: names between dots " +
-        "(types.Receipt.fields.vat, steps.fetch.with.sinceDays: a step by its id), a list's element by one of its keys " +
-        "(pages[list: Receipt].columns), by its name (columns[amount]) or index (pages[2]), a key with a dot quoted " +
+        "(types.receipt.fields.vat, steps.fetch.with.sinceDays: a step by its id), a list's element by one of its keys " +
+        "(pages[list: receipt].columns), by its name (columns[amount]) or index (pages[2]), a key with a dot quoted " +
         '(fields["company.name"]). The part is checked at once: you get the errors, or what changed.',
       input: EditPartInput,
     },
@@ -1251,20 +1251,25 @@ How an App and its pipelines work together:
   snake_case, unique among the user's, never changed; left out, Storm makes it from the title: "Job Search" is
   job_search). Never "name".
 - Its pipelines say "app": "<its acronym>" (the App's "acronym"; a new App's as its title makes it), write with
-  data.save { "type": "<Type>", "items", "stage"? }, read with data.read, start on entity.changed or an entity's button
+  data.save { "type": "<type>", "items", "stage"? }, read with data.read, start on entity.changed or an entity's button
   (entity.action). An entity a pipeline wrote is never a target; one of a "mine" type may be.
 - One pipeline names another by its acronym, never by its title: run.finished's and flow.later's "pipeline", a button's
   "run". Bare, it is one of the same App (else one of no App); "<app>/<pipeline>" is another App's. A use names the App
-  it reads by its acronym ("from": { "app": "bills", "type": "Bill" }).
+  it reads by its acronym ("from": { "app": "bills", "type": "bill" }).
 - A credential or a setting two or more of its pipelines use goes in the App's needs, filled once per install, not in
   each pipeline.
+- Its types, their fields and its stages' states are keyed by acronyms, as an App is: snake_case (job, job_offer,
+  due_date, in_review), never changed; what people read is a type's "title", a field's "label" and a stage's "titles",
+  each made from its key when left out ("due_date" is "Due date"), so write one only when that reads badly.
 - A type: start from the schema.org type that means the same (JobPosting, Product, Offer, Event, Place, Person,
-  Book, Invoice) and keep only the fields this App needs; a cold alert needs three of an API's forty. Name fields as the
-  user would, each of its kind; the user's own (status, comments, a rating) are "mine" or a stage. The field an item
-  is named by is its "titleField" (default its key); a type's "title" is its own, for people (default made from its key).
+  Book, Invoice; keyed job_posting, product) and keep only the fields this App needs; a cold alert needs three of an
+  API's forty. Name fields as the user would, each of its kind; the user's own (status, comments, a rating) are "mine"
+  or a stage. The field an item is named by is its "titleField" (default its key).
 - Fill it from what the source really gives: after a dry run, draft_type (a run id from list_runs, the step) shows
   the fields and kinds the items have; map them with data.map or the extraction to the type's names, and the compiler
-  checks one against the other.
+  checks one against the other. data.save matches an item's keys to the type's fields exactly: an API's dueDate never
+  fills due_date, so map it first (data.map, e.g. '$map($, function($i) { { "due_date": $i.dueDate } })'); an llm step
+  given the fields answers with the type's names.
 - Without a run yet, say what you assumed about the source, and that a dry run will show it.
 
 Steps (the only ones that exist; read_step gives each one whole):

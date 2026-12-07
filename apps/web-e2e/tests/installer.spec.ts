@@ -7,7 +7,7 @@ test("Import shows what the file names outside itself: another App's pipeline fo
   const pay = `pay_${Date.now().toString(36)}`;
   const billsFile = `title: ${bills}
 types:
-  Bill:
+  bill:
     key: id
     fields:
       id: { type: text, required: true }
@@ -18,7 +18,7 @@ app: ${acronymOf(bills)}
 steps:
   - id: read
     type: data.read
-    with: { type: Bill }
+    with: { type: bill }
 `;
   expect((await page.request.post("/api/bundles", { data: { text: billsFile } })).ok()).toBe(true);
 

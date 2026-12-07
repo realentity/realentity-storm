@@ -23,15 +23,15 @@ const jobSearch: AppDefinition = AppDefinitionSchema.parse({
   title: "Job Search",
   icon: "briefcase",
   types: {
-    Job: {
+    job: {
       key: "url",
       titleField: "position",
       fields: {
         url: { type: "url", required: true },
         position: { type: "text", required: true },
         company: { type: "text" },
-        salary: { type: "money", currency: "salaryCurrency" },
-        salaryCurrency: { type: "text" },
+        salary: { type: "money", currency: "salary_currency" },
+        salary_currency: { type: "text" },
         tech: { type: "list" },
         posted: { type: "date" },
         favorite: { type: "yesno", mine: true },
@@ -47,7 +47,7 @@ const inApp = (steps: object[], extra: object = {}) => ({ title: "Jobs", app: "j
 describe("Apps (M30)", () => {
   describe("an App's definition", () => {
     it("fills in its defaults", () => {
-      expect(jobSearch.types.Job?.fields.url).toEqual({ type: "url", required: true, mine: false });
+      expect(jobSearch.types.job?.fields.url).toEqual({ type: "url", required: true, mine: false });
       expect(jobSearch.icon).toBe("briefcase");
     });
 
@@ -55,8 +55,8 @@ describe("Apps (M30)", () => {
       const result = AppDefinitionSchema.safeParse({
         title: "Bad",
         types: {
-          job: { key: "url", fields: { url: { type: "url" } } },
-          Job: {
+          Job: { key: "url", fields: { url: { type: "url" } } },
+          job: {
             key: "missing",
             titleField: "nope",
             fields: {
@@ -69,42 +69,42 @@ describe("Apps (M30)", () => {
               "company.name": { type: "text" },
             },
           },
-          Flag: { key: "done", fields: { done: { type: "yesno" } } },
+          flag: { key: "done", fields: { done: { type: "yesno" } } },
         },
       });
       expect(result.success).toBe(false);
       const messages = result.error!.issues.map((i) => `${i.path.join(".")}: ${i.message}`);
       expect(messages).toEqual(
         expect.arrayContaining([
-          expect.stringContaining("types.job"),
-          'types.Job.key: "missing" is not one of the fields',
-          'types.Job.titleField: "nope" is not one of the fields',
-          "types.Job.fields.status.values: an enum needs its values",
-          "types.Job.fields.kind.values: only an enum has values",
-          'types.Job.fields.salary.currency: "posted" is not a text field of this type',
-          'types.Job.fields.company: "company" can\'t be a field and hold fields too',
-          "types.Flag.key: a key is text, a url, an email or a number, not yesno",
+          "types.Job: Invalid key in record",
+          'types.job.key: "missing" is not one of the fields',
+          'types.job.titleField: "nope" is not one of the fields',
+          "types.job.fields.status.values: an enum needs its values",
+          "types.job.fields.kind.values: only an enum has values",
+          'types.job.fields.salary.currency: "posted" is not a text field of this type',
+          'types.job.fields.company: "company" can\'t be a field and hold fields too',
+          "types.flag.key: a key is text, a url, an email or a number, not yesno",
         ]),
       );
     });
 
-    // M47: a Monitor's address is mine and required: its type is added by hand, so the form asks for it
+    // M47: a monitor's address is mine and required: its type is added by hand, so the form asks for it
     it("takes a required field of mine only on a type added by hand", () => {
       const app = (add: boolean) =>
         AppDefinitionSchema.safeParse({
           title: "Ops",
-          types: { Monitor: { key: "name", fields: { name: { type: "text", required: true }, address: { type: "text", mine: true, required: true } } } },
-          pages: [{ list: "Monitor", add }],
+          types: { monitor: { key: "name", fields: { name: { type: "text", required: true }, address: { type: "text", mine: true, required: true } } } },
+          pages: [{ list: "monitor", add }],
         });
       expect(app(true).success).toBe(true);
       expect(app(false).error?.issues.map((i) => `${i.path.join(".")}: ${i.message}`)).toEqual([
-        "types.Monitor.fields.address.required: a field of mine can't be required unless its type is added by hand (add: true on its list): pipelines write the entity first",
+        "types.monitor.fields.address.required: a field of mine can't be required unless its type is added by hand (add: true on its list): pipelines write the entity first",
       ]);
     });
   });
 
   describe("checking an entity", () => {
-    const job = jobSearch.types.Job;
+    const job = jobSearch.types.job;
 
     it("reads each field as its kind and keeps what the type doesn't name", () => {
       const checked = checkEntity(job, {
@@ -152,11 +152,11 @@ describe("Apps (M30)", () => {
         compiler.compile(
           inApp([
             fetch,
-            { id: "save", type: "data.save", with: { items: "{{feed.items}}", type: "Job", fields: ["salary"] } },
+            { id: "save", type: "data.save", with: { items: "{{feed.items}}", type: "job", fields: ["salary"] } },
             {
               id: "best",
               type: "data.read",
-              with: { type: "Job", where: [{ field: "favorite", op: "eq", value: true }], sort: "-salary", limit: 5 },
+              with: { type: "job", where: [{ field: "favorite", op: "eq", value: true }], sort: "-salary", limit: 5 },
             },
             {
               id: "tell",
@@ -171,19 +171,40 @@ describe("Apps (M30)", () => {
       expect(compiled.definition.app).toBe("job_search");
     });
 
+    // M74-T4b2: a field is named by its acronym; its camelCase spelling is no field (only data.save's items read it so)
+    it("checks the fields steps name by their acronyms: salary_currency, never salaryCurrency", () => {
+      const steps = (field: string) =>
+        inApp([
+          fetch,
+          { id: "save", type: "data.save", with: { items: "{{feed.items}}", type: "job", fields: [field] } },
+          { id: "read", type: "data.read", with: { type: "job", where: [{ field, op: "eq", value: "EUR" }], sort: `-${field}` } },
+          { id: "tell", type: "notify.telegram", forEach: "{{read.items}}", with: { text: `{{item.${field}}}` } },
+        ]);
+      ok(compiler.compile(steps("salary_currency"), { app: jobSearch }));
+      const errors = errorsOf(compiler.compile(steps("salaryCurrency"), { app: jobSearch }));
+      expect(errors).toEqual(
+        expect.arrayContaining([
+          'steps[2].with.where[0].field: job has no field "salaryCurrency" (fields: url, position, company, salary, salary_currency, tech, posted, favorite)',
+          'steps[3].with.text: {{item.salaryCurrency}}: the item has no field "salaryCurrency" (fields: url, position, company, salary, salary_currency, tech, posted, favorite)',
+        ]),
+      );
+      expect(errors.some((e) => e.startsWith("steps[1].with.fields"))).toBe(true);
+      expect(errors.some((e) => e.startsWith("steps[2].with.sort"))).toBe(true);
+    });
+
     it("refuses an unknown App, type or field, and a pipeline outside any App", () => {
-      expect(errorsOf(compiler.compile(inApp([{ id: "read", type: "data.read", with: { type: "Job" } }])))).toEqual([
+      expect(errorsOf(compiler.compile(inApp([{ id: "read", type: "data.read", with: { type: "job" } }])))).toEqual([
         'app: there is no App "job_search" (by its acronym)',
       ]);
       expect(
         errorsOf(
           compiler.compile(
             inApp([
-              { id: "read", type: "data.read", with: { type: "Jobs", sort: "-salery" } },
+              { id: "read", type: "data.read", with: { type: "jobs", sort: "-salery" } },
               {
                 id: "best",
                 type: "data.read",
-                with: { type: "Job", where: [{ field: "salery", op: "gt", value: 1 }], sort: "-@firstSeen" },
+                with: { type: "job", where: [{ field: "salery", op: "gt", value: 1 }], sort: "-@firstSeen" },
               },
               { id: "tell", type: "notify.telegram", forEach: "{{best.items}}", with: { text: "{{item.salery}}" } },
             ]),
@@ -191,11 +212,11 @@ describe("Apps (M30)", () => {
           ),
         ),
       ).toEqual([
-        'steps[0].with.type: "Job Search" has no type "Jobs" (types: Job)',
-        'steps[1].with.where[0].field: Job has no field "salery" (fields: url, position, company, salary, salaryCurrency, tech, posted, favorite)',
-        'steps[2].with.text: {{item.salery}}: the item has no field "salery" (fields: url, position, company, salary, salaryCurrency, tech, posted, favorite)',
+        'steps[0].with.type: "Job Search" has no type "jobs" (types: job)',
+        'steps[1].with.where[0].field: job has no field "salery" (fields: url, position, company, salary, salary_currency, tech, posted, favorite)',
+        'steps[2].with.text: {{item.salery}}: the item has no field "salery" (fields: url, position, company, salary, salary_currency, tech, posted, favorite)',
       ]);
-      expect(errorsOf(compiler.compile({ title: "Loose", steps: [{ id: "read", type: "data.read", with: { type: "Job" } }] }))).toEqual([
+      expect(errorsOf(compiler.compile({ title: "Loose", steps: [{ id: "read", type: "data.read", with: { type: "job" } }] }))).toEqual([
         "steps[0].with.type: entity types belong to an App: say which with `app:` at the top of the pipeline",
       ]);
     });
@@ -209,7 +230,7 @@ describe("Apps (M30)", () => {
               {
                 id: "read",
                 type: "data.read",
-                with: { type: "Job", where: [{ field: "{{feed.text}}", op: "eq", value: "{{feed.text}}" }], sort: "{{feed.text}}" },
+                with: { type: "job", where: [{ field: "{{feed.text}}", op: "eq", value: "{{feed.text}}" }], sort: "{{feed.text}}" },
               },
             ]),
             { app: jobSearch },
@@ -226,21 +247,21 @@ describe("Apps (M30)", () => {
         errorsOf(
           compiler.compile(
             inApp([
-              { id: "read", type: "data.read", with: { type: "Job" } },
-              { id: "save", type: "data.save", with: { items: "{{read.items}}", type: "Job", key: "position", collection: "jobs" } },
+              { id: "read", type: "data.read", with: { type: "job" } },
+              { id: "save", type: "data.save", with: { items: "{{read.items}}", type: "job", key: "position", collection: "jobs" } },
             ]),
             { app: jobSearch },
           ),
         ),
       ).toEqual([
         "steps[1].with.collection: saves into a type or a collection, not both",
-        "steps[1].with.key: Job's key (url) identifies its entities",
-        "steps[1].with.items: Job.favorite is mine: a pipeline can't write it",
+        "steps[1].with.key: job's key (url) identifies its entities",
+        "steps[1].with.items: job.favorite is mine: a pipeline can't write it",
       ]);
     });
 
     it("types entity.changed by its type, and never takes a target from it", () => {
-      const trigger = { on: "entity.changed", type: "Job", field: "salary" };
+      const trigger = { on: "entity.changed", type: "job", field: "salary" };
       ok(
         compiler.compile(
           inApp(
@@ -264,14 +285,14 @@ describe("Apps (M30)", () => {
                 { id: "tell", type: "notify.telegram", with: { text: "{{trigger.item.salery}}" } },
                 { id: "mail", type: "email.send", with: { to: "{{trigger.item.company}}", subject: "Hi", body: "Hello" } },
               ],
-              { trigger: { on: "entity.changed", type: "Job", field: "salery" } },
+              { trigger: { on: "entity.changed", type: "job", field: "salery" } },
             ),
             { app: jobSearch },
           ),
         ),
       ).toEqual([
-        'trigger.field: Job has no field "salery" (fields: url, position, company, salary, salaryCurrency, tech, posted, favorite)',
-        'steps[0].with.text: {{trigger.item.salery}}: "item" has no field "salery" (fields: url, position, company, salary, salaryCurrency, tech, posted, favorite)',
+        'trigger.field: job has no field "salery" (fields: url, position, company, salary, salary_currency, tech, posted, favorite)',
+        'steps[0].with.text: {{trigger.item.salery}}: "item" has no field "salery" (fields: url, position, company, salary, salary_currency, tech, posted, favorite)',
         "steps[1].with.to: {{trigger.item.company}} can't be a target: an entity holds what a pipeline read from pages, feeds or emails (only a type of mine can be)",
       ]);
       expect(
@@ -290,7 +311,7 @@ describe("Apps (M30)", () => {
           title: "Score",
           app: "hiring",
           steps: [
-            { id: "read", type: "data.read", with: { type: "Candidate", stageDates: true } },
+            { id: "read", type: "data.read", with: { type: "candidate", stageDates: true } },
             { id: "score", type: "llm.score", with: { items: "{{read.items}}", against: "A backend developer", examples: "{{read.items}}" } },
           ],
         },
@@ -303,7 +324,7 @@ describe("Apps (M30)", () => {
       app: "tenders",
       policy: { allowedDomains: ["tenders.example"] },
       steps: [
-        { id: "read", type: "data.read", with: { type: "Tender" } },
+        { id: "read", type: "data.read", with: { type: "tender" } },
         { id: "form", type: "browser.mapForm", forEach: "{{read.items}}", with: { url: "{{item.url}}", ...input } },
       ],
     });
@@ -314,11 +335,11 @@ describe("Apps (M30)", () => {
   // M71-T4: data.read's stageDates: "@stages.<state>" to sort and filter on, only with it and only a state of the type
   it("takes @stages.<state> in data.read's sort and where only with stageDates", () => {
     const jobSearch = AppDefinitionSchema.parse(parseYaml(exampleYaml("apps/job-search.yaml")));
-    const read = (input: Record<string, unknown>) => ({ title: "Read", app: "job_search", steps: [{ id: "read", type: "data.read", with: { type: "Job", ...input } }] });
+    const read = (input: Record<string, unknown>) => ({ title: "Read", app: "job_search", steps: [{ id: "read", type: "data.read", with: { type: "job", ...input } }] });
     ok(compiler.compile(read({ stageDates: true, sort: "-@stages.applied", where: [{ field: "@stages.interview", op: "lt", value: "2026-11-01" }] }), { app: jobSearch }));
     expect(errorsOf(compiler.compile(read({ sort: "-@stages.applied" }), { app: jobSearch }))).toEqual(["steps[0].with.sort: @stages.applied needs stageDates: true"]);
     expect(errorsOf(compiler.compile(read({ stageDates: true, where: [{ field: "@stages.hired", op: "lt", value: "x" }] }), { app: jobSearch }))).toEqual([
-      'steps[0].with.where[0].field: "hired" is not a state of Job (states: new, shortlisted, skipped, prepared, applied, responded, interview, offer, rejected)',
+      'steps[0].with.where[0].field: "hired" is not a state of job (states: new, shortlisted, skipped, prepared, applied, responded, interview, offer, rejected)',
     ]);
   });
 
@@ -328,23 +349,23 @@ describe("Apps (M30)", () => {
       parseYaml(`
 title: Report
 types:
-  Expense:
+  expense:
     key: id
     fields: { id: { type: text }, total: { type: money } }
 uses:
-  Bill:
-    from: { app: bills, type: Bill }
-    fields: [issuer, amount, dueDate, contact.email]
+  bill:
+    from: { app: bills, type: bill }
+    fields: [issuer, amount, due_date, contact.email]
 `),
     );
     const pipeline = (steps: object[]) => ({ title: "Report · Month", app: "report", steps });
-    const read = (extra: object = {}) => ({ id: "bills", type: "data.read", with: { type: "Bill", ...extra } });
+    const read = (extra: object = {}) => ({ id: "bills", type: "data.read", with: { type: "bill", ...extra } });
 
     it("reads it with data.read: its declared fields in where, sort and the items", () => {
       const result = ok(
         compiler.compile(
           pipeline([
-            read({ where: [{ field: "amount", op: "gt", value: 0 }], sort: "-dueDate" }),
+            read({ where: [{ field: "amount", op: "gt", value: 0 }], sort: "-due_date" }),
             { id: "sum", type: "data.map", with: { from: "{{bills.items}}", expression: "$sum(amount)" } },
             { id: "each", type: "data.map", forEach: "{{bills.items}}", with: { from: "{{item.contact.email}}", expression: "$" } },
           ]),
@@ -356,7 +377,7 @@ uses:
     });
 
     it("refuses a field it doesn't name, writing it, deduplicating against it, and an unknown name", () => {
-      const why = "Bill reads only the fields its use names (issuer, amount, dueDate, contact.email)";
+      const why = "bill reads only the fields its use names (issuer, amount, due_date, contact.email)";
       expect(errorsOf(compiler.compile(pipeline([read({ where: [{ field: "note", op: "eq", value: "x" }], sort: "vat" })]), { app: report }))).toEqual([
         `steps[0].with.where[0].field: ${why}: add "note" there to use it`,
         `steps[0].with.sort: ${why}: add "vat" there to use it`,
@@ -365,14 +386,14 @@ uses:
       expect(errorsOf(compiler.compile(pipeline([read(), each]), { app: report }))).toEqual([
         expect.stringMatching(/^steps\[1\]\.with\.from: \{\{item\.note\}\}: .*has no field "note"/),
       ]);
-      expect(errorsOf(compiler.compile(pipeline([{ id: "save", type: "data.save", with: { type: "Bill", items: [] } }]), { app: report }))).toEqual([
-        "steps[0].with.type: Bill is bills › Bill (uses:): this App only reads it, with data.read",
+      expect(errorsOf(compiler.compile(pipeline([{ id: "save", type: "data.save", with: { type: "bill", items: [] } }]), { app: report }))).toEqual([
+        "steps[0].with.type: bill is bills › bill (uses:): this App only reads it, with data.read",
       ]);
       expect(
-        errorsOf(compiler.compile(pipeline([{ id: "d", type: "data.dedupe", with: { from: [], key: "issuer", againstType: "Bill" } }]), { app: report })),
-      ).toEqual(["steps[0].with.againstType: Bill is bills › Bill (uses:): this App only reads it, with data.read"]);
-      expect(errorsOf(compiler.compile(pipeline([read({ type: "Bills" })]), { app: report }))).toEqual([
-        'steps[0].with.type: "Report" has no type "Bills" (types: Expense; uses: Bill)',
+        errorsOf(compiler.compile(pipeline([{ id: "d", type: "data.dedupe", with: { from: [], key: "issuer", againstType: "bill" } }]), { app: report })),
+      ).toEqual(["steps[0].with.againstType: bill is bills › bill (uses:): this App only reads it, with data.read"]);
+      expect(errorsOf(compiler.compile(pipeline([read({ type: "bills" })]), { app: report }))).toEqual([
+        'steps[0].with.type: "Report" has no type "bills" (types: expense; uses: bill)',
       ]);
       const name = { id: "name", type: "data.map", with: { from: "amount", expression: "$" } };
       expect(errorsOf(compiler.compile(pipeline([name, read({ where: [{ field: "{{name.value}}", op: "eq", value: 1 }] })]), { app: report }))).toEqual([
@@ -381,16 +402,16 @@ uses:
     });
 
     it("isn't watched: an entity trigger on a use is about a type of the App's own", () => {
-      const watch = { title: "Report · Paid", app: "report", trigger: { on: "entity.changed", type: "Bill" }, steps: [{ id: "tell", type: "notify.telegram", with: { text: "x" } }] };
-      expect(errorsOf(compiler.compile(watch, { app: report }))).toEqual(['trigger.type: "Report" has no type "Bill" (types: Expense)']);
+      const watch = { title: "Report · Paid", app: "report", trigger: { on: "entity.changed", type: "bill" }, steps: [{ id: "tell", type: "notify.telegram", with: { text: "x" } }] };
+      expect(errorsOf(compiler.compile(watch, { app: report }))).toEqual(['trigger.type: "Report" has no type "bill" (types: expense)']);
     });
 
     it("an App's changes name a use added, changed or removed", () => {
       const without = AppDefinitionSchema.parse({ ...report, uses: undefined });
-      const changed = AppDefinitionSchema.parse({ ...report, uses: { Bill: { ...report.uses!.Bill, fields: ["issuer"] } } });
-      expect(diffApps(without, report)).toEqual(["use Bill added (bills › Bill)"]);
-      expect(diffApps(report, changed)).toEqual(["use Bill changed"]);
-      expect(diffApps(report, without)).toEqual(["use Bill removed"]);
+      const changed = AppDefinitionSchema.parse({ ...report, uses: { bill: { ...report.uses!.bill, fields: ["issuer"] } } });
+      expect(diffApps(without, report)).toEqual(["use bill added (bills › bill)"]);
+      expect(diffApps(report, changed)).toEqual(["use bill changed"]);
+      expect(diffApps(report, without)).toEqual(["use bill removed"]);
     });
 
     it("its fields are never a recipient or a check's address", () => {
@@ -401,7 +422,7 @@ uses:
         with: { to: "{{item.contact.email}}", subject: "Paid?", body: "Is it paid?" },
       };
       expect(errorsOf(compiler.compile(pipeline([read(), send]), { app: report }))).toEqual([
-        "steps[1].with.to: {{item.contact.email}} can't be a target: Bill comes from another App (uses:); only a field its use lists under mine: ({{item.<field>}} over its items) can be",
+        "steps[1].with.to: {{item.contact.email}} can't be a target: bill comes from another App (uses:); only a field its use lists under mine: ({{item.<field>}} over its items) can be",
       ]);
       const check = { id: "check", type: "http.check", forEach: "{{bills.items}}", with: { url: "{{item.issuer}}" } };
       expect(errorsOf(compiler.compile(pipeline([read(), check]), { app: report }))).toEqual([
@@ -411,16 +432,16 @@ uses:
 
     // M66-T6: a use's fields of mine there may be targets here
     it("a field its use lists under mine: is a recipient or a check's address over its items; the others aren't", () => {
-      const mine = AppDefinitionSchema.parse({ ...report, uses: { Bill: { ...report.uses!.Bill, mine: ["contact.email", "issuer"] } } });
+      const mine = AppDefinitionSchema.parse({ ...report, uses: { bill: { ...report.uses!.bill, mine: ["contact.email", "issuer"] } } });
       const send = { id: "send", type: "email.send", forEach: "{{bills.items}}", with: { to: "{{item.contact.email}}", subject: "Paid?", body: "Is it paid?" } };
       const result = ok(compiler.compile(pipeline([read(), send]), { app: mine }));
       expect(result.policy.provenance).toEqual([expect.objectContaining({ stepId: "send", field: "to", kind: "recipient", source: "item.contact.email" })]);
       ok(compiler.compile(pipeline([read(), { id: "check", type: "http.check", forEach: "{{bills.items}}", with: { url: "{{item.issuer}}" } }]), { app: mine }));
 
       // Not listed under mine:, or not one item's field over its items: still not.
-      const other = { ...send, with: { ...send.with, to: "{{item.dueDate}}" } };
+      const other = { ...send, with: { ...send.with, to: "{{item.due_date}}" } };
       expect(errorsOf(compiler.compile(pipeline([read(), other]), { app: mine }))).toEqual([
-        "steps[1].with.to: {{item.dueDate}} can't be a target: Bill comes from another App (uses:); only a field its use lists under mine: ({{item.<field>}} over its items) can be",
+        "steps[1].with.to: {{item.due_date}} can't be a target: bill comes from another App (uses:); only a field its use lists under mine: ({{item.<field>}} over its items) can be",
       ]);
       const whole = { id: "send", type: "email.send", with: { to: "{{bills.items}}", subject: "Paid?", body: "Is it paid?" } };
       expect(errorsOf(compiler.compile(pipeline([read(), whole]), { app: mine }))).toEqual(expect.arrayContaining([expect.stringMatching(/^steps\[1\]\.with\.to: \{\{bills\.items\}\} can't be a target/)]));
@@ -429,9 +450,9 @@ uses:
     });
 
     it("mine: names only fields the use reads", () => {
-      const result = AppDefinitionSchema.safeParse({ ...report, uses: { Bill: { ...report.uses!.Bill, mine: ["phone"] } } });
+      const result = AppDefinitionSchema.safeParse({ ...report, uses: { bill: { ...report.uses!.bill, mine: ["phone"] } } });
       expect(result.error?.issues.map((i) => `${i.path.join(".")}: ${i.message}`)).toEqual([
-        'uses.Bill.mine.0: "phone" isn\'t one of its fields (issuer, amount, dueDate, contact.email)',
+        'uses.bill.mine.0: "phone" isn\'t one of its fields (issuer, amount, due_date, contact.email)',
       ]);
     });
   });
@@ -497,6 +518,54 @@ uses:
       });
     });
 
+    // M74-T4b2: its fields are acronyms of the samples' keys (jobTitle is job_title), nested ones too
+    it("names its fields by the acronyms of the samples' keys, at every level, money's pair too", () => {
+      const items = [1, 2, 3].map((n) => ({
+        ID: `j-${n}`,
+        jobTitle: `Developer ${n}`,
+        "posted-at": `2026-11-0${n}`,
+        companyInfo: { legalName: `Acme ${n}` },
+        pay: { Amount: 4000 + n, currencyCode: "EUR" },
+      }));
+      const draft = draftType(items);
+      expect(draft).toEqual({
+        mine: false,
+        key: "id",
+        titleField: "job_title",
+        fields: {
+          id: { type: "text", required: true, mine: false },
+          job_title: { type: "text", required: true, mine: false },
+          posted_at: { type: "date", required: true, mine: false },
+          "company_info.legal_name": { type: "text", required: true, mine: false },
+          "pay.amount": { type: "money", required: true, mine: false, currency: "pay.currency_code" },
+          "pay.currency_code": { type: "text", required: true, mine: false },
+        },
+      });
+      // Saved as they are, the samples fill nothing (data.save matches keys exactly): each field says which key to map.
+      const unmapped = checkEntity(draft!, items[0]);
+      expect([unmapped.key, unmapped.rejected]).toEqual([null, true]);
+      expect(unmapped.problems).toEqual([
+        'id isn\'t given: the item has "ID"; map it to id before the save (data.map)',
+        'job_title isn\'t given: the item has "jobTitle"; map it to job_title before the save (data.map)',
+        'posted_at isn\'t given: the item has "posted-at"; map it to posted_at before the save (data.map)',
+        'company_info.legal_name isn\'t given: the item has "companyInfo"; map it to company_info.legal_name before the save (data.map)',
+        'pay.amount isn\'t given: the item has "pay.Amount"; map it to pay.amount before the save (data.map)',
+        'pay.currency_code isn\'t given: the item has "pay.currencyCode"; map it to pay.currency_code before the save (data.map)',
+      ]);
+      // Mapped to its fields, they are taken.
+      for (const item of items) {
+        const mapped = {
+          id: item.ID,
+          job_title: item.jobTitle,
+          posted_at: item["posted-at"],
+          company_info: { legal_name: item.companyInfo.legalName },
+          pay: { amount: item.pay.Amount, currency_code: item.pay.currencyCode },
+        };
+        const checked = checkEntity(draft!, mapped);
+        expect([checked.key, checked.rejected, checked.problems]).toEqual([item.ID, false, []]);
+      }
+    });
+
     it("drafts nothing without items or without a field that tells them apart", () => {
       expect(draftType([])).toBeNull();
       expect(draftType([{ kind: "a" }, { kind: "a" }])).toBeNull();
@@ -508,23 +577,23 @@ uses:
       ...jobSearch,
       icon: "star",
       types: {
-        Job: {
-          ...jobSearch.types.Job,
+        job: {
+          ...jobSearch.types.job,
           fields: {
-            ...Object.fromEntries(Object.entries(jobSearch.types.Job.fields).filter(([name]) => name !== "tech")),
+            ...Object.fromEntries(Object.entries(jobSearch.types.job.fields).filter(([name]) => name !== "tech")),
             salary: { type: "number" },
             rating: { type: "number", mine: true },
           },
         },
-        Company: { key: "name", fields: { name: { type: "text", required: true } } },
+        company: { key: "name", fields: { name: { type: "text", required: true } } },
       },
     });
     expect(diffApps(jobSearch, next)).toEqual([
       "icon: briefcase → star",
-      "Job.tech removed",
-      "Job.salary: money → number",
-      "Job.rating added (number mine)",
-      "type Company added (1 fields)",
+      "job.tech removed",
+      "job.salary: money → number",
+      "job.rating added (number mine)",
+      "type company added (1 fields)",
     ]);
     // M50: its slots.
     const withSlot = { ...jobSearch, needs: { github: { kind: "credential" as const } } };

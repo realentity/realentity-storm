@@ -8,7 +8,7 @@ test("an App's report: tiles, a share and a table, opened from the menu", async 
   const source = `
 title: ${name}
 types:
-  Expense:
+  expense:
     mine: true
     key: title
     fields:
@@ -16,7 +16,7 @@ types:
       amount: { type: number }
       kind: { type: enum, values: [food, travel] }
 pages:
-  - report: Expense
+  - report: expense
     menu: { label: "Spent ${tag}" }
     tiles:
       - { label: Expenses, count: true }
@@ -33,7 +33,7 @@ pages:
     { title: "Dinner", amount: 30, kind: "food" },
     { title: "Train", amount: 45, kind: "travel" },
   ]) {
-    const added = await page.request.post(`/api/apps/${appId}/pages/Expense`, { data: { values } });
+    const added = await page.request.post(`/api/apps/${appId}/pages/expense`, { data: { values } });
     expect(added.status(), await added.text()).toBe(201);
   }
 

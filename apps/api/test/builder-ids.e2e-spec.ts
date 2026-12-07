@@ -10,12 +10,12 @@ import { createTestApp, type TestApp } from "./support/test-app";
 const READING = {
   title: "Reading list",
   icon: "book",
-  types: { Book: { key: "url", titleField: "title", fields: { url: { type: "url", required: true }, title: { type: "text", required: true } } } },
+  types: { book: { key: "url", titleField: "title", fields: { url: { type: "url", required: true }, title: { type: "text", required: true } } } },
 };
 const FILMS = {
   title: "Films",
   icon: "star",
-  types: { Film: { key: "url", titleField: "title", fields: { url: { type: "url", required: true }, title: { type: "text", required: true } } } },
+  types: { film: { key: "url", titleField: "title", fields: { url: { type: "url", required: true }, title: { type: "text", required: true } } } },
 };
 const FEED = {
   title: "Book feed",
@@ -23,7 +23,7 @@ const FEED = {
   policy: { allowedDomains: ["books.example.org"] },
   steps: [
     { id: "feed", type: "http.fetch", with: { url: "https://books.example.org/new.atom" } },
-    { id: "save", type: "data.save", with: { items: "{{feed.items}}", type: "Book" } },
+    { id: "save", type: "data.save", with: { items: "{{feed.items}}", type: "book" } },
   ],
 };
 const edit = (part: string, at: string, value: unknown) =>
@@ -101,7 +101,7 @@ describe("the builder's Apps and pipelines, by id (M72-T10)", () => {
   it("in a chat about an App, another of the user's Apps isn't written whole", async () => {
     const app = await newApp(READING);
     await newApp(FILMS);
-    const films = { ...FILMS, types: { ...FILMS.types, Series: FILMS.types.Film } };
+    const films = { ...FILMS, types: { ...FILMS.types, series: FILMS.types.film } };
     llm.answer(callTools({ name: "create_part", input: { summary: "Series too", kind: "app", changes: "Films", part: films } }), say("Not here."));
     const chat = await aboutApp(app.appId);
     await send(chat.chatId, "Add series to Films.");
@@ -196,12 +196,12 @@ describe("the builder's Apps and pipelines, by id (M72-T10)", () => {
     it("a saved pipeline renamed and changed in the chat isn't checked as it was saved", async () => {
       const { app } = await savedWithFeed();
       llm.answer(
-        edits("Reading list", [{ op: "add", at: "types.Novel", value: READING.types.Book }]),
+        edits("Reading list", [{ op: "add", at: "types.novel", value: READING.types.book }]),
         edits("Book feed", [
           { op: "set", at: "title", value: "New books" },
-          { op: "set", at: "steps.save.with.type", value: "Novel" },
+          { op: "set", at: "steps.save.with.type", value: "novel" },
         ]),
-        edits("Reading list", [{ op: "remove", at: "types.Book" }]),
+        edits("Reading list", [{ op: "remove", at: "types.book" }]),
         say("Novels now."),
         say("Novels now."),
       );
@@ -212,7 +212,7 @@ describe("the builder's Apps and pipelines, by id (M72-T10)", () => {
 
     it("a new App isn't made in a chat about another: it gets a chat of its own, and the draft stays as it was", async () => {
       const { app } = await savedWithFeed();
-      llm.answer(edits("Reading list", [{ op: "add", at: "types.Book.fields.year", value: { type: "number" } }]), say("A year."));
+      llm.answer(edits("Reading list", [{ op: "add", at: "types.book.fields.year", value: { type: "number" } }]), say("A year."));
       const chat = await aboutApp(app.appId);
       const year = lastMessage(await send(chat.chatId, "Add the year.")).appProposal!;
       llm.reset();
@@ -244,7 +244,7 @@ describe("the builder's Apps and pipelines, by id (M72-T10)", () => {
     it("an old-style pipeline proposal of a saved App is a pipeline's, not its draft's", async () => {
       const { app } = await savedWithFeed();
       const chat = await aboutApp(app.appId);
-      llm.answer(edits("Reading list", [{ op: "add", at: "types.Book.fields.year", value: { type: "number" } }]), say("A year."));
+      llm.answer(edits("Reading list", [{ op: "add", at: "types.book.fields.year", value: { type: "number" } }]), say("A year."));
       await send(chat.chatId, "Add the year.");
       llm.answer(callTools({ name: "propose_pipeline", input: { summary: "Other books", changes: null, pipeline: { ...FEED, title: "Other books" } } }), say("Here."), say("Here."));
       const answered = await send(chat.chatId, "And other books.");
@@ -271,7 +271,7 @@ describe("the builder's Apps and pipelines, by id (M72-T10)", () => {
       title: "After the feed",
       app: "reading_list",
       trigger: { on: "run.finished", pipeline: "book_feed" },
-      steps: [{ id: "read", type: "data.read", with: { type: "Book" } }],
+      steps: [{ id: "read", type: "data.read", with: { type: "book" } }],
     });
     await newPipeline(FEED);
     llm.answer(edits("After the feed", [{ op: "add", at: "description", value: "After each feed" }]), say("Described."), say("Described."));
@@ -317,7 +317,7 @@ describe("the builder's Apps and pipelines, by id (M72-T10)", () => {
       await send(chat.chatId, "Call it Reading log.");
       // As saved, though its draft calls it otherwise now: still the draft, gone on with.
       llm.reset();
-      const year = { ...READING, title: "Reading log", types: { Book: { ...READING.types.Book, fields: { ...READING.types.Book.fields, year: { type: "number" } } } } };
+      const year = { ...READING, title: "Reading log", types: { book: { ...READING.types.book, fields: { ...READING.types.book.fields, year: { type: "number" } } } } };
       llm.answer(createApp(year, "Reading list"), say("A year."), say("A year."));
       const asSaved = await send(chat.chatId, "Add the year.");
       expect(results()[0]).toMatchObject({ content: expect.stringContaining("Changed since the draft's last version") as unknown });
@@ -326,7 +326,7 @@ describe("the builder's Apps and pipelines, by id (M72-T10)", () => {
       // Renamed in the designer, not saved: the editor's name is this chat's App too.
       const other = await aboutApp((await newApp({ ...FILMS, title: "Series" })).appId);
       llm.reset();
-      llm.answer(edits("My series", [{ op: "add", at: "types.Film.fields.year", value: { type: "number" } }]), say("A year."), say("A year."));
+      llm.answer(edits("My series", [{ op: "add", at: "types.film.fields.year", value: { type: "number" } }]), say("A year."), say("A year."));
       const editor = JSON.stringify({ ...FILMS, title: "My series" });
       const inEditor = (await agent.post(`/api/builder/chats/${other.chatId}/messages`).send({ text: "Add the year.", editor: { source: editor } }).expect(200)).body as BuilderChatView;
       expect(results()[0].is_error).toBeFalsy();
@@ -338,7 +338,7 @@ describe("the builder's Apps and pipelines, by id (M72-T10)", () => {
       const editor = { source: JSON.stringify({ ...FILMS, title: "Notes" }) };
       llm.answer(
         createApp(READING),
-        edits("Notes", [{ op: "add", at: "types.Film.fields.year", value: { type: "number" } }]),
+        edits("Notes", [{ op: "add", at: "types.film.fields.year", value: { type: "number" } }]),
         say("A year."),
         say("A year."),
       );
@@ -449,7 +449,7 @@ describe("the builder's Apps and pipelines, by id (M72-T10)", () => {
 
   describe("saving a proposal", () => {
     const addYear = async (appId: string) => {
-      llm.answer(edits("Reading list", [{ op: "add", at: "types.Book.fields.year", value: { type: "number" } }]), say("A year."));
+      llm.answer(edits("Reading list", [{ op: "add", at: "types.book.fields.year", value: { type: "number" } }]), say("A year."));
       return send((await aboutApp(appId)).chatId, "Add the year.");
     };
     const message = (res: request.Response) => (res.body as { message: string }).message;
@@ -488,7 +488,7 @@ describe("the builder's Apps and pipelines, by id (M72-T10)", () => {
     llm.answer(proposeApp(READING, []), say("Books."));
     const one = await send(first.chatId, "Agreed.");
     const second = await plannedChat();
-    llm.answer(proposeApp({ ...READING, types: { Novel: READING.types.Book } }, []), say("Novels."));
+    llm.answer(proposeApp({ ...READING, types: { novel: READING.types.book } }, []), say("Novels."));
     const two = await send(second.chatId, "Agreed.");
     expect((await db.client.appDraft.findMany({ where: { status: "open" } })).length).toBe(2);
 

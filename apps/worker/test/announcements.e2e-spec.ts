@@ -71,15 +71,15 @@ describe("examples/apps/announcements.yaml", () => {
     await db.client.app.update({ where: { appId: app.appId }, data: { currentVersionId: version.appVersionId } });
     appId = app.appId;
     const vault = new CredentialVault(db.client, keys);
-    await db.client.dataEntity.create({ data: { appId, type: "Project", key: "acme/tool", value: { repository: "acme/tool" }, mine: { hashtags: "#opensource" } } });
-    const token = vault.sealFor(sealedAt(appId, "Account", "@me@social.test", "token"), TOKEN);
+    await db.client.dataEntity.create({ data: { appId, type: "project", key: "acme/tool", value: { repository: "acme/tool" }, mine: { hashtags: "#opensource" } } });
+    const token = vault.sealFor(sealedAt(appId, "account", "@me@social.test", "token"), TOKEN);
     await db.client.dataEntity.create({
       data: {
         appId,
-        type: "Account",
+        type: "account",
         key: "@me@social.test",
         value: { name: "@me@social.test" },
-        mine: { postUrl: `http://social.test:${mastodon.port}/api/v1/statuses`, token } as unknown as Prisma.InputJsonObject,
+        mine: { post_url: `http://social.test:${mastodon.port}/api/v1/statuses`, token } as unknown as Prisma.InputJsonObject,
       },
     });
     feeds = new Counting("http.fetch", (input) => ({
@@ -113,7 +113,7 @@ describe("examples/apps/announcements.yaml", () => {
 
   const releases = async () =>
     Object.fromEntries(
-      (await db.client.dataEntity.findMany({ where: { appId, type: "Release" }, orderBy: { key: "asc" } })).map((r) => [r.key, { stage: r.stage, ...entityItem(r.value, r.mine) }]),
+      (await db.client.dataEntity.findMany({ where: { appId, type: "release" }, orderBy: { key: "asc" } })).map((r) => [r.key, { stage: r.stage, ...entityItem(r.value, r.mine) }]),
     );
   const run = async () =>
     runner.start(await createVersion(db.client, userId, exampleYaml("announce.yaml"), compiler, { app: definition }), { trigger: "schedule", triggerData: {} });
@@ -162,7 +162,7 @@ describe("examples/apps/announcements.yaml", () => {
   });
 
   it("no account: nothing drafted or posted", async () => {
-    await db.client.dataEntity.deleteMany({ where: { appId, type: "Account" } });
+    await db.client.dataEntity.deleteMany({ where: { appId, type: "account" } });
     await decide(await run());
     expect(draft.calls).toEqual([]);
     expect(mastodon.received).toEqual([]);

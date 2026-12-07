@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { entityValueAt, type AppDefinition, type ReportPage } from "./app";
-import { actionApplies, fieldLabel, groupValue, type AppPageHeader } from "./app-pages";
+import { actionApplies, fieldLabel, groupValue, typeTitle, type AppPageHeader } from "./app-pages";
 import { fieldOf, type ViewIcon, type ViewRow } from "./view";
 
 /**
@@ -66,7 +66,7 @@ export function reportPageOf(app: AppDefinition, typeName: string): ResolvedRepo
   });
   return {
     type: typeName,
-    label: page.menu?.label ?? `${typeName} report`,
+    label: page.menu?.label ?? `${typeTitle(type, typeName)} report`,
     icon: page.menu?.icon ?? "chart",
     date: { field: page.date, label: fieldLabel(type, page.date) },
     periods: page.periods,

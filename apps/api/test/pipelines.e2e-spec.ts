@@ -169,7 +169,7 @@ steps:
       const trips = [
         "title: Trips",
         "types:",
-        "  Trip:",
+        "  trip:",
         "    key: name",
         "    fields:",
         "      name: { type: text, required: true }",
@@ -178,16 +178,16 @@ steps:
       ].join("\n");
       const { appId } = (await agent.post("/api/apps").send({ source: trips }).expect(201)).body as { appId: string };
       try {
-        const changed = ["title: On a trip", "app: trips", "trigger: { on: entity.changed, type: Trip }", "steps:", '  - { id: tell, type: notify.telegram, with: { text: "{{trigger.item.destination}}" } }'].join("\n");
-        // No Trip yet: the example.
+        const changed = ["title: On a trip", "app: trips", "trigger: { on: entity.changed, type: trip }", "steps:", '  - { id: tell, type: notify.telegram, with: { text: "{{trigger.item.destination}}" } }'].join("\n");
+        // No trip yet: the example.
         expect(await triggerOf((await dryRun(changed)).run.runId)).toMatchObject({ key: "example", item: {} });
-        await db.client.dataEntity.create({ data: { appId, type: "Trip", key: "Lisbon", value: { name: "Lisbon", destination: "Lisbon" }, mine: { notes: "window seat" } } });
+        await db.client.dataEntity.create({ data: { appId, type: "trip", key: "Lisbon", value: { name: "Lisbon", destination: "Lisbon" }, mine: { notes: "window seat" } } });
         const { run } = await dryRun(changed);
-        expect(await triggerOf(run.runId)).toMatchObject({ app: "Trips", type: "Trip", key: "Lisbon", item: { destination: "Lisbon", notes: "window seat" }, by: "me" });
+        expect(await triggerOf(run.runId)).toMatchObject({ app: "Trips", type: "trip", key: "Lisbon", item: { destination: "Lisbon", notes: "window seat" }, by: "me" });
 
         // Its last real run's event comes first.
         const saved = (await agent.post("/api/pipelines").send({ source: changed.replace("On a trip", "On a trip, saved") }).expect(201)).body as PipelineDetailView;
-        const event = { app: "Trips", type: "Trip", key: "Porto", item: { name: "Porto", destination: "Porto" }, before: null, changed: ["destination"], by: "pipeline", stage: null };
+        const event = { app: "Trips", type: "trip", key: "Porto", item: { name: "Porto", destination: "Porto" }, before: null, changed: ["destination"], by: "pipeline", stage: null };
         const { userId } = await db.client.pipeline.findUniqueOrThrow({ where: { pipelineId: saved.pipelineId } });
         await db.client.run.create({ data: { userId, pipelineVersionId: saved.current!.pipelineVersionId, trigger: "event", status: "DONE", triggerData: event } });
         const tried = (await agent.post(`/api/pipelines/${saved.pipelineId}/runs`).send({ dryRun: true }).expect(202)).body as { runId: string };

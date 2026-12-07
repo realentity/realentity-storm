@@ -11,7 +11,7 @@ import { createTestApp, type TestApp } from "./support/test-app";
 
 const READING = `title: Reading list
 types:
-  Book:
+  book:
     key: url
     titleField: title
     fields:
@@ -26,19 +26,19 @@ const COLLECT = {
   policy: { allowedDomains: ["books.example.org"] },
   steps: [
     { id: "feed", type: "http.fetch", with: { url: "https://books.example.org/new.atom" } },
-    { id: "save", type: "data.save", with: { items: "{{feed.items}}", type: "Book" } },
+    { id: "save", type: "data.save", with: { items: "{{feed.items}}", type: "book" } },
   ],
 };
-const BY_AUTHOR = { title: "By author", app: "reading_list", steps: [{ id: "books", type: "data.read", with: { type: "Book", sort: "author" } }] };
+const BY_AUTHOR = { title: "By author", app: "reading_list", steps: [{ id: "books", type: "data.read", with: { type: "book", sort: "author" } }] };
 /** Another App that reads the books, with their author. */
 const REPORT = `title: Report
 types:
-  Note:
+  note:
     key: id
     fields: { id: { type: text } }
 uses:
-  Book:
-    from: { app: reading_list, type: Book }
+  book:
+    from: { app: reading_list, type: book }
     fields: [title, author]
 `;
 // M74-T2c1: titles may repeat; what Save refuses is an acronym another has.
@@ -48,7 +48,7 @@ const TAKEN_FEED = { ...COLLECT, acronym: "book_feed" };
 
 const create = (kind: "app" | "pipeline", part: unknown, changes: string | null = null) => callTools({ name: "create_part", input: { summary: "A part", kind, changes, part } });
 const edit = (part: string, edits: unknown[]) => callTools({ name: "edit_part", input: { summary: "A change", part, edits } });
-const removeAuthor = () => edit("Reading list", [{ op: "remove", at: "types.Book.fields.author" }]);
+const removeAuthor = () => edit("Reading list", [{ op: "remove", at: "types.book.fields.author" }]);
 const check = () => callTools({ name: "check", input: {} });
 
 describe("the builder's check", () => {
@@ -110,8 +110,8 @@ describe("the builder's check", () => {
   it("a pipeline whose title makes an acronym another App's pipeline has is saved under a free one, what names it bound to it", async () => {
     await takeName();
     const chat = await plannedChat();
-    const withButton = `${READING}pages:\n  - list: Book\n    actions:\n      - { label: Fetch, run: book_feed }\n`;
-    const after = { title: "By author", app: "reading_list", trigger: { on: "run.finished", pipeline: "book_feed" }, steps: [{ id: "read", type: "data.read", with: { type: "Book" } }] };
+    const withButton = `${READING}pages:\n  - list: book\n    actions:\n      - { label: Fetch, run: book_feed }\n`;
+    const after = { title: "By author", app: "reading_list", trigger: { on: "run.finished", pipeline: "book_feed" }, steps: [{ id: "read", type: "data.read", with: { type: "book" } }] };
     llm.answer(create("app", withButton), create("pipeline", COLLECT), create("pipeline", after), say("The App, its feed and what follows it."));
     const built = await send(chat.chatId, "Agreed.");
     expect(answer(built).appProposal?.check).toEqual({ errors: [], warnings: [] });
@@ -239,11 +239,11 @@ describe("the builder's check", () => {
     expect(llm.requests).toHaveLength(2);
     expect(answer(changed).appProposal?.check).toEqual({
       errors: [],
-      warnings: ['"Report" reads its Book (title, author): it has no field "author"'],
+      warnings: ['"Report" reads its book (title, author): it has no field "author"'],
     });
 
     const asked = (await saveApp(changed).expect(409)).body as AppDraftConflictView;
-    expect(asked).toMatchObject({ changedSince: [], usedBy: [{ app: "Report", use: "Book", fields: ["title", "author"], problems: ['it has no field "author"'] }] });
+    expect(asked).toMatchObject({ changedSince: [], usedBy: [{ app: "Report", use: "book", fields: ["title", "author"], problems: ['it has no field "author"'] }] });
     expect(asked.message).toContain("Other Apps read what saving");
     expect(await db.client.appVersion.count({ where: { appId } })).toBe(1);
     // A yes to one question isn't a yes to the other.
@@ -259,9 +259,9 @@ describe("the builder's check", () => {
     llm.answer(removeAuthor(), say("No author."));
     await send(chat.chatId, "Drop the author.");
     await agent.put(`/api/apps/${appId}`).send({ source: `${READING}      isbn: { type: text }\n` }).expect(200);
-    llm.answer(edit("Reading list", [{ op: "add", at: "types.Book.fields.year", value: { type: "number" } }]), check(), say("The year."));
+    llm.answer(edit("Reading list", [{ op: "add", at: "types.book.fields.year", value: { type: "number" } }]), check(), say("The year."));
     const changed = await send(chat.chatId, "Add the year.");
-    const warnings = [expect.stringMatching(/^Changed since this draft began: the App: .*isbn/) as unknown, expect.stringContaining('"Report" reads its Book') as unknown];
+    const warnings = [expect.stringMatching(/^Changed since this draft began: the App: .*isbn/) as unknown, expect.stringContaining('"Report" reads its book') as unknown];
     expect(answer(changed).appProposal?.check).toEqual({ errors: [], warnings });
     expect(toolResults(llm.last)[0].content).toMatch(/^It fits together\. Nothing was run\.\nFor the user to decide \(say it, change nothing for it\):\n- Changed since/);
 
@@ -310,18 +310,18 @@ describe("the builder's check", () => {
   it("what only a save finds: data that doesn't allow the change, and another pipeline's command", async () => {
     const secret = READING.replace("author: { type: text }", "author: { type: text, encrypted: true }");
     const appId = await install(secret);
-    await db.client.dataEntity.create({ data: { appId, type: "Book", key: "a", value: {}, mine: { author: "sealed" } } });
+    await db.client.dataEntity.create({ data: { appId, type: "book", key: "a", value: {}, mine: { author: "sealed" } } });
     const on = async (definition: object) => {
       const saved = await pipeline(definition);
       await agent.patch(`/api/pipelines/${saved.pipelineId}`).send({ enabled: true }).expect(200);
     };
-    const list = (name: string, command: string) => ({ ...BY_AUTHOR, title: name, trigger: { on: "telegram.command", command }, steps: [{ id: "books", type: "data.read", with: { type: "Book" } }] });
+    const list = (name: string, command: string) => ({ ...BY_AUTHOR, title: name, trigger: { on: "telegram.command", command }, steps: [{ id: "books", type: "data.read", with: { type: "book" } }] });
     await on(list("List books", "books"));
     await on({ ...list("Unrelated", "titles"), app: undefined, steps: COLLECT.steps.slice(0, 1), policy: COLLECT.policy });
 
     const chat = await newChat({ appId });
     llm.answer(
-      edit("Reading list", [{ op: "remove", at: "types.Book.fields.author.encrypted" }]),
+      edit("Reading list", [{ op: "remove", at: "types.book.fields.author.encrypted" }]),
       edit("List books", [{ op: "set", at: "trigger.command", value: "titles" }]),
       say("Done."),
       say("Both need you."),
@@ -329,7 +329,7 @@ describe("the builder's check", () => {
     const changed = await send(chat.chatId, "Don't encrypt the author, and call the command titles.");
     expect(answer(changed).appProposal?.check?.errors).toEqual([
       { path: "", message: expect.stringContaining(`/titles is already "Unrelated"'s command`) as unknown },
-      { path: "Book.author", message: "can't change like this: 1 item has a value. Add a new field instead" },
+      { path: "book.author", message: "can't change like this: 1 item has a value. Add a new field instead" },
     ]);
     await saveApp(changed).expect(409);
     expect(await db.client.appVersion.count({ where: { appId } })).toBe(1);

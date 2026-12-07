@@ -9,7 +9,7 @@ import { createTestApp, type TestApp } from "./support/test-app";
 const OPS = (name: string) => `
 title: ${name}
 types:
-  Incident:
+  incident:
     key: id
     fields: { id: { type: text } }
 needs:
