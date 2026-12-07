@@ -13,7 +13,7 @@ import {
   type AppUsedByView,
   type AppUseView,
 } from "@realentity/storm-shared";
-import { apps as appResources } from "@realentity/storm-db";
+import { appUses, apps as appResources } from "@realentity/storm-db";
 import { BadRequestException, Injectable, NotFoundException } from "@nestjs/common";
 import { PrismaService } from "../database/prisma.service";
 
@@ -52,7 +52,7 @@ export class AppUsesService {
     const apps = await this.installed(userId);
     const app = apps.find((a) => a.appId === appId);
     if (!app) throw new NotFoundException();
-    const rows = await this.prisma.client.appUse.findMany({ where: { appId } });
+    const rows = await appUses.ofApps(this.prisma.client, { userId }, [appId]);
     const identified = identifiedUses(app.definition);
     return Object.entries(app.definition.uses ?? {}).map(([name, use]) => {
       const fits = fitting(use, apps, appId, identified.has(name));
@@ -75,7 +75,7 @@ export class AppUsesService {
   async chosen(userId: string, appId: string, definition: AppDefinition): Promise<Map<string, ChosenUse>> {
     const uses = definition.uses ?? {};
     const found = new Map<string, ChosenUse>();
-    const rows = await this.prisma.client.appUse.findMany({ where: { appId } });
+    const rows = await appUses.ofApps(this.prisma.client, { userId }, [appId]);
     const owners = await this.installed(userId, rows.map((r) => r.sourceAppId));
     const identified = identifiedUses(definition);
     for (const row of rows) {
@@ -104,13 +104,8 @@ export class AppUsesService {
     }
     if (problems.length > 0) throw new BadRequestException({ message: "Some uses can't be filled", errors: problems });
     for (const [name, value] of Object.entries(body)) {
-      if (value === null) await this.prisma.client.appUse.deleteMany({ where: { appId, name } });
-      else
-        await this.prisma.client.appUse.upsert({
-          where: { appId_name: { appId, name } },
-          create: { appId, name, sourceAppId: value.appId, sourceType: value.type },
-          update: { sourceAppId: value.appId, sourceType: value.type },
-        });
+      if (value === null) await appUses.clear(this.prisma.client, { userId }, { appId, name });
+      else await appUses.set(this.prisma.client, { userId }, { appId, name }, value);
     }
     return this.of(userId, appId);
   }
@@ -127,16 +122,16 @@ export class AppUsesService {
     const apps = await this.installed(userId);
     const app = apps.find((a) => a.appId === appId);
     if (!app) return;
-    const rows = await this.prisma.client.appUse.findMany({ where: { appId: { in: apps.map((a) => a.appId) } } });
+    const rows = await appUses.ofApps(this.prisma.client, { userId }, apps.map((a) => a.appId));
     const uses = app.definition.uses ?? {};
     const gone = rows.filter((r) => r.appId === appId && !Object.hasOwn(uses, r.name));
-    if (gone.length > 0) await this.prisma.client.appUse.deleteMany({ where: { appUseId: { in: gone.map((r) => r.appUseId) } } });
+    if (gone.length > 0) await appUses.drop(this.prisma.client, { userId }, gone.map((r) => r.appUseId));
 
     const fill = async (consumer: InstalledApp, name: string, use: AppUse) => {
       if (rows.some((r) => r.appId === consumer.appId && r.name === name)) return;
       const named = fitting(use, apps, consumer.appId, identifiedUses(consumer.definition).has(name)).filter((f) => isNamed(f, use, apps));
       if (named.length === 1)
-        await this.prisma.client.appUse.create({ data: { appId: consumer.appId, name, sourceAppId: named[0].appId, sourceType: named[0].type } });
+        await appUses.add(this.prisma.client, { userId }, { appId: consumer.appId, name }, { appId: named[0].appId, type: named[0].type });
     };
     for (const [name, use] of Object.entries(uses)) if (!before?.uses?.[name]) await fill(app, name, use);
     for (const other of apps) {
@@ -156,7 +151,7 @@ export class AppUsesService {
 
   /** M66-T4: the user's other Apps whose uses this App fills: each use, the type it reads and its fields. */
   async usedBy(userId: string, appId: string): Promise<AppUsedByView[]> {
-    const rows = await this.prisma.client.appUse.findMany({ where: { sourceAppId: appId }, orderBy: { name: "asc" } });
+    const rows = await appUses.readersOf(this.prisma.client, { userId }, appId);
     const consumers = await this.installed(userId, [appId, ...rows.map((r) => r.appId)]);
     const source = consumers.find((a) => a.appId === appId);
     return rows

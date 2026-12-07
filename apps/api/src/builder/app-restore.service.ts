@@ -167,7 +167,7 @@ export class AppRestoreService {
       version: point.appVersion.version,
       dateCreated: point.dateCreated.toISOString(),
       app: diffApps(readAppSource(now), keptAcronym(readAppSource(source), readAppSource(now))),
-      data: await this.apps.dataIssuesOf(appId, readAppSource(now), readAppSource(source)),
+      data: await this.apps.dataIssuesOf(userId, appId, readAppSource(now), readAppSource(source)),
       pipelines: [],
       deleted: [],
       moved: [],

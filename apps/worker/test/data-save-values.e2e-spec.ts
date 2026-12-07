@@ -1,5 +1,5 @@
 import { KeyRing, openField } from "@realentity/storm-crypto";
-import { createPrismaConnection, type PrismaConnection } from "@realentity/storm-db";
+import { ANY_OWNER, createPrismaConnection, type PrismaConnection } from "@realentity/storm-db";
 import { recordFile, storeFile } from "@realentity/storm-files";
 import { acronymFromTitle, isSealed, type SealedValue } from "@realentity/storm-shared";
 import { defaultCatalog } from "@realentity/storm-steps";
@@ -85,7 +85,7 @@ describe("data.save over what pipelines wrote before", () => {
     ) as Promise<Saved>;
   const value = async (key = "c1") =>
     (await db.client.dataEntity.findUniqueOrThrow({ where: { appId_type_key: { appId, type: "case", key } } })).value as Record<string, unknown>;
-  const kept = async () => recordFile(db.client, appId, "case", "report", await storeFile(root, pdfWithText("Report"), "report.pdf", "file"));
+  const kept = async () => recordFile(db.client, ANY_OWNER, appId, "case", "report", await storeFile(root, pdfWithText("Report"), "report.pdf", "file"));
   const onDisk = async () => (await readdir(join(root, "app-files")).catch(() => [])).length;
 
   const whole = async () => {
@@ -130,7 +130,7 @@ describe("data.save over what pipelines wrote before", () => {
 
   it("a value of another kind leaves the one there, and is said; so does a file that isn't this field's", async () => {
     const report = await whole();
-    const other = await recordFile(db.client, appId, "case", "other", await storeFile(root, pdfWithText("Other"), "other.pdf", "file"));
+    const other = await recordFile(db.client, ANY_OWNER, appId, "case", "other", await storeFile(root, pdfWithText("Other"), "other.pdf", "file"));
     const result = await save([{ id: "c1", due: "soon", amount: "a lot", kind: "question", report: other }]);
     expect(result.invalid).toEqual([
       { key: "c1", saved: true, problems: ["due isn't a date (2026-11-03)", "amount isn't a number", "kind isn't one of bug, idea"] },

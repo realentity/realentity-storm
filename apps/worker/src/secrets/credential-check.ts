@@ -1,5 +1,5 @@
 import { type KeyRing, open, openField } from "@realentity/storm-crypto";
-import { type Prisma, type PrismaClient } from "@realentity/storm-db";
+import { ANY_OWNER, dataItems, type PrismaClient } from "@realentity/storm-db";
 import { isSealed } from "@realentity/storm-shared";
 
 export interface CredentialCheck {
@@ -31,9 +31,9 @@ export async function checkCredentials(prisma: PrismaClient, keys: KeyRing): Pro
   }
   // M52: App entities' encrypted fields, by where they are (never their values).
   let opened = 0;
-  for (const row of await prisma.dataEntity.findMany({ select: { type: true, key: true, value: true, mine: true } })) {
+  for (const row of await dataItems.inIdOrder(prisma, ANY_OWNER)) {
     for (const json of [row.value, row.mine]) {
-      for (const [field, value] of Object.entries((json ?? {}) as Prisma.JsonObject)) {
+      for (const [field, value] of Object.entries(json)) {
         if (!isSealed(value)) continue;
         try {
           openField(keys, value);

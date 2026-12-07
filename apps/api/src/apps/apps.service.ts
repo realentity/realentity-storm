@@ -1,4 +1,4 @@
-import { apps as appResources, appTypes, pipelines as pipelineResources, Prisma, unfinishedRuns } from "@realentity/storm-db";
+import { apps as appResources, appTypes, dataItems, pipelines as pipelineResources, Prisma, unfinishedRuns } from "@realentity/storm-db";
 import {
   appMap,
   appParts,
@@ -105,15 +105,10 @@ export class AppsService {
     const drift: AppDriftView[] = [];
     for (const [typeName, type] of Object.entries(definition.types)) {
       if (type.mine) continue;
-      const rows = await this.prisma.client.dataEntity.findMany({
-        where: { appId, type: typeName, removedAt: null },
-        select: { value: true },
-        orderBy: { lastSeenAt: "desc" },
-        take: 1000,
-      });
+      const rows = await dataItems.list(this.prisma.client, { userId }, { appId, type: typeName }, { removed: false, order: "lastSeen", take: 1000 });
       const fields = new Map<string, unknown[]>();
       for (const row of rows) {
-        for (const [name, values] of leafValues(row.value as Item)) {
+        for (const [name, values] of leafValues(row.value)) {
           if (name in type.fields || Object.keys(type.fields).some((f) => name.startsWith(`${f}.`))) continue;
           fields.set(name, [...(fields.get(name) ?? []), ...values]);
         }
@@ -188,7 +183,7 @@ export class AppsService {
       const names = pipelines.map((p) => `"${p.name}"`).join(", ");
       throw new ConflictException(`${names} ${pipelines.length === 1 ? "belongs" : "belong"} to "${app.name}": delete or move ${pipelines.length === 1 ? "it" : "them"} first`);
     }
-    await this.files.removeApp(appId);
+    await this.files.removeApp(userId, appId);
     // M72-T2: its open draft is discarded with it (kept, never deleted), not left as a new App's.
     await this.prisma.client.$transaction(async (tx) => {
       await tx.appDraft.updateMany({ where: { appId, status: "open" }, data: { status: "discarded" } });
@@ -420,11 +415,7 @@ export class AppsService {
     const versions = await appResources.versions.list(this.prisma.client, { userId }, {
       where: { appVersionId: { in: apps.flatMap((a) => (a.currentVersionId ? [a.currentVersionId] : [])) } },
     });
-    const counts = await this.prisma.client.dataEntity.groupBy({
-      by: ["appId", "type"],
-      where: { appId: { in: apps.map((a) => a.appId) }, removedAt: null },
-      _count: { _all: true },
-    });
+    const counts = await dataItems.counts(this.prisma.client, { userId }, apps.map((a) => a.appId), { removed: false });
     return apps.map((app) => {
       const version = versions.find((v) => v.appVersionId === app.currentVersionId);
       const definition = version ? readAppSource(version.source) : undefined;
@@ -436,7 +427,7 @@ export class AppsService {
         version: version?.version ?? null,
         types: Object.keys(definition?.types ?? {}).map((name) => ({
           name,
-          entities: counts.find((c) => c.appId === app.appId && c.type === name)?._count._all ?? 0,
+          entities: counts.find((c) => c.appId === app.appId && c.type === name)?.count ?? 0,
         })),
         pipelines: pipelines.get(app.appId) ?? [],
         example: (app.example as { id?: string } | null)?.id ?? null,
@@ -629,7 +620,7 @@ export class AppsService {
         pipelines: broken,
       };
     }
-    const errors = await this.dataIssuesOf(saved.appId, saved.definition, definition);
+    const errors = await this.dataIssuesOf(userId, saved.appId, saved.definition, definition);
     return errors.length > 0 ? { message: `The data saved in "${saved.title}" doesn't allow this change`, errors } : null;
   }
 
@@ -639,8 +630,8 @@ export class AppsService {
   }
 
   /** M72-T7e: why the saved data of this App doesn't allow a version of it, entities no longer in their source too. Read only. */
-  dataIssuesOf(appId: string, before: AppDefinition, after: AppDefinition): Promise<AppIssue[]> {
-    return dataIssues(before, after, readItems(this.prisma.client, appId));
+  dataIssuesOf(userId: string, appId: string, before: AppDefinition, after: AppDefinition): Promise<AppIssue[]> {
+    return dataIssues(before, after, readItems(this.prisma.client, { userId }, appId));
   }
 
   /**
@@ -668,7 +659,7 @@ export class AppsService {
     // M66-T4: other Apps' uses it would no longer fit: said, and Save asks first.
     const usedBy = app ? await this.usesBrokenBy(userId, app.appId, definition) : [];
     // M72-T7e: what its data doesn't allow: Save refuses it.
-    const data = app && before ? await this.dataIssuesOf(app.appId, before, definition) : [];
+    const data = app && before ? await this.dataIssuesOf(userId, app.appId, before, definition) : [];
     return {
       ok: pipelines.length === 0 && data.length === 0,
       errors: [],
@@ -686,10 +677,10 @@ export class AppsService {
     const definition = version ? readAppSource(version.source) : undefined;
     const dataType: DataType | undefined = definition && Object.hasOwn(definition.types, typeName) ? definition.types[typeName] : undefined;
     if (!app || !definition || !dataType) throw new NotFoundException();
-    const where = { appId, type: typeName, removedAt: query.removed ? { not: null } : null };
+    const [scope, removed] = [{ appId, type: typeName }, { removed: !!query.removed }];
     const [rows, total] = await Promise.all([
-      this.prisma.client.dataEntity.findMany({ where, orderBy: { firstSeenAt: "desc" }, skip: query.offset, take: query.limit }),
-      this.prisma.client.dataEntity.count({ where }),
+      dataItems.list(this.prisma.client, { userId }, scope, { ...removed, order: "firstSeen", skip: query.offset, take: query.limit }),
+      dataItems.count(this.prisma.client, { userId }, scope, removed),
     ]);
     return {
       app: definition.title,
@@ -698,8 +689,8 @@ export class AppsService {
       total,
       entities: rows.map((row) => ({
         key: row.key,
-        value: row.value as Item,
-        mine: row.mine as Item,
+        value: row.value,
+        mine: row.mine,
         firstSeenAt: row.firstSeenAt.toISOString(),
         lastSeenAt: row.lastSeenAt.toISOString(),
         removedAt: row.removedAt?.toISOString() ?? null,

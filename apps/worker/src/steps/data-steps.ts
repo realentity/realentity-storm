@@ -1,4 +1,4 @@
-import { type Prisma, type PrismaClient } from "@realentity/storm-db";
+import { dataItems, type Prisma, type PrismaClient } from "@realentity/storm-db";
 import { canonicalJson, maskSealed, matchesAll, valueAt, type Condition } from "@realentity/storm-shared";
 import { type StepContext, type StepExecutor } from "../runner/step-executor";
 import { type CredentialVault } from "../secrets/credential-vault";
@@ -51,9 +51,7 @@ export class DedupeStep implements StepExecutor {
       if (!this.prisma) throw new Error("data.dedupe against a type needs the database");
       const { appId } = await appType(this.prisma, context, againstType);
       const keys = items.map((item) => valueAt(item, key)).filter((value): value is string => typeof value === "string");
-      const saved = new Set(
-        (await this.prisma.dataEntity.findMany({ where: { appId, type: againstType, key: { in: keys } }, select: { key: true } })).map((e) => e.key),
-      );
+      const saved = new Set(await dataItems.keys(this.prisma, { userId: context.userId }, { appId, type: againstType }, { keys }));
       items = items.filter((item) => !saved.has(valueAt(item, key) as string));
     }
     return { items, duplicates: from.length - items.length };

@@ -1,4 +1,4 @@
-import { apps as appResources, type DataEntity } from "@realentity/storm-db";
+import { apps as appResources, dataItems, type DataItem } from "@realentity/storm-db";
 import {
   actionApplies,
   caselessFields,
@@ -121,7 +121,7 @@ export class AppPagesService {
     const page = reportPageOf(definition, type);
     if (!page) throw new NotFoundException(`"${definition.title}" has no report of ${type}`);
     const days = picked === "all" ? null : (picked ?? page.periods[0]);
-    const entities = await this.prisma.client.dataEntity.findMany({ where: { appId, type }, orderBy: { firstSeenAt: "desc" }, take: MAX_ROWS });
+    const entities = await dataItems.list(this.prisma.client, { userId }, { appId, type }, { order: "firstSeen", take: MAX_ROWS });
     const rows = await this.withTitles(
       userId,
       appId,
@@ -131,7 +131,7 @@ export class AppPagesService {
     );
     const report = reportOf(
       page,
-      rows.map((row, i) => ({ row, stageDates: (entities[i].stageDates ?? {}) as Record<string, string> })),
+      rows.map((row, i) => ({ row, stageDates: entities[i].stageDates })),
       days,
     );
     return { ...header, page, days, ...report };
@@ -139,7 +139,7 @@ export class AppPagesService {
 
   async list(userId: string, appId: string, type: string, query: AppListQueryParsed): Promise<AppListView> {
     const { header, definition } = await this.header(userId, appId, type);
-    const rows = await this.withTitles(userId, appId, definition, type, await this.rows(appId, definition, type));
+    const rows = await this.withTitles(userId, appId, definition, type, await this.rows(userId, appId, definition, type));
     // M65: the rows of the other types the page's sources read; M66: of a use, the chosen App's (none until chosen).
     const read = new Map<string, ViewRow[]>([[type, rows]]);
     const sourced = new Map<string, SourceOf>();
@@ -150,10 +150,10 @@ export class AppPagesService {
       const use = used.get(source.from);
       if (Object.hasOwn(definition.types, source.from)) {
         sourced.set(source.from, { type: definition.types[source.from], title: listPageOf(definition, source.from).title });
-        if (!read.has(source.from)) read.set(source.from, await this.withTitles(userId, appId, definition, source.from, await this.rows(appId, definition, source.from)));
+        if (!read.has(source.from)) read.set(source.from, await this.withTitles(userId, appId, definition, source.from, await this.rows(userId, appId, definition, source.from)));
       } else if (use) {
         sourced.set(source.from, { type: use.type, title: use.title });
-        read.set(source.from, await this.useRows(use));
+        read.set(source.from, await this.useRows(userId, use));
       }
     }
     const listed = listOf(definition, type, rows, query, (from) => read.get(from) ?? [], (from) => sourced.get(from));
@@ -176,7 +176,7 @@ export class AppPagesService {
     if (request.appId) {
       const app = await appResources.tryGet(this.prisma.client, { userId }, { kind: "app", id: request.appId });
       if (!app) throw new NotFoundException();
-      rows = (await this.rows(app.appId, definition, request.type)).filter((r) => !r.removedAt);
+      rows = (await this.rows(userId, app.appId, definition, request.type)).filter((r) => !r.removedAt);
       version = (await appResources.versions.count(this.prisma.client, { userId }, { appId: app.appId })) + 1;
     }
     const sample = rows.length === 0;
@@ -197,22 +197,14 @@ export class AppPagesService {
     };
   }
 
-  private async rows(appId: string, definition: AppDefinition, type: string): Promise<ViewRow[]> {
-    const entities = await this.prisma.client.dataEntity.findMany({
-      where: { appId, type },
-      orderBy: { firstSeenAt: "desc" },
-      take: MAX_ROWS,
-    });
+  private async rows(userId: string, appId: string, definition: AppDefinition, type: string): Promise<ViewRow[]> {
+    const entities = await dataItems.list(this.prisma.client, { userId }, { appId, type }, { order: "firstSeen", take: MAX_ROWS });
     return entities.map((e) => rowOf(e, definition.types[type]));
   }
 
   /** M66: a use's rows: the chosen App's entities of its type that are there, with only the declared fields. */
-  private async useRows(use: ChosenUse): Promise<ViewRow[]> {
-    const entities = await this.prisma.client.dataEntity.findMany({
-      where: { appId: use.appId, type: use.typeName, removedAt: null },
-      orderBy: { firstSeenAt: "desc" },
-      take: MAX_ROWS,
-    });
+  private async useRows(userId: string, use: ChosenUse): Promise<ViewRow[]> {
+    const entities = await dataItems.list(this.prisma.client, { userId }, { appId: use.appId, type: use.typeName }, { removed: false, order: "firstSeen", take: MAX_ROWS });
     return entities.map((e) => {
       const row = rowOf(e, use.type);
       return { ...row, value: declaredOnly(row.value, use.fields) };
@@ -224,7 +216,7 @@ export class AppPagesService {
     const { definition } = await this.current(userId, appId);
     if (!definition.uses || !Object.hasOwn(definition.uses, name)) throw new NotFoundException(`"${definition.title}" has no use "${name}"`);
     const use = (await this.uses.chosen(userId, appId, definition)).get(name);
-    return use ? choicesOf(await this.useRows(use), use.title) : [];
+    return use ? choicesOf(await this.useRows(userId, use), use.title) : [];
   }
 
   /** M33 (M29-T8's, for an App): every key's values, the CHART_SERIES with the highest latest value, named by their entity. */
@@ -248,7 +240,7 @@ export class AppPagesService {
 
   async entity(userId: string, appId: string, type: string, key: string): Promise<AppEntityView> {
     const { header, definition } = await this.header(userId, appId, type);
-    const entity = await this.prisma.client.dataEntity.findUnique({ where: { appId_type_key: { appId, type, key } } });
+    const entity = await dataItems.tryGet(this.prisma.client, { userId }, { appId, type, key });
     if (!entity) throw new NotFoundException();
     const viewed = viewPageOf(definition, type);
     // M55: the related lists' ref filters, filled in like a list's.
@@ -279,17 +271,18 @@ export class AppPagesService {
       row,
       history,
       stage: stages
-        ? { value: current, moves: movesFrom(stages, current!, "me"), dates: entity.stageDates as Record<string, string> }
+        ? { value: current, moves: movesFrom(stages, current!, "me"), dates: entity.stageDates }
         : null,
-      mine: (entity.mine ?? {}) as Record<string, unknown>,
+      mine: entity.mine,
       written: writtenUnder(dataType, page.form, entity.value, entity.mine),
       actions: page.actions.flatMap((action, i) => (actionApplies(action, row.value, entityValueAt) ? [i] : [])),
-      referencedBy: await this.referencedBy(appId, definition, type, key),
+      referencedBy: await this.referencedBy(userId, appId, definition, type, key),
     };
   }
 
   /** M55: the entities of each type that point at this one (a ref field of theirs holding its key), counted. */
   async referencedBy(
+    userId: string,
     appId: string,
     definition: AppDefinition,
     type: string,
@@ -301,7 +294,7 @@ export class AppPagesService {
         .filter(([, f]) => isRefField(f) && f.to === type)
         .map(([f]) => f);
       if (fields.length === 0) continue;
-      const rows = await this.rows(appId, definition, name);
+      const rows = await this.rows(userId, appId, definition, name);
       const count = rows.filter((r) => !r.removedAt && fields.some((f) => pointsAt(fieldOf(r, f), key))).length;
       if (count > 0) found.push({ type: name, label: listPageOf(definition, name).label, count });
     }
@@ -317,10 +310,10 @@ export class AppPagesService {
         if (!f.ref) return f;
         if (Object.hasOwn(uses, f.ref)) {
           const use = used.get(f.ref);
-          return { ...f, values: use ? choicesOf(await this.useRows(use), use.title) : [] };
+          return { ...f, values: use ? choicesOf(await this.useRows(userId, use), use.title) : [] };
         }
         if (!Object.hasOwn(definition.types, f.ref)) return f;
-        const rows = (await this.rows(appId, definition, f.ref)).filter((r) => !r.removedAt);
+        const rows = (await this.rows(userId, appId, definition, f.ref)).filter((r) => !r.removedAt);
         return { ...f, values: choicesOf(rows, listPageOf(definition, f.ref).title) };
       }),
     );
@@ -352,11 +345,11 @@ export class AppPagesService {
     for (const to of new Set(refs.map(([, f]) => f.to!))) {
       if (Object.hasOwn(uses, to)) {
         const use = used.get(to);
-        titles.set(to, new Map(use ? choicesOf(await this.useRows(use), use.title).map((c) => [c.value, c.label]) : []));
+        titles.set(to, new Map(use ? choicesOf(await this.useRows(userId, use), use.title).map((c) => [c.value, c.label]) : []));
         continue;
       }
       const title = listPageOf(definition, to).title;
-      const theirs = await this.rows(appId, definition, to);
+      const theirs = await this.rows(userId, appId, definition, to);
       titles.set(to, new Map(theirs.filter((r) => !r.removedAt).map((r) => [r.key, text(fieldOf(r, title)) ?? r.key])));
     }
     return rows.map((row) => {
@@ -519,7 +512,7 @@ function listSpellings(type: DataType | undefined, field: string, rows: ViewRow[
 }
 
 /** An entity as a row: what pipelines wrote, with the user's fields over it, and its stage. */
-function rowOf(entity: DataEntity, type: DataType): ViewRow {
+function rowOf(entity: DataItem, type: DataType): ViewRow {
   return {
     key: entity.key,
     value: withTextLists(

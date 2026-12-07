@@ -189,7 +189,7 @@ export class BundlesService {
       // M74-T2c1: a file that leaves its acronym out keeps the App's (as a save does): no change of it.
       const changes = existing && app ? diffApps(existing.definition, { ...app, acronym: app.acronym ?? existing.definition.acronym }) : [];
       // M72-T7e: what the saved data doesn't allow: a copy of its own, or the App as it is.
-      const data = existing && app ? await this.apps.dataIssuesOf(existing.appId, existing.definition, app) : [];
+      const data = existing && app ? await this.apps.dataIssuesOf(userId, existing.appId, existing.definition, app) : [];
       items.push({
         kind: "app",
         name,

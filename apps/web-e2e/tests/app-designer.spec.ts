@@ -97,11 +97,14 @@ test("the designer leaves the types alone while the YAML has errors", async ({ p
   await expect(page.getByTestId("add-field")).toHaveCount(0);
 });
 
-/** Drag on the diagram from one state's box to another's: a move made by the user. */
+/**
+ * Drag on the diagram from one state's box to another's: a move made by the user. Aimed at the boxes themselves: the
+ * first state's has "starts here" above it, which would pull the middle of the whole up and off the box.
+ */
 async function drawMove(page: Page, from: string, to: string, nth = 0) {
   const diagram = page.getByTestId("designer-stages").nth(nth);
-  const a = await diagram.locator(`[data-testid="stage-box"][data-state="${from}"]`).boundingBox();
-  const b = await diagram.locator(`[data-testid="stage-box"][data-state="${to}"]`).boundingBox();
+  const a = await diagram.locator(`[data-testid="stage-box"][data-state="${from}"] > rect`).boundingBox();
+  const b = await diagram.locator(`[data-testid="stage-box"][data-state="${to}"] > rect`).boundingBox();
   await page.mouse.move(a!.x + a!.width / 2, a!.y + a!.height / 2);
   await page.mouse.down();
   await page.mouse.move(b!.x + b!.width / 2, b!.y + b!.height / 2, { steps: 5 });
@@ -216,6 +219,7 @@ test("the Bills App made in the designer, as examples/apps/bills.yaml has it", a
   await commit(page, "state-name", "due", 0);
   await commit(page, "state-name", "paid", 1);
   await drawMove(page, "paid", "due");
+  await expect(move(page, "paid", "due")).toHaveAttribute("data-by", "me");
   await expect(page.getByTestId("app-check")).toContainText("No problems");
 
   // M37-T1: its pages, from their defaults.

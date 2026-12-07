@@ -1,5 +1,5 @@
 import { fieldNeedsRewrap, type KeyRing, needsRewrap, rewrap, rewrapField, rewrapIntegration } from "@realentity/storm-crypto";
-import { type Prisma, type PrismaClient } from "@realentity/storm-db";
+import { ANY_OWNER, dataItems, type Prisma, type PrismaClient } from "@realentity/storm-db";
 import { isSealed } from "@realentity/storm-shared";
 
 export interface RotationResult {
@@ -106,40 +106,28 @@ export class KeyRotation {
     // M52: App entities' encrypted fields (AAD: where each belongs), in what pipelines wrote and in what I set.
     let lastEntity: string | undefined;
     for (;;) {
-      const batch = await this.prisma.dataEntity.findMany({
-        where: lastEntity ? { dataEntityId: { gt: lastEntity } } : {},
-        select: { dataEntityId: true, value: true, mine: true },
-        orderBy: { dataEntityId: "asc" },
-        take: KeyRotation.BATCH,
-      });
+      const batch = await dataItems.inIdOrder(this.prisma, ANY_OWNER, { after: lastEntity, take: KeyRotation.BATCH });
       if (batch.length === 0) break;
       for (const row of batch) {
         const [value, mine] = [this.rewrapFields(row.value, toVersion, fromVersions), this.rewrapFields(row.mine, toVersion, fromVersions)];
         if (value.count + mine.count === 0) continue;
         // Only if nobody changed it meanwhile (a pipeline's save, my edit): else it is retried next run.
-        const { count } = await this.prisma.dataEntity.updateMany({
-          where: {
-            dataEntityId: row.dataEntityId,
-            value: { equals: row.value as Prisma.InputJsonValue },
-            mine: { equals: row.mine as Prisma.InputJsonValue },
-          },
-          data: { value: value.json, mine: mine.json },
-        });
-        if (count === 1) rewrapped += value.count + mine.count;
+        const done = await dataItems.updateIf(this.prisma, ANY_OWNER, row.id, row, { value: value.json, mine: mine.json });
+        if (done) rewrapped += value.count + mine.count;
         else skipped += value.count + mine.count;
       }
-      lastEntity = batch[batch.length - 1]?.dataEntityId;
+      lastEntity = batch[batch.length - 1]?.id;
     }
 
     return { rewrapped, skipped, fromVersions: [...fromVersions].sort((a, b) => a - b), toVersion };
   }
 
   private rewrapFields(
-    json: Prisma.JsonValue,
+    json: Record<string, unknown>,
     toVersion: number,
     fromVersions: Set<number>,
   ): { json: Prisma.InputJsonObject; count: number } {
-    const out: Record<string, unknown> = { ...((json ?? {}) as Prisma.JsonObject) };
+    const out: Record<string, unknown> = { ...json };
     let count = 0;
     for (const [field, value] of Object.entries(out)) {
       if (!isSealed(value) || !fieldNeedsRewrap(value, toVersion)) continue;
