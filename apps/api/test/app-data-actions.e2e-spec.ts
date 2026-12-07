@@ -233,6 +233,28 @@ describe("an App's data actions", () => {
     expect(messages(await preview({ kind: "deleteStages", type: "bill" }))).toEqual(expect.arrayContaining([expect.stringMatching(/^Mark paid: /) as string]));
   });
 
+  // M74-T4c: another App's use of what it deletes is said by the type's title, what people read
+  it("is refused while another App's use reads what it deletes, naming the type by its title", async () => {
+    await agent.put(`/api/apps/${appId}`).send({ source: BILLS.replace("  bill:\n    key: id\n", "  bill:\n    title: Invoice\n    key: id\n") }).expect(200);
+    const ledger = `title: Ledger
+uses:
+  invoice:
+    from: { app: bills, type: bill }
+    fields: [vat]
+types:
+  entry:
+    key: id
+    fields:
+      id: { type: text, required: true }
+`;
+    await agent.post("/api/apps").send({ source: ledger }).expect(201);
+    await item("a", { vat: "1" });
+    await pause();
+    expect(messages(await preview({ kind: "deleteField", type: "bill", field: "vat" }))).toEqual(
+      expect.arrayContaining([expect.stringMatching(/^Ledger: reads its Invoice \(vat\)/) as string]),
+    );
+  });
+
   it("a type's items go, with their files; its stage data goes; items move to another stage, a date only where there is none", async () => {
     await item("o1", {}, {}, "old");
     await item("o2", {}, { removedAt: new Date() }, "old");

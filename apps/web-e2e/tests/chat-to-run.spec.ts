@@ -49,5 +49,6 @@ test("from the chat to a run: briefed, proposed, saved, tried and run", async ({
   await expect(page.getByText("DONE").first()).toBeVisible({ timeout: 20_000 });
   await page.goto(`/a/${appId}/release`);
   await expect(page.getByTestId("entity-row")).toHaveCount(2);
-  await expect(page.getByTestId("entity-row").first()).toContainText("new");
+  // M74-T4c: its stage by its title.
+  await expect(page.getByTestId("entity-row").first().getByRole("cell", { name: "New", exact: true })).toHaveCount(1);
 });

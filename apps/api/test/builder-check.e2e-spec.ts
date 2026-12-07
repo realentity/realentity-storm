@@ -239,7 +239,7 @@ describe("the builder's check", () => {
     expect(llm.requests).toHaveLength(2);
     expect(answer(changed).appProposal?.check).toEqual({
       errors: [],
-      warnings: ['"Report" reads its book (title, author): it has no field "author"'],
+      warnings: ['"Report" reads its Book (title, author): it has no field "author"'],
     });
 
     const asked = (await saveApp(changed).expect(409)).body as AppDraftConflictView;
@@ -261,7 +261,7 @@ describe("the builder's check", () => {
     await agent.put(`/api/apps/${appId}`).send({ source: `${READING}      isbn: { type: text }\n` }).expect(200);
     llm.answer(edit("Reading list", [{ op: "add", at: "types.book.fields.year", value: { type: "number" } }]), check(), say("The year."));
     const changed = await send(chat.chatId, "Add the year.");
-    const warnings = [expect.stringMatching(/^Changed since this draft began: the App: .*isbn/) as unknown, expect.stringContaining('"Report" reads its book') as unknown];
+    const warnings = [expect.stringMatching(/^Changed since this draft began: the App: .*isbn/) as unknown, expect.stringContaining('"Report" reads its Book') as unknown];
     expect(answer(changed).appProposal?.check).toEqual({ errors: [], warnings });
     expect(toolResults(llm.last)[0].content).toMatch(/^It fits together\. Nothing was run\.\nFor the user to decide \(say it, change nothing for it\):\n- Changed since/);
 

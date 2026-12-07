@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { loose, looseStateTitle, looseTypeTitle } from "./loose-app";
 import { newPart } from "./naming";
-import { setStateTitle } from "./state-titles";
+import { setStateTitle } from "@realentity/storm-shared";
 
 // M74-T4b2: a new type, field or state is named as people read it; its key is the acronym made from that
 describe("naming a new part (M74-T4b2)", () => {

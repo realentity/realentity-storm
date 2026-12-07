@@ -146,6 +146,8 @@ export interface PageStages {
 
 export interface ResolvedListPage {
   type: string;
+  /** M74-T4c: the type's title, what people read for it ("New Bill", "Delete this Bill?"); `type` is its acronym. */
+  typeTitle: string;
   /** A type of mine (M32): pipelines never write it. */
   mine: boolean;
   /** The form that adds one by hand (M32: a type of mine's; M45: a list with `add`); null: added only by pipelines. */
@@ -172,6 +174,8 @@ export interface ResolvedListPage {
 
 export interface ResolvedViewPage {
   type: string;
+  /** M74-T4c: the type's title, what people read for it ("New Bill", "Delete this Bill?"); `type` is its acronym. */
+  typeTitle: string;
   mine: boolean;
   /** M45: deleted by hand (a type of mine, or one added by hand). */
   remove: boolean;
@@ -260,6 +264,7 @@ export function listPageOf(app: AppDefinition, typeName: string): ResolvedListPa
   const menu = page?.menu;
   return {
     type: typeName,
+    typeTitle: typeTitle(type, typeName),
     mine: type.mine,
     create: addedByHand(app, typeName) ? formFields(app, type, addFieldNames(type, app.pages.find((p): p is FormPage => "form" in p && p.form === typeName))) : null,
     actions: page?.actions ?? [],
@@ -363,6 +368,7 @@ export function viewPageOf(app: AppDefinition, typeName: string): ResolvedViewPa
   const form = app.pages.find((p): p is FormPage => "form" in p && p.form === typeName);
   return {
     type: typeName,
+    typeTitle: typeTitle(type, typeName),
     mine: type.mine,
     remove: addedByHand(app, typeName),
     stages: type.stages

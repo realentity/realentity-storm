@@ -6,6 +6,7 @@ import {
   removeState,
   renameState,
   setInitialState,
+  setStateTitle,
   setStageEdge,
   stageEdges,
 } from "./app-stages";
@@ -137,5 +138,34 @@ describe("the stages diagram's edits (M35-T3)", () => {
     );
     expect(valid(edited).states).toEqual(["new", "done"]);
     expect(removeStages(edited, "job")).toBe(plain);
+  });
+});
+
+// M74-T4c: a rename of a state is its title (its acronym never changes), kept with it when the designer renames a new one
+describe("a state's title (M74-T4c)", () => {
+  it("sets, changes and removes a state's own title; titles goes with the last", () => {
+    const titled = setStateTitle(SOURCE, "job", "new", "To look at");
+    expect(valid(titled).titles).toEqual({ new: "To look at" });
+    expect(titled).toContain("titles: { new: To look at }");
+    const both = setStateTitle(setStateTitle(titled, "job", "applied", "Sent"), "job", "new", "Fresh");
+    expect(valid(both).titles).toEqual({ new: "Fresh", applied: "Sent" });
+    expect(valid(both).states).toEqual(["new", "skipped", "applied", "interview"]);
+    const back = setStateTitle(setStateTitle(both, "job", "new", ""), "job", "applied", "  ");
+    expect(valid(back).titles).toBeUndefined();
+    expect(back).not.toContain("titles");
+  });
+
+  it("refuses a title for a state the type hasn't, or a type without stages", () => {
+    expect(() => setStateTitle(SOURCE, "job", "lost", "Lost")).toThrow("job has no state lost");
+    expect(() => setStateTitle(SOURCE.replace(/ {4}stages:[\s\S]*?(?= {4}fields:)/, ""), "job", "new", "x")).toThrow("job has no stages");
+  });
+
+  it("keeps a state's title when it is renamed, and drops it when it is removed", () => {
+    const titled = setStateTitle(setStateTitle(SOURCE, "job", "new", "To look at"), "job", "skipped", "Passed");
+    expect(valid(renameState(titled, "job", "new", "fresh")).titles).toEqual({ fresh: "To look at", skipped: "Passed" });
+    expect(valid(removeState(titled, "job", "skipped")).titles).toEqual({ new: "To look at" });
+    const gone = removeState(setStateTitle(SOURCE, "job", "skipped", "Passed"), "job", "skipped");
+    expect(valid(gone).titles).toBeUndefined();
+    expect(gone).not.toContain("titles");
   });
 });

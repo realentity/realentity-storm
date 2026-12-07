@@ -100,7 +100,7 @@ export class ExamplesService {
       const what = use.use.help ? `Choose where "${use.name}" comes from: ${use.use.help}` : `Choose where "${use.name}" comes from`;
       const label = use.use.optional ? `${what} (optional)` : what;
       const stale = use.source && use.problems.length > 0;
-      const note = stale ? { note: `${use.source!.app} › ${use.source!.type} no longer fits: ${use.problems.join("; ")}` } : {};
+      const note = stale ? { note: `${use.source!.app} › ${use.source!.typeTitle} no longer fits: ${use.problems.join("; ")}` } : {};
       // An optional one not chosen doesn't hold the App back.
       const done = use.source === null ? use.use.optional === true : !stale;
       return { label, done, link: `/apps/${appId}#uses`, ...note };

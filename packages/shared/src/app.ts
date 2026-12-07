@@ -1660,6 +1660,8 @@ export interface AppUseSourceView {
   /** The App's name now. */
   app: string;
   type: string;
+  /** M74-T4c: the type's title, what people read; `type` is its acronym. */
+  typeTitle: string;
 }
 
 /** M66: a use of another App's type, and which of the user's Apps fills it. */
@@ -1673,6 +1675,8 @@ export interface AppUseView {
   /** Its local name in the App. */
   name: string;
   use: AppUse;
+  /** M74-T4c: the type its `from` names, by its title (in the user's App of that acronym; else made from the acronym). */
+  fromTitle: string;
   /** What fills it; null: not chosen yet (its pipelines can't read it). */
   source: AppUseSourceView | null;
   /** Why what fills it no longer fits (a field removed or encrypted since); empty: it fits. */
@@ -1697,6 +1701,8 @@ export interface AppUsedByView {
   app: string;
   use: string;
   type: string;
+  /** M74-T4c: the type's title, what people read; `type` is its acronym. */
+  typeTitle: string;
   fields: string[];
   problems?: string[];
 }

@@ -11,15 +11,19 @@ export const HELP = {
 
   // Types and fields.
   typeName: "The type's acronym: snake_case (job_offer). Pipelines save and read it by this name (data.save, data.read).",
-  typeTitle: "The type's title, what people read. By default made from its acronym (job_offer: Job offer).",
+  typeTitle: "The type's title, what people read. By default made from its acronym (job_offer: Job offer). Renaming the type is changing this.",
+  typeNameSaved:
+    "The type's acronym, as pipelines save and read it. Saved, it never changes: rename the type by its title. To key it another way, add a new type and move its entities there.",
   typeMine: "Mine: you add, change and delete its entities on its pages; pipelines only read them.",
   typeKey: "The field that tells one entity from another. A pipeline saving the same key again updates that entity instead of adding one.",
   typeTitleField: "The field that names an entity (titleField): the link on its list, the heading of its page. By default its key.",
   typeDescription: "What one of them is, in a sentence. The builder reads it when it drafts pipelines or changes the type.",
   newType: "A new type's name, as people read it (Job offer); its acronym is made from it (job_offer).",
-  fieldName: "The field's acronym, as pipelines write it: snake_case (due_date). Renaming it renames it on the App's pages too.",
+  fieldName: "The field's acronym, as pipelines write it: snake_case (due_date). Until the App is saved with it, renaming it renames it on the App's pages too.",
+  fieldNameSaved:
+    "The field's acronym, as pipelines write it. Saved, it never changes: rename the field by its label. To key it another way, add a new field and copy the values over with the App's data actions, then remove this one.",
   fieldKind: "How its value is read and shown: text, long text, a number, money, a date, a link, an email, yes/no, a choice, a list.",
-  fieldLabel: "Its name on the pages. Left empty, it is made from the field's name (dueDate → Due date).",
+  fieldLabel: "Its title, what people read on the pages. Left empty, it is made from the field's acronym (due_date: Due date). Renaming the field is changing this.",
   fieldRequired: "Required: a pipeline's save without it is refused, so every entity has it.",
   fieldMine: "Mine: you set it on the entity's page; pipelines never write it (your notes, a rating, a choice of yours).",
   fieldRef:
@@ -37,8 +41,9 @@ export const HELP = {
 
   // Stages.
   stageField: "The field that holds where each entity is. It is a choice of the states below; pipelines and you move it along the arrows.",
-  stateName: "A state's acronym: snake_case (in_review). Renaming it renames it in its moves and on the pages.",
-  stateTitle: "The state's title, what people read on its pages and buttons. By default made from its acronym (in_review: In review).",
+  stateName: "A state's acronym: snake_case (in_review). Until the App is saved with it, renaming it renames it in its moves and on the pages.",
+  stateNameSaved: "A state's acronym, as entities hold it. Saved, it never changes: rename the state by its title.",
+  stateTitle: "The state's title, what people read on its pages and buttons. By default made from its acronym (in_review: In review). Renaming the state is changing this.",
   newState: "A new state's name, as people read it (In review); its acronym is made from it (in_review). Draw a move to it by dragging from another state.",
   moveFrom: "The state the move starts from.",
   moveTo: "The state the move goes to.",

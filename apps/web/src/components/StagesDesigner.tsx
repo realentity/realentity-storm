@@ -5,6 +5,7 @@ import {
   removeStages,
   removeState,
   renameState,
+  setStateTitle,
   setInitialState,
   setStageEdge,
   setStagesProperty,
@@ -30,7 +31,7 @@ import {
 import { useEffect, useRef, useState, type PointerEvent, type ReactNode } from "react";
 import { looseStateTitle, looseTypeTitle, text, type LooseApp, type LooseType } from "../lib/loose-app";
 import { newPart } from "../lib/naming";
-import { setStateTitle } from "../lib/state-titles";
+import { NOTHING_SAVED, ownTitle, type SavedParts } from "../lib/saved-parts";
 import { HELP } from "../lib/help";
 import { Issues } from "./AppIssues";
 import { Help } from "./Help";
@@ -62,12 +63,15 @@ export function StagesDesigner({
   onLine,
   onEdit,
   editable,
+  saved = NOTHING_SAVED,
 }: Readonly<{
   app: LooseApp;
   issues: AppIssue[];
   onLine: (line: number) => void;
   onEdit: (edit: DesignerEdit) => void;
   editable: boolean;
+  /** M74-T4c: what the saved App has: a saved state is renamed by its title, its acronym never changes. */
+  saved?: SavedParts;
 }>) {
   return (
     <div className="card-body d-flex flex-column gap-4" data-testid="stages-tab">
@@ -88,6 +92,7 @@ export function StagesDesigner({
             onLine={onLine}
             onEdit={onEdit}
             editable={editable}
+            saved={saved}
           />
         ) : (
           <div key={name} className="d-flex align-items-center gap-2">
@@ -113,6 +118,7 @@ function TypeStages({
   onLine,
   onEdit,
   editable,
+  saved,
 }: Readonly<{
   name: string;
   type: LooseType;
@@ -120,6 +126,7 @@ function TypeStages({
   onLine: (line: number) => void;
   onEdit: (edit: DesignerEdit) => void;
   editable: boolean;
+  saved: SavedParts;
 }>) {
   const stages = type.stages!;
   const edges = stageEdges(stages.moves);
@@ -298,24 +305,24 @@ function TypeStages({
         {stages.states.map((state, i) => (
           <div key={state} className="d-flex align-items-center gap-1 border rounded px-1 py-1" data-testid="state">
             <CommitInput
-              value={state}
-              className="form-control form-control-sm border-0"
-              valid={(v) => TYPE_NAME.test(v)}
-              onCommit={(to) => onEdit((s) => renameState(s, name, state, to))}
-              disabled={!editable}
-              ariaLabel={`State ${state}`}
-              help={HELP.stateName}
-              testId="state-name"
-            />
-            <CommitInput
               value={stages.titles[state] ?? ""}
               className="form-control form-control-sm border-0"
               placeholder={titleFromAcronym(state)}
-              onCommit={(v) => onEdit((s) => setStateTitle(s, name, state, v))}
+              onCommit={(v) => onEdit((s) => setStateTitle(s, name, state, ownTitle(v, titleFromAcronym(state)) ?? ""))}
               disabled={!editable}
               ariaLabel={`State ${state}'s title`}
               help={HELP.stateTitle}
               testId="state-title"
+            />
+            <CommitInput
+              value={state}
+              className="form-control form-control-sm border-0 font-monospace text-secondary"
+              valid={(v) => TYPE_NAME.test(v)}
+              onCommit={(to) => onEdit((s) => renameState(s, name, state, to))}
+              disabled={!editable || saved.states.has(`${name}:${state}`)}
+              ariaLabel={`State ${state}`}
+              help={saved.states.has(`${name}:${state}`) ? HELP.stateNameSaved : HELP.stateName}
+              testId="state-name"
             />
             {editable && (
               <>

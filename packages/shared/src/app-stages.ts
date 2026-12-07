@@ -82,6 +82,10 @@ export function renameState(source: string, type: string, from: string, to: stri
     const states = statesOf(document, type);
     if (states.items.some((s) => scalarValue(s) === to)) throw new Error(`${type} already has ${to}`);
     renameIn(states, from, to);
+    // M74-T4c: its own title with it.
+    const titles = stages.get("titles", true);
+    const titled = isMap(titles) ? titles.items.find((pair) => isScalar(pair.key) && pair.key.value === from) : undefined;
+    if (titled && isScalar(titled.key)) titled.key.value = to;
     if (stages.get("initial") === from) stages.set("initial", to);
     for (const move of movesOf(stages)) {
       const fromNode = move.get("from", true);
@@ -105,6 +109,7 @@ export function removeState(source: string, type: string, state: string): string
     const stages = stagesOf(document, type);
     const states = statesOf(document, type);
     states.items = states.items.filter((s) => scalarValue(s) !== state);
+    dropTitle(stages, state);
     if (stages.get("initial") === state) {
       const first = scalarValue(states.items[0]);
       if (first !== undefined) stages.set("initial", first);
@@ -125,6 +130,37 @@ export function removeState(source: string, type: string, state: string): string
       return !noFrom && !(isSeq(toNode) && toNode.items.length === 0);
     });
   });
+}
+
+/**
+ * M74-T4b2, T4c: a state's own title in its stage's `titles` (what people read for it: a rename of the state is this,
+ * its acronym never changes); empty removes it, and `titles` when none is left.
+ */
+export function setStateTitle(source: string, type: string, state: string, title: string): string {
+  return editAppSource(source, (document) => {
+    const stages = stagesOf(document, type);
+    if (!statesOf(document, type).items.some((s) => scalarValue(s) === state)) throw new Error(`${type} has no state ${state}`);
+    const value = title.trim();
+    if (!value) {
+      dropTitle(stages, state);
+      return;
+    }
+    const held = stages.get("titles", true);
+    const titles: YAMLMap = isMap(held) ? held : document.createNode({});
+    if (!isMap(held)) {
+      titles.flow = true;
+      stages.set("titles", titles);
+    }
+    titles.set(state, value);
+  });
+}
+
+/** A state's own title gone, and `titles` when none is left. */
+function dropTitle(stages: YAMLMap, state: string): void {
+  const titles = stages.get("titles", true);
+  if (!isMap(titles)) return;
+  titles.delete(state);
+  if (titles.items.length === 0) stages.delete("titles");
 }
 
 export function setInitialState(source: string, type: string, state: string): string {

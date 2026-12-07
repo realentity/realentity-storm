@@ -32,6 +32,8 @@ export interface ReportMeasure {
 
 export interface ResolvedReportPage {
   type: string;
+  /** M74-T4c: the type's title, what people read for it; `type` is its acronym. */
+  typeTitle: string;
   label: string;
   icon: ViewIcon;
   date: { field: string; label: string };
@@ -66,6 +68,7 @@ export function reportPageOf(app: AppDefinition, typeName: string): ResolvedRepo
   });
   return {
     type: typeName,
+    typeTitle: typeTitle(type, typeName),
     label: page.menu?.label ?? `${typeTitle(type, typeName)} report`,
     icon: page.menu?.icon ?? "chart",
     date: { field: page.date, label: fieldLabel(type, page.date) },

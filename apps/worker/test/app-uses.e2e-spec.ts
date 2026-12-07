@@ -114,7 +114,7 @@ describe("data.read through a use (M66)", () => {
     expect((await read()).count).toBe(2);
     const owner = await db.client.appVersion.create({ data: { appId: billsId, version: 2, definition: {}, source: BILLS.replace("      amount: { type: money }\n", "") } });
     await db.client.app.update({ where: { appId: billsId }, data: { currentVersionId: owner.appVersionId } });
-    await expect(read()).rejects.toThrow('Bills › bill no longer fits bill: it has no field "amount"');
+    await expect(read()).rejects.toThrow('Bills › Bill no longer fits bill: it has no field "amount"');
   });
 
   it("reads the chosen App's entities with only the declared fields, my fields and the stage among them", async () => {
@@ -193,11 +193,11 @@ describe("data.read through a use (M66)", () => {
       await db.client.app.update({ where: { appId: billsId }, data: { currentVersionId: version.appVersionId } });
     };
     await change(BILLS.replace("      due_date: { type: date }\n", ""));
-    await expect(read()).rejects.toThrow('Bills › bill no longer fits bill: it has no field "due_date". Choose again on Report\'s page');
+    await expect(read()).rejects.toThrow('Bills › Bill no longer fits bill: it has no field "due_date". Choose again on Report\'s page');
     await change(BILLS.replace("note: { type: longtext, mine: true }", "note: { type: longtext, mine: true, encrypted: true }"));
-    await expect(read()).rejects.toThrow("Bills › bill no longer fits bill: note is encrypted");
+    await expect(read()).rejects.toThrow("Bills › Bill no longer fits bill: note is encrypted");
     await change(BILLS.replace("  bill:", "  invoice:"));
-    await expect(read()).rejects.toThrow("Bills › bill no longer fits bill: it has no type bill any more");
+    await expect(read()).rejects.toThrow("Bills › Bill no longer fits bill: it has no type bill any more");
   });
 
   it("a use a ref of the App points at, without the chosen type's key among its fields: doesn't fit, refused", async () => {
@@ -205,7 +205,7 @@ describe("data.read through a use (M66)", () => {
     const withRef = REPORT.replace("fields: { id: { type: text } }", "fields: { id: { type: text }, bill: { type: ref, to: bill } }");
     const version = await db.client.appVersion.create({ data: { appId: reportId, version: 2, definition: {}, source: withRef } });
     await db.client.app.update({ where: { appId: reportId }, data: { currentVersionId: version.appVersionId } });
-    await expect(read()).rejects.toThrow("Bills › bill no longer fits bill: its key bill_key isn't among the fields read (a ref holds it)");
+    await expect(read()).rejects.toThrow("Bills › Bill no longer fits bill: its key bill_key isn't among the fields read (a ref holds it)");
     const keyed = await db.client.appVersion.create({ data: { appId: reportId, version: 3, definition: {}, source: withRef.replace("fields: [issuer,", "fields: [bill_key, issuer,") } });
     await db.client.app.update({ where: { appId: reportId }, data: { currentVersionId: keyed.appVersionId } });
     expect((await read()).items.map((i) => String(i.bill_key)).sort()).toEqual(["power-11", "water-11"]);
@@ -262,7 +262,7 @@ steps:
     const runId = await runner.start(versionId, { trigger: "manual" });
     expect(await runner.advance(runId)).toBe("FAILED");
     const failed = await db.client.step.findFirstOrThrow({ where: { runId, stepKey: "bills" } });
-    expect(failed.error).toContain("Bills › bill no longer fits bill: email isn't a field of mine there (typed by me)");
+    expect(failed.error).toContain("Bills › Bill no longer fits bill: email isn't a field of mine there (typed by me)");
     expect(sent).toHaveLength(1);
     await db.client.run.deleteMany();
     await db.client.pipeline.deleteMany();
