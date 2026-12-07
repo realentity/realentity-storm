@@ -20,7 +20,7 @@ test("the Bills App's list: months, totals, unpaid, due badges and paid on the r
   };
   const month = day(0).slice(0, 7);
   const bill = (key: string, issuer: string, amount: number, dueDate: string) =>
-    `{ billKey: "${key}", issuer: ${issuer}, issuerKey: ${issuer.toLowerCase()}.test, amount: ${amount}, currency: BGN, dueDate: "${dueDate}", month: "${month}-01", from: "billing@x.test", subject: Bill, messageId: "<${key}>" }`;
+    `{ bill_key: "${key}", issuer: ${issuer}, issuer_key: ${issuer.toLowerCase()}.test, amount: ${amount}, currency: BGN, due_date: "${dueDate}", month: "${month}-01", from: "billing@x.test", subject: Bill, message_id: "<${key}>" }`;
   const reader = await createPipeline(
     page,
     `title: ${unique("Bill reader")}
