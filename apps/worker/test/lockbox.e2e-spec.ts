@@ -15,7 +15,7 @@ import { ReadStep } from "../src/steps/entity-steps";
 import { HttpFetchStep, HttpRequestStep } from "../src/steps/http-steps";
 import { MapStep } from "../src/steps/map-alert-steps";
 import { createVersion } from "./support/test-steps";
-import { createRow, keepTypes, typeIdOf } from "./support/type-ids";
+import { createRow, keepTypes, placeOf, typeIdOf } from "./support/type-ids";
 
 jest.setTimeout(60_000);
 
@@ -128,7 +128,7 @@ describe("Lockbox sync", () => {
             project: "Acme",
             ...fields,
             ...(secret
-              ? { secret: vault.sealFor(sealedAt(app.appId, "entry", key, "secret"), secret) as unknown as Prisma.InputJsonObject }
+              ? { secret: vault.sealFor(sealedAt({ ...(await placeOf(db.client, app.appId, "entry", "secret")), key }), secret) as unknown as Prisma.InputJsonObject }
               : {}),
           },
         },

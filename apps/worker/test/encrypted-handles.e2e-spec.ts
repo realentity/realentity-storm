@@ -1,18 +1,18 @@
 import { KeyRing, payloadHash } from "@realentity/storm-crypto";
 import { createPrismaConnection, type Prisma, type PrismaConnection } from "@realentity/storm-db";
-import { acronymFromTitle, readAppSource, sealedAt, sealedToken } from "@realentity/storm-shared";
+import { acronymFromTitle, credentialAt, isSealed, readAppSource, sealedAt, sealedToken } from "@realentity/storm-shared";
 import { TestEnvironment } from "@realentity/storm-testing";
 import { createServer, type Server } from "node:http";
 import { type AddressInfo, BlockList } from "node:net";
 import { PipelineRunner } from "../src/runner/pipeline-runner";
-import { ExecutorRegistry } from "../src/runner/step-executor";
+import { ExecutorRegistry, NO_ATTENTION, type StepContext } from "../src/runner/step-executor";
 import { CredentialVault } from "../src/secrets/credential-vault";
 import { ReadStep } from "../src/steps/entity-steps";
 import { transformsReady } from "../src/secrets/transforms";
 import sodium from "libsodium-wrappers";
 import { HttpRequestStep } from "../src/steps/http-steps";
 import { catalog, compiler, Counting, createVersion } from "./support/test-steps";
-import { createRow, keepTypes, typeIdOf } from "./support/type-ids";
+import { createRow, keepTypes, placeOf, saveRow, typeIdOf } from "./support/type-ids";
 
 jest.setTimeout(60_000);
 
@@ -103,7 +103,7 @@ describe("encrypted fields sent by http.request", () => {
     await db.client.app.update({ where: { appId: app.appId }, data: { currentVersionId: version.appVersionId } });
     await keepTypes(db.client, app.appId);
     const vault = new CredentialVault(db.client, keys);
-    const sealed = vault.sealFor(sealedAt(app.appId, "secret", "DEPLOY_TOKEN", "value"), SECRET);
+    const sealed = vault.sealFor(sealedAt({ ...(await placeOf(db.client, app.appId, "secret", "value")), key: "DEPLOY_TOKEN" }), SECRET);
     await createRow(db.client, {
       data: {
         appId: app.appId,
@@ -166,7 +166,7 @@ describe("encrypted fields sent by http.request", () => {
     await db.client.app.update({ where: { appId: app.appId }, data: { currentVersionId: version.appVersionId } });
     await keepTypes(db.client, app.appId);
     const vault = new CredentialVault(db.client, keys);
-    const sealed = vault.sealFor(sealedAt(app.appId, "secret", "DEPLOY_TOKEN", "value"), SECRET);
+    const sealed = vault.sealFor(sealedAt({ ...(await placeOf(db.client, app.appId, "secret", "value")), key: "DEPLOY_TOKEN" }), SECRET);
     await createRow(db.client, {
       data: {
         appId: app.appId,
@@ -238,10 +238,49 @@ steps:
     expect(JSON.stringify(await db.client.step.findMany({ where: { runId } }))).not.toContain(SECRET);
   });
 
+  // M57, M74-T5b3: data.read gives a credential field as a handle, its credential's id sealed for its data item and field
+  // (by their ids), never the id itself.
+  it("reads a credential field as a handle sealed for its data item and field", async () => {
+    const source = `title: Owners
+types:
+  owner:
+    key: name
+    mine: true
+    fields:
+      name: { type: text, required: true }
+      token: { type: credential, for: api.github.com }
+`;
+    const app = await db.client.app.create({ data: { userId, name: "Owners", acronym: "owners" } });
+    const version = await db.client.appVersion.create({ data: { appId: app.appId, version: 1, definition: {}, source } });
+    await db.client.app.update({ where: { appId: app.appId }, data: { currentVersionId: version.appVersionId } });
+    await keepTypes(db.client, app.appId);
+    const credentialId = "0b7e3c2a-1f4d-4c1e-9a7b-2d5e6f708192";
+    await saveRow(db.client, app.appId, "owner", { key: "acme", value: { name: "acme" }, mine: { token: credentialId } });
+    const context: StepContext = {
+      runId: "00000000-0000-4000-8000-000000000001",
+      userId,
+      pipelineId: "00000000-0000-4000-8000-000000000002",
+      stepId: "s",
+      stepKey: "k",
+      itemIndex: null,
+      dryRun: false,
+      app: "owners",
+      appId: app.appId,
+      recordUsage: () => undefined,
+      attention: NO_ATTENTION,
+    };
+    const read = (await new ReadStep(db.client, new CredentialVault(db.client, keys)).execute(catalog.get("data.read")!.input.parse({ type: "owner" }), context)) as {
+      items: { token?: unknown }[];
+    };
+    const handle = read.items[0].token;
+    expect(JSON.stringify(read)).not.toContain(credentialId);
+    expect(isSealed(handle) && handle.$sealed.at).toBe(credentialAt({ ...(await placeOf(db.client, app.appId, "owner", "token")), key: "acme" }));
+  });
+
   it("refuses a value that holds a {{cred:…}} reference: it never brings a credential in", async () => {
     api.received = [];
     const vault = new CredentialVault(db.client, keys);
-    const handle = vault.sealFor(sealedAt("app", "secret", "X", "value"), "x{{cred:github}}");
+    const handle = vault.sealFor(sealedAt({ typeId: "type", key: "X", fieldId: "value" }), "x{{cred:github}}");
     const resolve = () => Promise.resolve([{ address: "127.0.0.1", family: 4 }]);
     const step = new HttpRequestStep({ resolve, blocked: new BlockList() }, vault);
     const input = catalog

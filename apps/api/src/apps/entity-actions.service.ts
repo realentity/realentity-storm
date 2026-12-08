@@ -79,7 +79,7 @@ export class EntityActionsService {
     const entity = await this.held(userId, typeId, key);
     const allowed = viewPageOf(app, typeName).form.map((f) => f.field);
     const checked = this.sealed(
-      appId,
+      ids,
       typeName,
       key,
       type,
@@ -102,7 +102,7 @@ export class EntityActionsService {
         canonicalJson(comparableSealed(entityValueAt(before, f) ?? null)) !==
         canonicalJson(comparableSealed(entityValueAt(after, f) ?? null)),
     );
-    if (changed.length > 0) await this.tell(userId, appId, app, typeName, key, after, before, changed, null);
+    if (changed.length > 0) await this.tell(userId, appId, ids, app, typeName, key, after, before, changed, null);
   }
 
   /** Moves its stage, as a move by: [me] allows; the date it first reached a state is kept. */
@@ -111,7 +111,7 @@ export class EntityActionsService {
   }
 
   private async moveHeld(userId: string, appId: string, typeName: string, key: string, to: string): Promise<void> {
-    const { app, type, typeId } = await this.app(userId, appId, typeName);
+    const { app, type, ids, typeId } = await this.app(userId, appId, typeName);
     const stages = type.stages;
     if (!stages) throw new NotFoundException(`${typeName} has no stages`);
     const entity = await this.held(userId, typeId, key);
@@ -123,7 +123,7 @@ export class EntityActionsService {
     const before = this.item(type, entity);
     await dataItems.update(this.prisma.client, { userId }, entity.id, { stage: to, stageDates });
     const after = this.item(type, { ...entity, stage: to });
-    await this.tell(userId, appId, app, typeName, key, after, before, [stages.field], { from, to });
+    await this.tell(userId, appId, ids, app, typeName, key, after, before, [stages.field], { from, to });
   }
 
   /**
@@ -158,7 +158,7 @@ export class EntityActionsService {
     const now = new Date();
     const existing = await dataItems.tryGet(this.prisma.client, { userId }, { typeId, key });
     if (existing) throw new ConflictException(`There is already a ${typeName} "${key}"`);
-    checked = this.sealed(appId, typeName, key, type, await this.files.attach(userId, ids, typeName, key, checked, fileFields(type)));
+    checked = this.sealed(ids, typeName, key, type, await this.files.attach(userId, ids, typeName, key, checked, fileFields(type)));
     const mine = Object.fromEntries(Object.entries(checked).filter(([name, value]) => name !== type.key && value !== null));
     const created = await dataItems.create(this.prisma.client, { userId }, { typeId }, {
       key,
@@ -171,6 +171,7 @@ export class EntityActionsService {
     await this.tell(
       userId,
       appId,
+      ids,
       app,
       typeName,
       key,
@@ -215,7 +216,7 @@ export class EntityActionsService {
    * by { on: entity.action } of the same App, with the entity as {{trigger.item}}, while its `when` holds.
    */
   async act(userId: string, appId: string, typeName: string, index: number, key: string | undefined): Promise<RunDetailView> {
-    const { app, type, refs, typeId } = await this.app(userId, appId, typeName);
+    const { app, type, refs, ids, typeId } = await this.app(userId, appId, typeName);
     const action = key === undefined ? listPageOf(app, typeName).actions[index] : viewPageOf(app, typeName).actions[index];
     if (!action) throw new NotFoundException();
     // M39-T3: the pipeline the App's version was saved with, by id. M72-T10: one bound to none starts none, until it is
@@ -244,7 +245,7 @@ export class EntityActionsService {
       );
     }
     const entity = await this.entity(userId, typeId, key);
-    const item = this.handles(appId, typeName, key, type, this.item(type, entity));
+    const item = this.handles(ids, typeName, key, type, this.item(type, entity));
     if (!actionApplies({ when: (action as EntityActionDef).when }, item, entityValueAt)) {
       throw new ConflictException(`"${action.label}" doesn't apply to this ${typeName} now`);
     }
@@ -338,11 +339,11 @@ export class EntityActionsService {
   }
 
   /** M52: an encrypted field's text sealed for this entity: the api seals, never opens (docs/design.md §7). */
-  private sealed(appId: string, typeName: string, key: string, type: DataType, values: Item): Item {
+  private sealed(ids: AppPartIds, typeName: string, key: string, type: DataType, values: Item): Item {
     const out = { ...values };
     for (const field of encryptedFields(type)) {
       const value = out[field];
-      if (typeof value === "string") out[field] = sealField(this.keys, sealedAt(appId, typeName, key, field), value);
+      if (typeof value === "string") out[field] = sealField(this.keys, sealedAt({ ...ids.field(typeName, field), key }), value);
     }
     return out;
   }
@@ -351,11 +352,11 @@ export class EntityActionsService {
    * M57: an item as a pipeline gets it (its trigger): a credential field as a handle (its id sealed, as data.read gives
    * it), opened only by the worker as a request sends it.
    */
-  private handles(appId: string, typeName: string, key: string, type: DataType, item: Item): Item {
+  private handles(ids: AppPartIds, typeName: string, key: string, type: DataType, item: Item): Item {
     const out = { ...item };
     for (const field of credentialFields(type)) {
       const id = out[field];
-      if (typeof id === "string") out[field] = sealField(this.keys, credentialAt(appId, typeName, key, field), id);
+      if (typeof id === "string") out[field] = sealField(this.keys, credentialAt({ ...ids.field(typeName, field), key }), id);
       else delete out[field];
     }
     return out;
@@ -372,6 +373,7 @@ export class EntityActionsService {
   private async tell(
     userId: string,
     appId: string,
+    ids: AppPartIds,
     app: AppDefinition,
     type: string,
     key: string,
@@ -386,8 +388,8 @@ export class EntityActionsService {
       appId,
       type,
       key,
-      item: this.handles(appId, type, key, dataType, item),
-      before: before ? this.handles(appId, type, key, dataType, before) : null,
+      item: this.handles(ids, type, key, dataType, item),
+      before: before ? this.handles(ids, type, key, dataType, before) : null,
       changed,
       by: "me",
       stage,

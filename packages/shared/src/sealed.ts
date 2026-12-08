@@ -33,22 +33,32 @@ export function isSealed(value: unknown): value is SealedValue {
   );
 }
 
-/** Where a field's sealed value belongs: its App, type, entity key and field. */
-export function sealedAt(appId: string, type: string, key: string, field: string): string {
-  return `${appId}/${type}/${encodeURIComponent(key)}/${field}`;
+/** Where an encrypted field's value belongs: a data item (its type's id and its key) and the field (by its id). */
+export interface SealedPlace {
+  typeId: string;
+  key: string;
+  fieldId: string;
+}
+
+/**
+ * Where a field's sealed value belongs, its AAD: it opens only there. M74-T5b3: by the ids of its type and field, so a
+ * type or field removed and made again with the same acronym is another place (what was sealed before doesn't open).
+ */
+export function sealedAt(place: SealedPlace): string {
+  return `${place.typeId}/${encodeURIComponent(place.key)}/${place.fieldId}`;
 }
 
 /**
  * M57: where a credential field's handle belongs: data.read seals the credential's id there (never its secret), and
  * the worker, opening it as a request sends it, reveals that credential for the request's host only.
  */
-export function credentialAt(appId: string, type: string, key: string, field: string): string {
-  return `${CREDENTIAL_AT}${sealedAt(appId, type, key, field)}`;
+export function credentialAt(place: SealedPlace): string {
+  return `${CREDENTIAL_AT}${sealedAt(place)}`;
 }
 
 const CREDENTIAL_AT = "cred:";
 
-/** M57: a handle to a credential (its id sealed), not to a value. An App's id is a UUID, so a field's never starts so. */
+/** M57: a handle to a credential (its id sealed), not to a value. A type's id is a UUID, so a field's never starts so. */
 export function isCredentialHandle(value: SealedValue): boolean {
   return value.$sealed.at.startsWith(CREDENTIAL_AT);
 }

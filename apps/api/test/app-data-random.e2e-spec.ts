@@ -1,5 +1,5 @@
 import { KeyRing, openField, SealKeys, sealField } from "@realentity/storm-crypto";
-import { ANY_OWNER, createPrismaConnection, dataItems, type Prisma, type PrismaConnection } from "@realentity/storm-db";
+import { ANY_OWNER, appTypes, createPrismaConnection, dataItems, type Prisma, type PrismaConnection } from "@realentity/storm-db";
 import { sealedAt, type AppIssue, type DataActionPreview } from "@realentity/storm-shared";
 import { HttpException } from "@nestjs/common";
 import { createHash, randomUUID } from "node:crypto";
@@ -384,13 +384,16 @@ describe("random changes of an App and of its data", () => {
     const fresh = end.files.filter((f) => !was.has(f.appFileId));
     const used = new Set<string>();
     const expected = new Map(wanted.items.map((item) => [item.dataEntityId, item]));
+    // M74-T5b3: a sealed value belongs to its type's and field's ids.
+    const ids = await appTypes.ids(db.client, { userId }, { kind: "app", id: appId });
+    const sealedHere = (type: string, key: string, field: string) => sealedAt({ ...(ids.tryField(type, field) ?? { typeId: "", fieldId: "" }), key });
     const seen = now.items.map((row) => {
       const want = expected.get(row.dataEntityId);
       const out = structuredClone(row);
       for (const part of ["value", "mine"] as const) {
         const at = action.kind === "copyField" ? action.to : "";
         const [mark, value] = part === "mine" ? [want?.mine[at], out.mine[at]] : [readAt(want?.value, at), readAt(out.value, at)];
-        if (mark instanceof Sealed && plain(value) && opened(value, sealedAt(appId, row.type, row.key, at)) === mark.text)
+        if (mark instanceof Sealed && plain(value) && opened(value, sealedHere(row.type, row.key, at)) === mark.text)
           setPart(out, part, at, mark);
         if (mark instanceof FileCopy && plain(value)) {
           const copy = fresh.find((f) => f.appFileId === value.id);

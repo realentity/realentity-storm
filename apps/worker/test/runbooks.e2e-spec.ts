@@ -14,7 +14,7 @@ import { ReadStep } from "../src/steps/entity-steps";
 import { HttpRequestStep } from "../src/steps/http-steps";
 import { MapStep } from "../src/steps/map-alert-steps";
 import { Counting, createVersion } from "./support/test-steps";
-import { createRow, itemKey, keepTypes, readItem, saveRow, typeIdOf, updateRow } from "./support/type-ids";
+import { createRow, itemKey, keepTypes, placeOf, readItem, saveRow, typeIdOf, updateRow } from "./support/type-ids";
 
 jest.setTimeout(60_000);
 
@@ -79,7 +79,7 @@ describe("examples/apps/server-ops.yaml: runbooks", () => {
     );
     // Added on their forms: a monitor, its restart hook with its token (sealed, as the api seals it), an incident open.
     await saveRow(db.client, appId, "monitor", { key: "web", value: { name: "web" }, mine: { kind: "http", url: "https://web.example" } });
-    const authorization = vault.sealFor(sealedAt(appId, "runbook", "Restart web", "authorization"), TOKEN);
+    const authorization = vault.sealFor(sealedAt({ ...(await placeOf(db.client, appId, "runbook", "authorization")), key: "Restart web" }), TOKEN);
     await createRow(db.client, {
       data: {
         appId,

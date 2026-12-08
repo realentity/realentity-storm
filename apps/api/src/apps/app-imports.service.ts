@@ -56,7 +56,8 @@ export class AppImportsService {
     const type = Object.hasOwn(app.types, typeName) ? app.types[typeName] : undefined;
     if (!type || type.mine) throw new ConflictException(`"${app.title}" has no type ${typeName} pipelines write`);
     const records = await this.prisma.client.dataRecord.findMany({ where: { userId, collection }, orderBy: { firstSeenAt: "asc" } });
-    const scope = { typeId: (await appTypes.ids(this.prisma.client, { userId }, { kind: "app", id: appId })).type(typeName) };
+    const ids = await appTypes.ids(this.prisma.client, { userId }, { kind: "app", id: appId });
+    const scope = { typeId: ids.type(typeName) };
     const here = new Set(await dataItems.keys(this.prisma.client, { userId }, scope));
     const data: NewDataItem[] = [];
     for (const record of records) {
@@ -67,7 +68,7 @@ export class AppImportsService {
       // (the api never opens one); a file a row names isn't one of this App's, which only an entity of it has.
       for (const name of encryptedFields(type)) {
         const text = checked.value[name];
-        if (typeof text === "string") checked.value[name] = sealField(this.keys, sealedAt(appId, typeName, checked.key, name), text);
+        if (typeof text === "string") checked.value[name] = sealField(this.keys, sealedAt({ ...ids.field(typeName, name), key: checked.key }), text);
         else delete checked.value[name];
       }
       for (const [name, field] of Object.entries(type.fields)) if (FILE_KINDS.includes(field.type)) delete checked.value[name];

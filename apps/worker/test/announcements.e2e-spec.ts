@@ -14,7 +14,7 @@ import { ReadStep } from "../src/steps/entity-steps";
 import { HttpRequestStep } from "../src/steps/http-steps";
 import { MapStep } from "../src/steps/map-alert-steps";
 import { Counting, createVersion } from "./support/test-steps";
-import { createRow, keepTypes, readItems, saveRow, typeIdOf } from "./support/type-ids";
+import { createRow, keepTypes, placeOf, readItems, saveRow, typeIdOf } from "./support/type-ids";
 
 jest.setTimeout(60_000);
 
@@ -74,7 +74,7 @@ describe("examples/apps/announcements.yaml", () => {
     appId = app.appId;
     const vault = new CredentialVault(db.client, keys);
     await saveRow(db.client, appId, "project", { key: "acme/tool", value: { repository: "acme/tool" }, mine: { hashtags: "#opensource" } });
-    const token = vault.sealFor(sealedAt(appId, "account", "@me@social.test", "token"), TOKEN);
+    const token = vault.sealFor(sealedAt({ ...(await placeOf(db.client, appId, "account", "token")), key: "@me@social.test" }), TOKEN);
     await createRow(db.client, {
       data: {
         appId,
