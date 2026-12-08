@@ -3,7 +3,7 @@ import { type AppDetailView, type PipelineDetailView } from "@realentity/storm-s
 import { TestEnvironment } from "@realentity/storm-testing";
 import type request from "supertest";
 import { createTestApp, type TestApp } from "./support/test-app";
-import { typeIdOf } from "./support/type-ids";
+import { saveRow } from "./support/type-ids";
 
 const APP = (buttons = false) => `title: Shelf
 types:
@@ -85,7 +85,7 @@ describe("deleting Apps and pipelines", () => {
   it("an App goes with its versions and entities; refused while pipelines belong to it", async () => {
     const app = (await agent.post("/api/apps").send({ source: APP() }).expect(201)).body as AppDetailView;
     const pipeline = (await agent.post("/api/pipelines").send({ source: SAVER }).expect(201)).body as PipelineDetailView;
-    await db.client.dataEntity.create({ data: { appId: app.appId, typeId: await typeIdOf(db.client, app.appId, "book"), key: "978-0", value: { isbn: "978-0" } } });
+    await saveRow(db.client, app.appId, "book", { key: "978-0", value: { isbn: "978-0" } });
 
     const refused = await agent.delete(`/api/apps/${app.appId}`).expect(409);
     expect((refused.body as { message: string }).message).toBe('"Books in" belongs to "Shelf": delete or move it first');
@@ -102,7 +102,7 @@ describe("deleting Apps and pipelines", () => {
     const app = (await agent.post("/api/apps").send({ source: APP(true) }).expect(201)).body as AppDetailView;
     const pipeline = (await agent.post("/api/pipelines").send({ source: SAVER }).expect(201)).body as PipelineDetailView;
     const versionId = pipeline.current!.pipelineVersionId;
-    await db.client.dataEntity.create({ data: { appId: app.appId, typeId: await typeIdOf(db.client, app.appId, "book"), key: "978-0", value: { isbn: "978-0" } } });
+    await saveRow(db.client, app.appId, "book", { key: "978-0", value: { isbn: "978-0" } });
 
     // A run still going: refused.
     const going = await db.client.run.create({ data: { userId, pipelineVersionId: versionId, status: "RUNNING", trigger: "manual" } });

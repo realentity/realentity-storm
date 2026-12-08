@@ -12,7 +12,7 @@ import { NO_ATTENTION, type StepContext } from "../src/runner/step-executor";
 import { CredentialVault } from "../src/secrets/credential-vault";
 import { SaveStep } from "../src/steps/data-steps";
 import { pdfWithText } from "./support/pdf";
-import { fieldIdOf, itemKey, keepTypes, placeOf } from "./support/type-ids";
+import { fieldIdOf, keepTypes, placeOf, readItem } from "./support/type-ids";
 
 jest.setTimeout(60_000);
 
@@ -86,7 +86,7 @@ describe("data.save over what pipelines wrote before", () => {
       context(),
     ) as Promise<Saved>;
   const value = async (key = "c1") =>
-    (await db.client.dataEntity.findUniqueOrThrow({ where: await itemKey(db.client, appId, "case", key) })).value as Record<string, unknown>;
+    (await readItem(db.client, appId, "case", key)).value;
   const kept = async () => recordFile(db.client, ANY_OWNER, await placeOf(db.client, appId, "case", "report"), await storeFile(root, pdfWithText("Report"), "report.pdf", "file"));
   const onDisk = async () => (await readdir(join(root, "app-files")).catch(() => [])).length;
 

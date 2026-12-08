@@ -9,7 +9,7 @@ import type request from "supertest";
 import { AppFilesService } from "../src/apps/app-files.service";
 import { holding, waiting } from "./support/holding";
 import { createTestApp, type TestApp } from "./support/test-app";
-import { itemKey, typeIdOf } from "./support/type-ids";
+import { readItem, readRows, saveRow, typeIdOf, updateItem } from "./support/type-ids";
 
 const NOTE = "      note: { type: text, mine: true }\n";
 const PAPERS = `title: Papers
@@ -50,8 +50,7 @@ describe("an App saved while its data changes", () => {
 
   beforeEach(async () => {
     appId = ((await agent.post("/api/apps").send({ source: PAPERS }).expect(201)).body as AppDetailView).appId;
-    await db.client.dataEntity.create({ data: { appId, typeId: await typeIdOf(db.client, appId, "paper"), key: "One", value: { title: "One" } } });
-    oneKey = await itemKey(db.client, appId, "paper", "One");
+    await saveRow(db.client, appId, "paper", { key: "One", value: { title: "One" } });
   });
 
   afterEach(async () => {
@@ -69,9 +68,7 @@ describe("an App saved while its data changes", () => {
     await rm(documentsDir, { recursive: true, force: true });
   });
 
-  let oneKey: Awaited<ReturnType<typeof itemKey>>;
-  const ONE = () => oneKey;
-  const one = () => db.client.dataEntity.findUniqueOrThrow({ where: ONE() });
+  const one = () => readItem(db.client, appId, "paper", "One");
   const onDisk = async () => (await readdir(join(documentsDir, "app-files")).catch(() => [])).length;
   const alone = (tx: Prisma.TransactionClient) => lockAppAlone(tx, appId, 5_000);
   const shared = (tx: Prisma.TransactionClient) => lockAppShared(tx, appId, 5_000);
@@ -109,13 +106,13 @@ describe("an App saved while its data changes", () => {
     await waiting(db.client, 3);
     await save.letGo();
     expect((await Promise.all(changes)).map((r) => r.status)).toEqual([404, 404, 409]);
-    expect((await db.client.dataEntity.findMany({ where: { appId } })).map((e) => e.key)).toEqual(["One"]);
+    expect((await readRows(db.client, { where: { appId } })).map((e) => e.key)).toEqual(["One"]);
   });
 
   it("a save of the App waits for a change of its data, and is checked with the data after it", async () => {
     const change = await holding(db.client, async (tx) => {
       await shared(tx);
-      await tx.dataEntity.update({ where: ONE(), data: { mine: { note: "Mine" } } });
+      await updateItem(tx, appId, "paper", "One", { mine: { note: "Mine" } });
     });
     const save = saveApp(NO_NOTE);
     await waiting(db.client);
@@ -127,7 +124,7 @@ describe("an App saved while its data changes", () => {
   });
 
   it("a field added from the data is added to the App as it is after the save it waited for", async () => {
-    for (const key of ["Two", "Three"]) await db.client.dataEntity.create({ data: { appId, typeId: await typeIdOf(db.client, appId, "paper"), key, value: { title: key, shop: "Northwind" } } });
+    for (const key of ["Two", "Three"]) await saveRow(db.client, appId, "paper", { key, value: { title: key, shop: "Northwind" } });
     const save = await saving(withIcon(PAPERS));
     const add = sent(agent.post(`/api/apps/${appId}/drift`).send({ type: "paper", field: "shop" }));
     await waiting(db.client);
@@ -170,7 +167,7 @@ describe("an App saved while its data changes", () => {
 
   // M72-T7e: it changes none, and what it looks for is the same before and after.
   it("a save of the App doesn't wait for what changes an item without the App's lock, as key rotation does, nor undoes it", async () => {
-    const rotation = await holding(db.client, (tx) => tx.dataEntity.update({ where: ONE(), data: { mine: { note: "As it is now" } } }));
+    const rotation = await holding(db.client, (tx) => updateItem(tx, appId, "paper", "One", { mine: { note: "As it is now" } }));
     expect((await saveApp(withIcon(PAPERS))).status).toBe(200);
     expect((await saveApp(PAPERS.replace("receipt: { type: file }", "receipt: { type: image }").replace("[receipt, note]", "[note, receipt]"))).status).toBe(200);
     await rotation.letGo();
@@ -181,7 +178,7 @@ describe("an App saved while its data changes", () => {
     const first = await holding(db.client, async (tx) => {
       await shared(tx);
       await lockItems(tx, ANY_OWNER, [await typeIdOf(tx, appId, "paper")], ["One"]);
-      await tx.dataEntity.update({ where: ONE(), data: { mine: { other: "First" } } });
+      await updateItem(tx, appId, "paper", "One", { mine: { other: "First" } });
     });
     const second = setValues({ note: "Second" });
     await waiting(db.client);

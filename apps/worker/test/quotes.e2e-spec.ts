@@ -10,7 +10,7 @@ import { SaveStep } from "../src/steps/data-steps";
 import { ReadStep } from "../src/steps/entity-steps";
 import { MapStep } from "../src/steps/map-alert-steps";
 import { Counting, createVersion } from "./support/test-steps";
-import { itemKey, keepTypes, typeIdOf } from "./support/type-ids";
+import { keepTypes, readItem, readItems, saveRow } from "./support/type-ids";
 
 jest.setTimeout(60_000);
 
@@ -34,7 +34,7 @@ describe("examples/apps/quotes.yaml", () => {
   });
 
   const create = async (type: string, key: string, value: Record<string, unknown>, mine?: Record<string, unknown>, stage?: string) =>
-    db.client.dataEntity.create({ data: { appId, typeId: await typeIdOf(db.client, appId, type), key, value: value as Prisma.InputJsonObject, ...(mine ? { mine: mine as Prisma.InputJsonObject } : {}), ...(stage ? { stage } : {}) } });
+    saveRow(db.client, appId, type, { key, value: value, ...(mine ? { mine: mine } : {}), ...(stage ? { stage } : {}) });
 
   beforeEach(async () => {
     const app = await db.client.app.create({ data: { userId, name: "Quotes", acronym: acronymFromTitle("Quotes")! } });
@@ -70,11 +70,11 @@ describe("examples/apps/quotes.yaml", () => {
   });
 
   const item = async (type: string, key: string) => {
-    const row = await db.client.dataEntity.findUniqueOrThrow({ where: await itemKey(db.client, appId, type, key) });
+    const row = await readItem(db.client, appId, type, key);
     return entityItem(row.value, row.mine);
   };
   const stages = async () =>
-    Object.fromEntries((await db.client.dataEntity.findMany({ where: { appId, type: { acronym: "quote" } }, orderBy: { key: "asc" } })).map((r) => [r.key, r.stage]));
+    Object.fromEntries((await readItems(db.client, appId, "quote")).map((r) => [r.key, r.stage]));
   /** Each gate the run waits at, decided as the inbox does, until the run ends. */
   const decideAll = async (runId: string, approve: (payload: { to: string }) => boolean = () => true) => {
     for (let status = await runner.advance(runId); status !== "DONE"; status = await runner.advance(runId)) {

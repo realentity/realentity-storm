@@ -12,7 +12,7 @@ import { NO_ATTENTION, type StepContext } from "../src/runner/step-executor";
 import { AppFileStore, FileKeepStep } from "../src/steps/app-file-steps";
 import { SaveStep } from "../src/steps/data-steps";
 import { holding, waiting } from "./support/holding";
-import { itemKey, keepTypes, placeOf, typeIdOf } from "./support/type-ids";
+import { itemKey, keepTypes, placeOf, readRow, readRows, saveRow, tryReadItem, typeIdOf, updateRow } from "./support/type-ids";
 
 jest.setTimeout(60_000);
 
@@ -57,7 +57,7 @@ describe("data.save while its App or its items change", () => {
     const version = await db.client.appVersion.create({ data: { appId, version: 1, definition: {}, source: PAPERS } });
     await db.client.app.update({ where: { appId }, data: { currentVersionId: version.appVersionId } });
     await keepTypes(db.client, appId);
-    await db.client.dataEntity.create({ data: { appId, typeId: await typeIdOf(db.client, appId, "paper"), key: "One", value: { title: "One" } } });
+    await saveRow(db.client, appId, "paper", { key: "One", value: { title: "One" } });
     oneKey = await itemKey(db.client, appId, "paper", "One");
   });
 
@@ -70,7 +70,7 @@ describe("data.save while its App or its items change", () => {
 
   let oneKey: Awaited<ReturnType<typeof itemKey>>;
   const ONE = () => oneKey;
-  const one = () => db.client.dataEntity.findUniqueOrThrow({ where: ONE() });
+  const one = () => readRow(db.client, { where: ONE() });
   const onDisk = async () => (await readdir(join(root, "app-files")).catch(() => [])).length;
   const kept = async (name: string) => recordFile(db.client, ANY_OWNER, await placeOf(db.client, appId, "paper", "receipt"), await storeFile(root, PDF, name, "file"));
   const context = (): StepContext => ({
@@ -87,7 +87,7 @@ describe("data.save while its App or its items change", () => {
     // What others can read when the App's pipelines are told.
     emit: async (_event, data) => {
       const key = String(data.key);
-      told.push({ key, saved: (await db.client.dataEntity.findUnique({ where: await itemKey(db.client, appId, "paper", key) }))?.value });
+      told.push({ key, saved: (await tryReadItem(db.client, appId, "paper", key))?.value });
     },
   });
   const save = (items: Record<string, unknown>[], more: object = {}) =>
@@ -118,7 +118,7 @@ describe("data.save while its App or its items change", () => {
     await waiting(db.client);
     await saved.letGo();
     await refused;
-    expect((await db.client.dataEntity.findMany({ where: { appId } })).map((e) => e.key)).toEqual(["One"]);
+    expect((await readRows(db.client, { where: { appId } })).map((e) => e.key)).toEqual(["One"]);
     expect(told).toEqual([]);
   });
 
@@ -141,7 +141,7 @@ describe("data.save while its App or its items change", () => {
     const app = db.client.$transaction(
       async (tx) => {
         await lockAppAlone(tx, appId, 10_000);
-        return (await tx.dataEntity.findUniqueOrThrow({ where: ONE() })).value;
+        return (await readRow(tx, { where: ONE() })).value;
       },
       { timeout: 20_000 },
     );
@@ -162,7 +162,7 @@ describe("data.save while its App or its items change", () => {
     const file = await kept("mine.pdf");
     const edit = await editing(async (tx) => {
       await tx.appFile.update({ where: { appFileId: file.id }, data: { key: "One" } });
-      await tx.dataEntity.update({ where: ONE(), data: { mine: { receipt: { ...file } } } });
+      await updateRow(tx, { where: ONE(), data: { mine: { receipt: { ...file } } } });
     });
     // A list that is complete is refused for a type added by hand.
     if (complete) {

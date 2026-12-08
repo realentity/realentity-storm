@@ -12,7 +12,7 @@ import { transformsReady } from "../src/secrets/transforms";
 import sodium from "libsodium-wrappers";
 import { HttpRequestStep } from "../src/steps/http-steps";
 import { catalog, compiler, Counting, createVersion } from "./support/test-steps";
-import { keepTypes, typeIdOf } from "./support/type-ids";
+import { createRow, keepTypes, typeIdOf } from "./support/type-ids";
 
 jest.setTimeout(60_000);
 
@@ -104,7 +104,7 @@ describe("encrypted fields sent by http.request", () => {
     await keepTypes(db.client, app.appId);
     const vault = new CredentialVault(db.client, keys);
     const sealed = vault.sealFor(sealedAt(app.appId, "secret", "DEPLOY_TOKEN", "value"), SECRET);
-    await db.client.dataEntity.create({
+    await createRow(db.client, {
       data: {
         appId: app.appId,
         typeId: await typeIdOf(db.client, app.appId, "secret"),
@@ -167,7 +167,7 @@ describe("encrypted fields sent by http.request", () => {
     await keepTypes(db.client, app.appId);
     const vault = new CredentialVault(db.client, keys);
     const sealed = vault.sealFor(sealedAt(app.appId, "secret", "DEPLOY_TOKEN", "value"), SECRET);
-    await db.client.dataEntity.create({
+    await createRow(db.client, {
       data: {
         appId: app.appId,
         typeId: await typeIdOf(db.client, app.appId, "secret"),

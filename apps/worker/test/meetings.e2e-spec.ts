@@ -10,7 +10,7 @@ import { SaveStep } from "../src/steps/data-steps";
 import { ReadStep } from "../src/steps/entity-steps";
 import { MapStep } from "../src/steps/map-alert-steps";
 import { Counting, createVersion } from "./support/test-steps";
-import { itemKey, keepTypes, typeIdOf } from "./support/type-ids";
+import { createRow, keepTypes, tryReadItem, typeIdOf } from "./support/type-ids";
 
 jest.setTimeout(60_000);
 
@@ -106,11 +106,11 @@ describe("examples/apps/meetings.yaml", () => {
   });
 
   const meeting = async () => {
-    const row = await db.client.dataEntity.findUnique({ where: await itemKey(db.client, appId, "meeting", THREAD) });
+    const row = await tryReadItem(db.client, appId, "meeting", THREAD);
     return row && { item: entityItem(row.value, row.mine), stage: row.stage };
   };
   const proposedOne = async () =>
-    db.client.dataEntity.create({
+    createRow(db.client, {
       data: { appId, typeId: await typeIdOf(db.client, appId, "meeting"), key: THREAD, value: { thread_id: THREAD, subject: "Can we meet?", name: "Ana", email: "ana@client.example", proposed_at: "2026-11-18T09:00:00.000Z" }, stage: "proposed" },
     });
   const finish = async (runId: string) => {

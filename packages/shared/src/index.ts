@@ -19,6 +19,7 @@ export * from "./app-parts";
 export * from "./canonical-json";
 export * from "./conditions";
 export * from "./sealed";
+export * from "./stored-values";
 export * from "./credentials";
 export * from "./email-accounts";
 export * from "./env";

@@ -13,7 +13,7 @@ import { ExecutorRegistry, NO_ATTENTION, type StepContext } from "../src/runner/
 import { Triggers } from "../src/runner/triggers";
 import { SaveStep } from "../src/steps/data-steps";
 import { catalog, Counting, createVersion } from "./support/test-steps";
-import { keepTypes } from "./support/type-ids";
+import { keepTypes, readRows } from "./support/type-ids";
 
 jest.setTimeout(60_000);
 
@@ -153,6 +153,6 @@ describe("a paused App in the worker", () => {
 
     await save(before.runId, "1");
     await expect(save(after.runId, "2")).rejects.toThrow('"Shelf" is paused: its data changes only by the runs that started before');
-    expect((await db.client.dataEntity.findMany({ where: { appId }, select: { key: true } })).map((e) => e.key)).toEqual(["1"]);
+    expect((await readRows(db.client, { where: { appId }, select: { key: true } })).map((e) => e.key)).toEqual(["1"]);
   });
 });

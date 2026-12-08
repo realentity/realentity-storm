@@ -878,13 +878,15 @@ model AppField {
 
 /// M74-T4a: a state of a data type's stages, kept as its type is: its acronym unique in its type.
 model AppState {
-  stateId     String   @id @default(uuid()) @db.Uuid
-  typeId      String   @db.Uuid
-  type        AppType  @relation(fields: [typeId], references: [typeId], onDelete: Cascade)
+  stateId     String       @id @default(uuid()) @db.Uuid
+  typeId      String       @db.Uuid
+  type        AppType      @relation(fields: [typeId], references: [typeId], onDelete: Cascade)
   acronym     String
   title       String
-  dateCreated DateTime @default(now())
-  dateUpdated DateTime @updatedAt
+  dateCreated DateTime     @default(now())
+  dateUpdated DateTime     @updatedAt
+  /// M74-T5b2: the data items in it.
+  items       DataEntity[]
 
   @@unique([typeId, acronym])
   @@map("AppStates")
@@ -1032,13 +1034,19 @@ model DataEntity {
   typeId       String    @db.Uuid
   type         AppType   @relation(fields: [typeId], references: [typeId], onDelete: NoAction)
   key          String
-  /// What pipelines wrote, each field as its kind; fields the type doesn't name kept as they came.
+  /// What pipelines wrote, each field as its kind, by the field's id (M74-T5b2: a dotted field's path is one id).
   value        Json
-  /// The user's fields (M32's forms), by name; data.save never writes them.
+  /// What pipelines wrote that no field names (keys the type doesn't have, and what holds them), as it came.
+  extra        Json      @default("{}")
+  /// The user's fields (M32's forms), by the field's id; data.save never writes them.
   mine         Json      @default("{}")
-  /// Its stage (M32), moved as the type's moves allow; null for a type without stages.
-  stage        String?
-  /// State → when it first reached it.
+  /// The user's values no field names, as they came.
+  mineExtra    Json      @default("{}")
+  /// Its stage (M32) by the state's id, moved as the type's moves allow; null for a type without stages. A state with
+  /// data items in it isn't removed (an App's save is refused, M72-T7e); here too.
+  stageId      String?   @db.Uuid
+  stage        AppState? @relation(fields: [stageId], references: [stateId], onDelete: NoAction)
+  /// The state's id → when it first reached it. One of a state removed since stays, and isn't read.
   stageDates   Json      @default("{}")
   firstSeenAt  DateTime  @default(now())
   lastSeenAt   DateTime  @default(now())

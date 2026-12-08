@@ -1,9 +1,9 @@
-import { createPrismaConnection, type Prisma, type PrismaConnection } from "@realentity/storm-db";
+import { createPrismaConnection, type PrismaConnection } from "@realentity/storm-db";
 import { type AppDetailView, type AppEntityView, type AppListView, type AppMenuItem, type AppReportView } from "@realentity/storm-shared";
 import { TestEnvironment } from "@realentity/storm-testing";
 import type request from "supertest";
 import { createTestApp, type TestApp } from "./support/test-app";
-import { typeIdOf } from "./support/type-ids";
+import { saveItems } from "./support/type-ids";
 
 const BILLS = `
 title: Bills
@@ -71,24 +71,19 @@ describe("app pages", () => {
 
   beforeEach(async () => {
     appId = ((await agent.post("/api/apps").send({ source: BILLS }).expect(201)).body as AppDetailView).appId;
-    const typeId = await typeIdOf(db.client, appId, "bill");
-    const bill = (id: string, value: Prisma.InputJsonObject, extra: Partial<Prisma.DataEntityCreateManyInput> = {}) => ({
-      appId,
-      typeId,
+    const bill = (id: string, value: Record<string, unknown>, extra: { mine?: Record<string, unknown>; removedAt?: Date } = {}) => ({
       key: id,
       value: { id, ...value },
       ...extra,
     });
-    await db.client.dataEntity.createMany({
-      data: [
+    await saveItems(db.client, appId, "bill", [
         bill("e1", { payee: "Electricity", amount: 120.5, currency: "BGN", due: "2026-11-10", status: "due", labels: ["Home", "utilities"] }),
         bill("w1", { payee: "Water", amount: 30, currency: "BGN", due: "2026-11-20", status: "paid" }, { mine: { paid: true } }),
         bill("n1", { payee: "Netflix", amount: 12.99, currency: "EUR", due: "2026-11-05", status: "due", labels: "streaming" }),
         bill("e0", { payee: "Electricity", amount: 99, currency: "BGN", due: "2026-10-10", status: "paid" }),
         bill("x1", { payee: "No date", amount: 5, currency: "BGN" }),
         bill("old", { payee: "Old gym", amount: 40, currency: "BGN", due: "2026-09-01" }, { removedAt: new Date() }),
-      ],
-    });
+    ]);
     await db.client.dataPoint.createMany({
       data: [
         { userId, collection: "bill-amounts", key: "e1", value: 110, at: new Date("2026-10-10") },
@@ -234,7 +229,7 @@ steps:
 
   // M65-I2: sources (distinct values with counts, items) and filters by type, together with search.
   it("returns its sources, and filters by a list's values, a day or a range, several values as any", async () => {
-    await db.client.dataEntity.createMany({ data: [{ appId, typeId: await typeIdOf(db.client, appId, "payee"), key: "Water", value: { name: "Water" } }, { appId, typeId: await typeIdOf(db.client, appId, "payee"), key: "Acme", value: { name: "Acme" } }] });
+    await saveItems(db.client, appId, "payee", [{ key: "Water", value: { name: "Water" } }, { key: "Acme", value: { name: "Acme" } }]);
     const view = await list();
     expect(view.sources).toEqual({
       labels: { kind: "values", field: "labels", values: [{ value: "Home", label: "Home", count: 1 }, { value: "streaming", label: "streaming", count: 1 }, { value: "utilities", label: "utilities", count: 1 }] },
@@ -287,11 +282,8 @@ pages:
     sort: title
 `;
     const chores = ((await agent.post("/api/apps").send({ source }).expect(201)).body as AppDetailView).appId;
-    const typeId = await typeIdOf(db.client, chores, "task");
-    const task = (id: string, title: string, tag?: unknown) => ({ appId: chores, typeId, key: id, value: { id, title, ...(tag === undefined ? {} : { tag }) } as Prisma.InputJsonObject });
-    await db.client.dataEntity.createMany({
-      data: [task("a", "Buy milk", ["errands", "Home"]), task("b", "Call the plumber", "home"), task("c", "Read")],
-    });
+    const task = (id: string, title: string, tag?: unknown) => ({ key: id, value: { id, title, ...(tag === undefined ? {} : { tag }) } });
+    await saveItems(db.client, chores, "task", [task("a", "Buy milk", ["errands", "Home"]), task("b", "Call the plumber", "home"), task("c", "Read")]);
     const view = (await agent.get(`/api/apps/${chores}/pages/task`).expect(200)).body as AppListView;
     expect(view.groups?.map((g) => [g.value, g.label, g.count])).toEqual([
       ["errands", "errands", 1],

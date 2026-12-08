@@ -73,7 +73,10 @@ describe("the migration to data by type id (M74-T5b1)", () => {
   });
 
   it("gives each data item its type's id, all else as it was; one of a type the App hasn't goes, though another App has one", async () => {
-    const items = await db.client.dataEntity.findMany({ orderBy: { typeId: "asc" } });
+    // As the table is after it (the client knows the table as it is now, M74-T5b2).
+    const { rows: items } = await db.pool.query<{ typeId: string; key: string; value: unknown; mine: unknown; stage: string | null; stageDates: unknown }>(
+      `SELECT "typeId"::text AS "typeId", "key", "value", "mine", "stage", "stageDates" FROM "DataEntities" ORDER BY "typeId"`,
+    );
     expect(items.map((i) => [i.typeId, i.key, i.value, i.mine, i.stage, i.stageDates])).toEqual([
       [ids.book, "b1", { title: "One" }, { note: "mine" }, "read", { read: "2026-12-01T00:00:00.000Z" }],
       [ids.author, "b1", { name: "Ann" }, {}, null, {}],

@@ -21,7 +21,7 @@ import { ReadStep } from "../src/steps/entity-steps";
 import { ExtractStep } from "../src/steps/llm-steps";
 import { MapStep } from "../src/steps/map-alert-steps";
 import { bindSlots, Counting, createVersion } from "./support/test-steps";
-import { fieldIdOf, itemKey, keepTypes, placeOf, typeIdOf } from "./support/type-ids";
+import { fieldIdOf, keepTypes, placeOf, readItem, readItems, saveRow, typeIdOf } from "./support/type-ids";
 
 jest.setTimeout(60_000);
 
@@ -104,7 +104,7 @@ describe("Tasks and Papers", () => {
     return { appId: app.appId, definition: readAppSource(source) };
   };
   const add = async (appId: string, type: string, key: string, mine: Record<string, unknown>, stage: string | null = null) =>
-    db.client.dataEntity.create({ data: { appId, typeId: await typeIdOf(db.client, appId, type), key, value: { id: key }, mine: mine as Prisma.InputJsonObject, stage } });
+    saveRow(db.client, appId, type, { key, value: { id: key }, mine: mine, stage });
   const day = (offset: number) => new Date(Date.now() + offset * 86_400_000).toISOString().slice(0, 10);
 
   it("examples/apps/tasks.yaml: the open tasks due today or overdue in one message, nothing when there are none", async () => {
@@ -139,7 +139,7 @@ describe("Tasks and Papers", () => {
     const runId = await runner.start(versionId, { trigger: "event", triggerData: { app: "Papers", appId, type: "paper", key: "p1", item, before: null, changed: ["title", "document", "merchant"], stage: null, by: "me" } });
     expect(await runner.advance(runId)).toBe("DONE");
     expect(reader.seen[0]).toMatchObject([{ name: "receipt.jpg", mime: "image/jpeg" }]);
-    const saved = await db.client.dataEntity.findUniqueOrThrow({ where: await itemKey(db.client, appId, "paper", "p1") });
+    const saved = await readItem(db.client, appId, "paper", "p1");
     expect(entityItem(saved.value, saved.mine)).toEqual({
       id: "p1",
       title: "Washing machine",
@@ -160,7 +160,7 @@ describe("Tasks and Papers", () => {
       triggerData: { app: "Papers", appId, type: "paper", key: "p1", item: entityItem(saved.value, saved.mine), before: item, changed: ["document"], stage: null, by: "me" },
     });
     expect(await runner.advance(again)).toBe("DONE");
-    const reread = await db.client.dataEntity.findUniqueOrThrow({ where: await itemKey(db.client, appId, "paper", "p1") });
+    const reread = await readItem(db.client, appId, "paper", "p1");
     expect(entityItem(reread.value, reread.mine)).toEqual({ id: "p1", title: "Washing machine", document, merchant: "Northwind", kind: "receipt", amount: 52, currency: "EUR" });
     reader.values = RECEIPT;
   });
@@ -207,7 +207,7 @@ describe("Tasks and Papers", () => {
     };
     const press = async (file: string, appId: string, definition: ReturnType<typeof readAppSource>, key: string) => {
       const versionId = await createVersion(db.client, userId, read(file), compiler, { app: definition });
-      const entity = await db.client.dataEntity.findUniqueOrThrow({ where: await itemKey(db.client, appId, "paper", key) });
+      const entity = await readItem(db.client, appId, "paper", key);
       const item = entityItem(entity.value, entity.mine);
       return actions.start(versionId, { trigger: "event", triggerData: { app: "Papers", appId, type: "paper", key, item, action: "Claim warranty" } });
     };
@@ -324,7 +324,7 @@ describe("Tasks and Papers", () => {
       const thisMonth = new Date().toISOString().slice(0, 7);
       const last = new Date(new Date(`${thisMonth}-01T00:00:00Z`).getTime() - 86_400_000).toISOString().slice(0, 7);
       const bill = async (key: string, value: Record<string, string | number>, stage: string) =>
-        db.client.dataEntity.create({ data: { appId: bills.appId, typeId: await typeIdOf(db.client, bills.appId, "bill"), key, value: { bill_key: key, ...value }, stage } });
+        saveRow(db.client, bills.appId, "bill", { key, value: { bill_key: key, ...value }, stage });
       await bill("power", { issuer: "Power Co", amount: 82.4, currency: "EUR", month: `${last}-01`, due_date: `${last}-20`, reference: "PW-11" }, "paid");
       await bill("water", { issuer: "Water Co", amount: 21, currency: "EUR", month: `${last}-01` }, "due");
       await bill("next", { issuer: "Power Co", amount: 90, currency: "EUR", month: `${thisMonth}-01` }, "due");
@@ -372,7 +372,7 @@ describe("Tasks and Papers", () => {
       const document = await documentOf(appId, "p1", "receipt.pdf", content);
       await add(appId, "paper", "p1", { title: "Washing machine", kind: "receipt", seller: "Northwind", document });
       const versionId = await createVersion(db.client, userId, read("warranty_claim.yaml"), compiler, { app: definition });
-      const entity = await db.client.dataEntity.findUniqueOrThrow({ where: await itemKey(db.client, appId, "paper", "p1") });
+      const entity = await readItem(db.client, appId, "paper", "p1");
       const claim = async (edit?: (p: Record<string, unknown>) => Record<string, unknown>) => {
         const runId = await sending.start(versionId, { trigger: "event", triggerData: { app: "Papers", appId, type: "paper", key: "p1", item: entityItem(entity.value, entity.mine), action: "Claim warranty" } });
         expect(await sending.advance(runId)).toBe("WAITING_FOR_USER");
@@ -419,7 +419,7 @@ describe("Tasks and Papers", () => {
       return appId;
     };
     const only = async (appId: string, type: string) => {
-      const rows = await db.client.dataEntity.findMany({ where: { appId, type: { acronym: type } } });
+      const rows = await readItems(db.client, appId, type);
       expect(rows).toHaveLength(1);
       return entityItem(rows[0].value, rows[0].mine);
     };

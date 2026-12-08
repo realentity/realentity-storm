@@ -7,7 +7,7 @@ import { join } from "node:path";
 import sharp from "sharp";
 import type request from "supertest";
 import { createTestApp, type TestApp } from "./support/test-app";
-import { itemKey, typeIdOf } from "./support/type-ids";
+import { itemKey, readItems, saveItem, saveItems, tryReadItem, updateItem } from "./support/type-ids";
 
 const BILLS = `title: Bills
 types:
@@ -142,8 +142,8 @@ describe("an App's data actions", () => {
 
   const onDisk = async () => (await readdir(join(documentsDir, "app-files")).catch(() => [])).length;
   const item = async (key: string, value: object = {}, more: object = {}, type = "bill") =>
-    db.client.dataEntity.create({ data: { appId, typeId: await typeIdOf(db.client, appId, type), key, value: { id: key, ...value }, ...more } });
-  const row = async (key: string, type = "bill") => db.client.dataEntity.findUnique({ where: await itemKey(db.client, appId, type, key) });
+    saveItem(db.client, appId, type, { key, value: { id: key, ...value }, ...more });
+  const row = async (key: string, type = "bill") => tryReadItem(db.client, appId, type, key);
   const attached = async (key: string, type = "bill") => {
     const file = (await agent.post(`/api/apps/${appId}/files`).field("type", type).field("field", "scan").attach("file", PDF, "scan.pdf").expect(201)).body as FileRef;
     await agent.put(`/api/apps/${appId}/pages/${type}/${key}/values`).send({ values: { scan: file.id } }).expect(200);
@@ -187,7 +187,7 @@ describe("an App's data actions", () => {
     );
     expect((await row("a"))?.mine).toEqual({ note: "y", scan });
     await run(note, seen.counts).expect(200);
-    expect(await db.client.dataEntity.findMany({ where: { appId }, orderBy: { key: "asc" }, select: { key: true, value: true, mine: true } })).toEqual([
+    expect((await readItems(db.client, appId, "bill")).map(({ key, value, mine }) => ({ key, value, mine }))).toEqual([
       { key: "a", value: { id: "a" }, mine: { scan } },
       { key: "b", value: { id: "b" }, mine: {} },
       { key: "c", value: { id: "c" }, mine: {} },
@@ -290,7 +290,7 @@ types:
     await agent.put(`/api/apps/${appId}`).send({ source: BILLS.replace("vat, note, status", "vat, note") }).expect(200);
     expect(await preview(stages)).toMatchObject({ counts: { items: 3, values: 3, files: 0, skipped: 0 }, refusals: [] });
     await run(stages, { items: 3, values: 3, files: 0, skipped: 0 }).expect(200);
-    expect(await db.client.dataEntity.findMany({ where: { appId, type: { acronym: "bill" } }, select: { stage: true, stageDates: true } })).toEqual([
+    expect((await readItems(db.client, appId, "bill")).map(({ stage, stageDates }) => ({ stage, stageDates }))).toEqual([
       { stage: null, stageDates: {} },
       { stage: null, stageDates: {} },
       { stage: null, stageDates: {} },
@@ -347,18 +347,17 @@ types:
 
   it("every item is reached, however many or large: in whole batches, and one larger than a batch by itself", async () => {
     const key = (i: number) => `k${String(i).padStart(4, "0")}`;
-    const typeId = await typeIdOf(db.client, appId, "bill");
-    await db.client.dataEntity.createMany({ data: Array.from({ length: 1000 }, (_, i) => ({ appId, typeId, key: key(i), value: { id: key(i), note: "n" } })) });
+    await saveItems(db.client, appId, "bill", Array.from({ length: 1000 }, (_, i) => ({ key: key(i), value: { id: key(i), note: "n" } })));
     for (const [i, mb] of [1, 5, 2, 3].entries()) {
       const at = key(996 + i);
-      await db.client.dataEntity.update({ where: await itemKey(db.client, appId, "bill", at), data: { value: { id: at, note: "n", raw: "x".repeat(mb * 1_000_000) } } });
+      await updateItem(db.client, appId, "bill", at, { value: { id: at, note: "n", raw: "x".repeat(mb * 1_000_000) } });
     }
     await pause();
     const copy: DataAction = { kind: "copyField", type: "bill", from: "note", to: "vat" };
     const counts = { items: 1000, values: 1000, files: 0, skipped: 0 };
     expect((await preview(copy)).counts).toEqual(counts);
     await run(copy, counts).expect(200);
-    expect(await db.client.dataEntity.count({ where: { appId, type: { acronym: "bill" }, value: { path: ["vat"], equals: "n" } } })).toBe(1000);
+    expect((await readItems(db.client, appId, "bill")).filter((i) => i.value.vat === "n")).toHaveLength(1000);
   });
 
   it("a field is copied to another, each value to its place, skipping what it can't copy whole; the source stays", async () => {
@@ -437,7 +436,7 @@ types:
     await item("c", {}, {}, "place");
     const attachedA = await upload("a", "scan", PDF, "scan.pdf");
     // b names a's file, which isn't b's; c's is gone from the disk.
-    await db.client.dataEntity.update({ where: await itemKey(db.client, appId, "place", "b"), data: { value: { id: "b", scan: { ...attachedA } } } });
+    await updateItem(db.client, appId, "place", "b", { value: { id: "b", scan: { ...attachedA } } });
     const attachedC = await upload("c", "scan", PDF, "other.pdf");
     await rm(join(documentsDir, (await db.client.appFile.findUniqueOrThrow({ where: { appFileId: attachedC.id } })).path));
     await pause();
@@ -485,7 +484,7 @@ types:
     await upload("a", "photo", await sharp({ create: { width: 40, height: 30, channels: 3, background: { r: 200, g: 120, b: 40 } } }).png().toBuffer(), "a.png");
     // b's photo is a PDF, which only a broken database could hold: its copy fails, after a's is made.
     const pdf = await upload("b", "scan", PDF, "scan.pdf");
-    await db.client.dataEntity.update({ where: await itemKey(db.client, appId, "place", "b"), data: { mine: { photo: { ...pdf } } } });
+    await updateItem(db.client, appId, "place", "b", { mine: { photo: { ...pdf } } });
     await pause();
     const before = { disk: await onDisk(), rows: await db.client.appFile.count({ where: { appId } }) };
     expect(before).toEqual({ disk: 3, rows: 2 });

@@ -12,7 +12,7 @@ import {
 import { TestEnvironment } from "@realentity/storm-testing";
 import type request from "supertest";
 import { createTestApp, type TestApp } from "./support/test-app";
-import { typeIdOf } from "./support/type-ids";
+import { createRows, saveRow, typeIdOf } from "./support/type-ids";
 
 const APP = `
 title: Job Search
@@ -156,7 +156,7 @@ describe("apps", () => {
   it("a save the data doesn't allow is refused; one that breaks a pipeline is refused for that first", async () => {
     const app = await createApp();
     const url = "https://jobs.example.com/1";
-    await db.client.dataEntity.create({ data: { appId: app.appId, typeId: await typeIdOf(db.client, app.appId, "job"), key: url, value: { url, position: "Dev", company: "Acme" } } });
+    await saveRow(db.client, app.appId, "job", { key: url, value: { url, position: "Dev", company: "Acme" } });
     const save = async (source: string) => (await agent.put(`/api/apps/${app.appId}`).send({ source }).expect(409)).body as AppSaveRefusal;
 
     const refused = await save(APP.replace("      company: { type: text }\n", ""));
@@ -290,7 +290,7 @@ describe("apps", () => {
   // M37-T2: a draft's page with the App's entities, or a sample without them; nothing saved
   it("previews a draft App's page with its entities, or with a sample", async () => {
     const app = await createApp();
-    await db.client.dataEntity.createMany({
+    await createRows(db.client, {
       data: [
         {
           appId: app.appId,
@@ -345,7 +345,7 @@ describe("apps", () => {
 
   it("lists a type's entities, the removed ones apart", async () => {
     const app = await createApp();
-    await db.client.dataEntity.createMany({
+    await createRows(db.client, {
       data: [
         {
           appId: app.appId,
@@ -380,7 +380,7 @@ describe("apps", () => {
   it("proposes a field the data has under an acronym, never one of another shape, and adds it so", async () => {
     const app = (await agent.post("/api/apps").send({ source: APP }).expect(201)).body as AppDetailView;
     const typeId = await typeIdOf(db.client, app.appId, "job");
-    await db.client.dataEntity.createMany({
+    await createRows(db.client, {
       data: ["1", "2"].map((n) => ({ appId: app.appId, typeId, key: `https://jobs.example.com/${n}`, value: { url: `https://jobs.example.com/${n}`, position: "Dev", company_size: 40 + Number(n), headCount: 7 } })),
     });
     const drift = (await agent.get(`/api/apps/${app.appId}/drift`).expect(200)).body as { type: string; field: string; count: number }[];

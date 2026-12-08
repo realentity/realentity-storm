@@ -14,7 +14,7 @@ import { ReadStep } from "../src/steps/entity-steps";
 import { HttpRequestStep } from "../src/steps/http-steps";
 import { MapStep } from "../src/steps/map-alert-steps";
 import { Counting, createVersion } from "./support/test-steps";
-import { keepTypes, typeIdOf } from "./support/type-ids";
+import { createRow, keepTypes, readItems, saveRow, typeIdOf } from "./support/type-ids";
 
 jest.setTimeout(60_000);
 
@@ -73,15 +73,15 @@ describe("examples/apps/announcements.yaml", () => {
     await keepTypes(db.client, app.appId);
     appId = app.appId;
     const vault = new CredentialVault(db.client, keys);
-    await db.client.dataEntity.create({ data: { appId, typeId: await typeIdOf(db.client, appId, "project"), key: "acme/tool", value: { repository: "acme/tool" }, mine: { hashtags: "#opensource" } } });
+    await saveRow(db.client, appId, "project", { key: "acme/tool", value: { repository: "acme/tool" }, mine: { hashtags: "#opensource" } });
     const token = vault.sealFor(sealedAt(appId, "account", "@me@social.test", "token"), TOKEN);
-    await db.client.dataEntity.create({
+    await createRow(db.client, {
       data: {
         appId,
         typeId: await typeIdOf(db.client, appId, "account"),
         key: "@me@social.test",
         value: { name: "@me@social.test" },
-        mine: { post_url: `http://social.test:${mastodon.port}/api/v1/statuses`, token } as unknown as Prisma.InputJsonObject,
+        mine: { post_url: `http://social.test:${mastodon.port}/api/v1/statuses`, token },
       },
     });
     feeds = new Counting("http.fetch", (input) => ({
@@ -115,7 +115,7 @@ describe("examples/apps/announcements.yaml", () => {
 
   const releases = async () =>
     Object.fromEntries(
-      (await db.client.dataEntity.findMany({ where: { appId, type: { acronym: "release" } }, orderBy: { key: "asc" } })).map((r) => [r.key, { stage: r.stage, ...entityItem(r.value, r.mine) }]),
+      (await readItems(db.client, appId, "release")).map((r) => [r.key, { stage: r.stage, ...entityItem(r.value, r.mine) }]),
     );
   const run = async () =>
     runner.start(await createVersion(db.client, userId, exampleYaml("announce.yaml"), compiler, { app: definition }), { trigger: "schedule", triggerData: {} });

@@ -1,4 +1,4 @@
-import { createPrismaConnection, realEvent, type Prisma, type PrismaConnection } from "@realentity/storm-db";
+import { createPrismaConnection, realEvent, type PrismaConnection } from "@realentity/storm-db";
 import { emptyUsage, ModelRouter, type LlmClient, type LlmUsage, type StructuredRequest } from "@realentity/storm-llm";
 import { appAcronym, readAppSource, type AppDefinition, type CompiledDefinition, type EntityField } from "@realentity/storm-shared";
 import { defaultCatalog, exampleTriggerData, PipelineCompiler, tryEventWanted } from "@realentity/storm-steps";
@@ -12,7 +12,7 @@ import { HistoryStep } from "../../src/steps/history-step";
 import { ClassifyStep, ExtractStep, GenerateStep, ScoreStep, SummarizeStep } from "../../src/steps/llm-steps";
 import { AlertStep, MapStep } from "../../src/steps/map-alert-steps";
 import { bindSlots, createVersion } from "./test-steps";
-import { keepTypes, typeIdOf } from "./type-ids";
+import { createRow, keepTypes, typeIdOf } from "./type-ids";
 
 /**
  * A value of a JSON schema, as plain as it can be: one item in each list, the first of each choice, every field there.
@@ -138,8 +138,8 @@ async function addItems(db: PrismaConnection, appId: string, app: AppDefinition)
     }
     const sampled = value[definition.key] ?? mine[definition.key];
     const key = typeof sampled === "string" || typeof sampled === "number" ? String(sampled) : "example";
-    await db.client.dataEntity.create({
-      data: { appId, typeId: await typeIdOf(db.client, appId, type), key, value: value as Prisma.InputJsonObject, mine: mine as Prisma.InputJsonObject, stage: definition.stages?.initial ?? null },
+    await createRow(db.client, {
+      data: { appId, typeId: await typeIdOf(db.client, appId, type), key, value: value, mine: mine, stage: definition.stages?.initial ?? null },
     });
   }
 }
