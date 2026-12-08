@@ -1099,7 +1099,7 @@ messages from your mailbox (the email's References, up to 10, without their quot
 before. With a topic it also knows what your approved memory of the topic says is true now (only current facts; when there are more than fit, yours first, then those closest to the
 email: by meaning with an embeddings provider, else by shared words), and
 the gate's "Why" lists the facts the draft used, each with its source. `topic`: `auto` (the default: the email's topics
-that aren't waiting for you, else its thread's), `none`, or a topic's name. What neither the memory nor the email says
+that aren't waiting for you, else its thread's), `none`, or a topic's acronym. What neither the memory nor the email says
 is still a placeholder. With a topic that has sources, the passages closest to the email go in too, and a passage it
 used is cited at the gate (`docs/adr/0012-database.md @ a1b2c3d`). It never decides the recipient. Edits you make at the gate teach it your style.
 - In: `message`, `instruction`, `context` (what it may draw on: availability, rates, links), `signature`, `topic`.
@@ -1186,7 +1186,7 @@ waiting for you. Your own decisions stay: a topic you rejected for an email isn'
 triage, not on all mail. An email no topic took is kept for 30 days (its sender, subject and date, never its text), for
 the nightly reflection to suggest a new topic from several of them. A dry run links and keeps nothing.
 - In: `messages`, `more` (emails that need no triage, like your own sent ones: `email.fetch` with `mailbox: Sent`),
-  `topics` (only these, by name; default: every active topic).
+  `topics` (only these, by acronym; default: every active topic).
 - Out: `results` (per email: messageId, topics with status, how found and the line that shows it), `linked` (the emails
   with a linked or confirmed topic), `unlinked`.
 
@@ -1206,7 +1206,7 @@ or a conflict (two sources disagree), with its source and the line that shows it
 reads the changed files of your topics' sources, a decision record or a spec, the same way; a source's first read is
 only indexed. It writes nothing. Something that looks like a secret is never proposed, nor what you said an email or a
 file was wrong about; a fact you wrote or confirmed is only ever disputed, never replaced.
-- In: `messages`, `topics` (only these, by name; default: every active topic), `matches` (topic.match's `results`:
+- In: `messages`, `topics` (only these, by acronym; default: every active topic), `matches` (topic.match's `results`:
   the topics it linked count too, also in a dry run, where it stores no link), `documents` (topic.index's changed `files`).
 - Out: `proposals` (for gate.review, then topic.apply), `title` ("2 facts for Orion", for the gate).
 
@@ -1230,7 +1230,7 @@ nothing depends on, a status a later fact overtook. Each proposal says why. Topi
 most weeks cost nothing. Facts in dispute are left to you. What you left out at an earlier gate of the same pipeline
 isn't proposed again (until one of its facts changes). It writes nothing: approved at a gate.review, `topic.apply` does.
 A merged fact is yours (approved wording), pinned if one of the facts it merges was.
-- In: `topics` (only these, by name, tidied even when their facts fit; default: every active topic with more than fit).
+- In: `topics` (only these, by acronym, tidied even when their facts fit; default: every active topic with more than fit).
 - Out: `proposals` (for gate.review, then topic.apply), `title` ("Tidy-up: 4 proposals for Orion", for the gate),
   `topics` (the topics read: how many facts, how many fit).
 
@@ -1255,7 +1255,7 @@ first read lists every one. Seeing that nothing changed is one call to GitHub, n
 read-only token, kept as a credential allowed for `api.github.com` only and chosen on the source by id (renaming it
 breaks nothing; deleting it leaves the source without one). It only reads: `topic.index` moves each source on
 once its files are indexed, so a failed index is read again next time.
-- In: `topics` (only these, by name; default: every active topic).
+- In: `topics` (only these, by acronym; default: every active topic).
 - Out: `changes` (topic, repo, path, added / modified / removed, commit, its date, link), `sources` (each source read,
   from which commit to which), `problems`.
 
@@ -1266,7 +1266,7 @@ folder or its subfolders. Each folder is read through the Google account chosen 
 default one), which must allow Drive (read-only; Settings shows it, [google-setup.md](google-setup.md)). Seeing that nothing changed is one call to Drive's changes list, no LLM, however
 many folders; the first read lists the folder. A file deleted, binned or moved out of the folder is `removed`; a
 renamed one is `modified` under its new path. It only reads: `topic.index` moves each source on.
-- In: `topics` (only these, by name; default: every active topic).
+- In: `topics` (only these, by acronym; default: every active topic).
 - Out: `changes` (topic, folder, path, added / modified / removed, the file's version and date, link, its Drive id and
   type), `sources` (each source read), `problems` (Google not connected, Drive not allowed, a folder not found).
 

@@ -328,7 +328,7 @@ describe("learning from the user's decisions (M6)", () => {
     // M44-T3, M44-V1 (with a stand-in model)
     it("an edit adding a statement about the reply's topic becomes a fact suggestion for it, not a rule", async () => {
       const orion = await db.client.topic.create({
-        data: { userId, name: "Orion", directions: { create: [{ kind: "DOMAIN", value: "client.example" }] } },
+        data: { userId, name: "Orion", acronym: "orion", directions: { create: [{ kind: "DOMAIN", value: "client.example" }] } },
       });
       try {
         const message = {
@@ -422,7 +422,7 @@ describe("learning from the user's decisions (M6)", () => {
         { from: "news@shop.example", subject: "50% off", date: day(1) },
       ];
       await db.client.unlinkedEmail.createMany({ data: unlinked.map((u, i) => ({ userId, messageId: `<u${i}@x.test>`, ...u })) });
-      const existing = await db.client.topic.create({ data: { userId, name: "Orion" } });
+      const existing = await db.client.topic.create({ data: { userId, name: "Orion", acronym: "orion" } });
       try {
         const id = (await reflector().submit(userId))!;
         expect(id).not.toBeNull();

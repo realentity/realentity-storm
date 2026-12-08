@@ -780,6 +780,7 @@ export class PipelineRunner {
       // M72-T10: undefined for a version from before M39, which held names.
       ...(state.definition.refs ? { pipelineIds: state.definition.refs.pipelines } : {}),
       ...(state.definition.refs?.types ? { typeIds: state.definition.refs.types } : {}),
+      ...(state.definition.refs?.topics ? { topicIds: state.definition.refs.topics } : {}),
       recordUsage,
       budgetStops: () => this.controls.budgetStops(state.controlled),
       allowedDomains: [...state.policy.allowedDomains, ...approvedDomains],

@@ -1,4 +1,4 @@
-import { acronymFromTitle, freeAcronym, namedPipelines, namedTypes, readPipelineRef } from "@realentity/storm-shared";
+import { acronymFromTitle, freeAcronym, namedPipelines, namedTopics, namedTypes, readPipelineRef } from "@realentity/storm-shared";
 import { type Prisma, type PrismaClient } from "@realentity/storm-db";
 import { defaultCatalog, PipelineCompiler, type CompileContext, type StepDefinition } from "@realentity/storm-steps";
 import { z } from "zod";
@@ -97,7 +97,15 @@ export async function createVersion(prisma: PrismaClient, userId: string, source
   const pipelines = Object.fromEntries(namedPipelines(result.definition).flatMap((text) => (named(text) ? [[text, named(text)!]] : [])));
   // M74-T5c: the App's types it names, by id, with their fields' and states'.
   const types = appId ? await heldTypes(prisma, appId, namedTypes(result.definition)) : {};
-  result.definition.refs = { ...(appId ? { appId } : {}), pipelines, ...(Object.keys(types).length > 0 ? { types } : {}) };
+  // M74-T6a2: the topics it names, by id.
+  const acronyms = namedTopics(result.definition).map((n) => n.acronym);
+  const topics = acronyms.length > 0 ? await prisma.topic.findMany({ where: { userId, acronym: { in: acronyms } }, select: { topicId: true, acronym: true } }) : [];
+  result.definition.refs = {
+    ...(appId ? { appId } : {}),
+    pipelines,
+    ...(Object.keys(types).length > 0 ? { types } : {}),
+    ...(topics.length > 0 ? { topics: Object.fromEntries(topics.map((t) => [t.acronym, t.topicId])) } : {}),
+  };
   const pipeline = await prisma.pipeline.create({ data: { userId, name, acronym, appId } });
   const v = await prisma.pipelineVersion.create({
     data: {

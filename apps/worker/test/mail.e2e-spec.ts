@@ -259,7 +259,7 @@ describe("mail (IMAP/SMTP against GreenMail)", () => {
     it("Topic replies drafts for a topic's email, Recruiter replies for the rest: none twice", async () => {
       const shipped = (file: string) => exampleYaml(file);
       const topic = await db.client.topic.create({
-        data: { userId, name: "Acme project", directions: { create: { kind: "DOMAIN", value: "acme.test" } } },
+        data: { userId, name: "Acme project", acronym: "acme_project", directions: { create: { kind: "DOMAIN", value: "acme.test" } } },
       });
       try {
         const topicReplies = await freshPipeline(shipped("topic-replies.yaml"));
@@ -289,13 +289,13 @@ describe("mail (IMAP/SMTP against GreenMail)", () => {
       const acme = await db.client.topic.create({
         data: {
           userId,
-          name: "Acme project",
+          name: "Acme project", acronym: "acme_project",
           directions: { create: { kind: "DOMAIN", value: "acme.test" } },
           sources: { create: { userId, kind: "MAILBOX", location: ana, path: "**", emailAccountId: ana } },
         },
       });
       const hiring = await db.client.topic.create({
-        data: { userId, name: "Hiring", directions: { create: { kind: "DOMAIN", value: "hiring.test" } } },
+        data: { userId, name: "Hiring", acronym: "hiring", directions: { create: { kind: "DOMAIN", value: "hiring.test" } } },
       });
       try {
         const topicReplies = await freshPipeline(shipped("topic-replies.yaml"));

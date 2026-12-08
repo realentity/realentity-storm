@@ -35,9 +35,10 @@ export class TopicsService {
     return topicView(topic, costs.find((c) => c.topicId === topicId)?.costUsd ?? 0, counts.get(topicId));
   }
 
-  async create(userId: string, request: { name: string; description: string }): Promise<TopicView> {
+  async create(userId: string, request: { name: string; acronym?: string; description: string }): Promise<TopicView> {
     await this.nameFree(userId, request.name, null);
-    const topic = await topicResources.create(this.prisma.client, { userId }, request, { include: { directions: true } });
+    const { acronym, ...data } = request;
+    const topic = await topicResources.create(this.prisma.client, { userId }, data, { include: { directions: true } }, acronym);
     return topicView(topic);
   }
 
@@ -137,6 +138,7 @@ export async function topicCounts(
 export function topicView(topic: Topic & { directions: TopicDirection[] }, costUsd30 = 0, counts = NO_COUNTS): TopicView {
   return {
     topicId: topic.topicId,
+    acronym: topic.acronym,
     name: topic.name,
     description: topic.description,
     status: topic.status,

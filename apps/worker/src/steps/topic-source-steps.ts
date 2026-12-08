@@ -1,3 +1,4 @@
+import { namedTopicIds } from "./topic-context";
 import { addTopicCosts, topics as topicResources, type PrismaClient, type TopicSource } from "@realentity/storm-db";
 import { embeddingsSource, type Embeddings, type EmbeddingsSource } from "@realentity/storm-llm";
 import { isTextFile, pathMatches } from "@realentity/storm-shared";
@@ -63,7 +64,7 @@ export class GitChangesStep implements StepExecutor {
       this.prisma,
       { userId: context.userId },
       {
-        where: { kind: "GITHUB", topic: { status: "ACTIVE", ...(only?.length ? { name: { in: only } } : {}) } },
+        where: { kind: "GITHUB", topic: { status: "ACTIVE", ...(only?.length ? { topicId: { in: await namedTopicIds(this.prisma, context, only) } } : {}) } },
         include: { topic: true },
         orderBy: { dateCreated: "asc" },
       },
@@ -161,7 +162,7 @@ export class DriveChangesStep implements StepExecutor {
       this.prisma,
       { userId },
       {
-        where: { kind: "DRIVE", topic: { status: "ACTIVE", ...(only?.length ? { name: { in: only } } : {}) } },
+        where: { kind: "DRIVE", topic: { status: "ACTIVE", ...(only?.length ? { topicId: { in: await namedTopicIds(this.prisma, context, only) } } : {}) } },
         include: { topic: true },
         orderBy: { dateCreated: "asc" },
       },

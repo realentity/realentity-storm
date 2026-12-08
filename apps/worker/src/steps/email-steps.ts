@@ -161,7 +161,7 @@ export class DraftReplyStep extends LlmStep {
       signature?: string;
       topic?: string;
     };
-    const memory = await topicMemory(this.prisma, context.userId, message, topic, {
+    const memory = await topicMemory(this.prisma, context, message, topic, {
       embeddings: (await embeddingsSource(this.embeddings)?.current(context.userId)) ?? null,
       recordUsage: (usage) => context.recordUsage(usage),
     });

@@ -15,12 +15,16 @@ test("a topic made, given directions of each kind, edited and archived", async (
   await page.getByTestId("topic-add").click();
   const form = page.getByTestId("topic-form");
   await form.getByLabel("Name").fill(name);
+  // M74-T6a2: its acronym made from its name unless chosen; what a pipeline names it by.
+  const acronym = name.toLowerCase().replace(/[^a-z0-9]+/g, "_");
+  await expect(form.getByLabel("Acronym")).toHaveAttribute("placeholder", acronym);
   await form.getByLabel("What it is").fill("The customer portal rebuild for Client Ltd");
   await form.getByRole("button", { name: "Save" }).click();
 
   // Its own page, on its directions.
   await expect(page).toHaveURL(/\/topics\/[0-9a-f-]{36}\?tab=directions$/);
   const card = page.getByTestId(`topic-${name}`);
+  await expect(card.getByTestId("topic-acronym")).toHaveText(acronym);
   await expect(card).toContainText("The customer portal rebuild for Client Ltd");
   const directions = card.getByTestId("direction-form");
   await directions.getByLabel("Direction").fill("Orion");

@@ -122,7 +122,7 @@ describe("drive.changes and topic.index", () => {
     drive = new FakeDrive();
     folder = drive.put({ name: "Orion", mimeType: FOLDER });
     await connect(["openid", "email", CALENDAR_SCOPE, DRIVE_SCOPE]);
-    orion = (await db.client.topic.create({ data: { userId, name: "Orion" } })).topicId;
+    orion = (await db.client.topic.create({ data: { userId, name: "Orion", acronym: "orion" } })).topicId;
     source = (await db.client.topicSource.create({ data: { userId, topicId: orion, kind: "DRIVE", location: folder } })).topicSourceId;
   });
 

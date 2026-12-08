@@ -40,7 +40,7 @@ describe("topic.tidy", () => {
   });
 
   beforeEach(async () => {
-    orion = (await db.client.topic.create({ data: { userId, name: "Orion", description: "The customer portal rebuild" } })).topicId;
+    orion = (await db.client.topic.create({ data: { userId, name: "Orion", acronym: "orion", description: "The customer portal rebuild" } })).topicId;
   });
 
   afterEach(async () => {
@@ -92,7 +92,7 @@ describe("topic.tidy", () => {
   it("M44-I3: a topic over the room gets merges and retirements; only what the user picked is done; Undo brings the facts back", async () => {
     await overflowing();
     // A topic whose facts fit isn't read.
-    const other = await db.client.topic.create({ data: { userId, name: "Billing", description: "" } });
+    const other = await db.client.topic.create({ data: { userId, name: "Billing", acronym: "billing", description: "" } });
     await db.client.topicFact.create({
       data: {
         userId,
@@ -186,7 +186,7 @@ describe("topic.tidy", () => {
     expect(await step.execute({}, context)).toEqual({ proposals: [], title: "Nothing to tidy", topics: [] });
     expect(llm.requests).toHaveLength(0);
 
-    expect(await step.execute({ topics: ["Orion"] }, context)).toEqual({
+    expect(await step.execute({ topics: ["orion"] }, context)).toEqual({
       proposals: [],
       title: "Nothing to tidy",
       topics: [{ topic: "Orion", facts: 2, fit: 2 }],
@@ -194,6 +194,51 @@ describe("topic.tidy", () => {
     expect(llm.requests[0]?.prompt).toContain("Launch: In March 2027");
     expect(llm.requests[0]?.prompt).not.toContain("MySQL");
     expect(await db.client.topicCost.count()).toBe(0);
+  });
+
+  // M74-T6a2: a step names a topic by its acronym, which its saved version holds by id.
+  it("a topic named by the id its version holds: one deleted since stops it, though another has its acronym now", async () => {
+    await fact("Launch date", "March");
+    await fact("Database", "PostgreSQL");
+    const step = new TopicTidyStep(new TidyLlm(() => ({ merges: [], retire: [] })), router, undefined, db.client);
+    const context = {
+      runId: randomUUID(),
+      userId,
+      pipelineId: randomUUID(),
+      stepId: "tidy",
+      stepKey: "tidy",
+      itemIndex: null,
+      dryRun: true,
+      recordUsage: () => undefined,
+      attention: NO_ATTENTION,
+      topicIds: { orion },
+    };
+    expect(await step.execute({ topics: ["orion"] }, context)).toMatchObject({ topics: [{ topic: "Orion", facts: 2 }] });
+    await db.client.topic.delete({ where: { topicId: orion } });
+    const again = await db.client.topic.create({ data: { userId, name: "Orion", acronym: "orion" } });
+    for (const [about, statement] of [["Budget", "2M"], ["Team", "Four"], ["Venue", "Sofia"]]) {
+      await db.client.topicFact.create({ data: { userId, topicId: again.topicId, about, statement, source: "USER", sourceLabel: "you", sourceDate: new Date() } });
+    }
+    await expect(step.execute({ topics: ["orion"] }, context)).rejects.toThrow('There is no topic "orion" any more');
+    // A version from before holds none: the user's topic of that acronym now.
+    const { topicIds: _held, ...before } = context;
+    expect(await step.execute({ topics: ["orion"] }, before)).toMatchObject({ topics: [{ topic: "Orion", facts: 3 }] });
+    await expect(step.execute({ topics: ["billing"] }, before)).rejects.toThrow('There is no topic "billing" any more');
+  });
+
+  it("a run of a version naming a topic deleted since fails at that step, saying which", async () => {
+    await fact("Launch date", "March");
+    await fact("Database", "PostgreSQL");
+    const source = TIDY.replace("with: {}", "with: { topics: [orion] }");
+    expect(source).toContain("topics: [orion]");
+    const runner = runnerWith(new TidyLlm(() => ({ merges: [], retire: [] })));
+    const version = await createVersion(db.client, userId, source, new PipelineCompiler(catalog));
+    await db.client.topic.delete({ where: { topicId: orion } });
+    await db.client.topic.create({ data: { userId, name: "Orion", acronym: "orion" } });
+    const runId = await runner.start(version, { trigger: "manual" });
+    await expect(runner.advance(runId)).resolves.toBe("FAILED");
+    const steps = await db.client.step.findMany({ where: { runId, error: { not: null } }, select: { error: true } });
+    expect(steps.map((s) => s.error)).toEqual([expect.stringContaining('There is no topic "orion" any more')]);
   });
 
   it("a tidy-up of facts that changed since is skipped; a retirement keeps the fact as history; a user's fact merged stays pinned", async () => {

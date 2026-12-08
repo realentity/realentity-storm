@@ -60,7 +60,7 @@ describe("topic.match", () => {
       await db.client.topic.create({
         data: {
           userId,
-          name: "Orion",
+          name: "Orion", acronym: "orion",
           description: "The customer portal rebuild for Client Ltd",
           directions: {
             create: [
@@ -75,7 +75,7 @@ describe("topic.match", () => {
       await db.client.topic.create({
         data: {
           userId,
-          name: "Billing",
+          name: "Billing", acronym: "billing",
           description: "Invoices and the contract with Client Ltd",
           directions: {
             create: [
