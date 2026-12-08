@@ -3,7 +3,7 @@ import { acronymFromTitle, type TelegramMessage } from "@realentity/storm-shared
 import { TestEnvironment } from "@realentity/storm-testing";
 import { MorningBrief, type BriefEvent } from "../src/jobs/morning-brief";
 import { createVersion } from "./support/test-steps";
-import { typeIdOf } from "./support/type-ids";
+import { createRow, typeIdOf } from "./support/type-ids";
 
 const SIMPLE = (name: string) => `
 title: ${name}
@@ -73,7 +73,7 @@ describe("morning brief", () => {
     // M71: a Bills App's unpaid bills are its own pipeline's message (Bills due soon), not the brief's.
     const { appId } = await db.client.app.create({ data: { userId, name: "Bills", acronym: acronymFromTitle("Bills")! } });
     const bill = async (issuer: string, amount: number, dueDate: string, paid = false) =>
-      db.client.dataEntity.create({
+      createRow(db.client, {
         data: {
           appId,
           typeId: await typeIdOf(db.client, appId, "bill"),

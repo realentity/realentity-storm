@@ -3,7 +3,7 @@ import { acronymFromTitle, type CompilePipelineResponse, type DryRunPipelineResp
 import { randomUUID } from "node:crypto";
 import type request from "supertest";
 import { createTestApp, type TestApp } from "./support/test-app";
-import { typeIdOf } from "./support/type-ids";
+import { saveRow } from "./support/type-ids";
 
 const V1 = `
 title: Morning digest
@@ -182,7 +182,7 @@ steps:
         const changed = ["title: On a trip", "app: trips", "trigger: { on: entity.changed, type: trip }", "steps:", '  - { id: tell, type: notify.telegram, with: { text: "{{trigger.item.destination}}" } }'].join("\n");
         // No trip yet: the example.
         expect(await triggerOf((await dryRun(changed)).run.runId)).toMatchObject({ key: "example", item: {} });
-        await db.client.dataEntity.create({ data: { appId, typeId: await typeIdOf(db.client, appId, "trip"), key: "Lisbon", value: { name: "Lisbon", destination: "Lisbon" }, mine: { notes: "window seat" } } });
+        await saveRow(db.client, appId, "trip", { key: "Lisbon", value: { name: "Lisbon", destination: "Lisbon" }, mine: { notes: "window seat" } });
         const { run } = await dryRun(changed);
         expect(await triggerOf(run.runId)).toMatchObject({ app: "Trips", type: "trip", key: "Lisbon", item: { destination: "Lisbon", notes: "window seat" }, by: "me" });
 

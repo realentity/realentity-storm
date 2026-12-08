@@ -10,7 +10,7 @@ import { DedupeStep, SaveStep } from "../src/steps/data-steps";
 import { ReadStep } from "../src/steps/entity-steps";
 import { MapStep } from "../src/steps/map-alert-steps";
 import { bindSlots, Counting, createVersion } from "./support/test-steps";
-import { keepTypes, typeIdOf } from "./support/type-ids";
+import { createRow, keepTypes, readItems, saveRow, typeIdOf } from "./support/type-ids";
 
 jest.setTimeout(60_000);
 
@@ -62,14 +62,14 @@ describe("examples/apps/newsletter.yaml", () => {
     await keepTypes(db.client, app.appId);
     appId = app.appId;
     for (const [email, name] of [["ana@mail.example", "Ana"], ["bo@mail.example", "Bo"], ["cy@mail.example", "Cy"]]) {
-      await db.client.dataEntity.create({ data: { appId, typeId: await typeIdOf(db.client, appId, "subscriber"), key: email, value: { email }, mine: { name } } });
+      await saveRow(db.client, appId, "subscriber", { key: email, value: { email }, mine: { name } });
     }
     for (const [url, name, paused] of [
       ["https://github.blog/feed/", "GitHub blog", false],
       ["https://broken.example/feed", "Broken", false],
       ["https://quiet.example/feed", "Quiet", true],
     ] as const) {
-      await db.client.dataEntity.create({ data: { appId, typeId: await typeIdOf(db.client, appId, "feed"), key: url, value: { url }, mine: { name, paused } } });
+      await saveRow(db.client, appId, "feed", { key: url, value: { url }, mine: { name, paused } });
     }
     fetched = [];
     inbox = [
@@ -124,7 +124,7 @@ describe("examples/apps/newsletter.yaml", () => {
 
   const rows = async (type: string) =>
     Object.fromEntries(
-      (await db.client.dataEntity.findMany({ where: { appId, type: { acronym: type } }, orderBy: { key: "asc" } })).map((r) => [r.key, { stage: r.stage, ...entityItem(r.value, r.mine) }]),
+      (await readItems(db.client, appId, type)).map((r) => [r.key, { stage: r.stage, ...entityItem(r.value, r.mine) }]),
     );
   const start = async (pipeline: string) => {
     const versionId = await createVersion(db.client, userId, exampleYaml(`${pipeline}.yaml`), compiler, { app: definition });
@@ -148,7 +148,7 @@ describe("examples/apps/newsletter.yaml", () => {
     }
   };
   const link = async (url: string, title: string, note?: string) =>
-    db.client.dataEntity.create({
+    createRow(db.client, {
       data: { appId, typeId: await typeIdOf(db.client, appId, "link"), key: url, value: { url, title, source: "email", found: hoursAgo(10) }, mine: note ? { note } : {}, stage: "new" },
     });
 
@@ -173,7 +173,7 @@ describe("examples/apps/newsletter.yaml", () => {
     await link("https://blog.example/queues", "Queues", "The best intro to queues I've read.");
     await link("https://blog.example/caches", "Caches");
     await link("https://blog.example/meh", "Meh");
-    await db.client.dataEntity.create({ data: { appId, typeId: await typeIdOf(db.client, appId, "unsubscribed"), key: "bo@mail.example", value: { email: "bo@mail.example" } } });
+    await saveRow(db.client, appId, "unsubscribed", { key: "bo@mail.example", value: { email: "bo@mail.example" } });
 
     await decide(await start("newsletter_issue"), ["https://blog.example/queues", "https://blog.example/caches"]);
     expect(write.calls).toHaveLength(1);

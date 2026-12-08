@@ -1,10 +1,11 @@
+import { fromStored, renamedKeys, toStored } from "@realentity/storm-shared";
 import { type Prisma } from "../generated/prisma/client";
 import { ownerWhere, StormNotFoundError, type Db, type Owner } from "./resolver";
 
 /**
  * M74-T5a: a data item (docs/glossary.md; an entity in the code): one saved record of an App's data type, by the type's
  * key. Its values (what pipelines wrote), the user's (mine) and its state, by acronyms here; how they are stored is this
- * resolver's alone (M74-T5b1: its type by id).
+ * resolver's alone (M74-T5b1: its type by id; M74-T5b2: its values by their fields' ids, its stage by its states').
  */
 export interface DataItem {
   id: string;
@@ -73,8 +74,10 @@ type Row = {
   type: { acronym: string };
   key: string;
   value: Prisma.JsonValue;
+  extra: Prisma.JsonValue;
   mine: Prisma.JsonValue;
-  stage: string | null;
+  mineExtra: Prisma.JsonValue;
+  stageId: string | null;
   stageDates: Prisma.JsonValue;
   firstSeenAt: Date;
   lastSeenAt: Date;
@@ -90,17 +93,49 @@ const WITH_TYPE = { type: { select: { acronym: true } } } as const;
 
 const object = (json: Prisma.JsonValue): Record<string, unknown> => (json && typeof json === "object" && !Array.isArray(json) ? json : {});
 
-function itemOf(row: Row): DataItem {
+/** M74-T5b2: a type's fields and states, both ways: how its data items' values and stages are stored, and read back. */
+interface TypeParts {
+  fieldIds: Map<string, string>;
+  fieldPaths: Map<string, string>;
+  stateIds: Map<string, string>;
+  stateNames: Map<string, string>;
+}
+
+/** The fields and states of these types, each type's. */
+async function partsOf(db: Db, typeIds: readonly string[]): Promise<Map<string, TypeParts>> {
+  const ids = [...new Set(typeIds)];
+  const parts = new Map(ids.map((id): [string, TypeParts] => [id, { fieldIds: new Map(), fieldPaths: new Map(), stateIds: new Map(), stateNames: new Map() }]));
+  for (const f of await db.appField.findMany({ where: { typeId: { in: ids } }, select: { typeId: true, fieldId: true, acronym: true } })) {
+    parts.get(f.typeId)?.fieldIds.set(f.acronym, f.fieldId);
+    parts.get(f.typeId)?.fieldPaths.set(f.fieldId, f.acronym);
+  }
+  for (const s of await db.appState.findMany({ where: { typeId: { in: ids } }, select: { typeId: true, stateId: true, acronym: true } })) {
+    parts.get(s.typeId)?.stateIds.set(s.acronym, s.stateId);
+    parts.get(s.typeId)?.stateNames.set(s.stateId, s.acronym);
+  }
+  return parts;
+}
+
+const partsOfType = async (db: Db, typeId: string): Promise<TypeParts> => (await partsOf(db, [typeId])).get(typeId)!;
+
+/** Data items of any types, each read with its own type's parts. */
+async function itemsOf(db: Db, rows: readonly Row[]): Promise<DataItem[]> {
+  const parts = await partsOf(db, rows.map((r) => r.typeId));
+  return rows.map((row) => itemOf(row, parts.get(row.typeId)!));
+}
+
+function itemOf(row: Row, parts: TypeParts): DataItem {
   return {
     id: row.dataEntityId,
     appId: row.appId,
     typeId: row.typeId,
     type: row.type.acronym,
     key: row.key,
-    value: object(row.value),
-    mine: object(row.mine),
-    stage: row.stage,
-    stageDates: object(row.stageDates) as Record<string, string>,
+    value: fromStored({ byId: object(row.value), extra: object(row.extra) }, parts.fieldPaths),
+    mine: fromStored({ byId: object(row.mine), extra: object(row.mineExtra) }, parts.fieldPaths),
+    stage: row.stageId === null ? null : (parts.stateNames.get(row.stageId) ?? null),
+    // A date of a state removed since isn't read: a state removed is gone for good.
+    stageDates: renamedKeys(object(row.stageDates) as Record<string, string>, parts.stateNames),
     firstSeenAt: row.firstSeenAt,
     lastSeenAt: row.lastSeenAt,
     removedAt: row.removedAt,
@@ -128,13 +163,32 @@ function orderBy(order: DataItemOrder["order"]): Prisma.DataEntityOrderByWithRel
 
 const json = (value: Record<string, unknown>) => value as Prisma.InputJsonObject;
 
-function data(values: DataItemValues): Prisma.DataEntityUncheckedUpdateInput {
+/** A state's id; a state the type doesn't have is none: a write never keeps one. */
+function stateIdOf(parts: TypeParts, state: string): string {
+  const id = parts.stateIds.get(state);
+  if (id === undefined) throw new StormNotFoundError("state");
+  return id;
+}
+
+/** What a write gives, as stored: values by their fields' ids, the rest as it came; states by their ids. */
+function data(values: DataItemValues, parts: TypeParts): Prisma.DataEntityUncheckedUpdateInput {
+  const value = values.value === undefined ? undefined : toStored(values.value, parts.fieldIds);
+  const mine = values.mine === undefined ? undefined : toStored(values.mine, parts.fieldIds);
   return {
-    ...(values.value === undefined ? {} : { value: json(values.value) }),
-    ...(values.mine === undefined ? {} : { mine: json(values.mine) }),
-    ...(values.stage === undefined ? {} : { stage: values.stage }),
-    ...(values.stageDates === undefined ? {} : { stageDates: values.stageDates }),
+    ...(value ? { value: json(value.byId), extra: json(value.extra) } : {}),
+    ...(mine ? { mine: json(mine.byId), mineExtra: json(mine.extra) } : {}),
+    ...(values.stage === undefined ? {} : { stageId: values.stage === null ? null : stateIdOf(parts, values.stage) }),
+    ...(values.stageDates === undefined
+      ? {}
+      : { stageDates: Object.fromEntries(Object.entries(values.stageDates).map(([state, at]) => [stateIdOf(parts, state), at])) }),
   };
+}
+
+/** The type of a data item of the owner's, by its id; none: StormNotFoundError. */
+async function typeOfItem(db: Db, owner: Owner, id: string): Promise<string> {
+  const row = await db.dataEntity.findFirst({ where: { dataEntityId: id, app: ownerWhere(owner) }, select: { typeId: true } });
+  if (!row) throw new StormNotFoundError("data item");
+  return row.typeId;
 }
 
 /** The type written into is the owner's (in one of their Apps): its App; another user's, or none, is none. */
@@ -153,7 +207,8 @@ export const dataItems = {
   /** A scope's data items, filtered, in an order, a page of them. */
   async list(db: Db, owner: Owner, scope: DataItemScope, filter: DataItemFilter & DataItemOrder = {}): Promise<DataItem[]> {
     const rows = await db.dataEntity.findMany({ where: where(owner, scope.typeId, filter), orderBy: orderBy(filter.order), skip: filter.skip, take: filter.take, include: WITH_TYPE });
-    return rows.map(itemOf);
+    const parts = await partsOfType(db, scope.typeId);
+    return rows.map((row) => itemOf(row, parts));
   },
 
   /** How many of a scope's data items. */
@@ -187,13 +242,13 @@ export const dataItems = {
   /** One by its key in its type; null: none. */
   async tryGet(db: Db, owner: Owner, item: DataItemKey): Promise<DataItem | null> {
     const row = await db.dataEntity.findFirst({ where: { ...where(owner, item.typeId), key: item.key }, include: WITH_TYPE });
-    return row ? itemOf(row) : null;
+    return row ? itemOf(row, await partsOfType(db, item.typeId)) : null;
   },
 
   /** The one last seen of a scope's, not removed; null: none. */
   async latest(db: Db, owner: Owner, scope: DataItemScope): Promise<DataItem | null> {
     const row = await db.dataEntity.findFirst({ where: where(owner, scope.typeId, { removed: false }), orderBy: { lastSeenAt: "desc" }, include: WITH_TYPE });
-    return row ? itemOf(row) : null;
+    return row ? itemOf(row, await partsOfType(db, scope.typeId)) : null;
   },
 
   /**
@@ -203,9 +258,10 @@ export const dataItems = {
    */
   async *batches(db: Db, owner: Owner, scope: DataItemScope): AsyncIterable<DataItem[]> {
     const typeId = scope.typeId;
+    const parts = await partsOfType(db, typeId);
     for (let after: string | null = null; ; ) {
       const page: { id: string; key: string; bytes: number }[] = await db.$queryRaw`
-        SELECT "dataEntityId"::text AS "id", "key", octet_length("value"::text) + octet_length("mine"::text) AS "bytes" FROM "DataEntities"
+        SELECT "dataEntityId"::text AS "id", "key", octet_length("value"::text) + octet_length("extra"::text) + octet_length("mine"::text) + octet_length("mineExtra"::text) AS "bytes" FROM "DataEntities"
         WHERE "typeId" = ${typeId}::uuid AND (${after}::text IS NULL OR "key" > ${after}::text)
         ORDER BY "key" LIMIT ${BATCH}::int`;
       for (let from = 0; from < page.length; ) {
@@ -216,7 +272,7 @@ export const dataItems = {
           orderBy: { key: "asc" },
           include: WITH_TYPE,
         });
-        yield rows.map(itemOf);
+        yield rows.map((row) => itemOf(row, parts));
         from = to;
       }
       if (page.length < BATCH) return;
@@ -232,7 +288,7 @@ export const dataItems = {
       take: page.take,
       include: WITH_TYPE,
     });
-    return rows.map(itemOf);
+    return itemsOf(db, rows);
   },
 
   /**
@@ -256,13 +312,15 @@ export const dataItems = {
   /** A new data item of a type. */
   async create(db: Db, owner: Owner, scope: DataItemScope, item: NewDataItem): Promise<DataItem> {
     const appId = await ownType(db, owner, scope.typeId);
-    return itemOf(await db.dataEntity.create({ data: newRow(appId, scope.typeId, item), include: WITH_TYPE }));
+    const parts = await partsOfType(db, scope.typeId);
+    return itemOf(await db.dataEntity.create({ data: newRow(appId, scope.typeId, item, parts), include: WITH_TYPE }), parts);
   },
 
   /** New data items of a type, all at once. */
   async createMany(db: Db, owner: Owner, scope: DataItemScope, items: readonly NewDataItem[]): Promise<number> {
     const appId = await ownType(db, owner, scope.typeId);
-    return (await db.dataEntity.createMany({ data: items.map((item) => newRow(appId, scope.typeId, item)) })).count;
+    const parts = await partsOfType(db, scope.typeId);
+    return (await db.dataEntity.createMany({ data: items.map((item) => newRow(appId, scope.typeId, item, parts)) })).count;
   },
 
   /**
@@ -271,25 +329,40 @@ export const dataItems = {
    */
   async save(db: Db, owner: Owner, scope: DataItemScope, writes: readonly { key: string; value: Record<string, unknown>; stage: string | null; stageDates: Record<string, string> }[], at: Date): Promise<void> {
     const [appId, typeId] = [await ownType(db, owner, scope.typeId), scope.typeId];
+    const parts = await partsOfType(db, typeId);
     for (const { key, value, stage, stageDates } of writes) {
+      const stored = data({ value, stage, stageDates }, parts) as Prisma.DataEntityUncheckedCreateInput;
       await db.dataEntity.upsert({
         where: { typeId_key: { typeId, key } },
-        create: { appId, typeId, key, value: json(value), stage, stageDates, firstSeenAt: at, lastSeenAt: at },
-        update: { value: json(value), stage, stageDates, lastSeenAt: at, removedAt: null },
+        create: { ...stored, appId, typeId, key, firstSeenAt: at, lastSeenAt: at },
+        update: { ...stored, lastSeenAt: at, removedAt: null },
       });
     }
   },
 
   /** What a data item holds, changed: by its id. */
   async update(db: Db, owner: Owner, id: string, values: DataItemValues): Promise<void> {
-    await db.dataEntity.update({ where: { dataEntityId: id, app: ownerWhere(owner) }, data: data(values) });
+    const parts = await partsOfType(db, await typeOfItem(db, owner, id));
+    await db.dataEntity.update({ where: { dataEntityId: id, app: ownerWhere(owner) }, data: data(values, parts) });
   },
 
   /** Its values and mine changed only if they are still `was` (nobody changed it since it was read); whether it was. */
   async updateIf(db: Db, owner: Owner, id: string, was: Required<Pick<DataItemValues, "value" | "mine">>, values: DataItemValues): Promise<boolean> {
+    const row = await db.dataEntity.findFirst({ where: { dataEntityId: id, app: ownerWhere(owner) }, select: { typeId: true } });
+    if (!row) return false;
+    const parts = await partsOfType(db, row.typeId);
+    // As it is stored: what was read, stored again (exactly what it was stored as).
+    const [value, mine] = [toStored(was.value, parts.fieldIds), toStored(was.mine, parts.fieldIds)];
     const { count } = await db.dataEntity.updateMany({
-      where: { dataEntityId: id, app: ownerWhere(owner), value: { equals: json(was.value) }, mine: { equals: json(was.mine) } },
-      data: data(values),
+      where: {
+        dataEntityId: id,
+        app: ownerWhere(owner),
+        value: { equals: json(value.byId) },
+        extra: { equals: json(value.extra) },
+        mine: { equals: json(mine.byId) },
+        mineExtra: { equals: json(mine.extra) },
+      },
+      data: data(values, parts),
     });
     return count === 1;
   },
@@ -310,15 +383,12 @@ export const dataItems = {
   },
 };
 
-function newRow(appId: string, typeId: string, item: NewDataItem): Prisma.DataEntityCreateManyInput {
+function newRow(appId: string, typeId: string, item: NewDataItem, parts: TypeParts): Prisma.DataEntityCreateManyInput {
   return {
+    ...(data({ value: item.value ?? {}, mine: item.mine, stage: item.stage, stageDates: item.stageDates }, parts) as Prisma.DataEntityCreateManyInput),
     appId,
     typeId,
     key: item.key,
-    value: json(item.value ?? {}),
-    ...(item.mine === undefined ? {} : { mine: json(item.mine) }),
-    ...(item.stage === undefined ? {} : { stage: item.stage }),
-    ...(item.stageDates === undefined ? {} : { stageDates: item.stageDates }),
     ...(item.firstSeenAt === undefined ? {} : { firstSeenAt: item.firstSeenAt }),
     ...(item.lastSeenAt === undefined ? {} : { lastSeenAt: item.lastSeenAt }),
     ...(item.removedAt === undefined ? {} : { removedAt: item.removedAt }),

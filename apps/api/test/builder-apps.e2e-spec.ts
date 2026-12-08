@@ -5,7 +5,7 @@ import type request from "supertest";
 import { MAX_CALLS_PER_TURN } from "../src/builder/builder";
 import { callTools, planFor, say, ScriptedChat, statePlan, toolResults, userText } from "./support/scripted-chat";
 import { createTestApp, type TestApp } from "./support/test-app";
-import { typeIdOf } from "./support/type-ids";
+import { createRows, typeIdOf } from "./support/type-ids";
 
 /** A reading list, as the builder would propose it: the App, and the pipeline that fills it. */
 const READING = {
@@ -310,7 +310,7 @@ describe("the builder and Apps", () => {
         .expect(201)
     ).body as AppDetailView;
     const typeId = await typeIdOf(db.client, app.appId, "book");
-    await db.client.dataEntity.createMany({
+    await createRows(db.client, {
       data: [1, 2, 3].map((n) => ({
         appId: app.appId,
         typeId,

@@ -10,7 +10,7 @@ import {
 } from "@realentity/storm-db";
 import { randomUUID } from "node:crypto";
 import { createTestApp, type TestApp } from "./support/test-app";
-import { fieldIdOf, placeOf, typeIdOf } from "./support/type-ids";
+import { fieldIdOf, placeOf, stateIdOf, typeIdOf } from "./support/type-ids";
 
 // M74-T5a: one way in for saved data: data items, an App's files and its uses chosen, only through their resolvers,
 // each call about one owner's
@@ -44,6 +44,8 @@ describe("the resolvers of data items, files and uses (M74-T5a)", () => {
     for (const id of [appId, otherAppId, theirAppId]) {
       for (const [type, field] of [["book", "scan"], ["book", "cover"], ["author", "name"], ["film", "title"], ["movie", "title"], ["actor", "name"]])
         await fieldIdOf(db.client, id, type, field);
+      // M74-T5b2: a book's states, as its stages would have kept them.
+      for (const state of ["unread", "read"]) await stateIdOf(db.client, id, "book", state);
     }
     const type = (id: string, name: string) => typeIdOf(db.client, id, name);
     t = {

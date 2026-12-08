@@ -2,7 +2,7 @@ import { createPrismaConnection, type PrismaConnection } from "@realentity/storm
 import { acronymFromTitle, type AppDetailView, type AppEntityView, type AppListView, type AppUseChoiceView, type AppUseView } from "@realentity/storm-shared";
 import type request from "supertest";
 import { createTestApp, type TestApp } from "./support/test-app";
-import { typeIdOf } from "./support/type-ids";
+import { saveItems, saveRow } from "./support/type-ids";
 
 /** An App that keeps bills, named by their issuer; `name` and `type` to make another one. */
 const BILLS = (name = "Bills", type = "bill") => `
@@ -59,7 +59,7 @@ describe("pages through a use (M66)", () => {
 
   const install = async (source: string) => ((await agent.post("/api/apps").send({ source }).expect(201)).body as AppDetailView).appId;
   const bill = async (appId: string, key: string, value: Record<string, string | number>, removed = false) =>
-    db.client.dataEntity.create({ data: { appId, typeId: await typeIdOf(db.client, appId, "bill"), key, value: { bill_key: key, ...value }, ...(removed ? { removedAt: new Date() } : {}) } });
+    saveRow(db.client, appId, "bill", { key, value: { bill_key: key, ...value }, ...(removed ? { removedAt: new Date() } : {}) });
   const list = async () => (await agent.get(`/api/apps/${expenses}/pages/expense`).expect(200)).body as AppListView;
   const choices = async () => (await agent.get(`/api/apps/${expenses}/uses/bill/choices`).expect(200)).body as AppUseChoiceView[];
   const add = (values: Record<string, unknown>) => agent.post(`/api/apps/${expenses}/pages/expense`).send({ values });
@@ -139,7 +139,7 @@ describe("pages through a use (M66)", () => {
 
   it("pointed at another App's type of another name: its entities, not the first App's", async () => {
     const household = await install(BILLS("Household", "payment"));
-    await db.client.dataEntity.create({ data: { appId: household, typeId: await typeIdOf(db.client, household, "payment"), key: "rent-11", value: { bill_key: "rent-11", issuer: "Landlord", due_date: "2026-11-01" } } });
+    await saveRow(db.client, household, "payment", { key: "rent-11", value: { bill_key: "rent-11", issuer: "Landlord", due_date: "2026-11-01" } });
     await agent.put(`/api/apps/${expenses}/uses`).send({ bill: { appId: household, type: "payment" } }).expect(200);
     expect(await choices()).toEqual([{ value: "rent-11", label: "Landlord" }]);
     await add({ id: "e1", bill: "rent-11" }).expect(201);
@@ -164,12 +164,10 @@ describe("pages through a use (M66)", () => {
 
   it("a chosen type without a title is named by its key; an entity without its title, by its key too", async () => {
     const plain = await install(BILLS("Plain", "payment").replace("    titleField: issuer\n", ""));
-    await db.client.dataEntity.createMany({
-      data: [
-        { appId: plain, typeId: await typeIdOf(db.client, plain, "payment"), key: "rent-11", value: { bill_key: "rent-11", issuer: "Landlord" } },
-        { appId: plain, typeId: await typeIdOf(db.client, plain, "payment"), key: "misc-11", value: { bill_key: "misc-11" } },
-      ],
-    });
+    await saveItems(db.client, plain, "payment", [
+      { key: "rent-11", value: { bill_key: "rent-11", issuer: "Landlord" } },
+      { key: "misc-11", value: { bill_key: "misc-11" } },
+    ]);
     await agent.put(`/api/apps/${expenses}/uses`).send({ bill: { appId: plain, type: "payment" } }).expect(200);
     expect(await choices()).toEqual([
       { value: "misc-11", label: "misc-11" },

@@ -1,5 +1,5 @@
 import { exampleYaml } from "@realentity/storm-shared/example-files";
-import { createPrismaConnection, type Prisma, type PrismaConnection } from "@realentity/storm-db";
+import { createPrismaConnection, type PrismaConnection } from "@realentity/storm-db";
 import { acronymFromTitle, readAppSource } from "@realentity/storm-shared";
 import { defaultCatalog, PipelineCompiler } from "@realentity/storm-steps";
 import { TestEnvironment } from "@realentity/storm-testing";
@@ -18,7 +18,7 @@ import { ReadStep } from "../src/steps/entity-steps";
 import { HistoryStep } from "../src/steps/history-step";
 import { MapStep } from "../src/steps/map-alert-steps";
 import { Counting, createVersion } from "./support/test-steps";
-import { itemKey, keepTypes, typeIdOf } from "./support/type-ids";
+import { itemKey, keepTypes, readItem, readItems, saveRow, updateRow } from "./support/type-ids";
 
 jest.setTimeout(60_000);
 
@@ -114,10 +114,10 @@ describe("checks and monitors", () => {
 
   /** A monitor as its page adds one: the name, the rest yours (mine). */
   const monitor = async (name: string, mine: Record<string, unknown>) =>
-    db.client.dataEntity.create({ data: { appId, typeId: await typeIdOf(db.client, appId, "monitor"), key: name, value: { name }, mine: mine as Prisma.InputJsonObject } });
+    saveRow(db.client, appId, "monitor", { key: name, value: { name }, mine: mine });
   const entity = async (type: string, key: string) => {
-    const row = await db.client.dataEntity.findUniqueOrThrow({ where: await itemKey(db.client, appId, type, key) });
-    return { ...(row.value as Record<string, unknown>), stage: row.stage };
+    const row = await readItem(db.client, appId, type, key);
+    return { ...(row.value), stage: row.stage };
   };
 
   it("examples/apps/server-ops.yaml: status, response times and certificates kept; an incident opened and resolved, told once each", async () => {
@@ -141,7 +141,7 @@ describe("checks and monitors", () => {
     // A metadata address is never checked, even typed by you.
     expect(await entity("monitor", "metadata")).toMatchObject({ status: "down", error: expect.stringContaining("never checked") as unknown });
     expect(await entity("monitor", "old")).toEqual({ name: "old", stage: null });
-    const incidents = await db.client.dataEntity.findMany({ where: { appId, type: { acronym: "incident" } }, orderBy: { key: "asc" } });
+    const incidents = await readItems(db.client, appId, "incident");
     expect(incidents.map((i) => [(i.value as { subject: string }).subject, i.stage])).toEqual([
       ["db", "open"],
       ["metadata", "open"],
@@ -156,7 +156,7 @@ describe("checks and monitors", () => {
     await run();
     expect(await db.client.dataEntity.count({ where: { appId, type: { acronym: "incident" } } })).toBe(2);
     expect(telegram.calls).toHaveLength(2);
-    await db.client.dataEntity.update({
+    await updateRow(db.client, {
       where: await itemKey(db.client, appId, "monitor", "db"),
       data: { mine: { kind: "tcp", host: "nas.home.example", port: tcpPort } },
     });

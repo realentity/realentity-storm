@@ -12,7 +12,7 @@ import { ReadStep } from "../src/steps/entity-steps";
 import { ClassifyStep, ExtractStep, ScoreStep } from "../src/steps/llm-steps";
 import { MapStep } from "../src/steps/map-alert-steps";
 import { Counting, createVersion } from "./support/test-steps";
-import { itemKey, keepTypes } from "./support/type-ids";
+import { itemKey, keepTypes, readRow, updateRow } from "./support/type-ids";
 
 jest.setTimeout(60_000);
 
@@ -153,7 +153,7 @@ describe("examples/apps/job-search.yaml", () => {
     await save.execute(catalog.get("data.save")!.input.parse({ items, type: "job" }), ctx);
     for (const stage of stages) await save.execute(catalog.get("data.save")!.input.parse({ items, type: "job", stage }), ctx);
   };
-  const entity = async (key: string) => db.client.dataEntity.findUniqueOrThrow({ where: await itemKey(db.client, appId, "job", job(key).url) });
+  const entity = async (key: string) => readRow(db.client, { where: await itemKey(db.client, appId, "job", job(key).url) });
   /** A pipeline of the App run to its end; what it told on Telegram. */
   const run = async (pipeline: string, dryRun = false): Promise<string[]> => {
     const versionId = await createVersion(db.client, userId, exampleYaml(pipeline), compiler, { app });
@@ -170,7 +170,7 @@ describe("examples/apps/job-search.yaml", () => {
   it("application-replies moves the Job an email is about forward only, keeps what's mine, and tells", async () => {
     await keep([job("acme"), job("globex", { score: 40 })], "applied");
     await keep([job("initech")]);
-    await db.client.dataEntity.update({ where: { dataEntityId: (await entity("acme")).dataEntityId }, data: { mine: { comments: "met them at a meetup" } } });
+    await updateRow(db.client, { where: { dataEntityId: (await entity("acme")).dataEntityId }, data: { mine: { comments: "met them at a meetup" } } });
     llm.replyTo = job("acme").url;
     inbox = [email("hr@acme.test", "Interview invitation"), email("noreply@globex.test", "We received your application")];
 
@@ -221,7 +221,7 @@ describe("examples/apps/job-search.yaml", () => {
     // Globex never answered: applied four weeks ago. Soylent applied today: too soon to say.
     const globex = await entity("globex");
     const weeksAgo = new Date(Date.now() - 28 * 86_400_000).toISOString();
-    await db.client.dataEntity.update({ where: { dataEntityId: globex.dataEntityId }, data: { stageDates: { ...(globex.stageDates as object), applied: weeksAgo } } });
+    await updateRow(db.client, { where: { dataEntityId: globex.dataEntityId }, data: { stageDates: { ...(globex.stageDates as object), applied: weeksAgo } } });
 
     const told = await run("job_board");
     expect(told).toEqual([expect.stringContaining("75: hooli engineer at Hooli, Remote."), expect.stringContaining("75: umbrella engineer at Umbrella, Remote.")]);

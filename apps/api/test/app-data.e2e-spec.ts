@@ -10,7 +10,7 @@ import { AppsService } from "../src/apps/apps.service";
 import { PrismaService } from "../src/database/prisma.service";
 import { holding, waiting } from "./support/holding";
 import { createTestApp, type TestApp } from "./support/test-app";
-import { typeIdOf } from "./support/type-ids";
+import { readRows, saveItem, saveItems, storedOf, typeIdOf, updateItem } from "./support/type-ids";
 
 const BILLS = `title: Bills
 types:
@@ -76,8 +76,8 @@ describe("an App saved, and its data with it", () => {
 
   const onDisk = async () => (await readdir(join(documentsDir, "app-files")).catch(() => [])).sort();
   const item = async (key: string, value: object = {}, more: object = {}) =>
-    db.client.dataEntity.create({ data: { appId, typeId: await typeIdOf(db.client, appId, "bill"), key, value: { id: key, ...value }, ...more } });
-  const rows = (id = appId) => db.client.dataEntity.findMany({ where: { appId: id }, orderBy: { key: "asc" } });
+    saveItem(db.client, appId, "bill", { key, value: { id: key, ...value }, ...more });
+  const rows = (id = appId) => readRows(db.client, { where: { appId: id }, orderBy: { key: "asc" } });
   const files = () => db.client.appFile.findMany({ where: { appId }, orderBy: { dateCreated: "asc" } });
   const upload = async () =>
     (await agent.post(`/api/apps/${appId}/files`).field("type", "bill").field("field", "scan").attach("file", PDF, "scan.pdf").expect(201)).body as FileRef;
@@ -107,7 +107,7 @@ describe("an App saved, and its data with it", () => {
     const scan = await upload();
     await setValues("b", { scan: scan.id, token: "secret" });
     const other = ((await agent.post("/api/apps").send({ source: BILLS.replace("title: Bills", "title: Others") }).expect(201)).body as AppDetailView).appId;
-    await db.client.dataEntity.create({ data: { appId: other, typeId: await typeIdOf(db.client, other, "bill"), key: "a", value: { id: "a", vat: "1" } } });
+    await saveItem(db.client, other, "bill", { key: "a", value: { id: "a", vat: "1" } });
     const told = jest.spyOn(JobQueue.prototype, "enqueueEvent");
 
     const has = "1 item has a value";
@@ -153,7 +153,7 @@ describe("an App saved, and its data with it", () => {
     await item("a");
     const scan = await upload();
     await setValues("a", { scan: scan.id });
-    await db.client.dataEntity.updateMany({ where: { appId, key: "a" }, data: { value: { id: "a", copy: { ...scan } } } });
+    await updateItem(db.client, appId, "bill", "a", { value: { id: "a", copy: { ...scan } } });
     await setValues("a", { scan: null });
     const before = await data();
     expect([before.files.length, before.disk]).toEqual([1, [`${scan.id}.pdf`]]);
@@ -179,7 +179,7 @@ describe("an App saved, and its data with it", () => {
     const apps = api.app.get(AppsService);
     const late = apps.save.bind(apps);
     jest.spyOn(apps, "save").mockImplementationOnce(async (...args) => {
-      await db.client.dataEntity.create({ data: { appId, typeId: await typeIdOf(db.client, appId, "bill"), key: "b", value: { id: "b", vat: "2" } } });
+      await saveItem(db.client, appId, "bill", { key: "b", value: { id: "b", vat: "2" } });
       return late(...args);
     });
     const refusal = (await agent.post("/api/bundles").send({ text, mode: "update" }).expect(409)).body as AppSaveRefusal;
@@ -188,7 +188,7 @@ describe("an App saved, and its data with it", () => {
 
     expect((await check("copy")).ok).toBe(true);
     await agent.post("/api/bundles").send({ text, mode: "copy" }).expect(201);
-    expect((await db.client.dataEntity.findMany()).map((e) => [e.appId, e.key])).toEqual([[appId, "b"]]);
+    expect((await readRows(db.client)).map((e) => [e.appId, e.key])).toEqual([[appId, "b"]]);
   });
 
   it("answers to the questions a save asked before are refused, not taken as a yes", async () => {
@@ -216,15 +216,15 @@ describe("an App saved, and its data with it", () => {
 
   it("every item is looked at, however many or large: in whole batches, and one larger than a batch by itself", async () => {
     const key = (i: number) => `k${String(i).padStart(4, "0")}`;
-    const typeId = await typeIdOf(db.client, appId, "bill");
-    await db.client.dataEntity.createMany({ data: Array.from({ length: 1000 }, (_, i) => ({ appId, typeId, key: key(i), value: { id: key(i) } })) });
+    await saveItems(db.client, appId, "bill", Array.from({ length: 1000 }, (_, i) => ({ key: key(i), value: { id: key(i) } })));
     await save(without(BILLS, "vat")).expect(200);
     await save(BILLS).expect(200);
 
-    const { id } = { id: (await rows())[999].dataEntityId };
-    await db.client.dataEntity.update({ where: { dataEntityId: id }, data: { value: { id: key(999), vat: "1" } } });
+    await updateItem(db.client, appId, "bill", key(999), { value: { id: key(999), vat: "1" } });
     await refused(without(BILLS, "vat"), ["bill.vat can't be removed: 1 item has a value"]);
-    await db.client.dataEntity.updateMany({ where: { appId, key: { lt: key(501) } }, data: { mine: { vat: "2" } } });
+    // M74-T5b2: as stored, by the field's id.
+    const { mine, mineExtra } = await storedOf(db.client, appId, "bill", { mine: { vat: "2" } });
+    await db.client.dataEntity.updateMany({ where: { appId, key: { lt: key(501) } }, data: { mine, mineExtra } });
     await refused(without(BILLS, "vat"), ["bill.vat can't be removed: 502 items have a value"]);
 
     await db.client.dataEntity.deleteMany();

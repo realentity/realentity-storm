@@ -15,7 +15,7 @@ import { ReadStep } from "../src/steps/entity-steps";
 import { HttpRequestStep } from "../src/steps/http-steps";
 import { MapStep } from "../src/steps/map-alert-steps";
 import { Counting, createVersion } from "./support/test-steps";
-import { itemKey, keepTypes, typeIdOf } from "./support/type-ids";
+import { itemKey, keepTypes, readItem, saveRow, updateRow } from "./support/type-ids";
 
 jest.setTimeout(60_000);
 
@@ -69,7 +69,7 @@ describe("examples/apps/server-ops.yaml: incident issues", () => {
   });
 
   const row = async (type: string, key: string, value: Record<string, unknown>, mine?: Record<string, unknown>, stage?: string) =>
-    db.client.dataEntity.create({ data: { appId, typeId: await typeIdOf(db.client, appId, type), key, value: value as Prisma.InputJsonObject, ...(mine ? { mine: mine as Prisma.InputJsonObject } : {}), ...(stage ? { stage } : {}) } });
+    saveRow(db.client, appId, type, { key, value: value, ...(mine ? { mine: mine } : {}), ...(stage ? { stage } : {}) });
   const token = async (name: string, secret: string) => {
     const credentialId = randomUUID();
     await db.client.credential.create({ data: { credentialId, userId, name, kind: "API_KEY", allowedHosts: ["api.github.com"], ...seal(keys, credentialId, secret) } });
@@ -123,7 +123,7 @@ describe("examples/apps/server-ops.yaml: incident issues", () => {
   });
 
   const incident = async (key: string) => {
-    const found = await db.client.dataEntity.findUniqueOrThrow({ where: await itemKey(db.client, appId, "incident", key) });
+    const found = await readItem(db.client, appId, "incident", key);
     return { item: entityItem(found.value, found.mine), stage: found.stage };
   };
   const press = async (key: string) => {
@@ -178,7 +178,7 @@ describe("examples/apps/server-ops.yaml: incident issues", () => {
   });
 
   it("no default repository: you're told to choose one, nothing is sent", async () => {
-    await db.client.dataEntity.update({ where: await itemKey(db.client, appId, "repository", "me/infra"), data: { mine: { default: false } } });
+    await updateRow(db.client, { where: await itemKey(db.client, appId, "repository", "me/infra"), data: { mine: { default: false } } });
     const runId = await press("db-1");
     await finish(runId);
     expect(github.requests).toEqual([]);

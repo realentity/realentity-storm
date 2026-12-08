@@ -15,7 +15,7 @@ import { ReadStep } from "../src/steps/entity-steps";
 import { HttpFetchStep, HttpRequestStep } from "../src/steps/http-steps";
 import { MapStep } from "../src/steps/map-alert-steps";
 import { createVersion } from "./support/test-steps";
-import { keepTypes, typeIdOf } from "./support/type-ids";
+import { createRow, keepTypes, typeIdOf } from "./support/type-ids";
 
 jest.setTimeout(60_000);
 
@@ -118,7 +118,7 @@ describe("Lockbox sync", () => {
     await keepTypes(db.client, app.appId);
     const vault = new CredentialVault(db.client, keys);
     const entry = async (key: string, fields: Record<string, unknown>, secret?: string) =>
-      db.client.dataEntity.create({
+      createRow(db.client, {
         data: {
           appId: app.appId,
           typeId: await typeIdOf(db.client, app.appId, "entry"),
@@ -146,7 +146,7 @@ describe("Lockbox sync", () => {
     await db.client.credential.create({
       data: { credentialId, userId, name: "acme-github", kind: "API_KEY", allowedHosts: hosts, ...seal(keys, credentialId, TOKEN) },
     });
-    await db.client.dataEntity.create({
+    await createRow(db.client, {
       data: { appId: app.appId, typeId: await typeIdOf(db.client, app.appId, "github_owner"), key: "acme", value: { name: "acme" }, mine: { kind, token: credentialId } },
     });
 

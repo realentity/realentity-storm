@@ -5,7 +5,7 @@ import { TestEnvironment } from "@realentity/storm-testing";
 import { randomUUID } from "node:crypto";
 import type request from "supertest";
 import { createTestApp, type TestApp } from "./support/test-app";
-import { itemKey, typeIdOf } from "./support/type-ids";
+import { readItem, readItems, saveItem } from "./support/type-ids";
 
 const RELEASES_APP = exampleYaml("apps/releases.yaml");
 const TABLES_APP = exampleYaml("apps/tables.yaml");
@@ -52,7 +52,7 @@ describe("moving a collection into an App", () => {
     await agent.post(`/api/apps/${app.appId}/import`).send({ from: "collection", collection: "releases" }).expect(400);
     const moved = (await agent.post(`/api/apps/${app.appId}/import`).send({ from: "collection", collection: "releases", type: "release" }).expect(201)).body as AppImportResult;
     expect(moved).toEqual({ moved: 3, skipped: 1 });
-    const releases = await db.client.dataEntity.findMany({ where: { appId: app.appId, type: { acronym: "release" } }, orderBy: { key: "asc" } });
+    const releases = await readItems(db.client, app.appId, "release");
     expect(releases.map((r) => [r.key, r.mine, r.removedAt !== null])).toEqual([
       ["v0", {}, true],
       ["v1", { upgraded: true }, false],
@@ -61,7 +61,7 @@ describe("moving a collection into an App", () => {
     expect(releases[1]?.value).toMatchObject({ published: "2026-11-01T10:00:00.000Z", url: "https://github.com/acme/app/releases/v1" });
 
     const tables = (await agent.post("/api/apps").send({ source: TABLES_APP }).expect(201)).body as AppDetailView;
-    await db.client.dataEntity.createMany({ data: [{ appId: tables.appId, typeId: await typeIdOf(db.client, tables.appId, "table"), key: "orders", value: { name: "orders", rows: 120 } }] });
+    await saveItem(db.client, tables.appId, "table", { key: "orders", value: { name: "orders", rows: 120 } });
     await db.client.dataPoint.createMany({
       data: [100, 120].map((value, i) => ({ userId, collection: "table-rows", key: "orders", value, at: new Date(Date.UTC(2026, 10, 1, i)) })),
     });
@@ -79,8 +79,8 @@ describe("moving a collection into an App", () => {
     });
     const app = (await agent.post("/api/apps").send({ source }).expect(201)).body as AppDetailView;
     await agent.post(`/api/apps/${app.appId}/import`).send({ from: "collection", collection: "secrets", type: "secret" }).expect(201);
-    const value = (await db.client.dataEntity.findUniqueOrThrow({ where: await itemKey(db.client, app.appId, "secret", "API_TOKEN") }))
-      .value as Record<string, unknown>;
+    const value = (await readItem(db.client, app.appId, "secret", "API_TOKEN"))
+      .value;
     expect(JSON.stringify(value)).not.toContain("s3cret");
     expect(isSealed(value.value) && value.value.$sealed.at).toBe(sealedAt(app.appId, "secret", "API_TOKEN", "value"));
     expect(value).not.toHaveProperty("scan");

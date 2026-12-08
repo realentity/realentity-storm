@@ -14,7 +14,7 @@ import type request from "supertest";
 import { holding, waiting } from "./support/holding";
 import { say, ScriptedChat } from "./support/scripted-chat";
 import { createTestApp, type TestApp } from "./support/test-app";
-import { typeIdOf } from "./support/type-ids";
+import { readItem, saveRow, updateItem } from "./support/type-ids";
 
 const YEAR = "      year: { type: number }\n";
 const AUTHOR = "      author: { type: text }\n";
@@ -118,7 +118,7 @@ describe("Restore", () => {
   // M72-T7e
   it("what the saved data doesn't allow: the preview says it, and Save all refuses it, with no data changed", async () => {
     await saveApp(appSource("Books", YEAR));
-    const saved = await db.client.dataEntity.create({ data: { appId, typeId: await typeIdOf(db.client, appId, "book"), key: "One", value: { title: "One", year: 1999 } } });
+    const saved = await saveRow(db.client, appId, "book", { key: "One", value: { title: "One", year: 1999 } });
     const issue = { path: "book.year", message: "can't be removed: 1 item has a value" };
     expect((await preview(await point(1))).data).toEqual([issue]);
     expect((await preview(await point(2))).data).toEqual([]);
@@ -129,12 +129,12 @@ describe("Restore", () => {
     expect(await db.client.appVersion.count({ where: { appId } })).toBe(2);
 
     // Deleted since, it isn't in the way; restored again, the field comes back without it.
-    await db.client.dataEntity.update({ where: { dataEntityId: saved.dataEntityId }, data: { value: { title: "One" } } });
+    await updateItem(db.client, appId, "book", "One", { value: { title: "One" } });
     await saveAll(draft.draftId).expect(201);
     const again = await restore(await point(2));
     expect(again.restored).toContain("Data deleted since doesn't come back.");
     await saveAll(again.draftId).expect(201);
-    expect((await db.client.dataEntity.findFirstOrThrow({ where: { appId } })).value).toEqual({ title: "One" });
+    expect((await readItem(db.client, appId, "book", "One")).value).toEqual({ title: "One" });
   });
 
   // M74-T2c2: what refers to a pipeline names it by its acronym, which a new title doesn't change

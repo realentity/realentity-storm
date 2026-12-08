@@ -10,7 +10,7 @@ import { DedupeStep, FilterStep, SaveStep } from "../src/steps/data-steps";
 import { ReadStep } from "../src/steps/entity-steps";
 import { MapStep } from "../src/steps/map-alert-steps";
 import { Counting, createVersion } from "./support/test-steps";
-import { keepTypes, typeIdOf } from "./support/type-ids";
+import { createRow, keepTypes, readItems, typeIdOf } from "./support/type-ids";
 
 jest.setTimeout(60_000);
 
@@ -42,7 +42,7 @@ describe("examples/apps/tenders.yaml", () => {
     await db.client.app.update({ where: { appId: app.appId }, data: { currentVersionId: version.appVersionId } });
     await keepTypes(db.client, app.appId);
     appId = app.appId;
-    await db.client.dataEntity.create({
+    await createRow(db.client, {
       data: { appId, typeId: await typeIdOf(db.client, appId, "profile"), key: "Acme Studio", value: { name: "Acme Studio" }, mine: { about: "Web software for public bodies.", avoid: "Hardware." } },
     });
     const portal = new Counting("browser.extract", () => ({
@@ -108,7 +108,7 @@ describe("examples/apps/tenders.yaml", () => {
 
   const tenders = async () =>
     Object.fromEntries(
-      (await db.client.dataEntity.findMany({ where: { appId, type: { acronym: "tender" } }, orderBy: { key: "asc" } })).map((r) => [r.key, { stage: r.stage, ...entityItem(r.value, r.mine) }]),
+      (await readItems(db.client, appId, "tender")).map((r) => [r.key, { stage: r.stage, ...entityItem(r.value, r.mine) }]),
     );
   const run = async () =>
     runner.start(await createVersion(db.client, userId, exampleYaml("tenders.yaml"), compiler, { app: definition }), { trigger: "schedule", triggerData: {} });

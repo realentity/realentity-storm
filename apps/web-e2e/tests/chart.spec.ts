@@ -1,5 +1,5 @@
 import { exampleYaml } from "@realentity/storm-shared/example-files";
-import { createPrismaConnection } from "@realentity/storm-db";
+import { ANY_OWNER, createPrismaConnection, dataItems } from "@realentity/storm-db";
 import { expect, test } from "@playwright/test";
 import { acronymOf, unique, openAppPage } from "./support";
 
@@ -20,11 +20,9 @@ test("a list's chart: a line per key with a legend, values on hover, the list be
   try {
     const { userId } = await db.client.app.findUniqueOrThrow({ where: { appId } });
     const tables = { orders: 18_234, users: 4_120, sessions: 9_650 };
-    // M74-T5b1: of its type, by id.
+    // M74-T5b1/T5b2: of its type, by id, through the data items' resolver (which stores them by their fields' ids).
     const { typeId } = await db.client.appType.findUniqueOrThrow({ where: { appId_acronym: { appId, acronym: "table" } } });
-    await db.client.dataEntity.createMany({
-      data: Object.entries(tables).map(([key, rows]) => ({ appId, typeId, key, value: { name: key, rows } })),
-    });
+    await dataItems.createMany(db.client, ANY_OWNER, { typeId }, Object.entries(tables).map(([key, rows]) => ({ key, value: { name: key, rows } })));
     const start = Date.now() - 7 * 86_400_000;
     const data = [];
     for (let hour = 0; hour <= 7 * 24; hour += 3) {

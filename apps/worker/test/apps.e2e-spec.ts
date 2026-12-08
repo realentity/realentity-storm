@@ -9,7 +9,7 @@ import { Triggers } from "../src/runner/triggers";
 import { SaveStep } from "../src/steps/data-steps";
 import { ReadStep } from "../src/steps/entity-steps";
 import { catalog, Counting, createVersion } from "./support/test-steps";
-import { itemKey, keepTypes } from "./support/type-ids";
+import { itemKey, keepTypes, readRow, updateRow, updateRows } from "./support/type-ids";
 
 const JOB_SEARCH: AppDefinition = AppDefinitionSchema.parse({
   title: "job Search",
@@ -150,12 +150,12 @@ describe("M30: entities", () => {
 
   it("keeps the user's fields through every write, and never takes one from a pipeline", async () => {
     await save([job(1)]);
-    await db.client.dataEntity.updateMany({ data: { mine: { favorite: true } } });
+    await updateRows(db.client, { data: { mine: { favorite: true } } });
     const result = await save([job(1, { salary: 6000, favorite: false })]);
     expect(result.invalid).toEqual([{ key: "https://jobs.test/1", saved: true, problems: ["favorite is mine: a pipeline can't set it"] }]);
     await save([job(3)], { complete: true });
     await save([job(1, { salary: 6000 })]);
-    const saved = await db.client.dataEntity.findFirstOrThrow({ where: { key: "https://jobs.test/1" } });
+    const saved = await readRow(db.client, { where: { key: "https://jobs.test/1" } });
     expect([saved.value, saved.mine, saved.removedAt]).toEqual([job(1, { salary: 6000 }), { favorite: true }, null]);
     expect((await read({ where: [{ field: "favorite", op: "eq", value: true }] })).items).toEqual([
       { ...job(1, { salary: 6000 }), favorite: true },
@@ -195,7 +195,7 @@ describe("M30: entities", () => {
     const saved = await save([job(1, { tags: [" Remote ", "remote", "Go"] }), job(2, { tags: ["Onsite"] })]);
     expect(saved.added.map((i) => i.tags)).toEqual([["Remote", "Go"], ["Onsite"]]);
     // A row from before the field was a list (as Tasks' tag was an enum).
-    await db.client.dataEntity.update({
+    await updateRow(db.client, {
       where: await itemKey(db.client, appId, "job", "https://jobs.test/2"),
       data: { value: { ...job(2), tags: "remote" } },
     });

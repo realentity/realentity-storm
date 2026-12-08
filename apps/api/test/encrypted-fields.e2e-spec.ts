@@ -3,7 +3,7 @@ import { QUEUES } from "@realentity/storm-queue";
 import { type AppSaveRefusal, isSealed, sealedAt, type AppDetailView, type AppEntityView } from "@realentity/storm-shared";
 import type request from "supertest";
 import { createTestApp, type TestApp } from "./support/test-app";
-import { itemKey } from "./support/type-ids";
+import { readItem } from "./support/type-ids";
 
 const APP = (valueField: string) => `
 title: Deploy
@@ -47,7 +47,7 @@ describe("encrypted fields on an App's pages", () => {
 
   const create = async (source: string) => ((await agent.post("/api/apps").send({ source }).expect(201)).body as AppDetailView).appId;
   const row = async (appId: string, key: string) =>
-    db.client.dataEntity.findUniqueOrThrow({ where: await itemKey(db.client, appId, "secret", key) });
+    readItem(db.client, appId, "secret", key);
 
   it("seals what the form sets and answers only that it is set", async () => {
     const appId = await create(ENCRYPTED);
@@ -57,7 +57,7 @@ describe("encrypted fields on an App's pages", () => {
       .expect(201);
     const stored = await row(appId, "API_TOKEN");
     expect(JSON.stringify(stored)).not.toContain("s3cret-token");
-    const sealed = (stored.mine as Record<string, unknown>).value;
+    const sealed = (stored.mine).value;
     expect(isSealed(sealed) && sealed.$sealed.at).toBe(sealedAt(appId, "secret", "API_TOKEN", "value"));
 
     const page = (await agent.get(`/api/apps/${appId}/pages/secret/API_TOKEN`).expect(200)).body as AppEntityView;
@@ -116,7 +116,7 @@ describe("encrypted fields on an App's pages", () => {
     await agent.put(`/api/apps/${appId}`).send({ source: ENCRYPTED }).expect(200);
 
     await set("a-secret");
-    expect(isSealed(((await row(appId, "API_TOKEN")).mine as Record<string, unknown>).value)).toBe(true);
+    expect(isSealed(((await row(appId, "API_TOKEN")).mine).value)).toBe(true);
     await refused(PLAIN);
     await set(null);
     await agent.put(`/api/apps/${appId}`).send({ source: PLAIN }).expect(200);

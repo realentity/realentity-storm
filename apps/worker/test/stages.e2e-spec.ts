@@ -5,7 +5,7 @@ import { NO_ATTENTION, type StepContext } from "../src/runner/step-executor";
 import { SaveStep } from "../src/steps/data-steps";
 import { ReadStep } from "../src/steps/entity-steps";
 import { catalog } from "./support/test-steps";
-import { keepTypes } from "./support/type-ids";
+import { keepTypes, readRow, updateRow } from "./support/type-ids";
 
 const APPLICATIONS = AppDefinitionSchema.parse({
   title: "Applications",
@@ -82,14 +82,14 @@ describe("M32: stages", () => {
   const save = (items: Record<string, unknown>[], type = "job") =>
     new SaveStep(db.client).execute(catalog.get("data.save")!.input.parse({ items, type }), { ...context, userId }) as Promise<Saved>;
   const job = (status?: string) => ({ url: "https://jobs.test/1", title: "Dev", ...(status ? { status } : {}) });
-  const entity = () => db.client.dataEntity.findFirstOrThrow({ where: { key: "https://jobs.test/1" } });
+  const entity = () => readRow(db.client, { where: { key: "https://jobs.test/1" } });
 
   // M72-T7e: they stay on the item, for when the stage is there again.
   it("data.read gives the dates of the type's stages only, not those of one it had before", async () => {
     await save([job()]);
     const { dataEntityId, stageDates } = await entity();
     const stored = { ...(stageDates as object), gone: "2026-01-01T00:00:00.000Z" };
-    await db.client.dataEntity.update({ where: { dataEntityId }, data: { stageDates: stored } });
+    await updateRow(db.client, { where: { dataEntityId }, data: { stageDates: stored } });
     const read = (await new ReadStep(db.client).execute(catalog.get("data.read")!.input.parse({ type: "job", stageDates: true }), { ...context, userId })) as {
       items: Record<string, unknown>[];
     };

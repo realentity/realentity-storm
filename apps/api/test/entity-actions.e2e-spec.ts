@@ -3,7 +3,7 @@ import { QUEUES } from "@realentity/storm-queue";
 import { type AppDetailView, type AppEntityView, type PipelineDetailView, type RunDetailView } from "@realentity/storm-shared";
 import type request from "supertest";
 import { createTestApp, type TestApp } from "./support/test-app";
-import { itemKey, typeIdOf } from "./support/type-ids";
+import { createRow, itemKey, readRow, typeIdOf, updateRow } from "./support/type-ids";
 
 const APP = `
 title: Job Search
@@ -77,7 +77,7 @@ describe("entity actions", () => {
 
   beforeEach(async () => {
     appId = ((await agent.post("/api/apps").send({ source: APP }).expect(201)).body as AppDetailView).appId;
-    await db.client.dataEntity.create({
+    await createRow(db.client, {
       data: {
         appId,
         typeId: await typeIdOf(db.client, appId, "job"),
@@ -138,7 +138,7 @@ describe("entity actions", () => {
       { path: "favorite", message: "isn't on this form" },
       { path: "rating", message: "isn't a number" },
     ]);
-    expect((await db.client.dataEntity.findFirstOrThrow({ where: { key: url } })).value).toEqual({ url, title: "Developer" });
+    expect((await readRow(db.client, { where: { key: url } })).value).toEqual({ url, title: "Developer" });
   });
 
   it("moves the stage as the user's moves allow, keeping when it first reached each state", async () => {
@@ -255,7 +255,7 @@ pages:
     expect(added.page.remove).toBe(true);
 
     // A pipeline writes the same task: its tag and due date; my due date stays over its.
-    await db.client.dataEntity.update({
+    await updateRow(db.client, {
       where: await itemKey(db.client, tasks.appId, "task", "Renew the passport"),
       data: { value: { title: "Renew the passport", due: "2026-12-15", tag: "home" } },
     });
