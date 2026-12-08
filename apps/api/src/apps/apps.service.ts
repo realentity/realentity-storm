@@ -3,12 +3,14 @@ import {
   appMap,
   appParts,
   namedPipelines,
+  namedTypes,
   type AppRefs,
   type BundleOutsideView,
   readPipelineRef,
   shownPipeline,
   type CompileResult,
   type DefinitionRefs,
+  type HeldTypeIds,
   type ReferenceConflictView,
   type AppMapView,
   type AppDataActionView,
@@ -340,7 +342,25 @@ export class AppsService {
     const scope = await this.refScope(userId, null);
     const appId = chosenAppId ?? (definition.app ? scope.apps.get(definition.app) : undefined) ?? null;
     const { pipelines, ...rest } = resolvePipelineRefs(namedPipelines(definition), held, await this.savedPipelines(userId), { ...scope, appId }, chosen);
-    return { refs: { ...(appId ? { appId } : {}), pipelines }, ...rest };
+    const types = appId ? await this.heldTypes(userId, appId, definition) : {};
+    return { refs: { ...(appId ? { appId } : {}), pipelines, ...(Object.keys(types).length > 0 ? { types } : {}) }, ...rest };
+  }
+
+  /**
+   * M74-T5c: the App's types a definition names, each with its id and all its fields' and states' ids, as the App keeps
+   * them now: what its runs take only while they are still those. A use of another App's type isn't the App's.
+   */
+  private async heldTypes(userId: string, appId: string, definition: CompiledDefinition): Promise<Record<string, HeldTypeIds>> {
+    const named = namedTypes(definition);
+    const kept = await appTypes.list(this.prisma.client, { userId }, { kind: "app", id: appId });
+    return Object.fromEntries(
+      kept
+        .filter((t) => named.includes(t.acronym))
+        .map((t) => [
+          t.acronym,
+          { id: t.id, fields: Object.fromEntries(t.fields.map((f) => [f.acronym, f.id])), states: Object.fromEntries(t.states.map((s) => [s.acronym, s.id])) },
+        ]),
+    );
   }
 
   /**

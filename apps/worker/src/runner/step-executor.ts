@@ -1,5 +1,5 @@
 import { type LlmUsage } from "@realentity/storm-llm";
-import { type TriggerEventName } from "@realentity/storm-shared";
+import { type HeldTypeIds, type TriggerEventName } from "@realentity/storm-shared";
 
 /** What a step implementation knows about where it runs. */
 export interface StepContext {
@@ -19,6 +19,11 @@ export interface StepContext {
    * version from before M39, which names them by name (M72-T10: otherwise, one not in it is bound to none).
    */
   pipelineIds?: Readonly<Record<string, string>>;
+  /**
+   * M74-T5c: the App's types the version names, with their fields' and states' ids, as they were when it was saved: a
+   * step stops at one removed and made again since. Undefined for a version from before M74-T5c.
+   */
+  typeIds?: Readonly<Record<string, HeldTypeIds>>;
   /** LLM steps report each call's usage; it is saved on the step (Step.llmUsage), also when the step fails. */
   recordUsage(usage: LlmUsage): void;
   /**

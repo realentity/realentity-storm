@@ -1,9 +1,9 @@
 import { createPrismaConnection, type PrismaConnection } from "@realentity/storm-db";
 import { QUEUES } from "@realentity/storm-queue";
-import { type AppDetailView, type AppEntityView, type PipelineDetailView, type RunDetailView } from "@realentity/storm-shared";
+import { type AppDetailView, type AppEntityView, type CompiledDefinition, type PipelineDetailView, type RunDetailView } from "@realentity/storm-shared";
 import type request from "supertest";
 import { createTestApp, type TestApp } from "./support/test-app";
-import { createRow, itemKey, readRow, typeIdOf, updateRow } from "./support/type-ids";
+import { createRow, fieldIdOf, itemKey, readRow, stateIdOf, typeIdOf, updateRow } from "./support/type-ids";
 
 const APP = `
 title: Job Search
@@ -186,6 +186,48 @@ describe("entity actions", () => {
     await agent.post(`/api/apps/${appId}/actions/job/1`).send({ key: url }).expect(409);
     await agent.post(`/api/apps/${appId}/actions/job/0`).send({}).expect(202);
     await agent.post(`/api/apps/${appId}/actions/job/7`).send({}).expect(404);
+  });
+
+  // M74-T5c: a pipeline's version holds the App's types it names by id, with all their fields' and states' ids; a
+  // button starts it only while they are still those.
+  it("a version holds its types by id; a button refuses one with a field removed and made again since", async () => {
+    const submit = (await agent.post("/api/pipelines").send({ source: SUBMIT }).expect(201)).body as PipelineDetailView;
+    const plain = (await agent.post("/api/pipelines").send({ source: PLAIN }).expect(201)).body as PipelineDetailView;
+    const bindings = { pipelines: { job_submit: submit.pipelineId, plain: plain.pipelineId } };
+    await agent.put(`/api/apps/${appId}`).send({ source: APP, bindings }).expect(200);
+    const held = async (pipelineId = submit.pipelineId) => {
+      const { currentVersionId } = await db.client.pipeline.findUniqueOrThrow({ where: { pipelineId } });
+      const version = await db.client.pipelineVersion.findUniqueOrThrow({ where: { pipelineVersionId: currentVersionId! } });
+      return (version.definition as unknown as CompiledDefinition).refs?.types;
+    };
+    const fields = ["url", "title", "favorite", "comments", "rating", "status"];
+    const states = ["new", "favorite", "applied", "rejected"];
+    const ids = async () => ({
+      job: {
+        id: await typeIdOf(db.client, appId, "job"),
+        fields: Object.fromEntries(await Promise.all(fields.map(async (f): Promise<[string, string]> => [f, await fieldIdOf(db.client, appId, "job", f)]))),
+        states: Object.fromEntries(await Promise.all(states.map(async (s): Promise<[string, string]> => [s, await stateIdOf(db.client, appId, "job", s)]))),
+      },
+    });
+    // Only the type it names (company isn't), with all its fields and states.
+    expect(await held()).toEqual(await ids());
+    expect(await held(plain.pipelineId)).toBeUndefined();
+
+    // rating removed, then made again: another field, which the version doesn't hold.
+    const withoutRating = APP.replace(/^ {6}rating: .*$/m, "").replace("[comments, rating]", "[comments]");
+    await agent.put(`/api/apps/${appId}`).send({ source: withoutRating, bindings }).expect(200);
+    await agent.put(`/api/apps/${appId}`).send({ source: APP, bindings }).expect(200);
+    await agent.put(`${page()}/stage`).send({ to: "favorite" }).expect(200);
+    const refused = await agent.post(`/api/apps/${appId}/actions/job/0`).send({ key: url }).expect(409);
+    expect((refused.body as { message: string }).message).toBe(
+      'the field "rating" of job was removed and made again after this version of the pipeline was saved: save the pipeline again',
+    );
+    expect(await db.client.run.count()).toBe(0);
+
+    // Saved again, it holds the ones there are now, and starts.
+    await agent.post(`/api/pipelines/${submit.pipelineId}/versions`).send({ source: SUBMIT.replace("Apply to", "Apply now to") }).expect(201);
+    expect(await held()).toEqual(await ids());
+    await agent.post(`/api/apps/${appId}/actions/job/0`).send({ key: url }).expect(202);
   });
 
   it("adds, edits and deletes entities of a type of mine; never one pipelines write", async () => {

@@ -244,6 +244,8 @@ export class EntityActionsService {
         `"${target.name}" takes ${trigger.type ?? "entities"} of "${definition.app ?? "no App"}", not ${typeName} of "${app.title}"`,
       );
     }
+    // M74-T5c: the type as the pipeline's version was saved with it, not one removed and made again since (a 409).
+    if (definition.refs?.types) (await appTypes.ids(this.prisma.client, { userId }, { kind: "app", id: appId }, definition.refs.types)).type(typeName);
     const entity = await this.entity(userId, typeId, key);
     const item = this.handles(ids, typeName, key, type, this.item(type, entity));
     if (!actionApplies({ when: (action as EntityActionDef).when }, item, entityValueAt)) {

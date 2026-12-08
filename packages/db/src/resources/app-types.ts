@@ -1,4 +1,4 @@
-import { resolveIn, type AppTypePart, type StormIdentity, type StormLookup, type StormSignature } from "@realentity/storm-shared";
+import { resolveIn, type AppTypePart, type HeldTypeIds, type StormIdentity, type StormLookup, type StormSignature } from "@realentity/storm-shared";
 import { apps } from "./apps";
 import { AppPartIds } from "./part-ids";
 import { orNull, ownerWhere, type Db, type Owner } from "./resolver";
@@ -46,11 +46,12 @@ export const appTypes = {
 
   /**
    * M74-T5b1: the ids of the App's types, fields and states by their acronyms: taken once by what reads or writes its
-   * data, and passed on (the data resolvers take ids only).
+   * data, and passed on (the data resolvers take ids only). `held` (M74-T5c): the ids a pipeline's version holds, which
+   * a run takes only while they are still those (`AppPartIds`).
    */
-  async ids(db: Db, owner: Owner, app: StormSignature<"app">): Promise<AppPartIds> {
+  async ids(db: Db, owner: Owner, app: StormSignature<"app">, held?: Readonly<Record<string, HeldTypeIds>>): Promise<AppPartIds> {
     const { appId } = await apps.get(db, owner, app, { select: { appId: true } });
-    return new AppPartIds(appId, await appTypes.list(db, owner, { kind: "app", id: appId }));
+    return new AppPartIds(appId, await appTypes.list(db, owner, { kind: "app", id: appId }), held);
   },
 
   /** The type a lookup names: by id, by acronym in its App, or by the title one type of it has. */

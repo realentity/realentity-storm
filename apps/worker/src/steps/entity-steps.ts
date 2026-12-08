@@ -90,8 +90,9 @@ export async function appType(
 ): Promise<{ appId: string; app: AppDefinition; type: DataType; ids: AppPartIds; typeId: string }> {
   const { appId, app } = await pipelineApp(prisma, context, typeName);
   const type = Object.hasOwn(app.types, typeName) ? app.types[typeName] : undefined;
-  // M74-T5b1: the App's ids, taken once: what reads or writes its data passes them on.
-  const ids = await appTypes.ids(prisma, { userId: context.userId }, { kind: "app", id: appId });
+  // M74-T5b1: the App's ids, taken once: what reads or writes its data passes them on. M74-T5c: only while those the
+  // version was saved with are still them.
+  const ids = await appTypes.ids(prisma, { userId: context.userId }, { kind: "app", id: appId }, context.typeIds);
   const typeId = ids.tryType(typeName);
   if (!type || typeId === null) throw new Error(`"${app.title}" has no type "${typeName}"`);
   return { appId, app, type, ids, typeId };
@@ -343,8 +344,8 @@ export class ReadStep implements StepExecutor {
     const { appId } = own;
     const type = Object.hasOwn(own.app.types, typeName) ? own.app.types[typeName] : undefined;
     if (!type) throw new Error(`"${own.app.title}" has no type "${typeName}"`);
-    // M74-T5b1: its type's id, as the App keeps it.
-    const ids = await appTypes.ids(this.prisma, { userId: context.userId }, { kind: "app", id: appId });
+    // M74-T5b1: its type's id, as the App keeps it. M74-T5c: only while the version's are still them.
+    const ids = await appTypes.ids(this.prisma, { userId: context.userId }, { kind: "app", id: appId }, context.typeIds);
     const typeId = ids.tryType(typeName);
     const rows = typeId === null ? [] : await dataItems.list(this.prisma, { userId: context.userId }, { typeId }, { removed, order: "firstSeen", take: READ_MAX });
     // M52: an encrypted field as its sealed value (a handle), only when it is this entity's.
