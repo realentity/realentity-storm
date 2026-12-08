@@ -1,11 +1,12 @@
-import { createPrismaConnection, type PrismaConnection } from "@realentity/storm-db";
-import { appAcronym, AppDefinitionSchema } from "@realentity/storm-shared";
+import { AppPartIds, createPrismaConnection, type PrismaConnection } from "@realentity/storm-db";
+import { appAcronym, AppDefinitionSchema, type HeldTypeIds } from "@realentity/storm-shared";
 import { TestEnvironment } from "@realentity/storm-testing";
-import { NO_ATTENTION, type StepContext } from "../src/runner/step-executor";
+import { PipelineRunner } from "../src/runner/pipeline-runner";
+import { ExecutorRegistry, NO_ATTENTION, type StepContext } from "../src/runner/step-executor";
 import { SaveStep } from "../src/steps/data-steps";
 import { ReadStep } from "../src/steps/entity-steps";
-import { catalog } from "./support/test-steps";
-import { keepTypes, readRow, updateRow } from "./support/type-ids";
+import { catalog, createVersion } from "./support/test-steps";
+import { heldTypes, keepTypes, readRow, updateRow } from "./support/type-ids";
 
 const APPLICATIONS = AppDefinitionSchema.parse({
   title: "Applications",
@@ -56,6 +57,8 @@ describe("M32: stages", () => {
   });
 
   afterEach(async () => {
+    await db.client.run.deleteMany();
+    await db.client.pipeline.deleteMany();
     await db.client.app.deleteMany();
   });
 
@@ -83,6 +86,92 @@ describe("M32: stages", () => {
     new SaveStep(db.client).execute(catalog.get("data.save")!.input.parse({ items, type }), { ...context, userId }) as Promise<Saved>;
   const job = (status?: string) => ({ url: "https://jobs.test/1", title: "Dev", ...(status ? { status } : {}) });
   const entity = () => readRow(db.client, { where: { key: "https://jobs.test/1" } });
+
+  // M74-T5c: a pipeline's version holds the App's types it names by id, with all their fields' and states' ids: its step
+  // stops at one removed and made again since it was saved; a part added since, or one gone, is taken as it is now.
+  describe("a version's types by id", () => {
+    let appId: string;
+    let n: number;
+    // As written: the parsed one has its stage's field among its fields.
+    const { status: _status, ...fields } = APPLICATIONS.types.job.fields;
+    const JOB = { ...APPLICATIONS.types.job, fields };
+    const company = APPLICATIONS.types.company;
+    const version = async (types: Record<string, unknown>) => {
+      const definition = AppDefinitionSchema.parse({ ...APPLICATIONS, types });
+      const v = await db.client.appVersion.create({ data: { appId, version: ++n, definition: definition as never, source: JSON.stringify(definition) } });
+      await db.client.app.update({ where: { appId }, data: { currentVersionId: v.appVersionId } });
+      await keepTypes(db.client, appId);
+    };
+    const as = (typeIds: Record<string, HeldTypeIds>) => ({ ...context, userId, typeIds });
+    const saveAs = (typeIds: Record<string, HeldTypeIds>, items: Record<string, unknown>[] = [job()]) =>
+      new SaveStep(db.client).execute(catalog.get("data.save")!.input.parse({ items, type: "job" }), as(typeIds)) as Promise<Saved>;
+    const readAs = (typeIds: Record<string, HeldTypeIds>) =>
+      new ReadStep(db.client).execute(catalog.get("data.read")!.input.parse({ type: "job" }), as(typeIds)) as Promise<{ count: number }>;
+    const remade = (which: string) => `${which} was removed and made again after this version of the pipeline was saved: save the pipeline again`;
+
+    beforeEach(async () => {
+      appId = (await db.client.app.findFirstOrThrow({ where: { userId } })).appId;
+      n = 1;
+    });
+
+    it("AppPartIds: a field or state is taken only while its type is the version's; a part held but gone, as it is now", () => {
+      const kept = [{ id: "type-2", acronym: "job", fields: [{ id: "f-url", acronym: "url" }], states: [{ id: "s-new", acronym: "new" }] }];
+      const remadeType = new AppPartIds("app", kept, { job: { id: "type-1", fields: { url: "f-url" }, states: { new: "s-new" } } });
+      expect(() => remadeType.tryField("job", "url")).toThrow(remade('the type "job"'));
+      expect(() => remadeType.tryState("job", "new")).toThrow(remade('the type "job"'));
+      const gone = new AppPartIds("app", kept, { job: { id: "type-2", fields: { url: "f-url", note: "f-note" }, states: { new: "s-new", old: "s-old" } } });
+      expect(gone.tryField("job", "url")).toEqual({ typeId: "type-2", fieldId: "f-url" });
+      expect(gone.tryState("job", "new")).toBe("s-new");
+      expect(gone.tryField("job", "note")).toBeNull();
+    });
+
+    it("a field or state made again stops it; one added since, or gone, is taken as it is", async () => {
+      const saved = await heldTypes(db.client, appId, ["job"]);
+      // title gone, note added: taken as they are now.
+      await version({ job: { ...JOB, fields: { url: JOB.fields.url, note: { type: "text" } } }, company });
+      expect((await saveAs(saved, [{ url: "https://jobs.test/1", note: "n" }])).added).toEqual([{ url: "https://jobs.test/1", note: "n", status: "new" }]);
+      expect((await readAs(saved)).count).toBe(1);
+      // title back: another field, with another id.
+      await version({ job: JOB, company });
+      await expect(saveAs(saved)).rejects.toThrow(remade('the field "title" of job'));
+      await expect(readAs(saved)).rejects.toThrow(remade('the field "title" of job'));
+      // Saved again, the version holds the ones there are now.
+      const again = await heldTypes(db.client, appId, ["job"]);
+      expect((await readAs(again)).count).toBe(1);
+
+      // A state removed and made again: the same.
+      const moves = [{ from: "new", to: ["applied"] }, { from: ["new", "applied"], to: ["interview"], by: ["me", "pipeline"] }];
+      await version({ job: { ...JOB, stages: { ...JOB.stages, states: ["new", "applied", "interview"], moves } }, company });
+      expect((await readAs(again)).count).toBe(1);
+      await version({ job: JOB, company });
+      await expect(readAs(again)).rejects.toThrow(remade('the state "rejected" of job'));
+      // Another type's parts are not this version's.
+      await expect(readAs({ company: (await heldTypes(db.client, appId, ["company"])).company })).resolves.toMatchObject({ count: 1 });
+    });
+
+    it("a run stops at a step whose type was removed and made again since its version was saved", async () => {
+      const runner = new PipelineRunner(db.client, catalog, new ExecutorRegistry([new ReadStep(db.client)]));
+      const source = `title: Read jobs
+app: applications
+trigger: manual
+steps:
+  - id: jobs
+    type: data.read
+    with: { type: job }
+`;
+      const versionId = await createVersion(db.client, userId, source, undefined, { app: APPLICATIONS });
+      const run = async () => {
+        const runId = await runner.start(versionId, { trigger: "manual" });
+        return { status: await runner.advance(runId), steps: await db.client.step.findMany({ where: { runId }, select: { error: true } }) };
+      };
+      expect((await run()).status).toBe("DONE");
+      await version({ company });
+      await version({ job: JOB, company });
+      const failed = await run();
+      expect(failed.status).toBe("FAILED");
+      expect(failed.steps.map((s) => s.error)).toEqual([expect.stringContaining(remade('the type "job"'))]);
+    });
+  });
 
   // M72-T7e: they stay on the item, for when the stage is there again.
   it("data.read gives the dates of the type's stages only, not those of one it had before", async () => {

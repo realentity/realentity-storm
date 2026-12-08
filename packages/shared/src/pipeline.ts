@@ -279,6 +279,35 @@ export interface DefinitionRefs {
   appId?: string;
   /** A pipeline's name as written → its id. A name with no pipeline yet isn't in it: looked up by name when it runs. */
   pipelines: Record<string, string>;
+  /**
+   * M74-T5c: the App's types it names (`namedTypes`), by acronym, each with its id and all its fields' and states' ids,
+   * as the App kept them when it was saved: a run stops at one removed and made again since. Absent before M74-T5c.
+   */
+  types?: Record<string, HeldTypeIds>;
+}
+
+/** M74-T5c: a type's id and its fields' and states' ids (by acronym), as a pipeline's version holds them. */
+export interface HeldTypeIds {
+  id: string;
+  fields: Record<string, string>;
+  states: Record<string, string>;
+}
+
+/**
+ * M74-T5c: the types a definition names: its entity trigger's, and data.save's, data.read's, data.dedupe's
+ * (`againstType`) and file.keep's `type`, as written. An App's own or a use of another's: the caller tells them apart.
+ */
+export function namedTypes(definition: Pick<PipelineDefinition, "trigger" | "steps">): string[] {
+  const names = new Set<string>();
+  const trigger = definition.trigger;
+  if (typeof trigger === "object" && "on" in trigger && (trigger.on === "entity.changed" || trigger.on === "entity.action") && trigger.type) {
+    names.add(trigger.type);
+  }
+  for (const step of definition.steps) {
+    const named = step.type === "data.dedupe" ? step.with?.againstType : ["data.save", "data.read", "file.keep"].includes(step.type) ? step.with?.type : undefined;
+    if (typeof named === "string" && !named.includes("{{")) names.add(named);
+  }
+  return [...names];
 }
 
 /** M39-T2: the pipelines a definition names: run.finished's trigger, flow.later's steps (a written name, not a template). */

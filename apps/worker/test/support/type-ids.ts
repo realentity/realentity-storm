@@ -1,5 +1,5 @@
 import { ANY_OWNER, appTypes, dataItems, type DataItem, type DataItemValues, type NewDataItem, type Prisma, type PrismaClient } from "@realentity/storm-db";
-import { appParts, fromStored, readAppSource, renamedKeys, toStored, type AppDefinition } from "@realentity/storm-shared";
+import { appParts, fromStored, readAppSource, renamedKeys, toStored, type AppDefinition, type HeldTypeIds } from "@realentity/storm-shared";
 
 type Db = PrismaClient | Prisma.TransactionClient;
 
@@ -60,6 +60,19 @@ export async function keepTypes(db: Db, appId: string): Promise<void> {
     select: { acronym: true, title: true, fields: { select: { acronym: true, title: true } }, states: { select: { acronym: true, title: true } } },
   });
   await appTypes.keep(db, ANY_OWNER, { kind: "app", id: appId }, [...parts, ...held]);
+}
+
+/**
+ * M74-T5c: the App's types among `named`, each with its id and its fields' and states' ids, as it keeps them now: what a
+ * pipeline's version saved now holds (`DefinitionRefs.types`).
+ */
+export async function heldTypes(db: Db, appId: string, named: readonly string[]): Promise<Record<string, HeldTypeIds>> {
+  const kept = await appTypes.list(db, ANY_OWNER, { kind: "app", id: appId });
+  return Object.fromEntries(
+    kept
+      .filter((t) => named.includes(t.acronym))
+      .map((t) => [t.acronym, { id: t.id, fields: Object.fromEntries(t.fields.map((f) => [f.acronym, f.id])), states: Object.fromEntries(t.states.map((s) => [s.acronym, s.id])) }]),
+  );
 }
 
 /** A field's place, as a file is recorded at it: its type's id and its own (M74-T5b1: callers pass ids). */

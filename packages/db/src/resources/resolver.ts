@@ -64,6 +64,17 @@ export class StormNotFoundError extends Error {
   }
 }
 
+/**
+ * M74-T5c: a type, field or state a pipeline's version holds by id was removed and made again since it was saved: what
+ * the version names is not that one any more. Saving the pipeline again takes the ones there are now.
+ */
+export class StormRemadeError extends Error {
+  constructor(which: string) {
+    super(`${which} was removed and made again after this version of the pipeline was saved: save the pipeline again`);
+    this.name = "StormRemadeError";
+  }
+}
+
 /** M74-T2c1: an acronym a text asks for that is taken in its scope (or not an acronym). */
 export class StormAcronymTakenError extends Error {
   constructor(message: string) {

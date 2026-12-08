@@ -1,8 +1,9 @@
-import { acronymFromTitle, freeAcronym, namedPipelines, readPipelineRef } from "@realentity/storm-shared";
+import { acronymFromTitle, freeAcronym, namedPipelines, namedTypes, readPipelineRef } from "@realentity/storm-shared";
 import { type Prisma, type PrismaClient } from "@realentity/storm-db";
 import { defaultCatalog, PipelineCompiler, type CompileContext, type StepDefinition } from "@realentity/storm-steps";
 import { z } from "zod";
 import { type StepExecutor } from "../../src/runner/step-executor";
+import { heldTypes } from "./type-ids";
 
 /** Stand-ins for later milestones' steps: a data source and two side-effect steps. */
 export const TEST_STEPS: StepDefinition[] = [
@@ -94,7 +95,9 @@ export async function createVersion(prisma: PrismaClient, userId: string, source
     return (appId ? inApp(appId) : undefined) ?? inApp(null);
   };
   const pipelines = Object.fromEntries(namedPipelines(result.definition).flatMap((text) => (named(text) ? [[text, named(text)!]] : [])));
-  result.definition.refs = { ...(appId ? { appId } : {}), pipelines };
+  // M74-T5c: the App's types it names, by id, with their fields' and states'.
+  const types = appId ? await heldTypes(prisma, appId, namedTypes(result.definition)) : {};
+  result.definition.refs = { ...(appId ? { appId } : {}), pipelines, ...(Object.keys(types).length > 0 ? { types } : {}) };
   const pipeline = await prisma.pipeline.create({ data: { userId, name, acronym, appId } });
   const v = await prisma.pipelineVersion.create({
     data: {
