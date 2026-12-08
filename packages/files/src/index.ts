@@ -1,4 +1,4 @@
-import { appFiles, type AppFileRow, type Db, type Owner } from "@realentity/storm-db";
+import { appFiles, type AppFileRow, type AppPartIds, type Db, type Owner } from "@realentity/storm-db";
 import { createHash, randomUUID } from "node:crypto";
 import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { extname, isAbsolute, relative, resolve } from "node:path";
@@ -177,20 +177,20 @@ export function entityFileOf(row: Pick<AppFileRow, "appFileId" | "filename" | "m
   return { id: row.appFileId, name: row.filename, mime: row.mime, size: row.size };
 }
 
-/** A stored file recorded for an App's type and field, not yet any entity's. */
-export async function recordFile(prisma: Db, owner: Owner, appId: string, type: string, field: string, stored: StoredFile): Promise<EntityFile> {
-  return entityFileOf(await appFiles.record(prisma, owner, { appId, type, field, key: null }, stored));
+/** A stored file recorded for a field of a type (by their ids, M74-T5b1), not yet any entity's. */
+export async function recordFile(prisma: Db, owner: Owner, place: { typeId: string; fieldId: string }, stored: StoredFile): Promise<EntityFile> {
+  return entityFileOf(await appFiles.record(prisma, owner, { ...place, key: null }, stored));
 }
 
 /**
  * Each file field's value (an id, or { id, … }) swapped for the stored file's reference, once it is known to be this
  * App's, type's and field's, and not yet another entity's; it is then this entity's. `refuse` says the field that
- * names a file it can't take.
+ * names a file it can't take. M74-T5b1: the fields' ids from the App's (`ids`), taken once by the caller.
  */
 export async function attachFiles(
   prisma: Db,
   owner: Owner,
-  where: { appId: string; type: string; key: string },
+  where: { ids: AppPartIds; type: string; key: string },
   values: Record<string, unknown>,
   fields: readonly string[],
   refuse: (field: string) => never,
@@ -201,7 +201,8 @@ export async function attachFiles(
     const id = typeof value === "string" ? value : value && typeof value === "object" ? (value as { id?: unknown }).id : undefined;
     if (typeof id !== "string") continue;
     // Asked only for what can be one's id: a query that fails would end the transaction it is in.
-    const row = UUID.test(id) ? await appFiles.tryGetIn(prisma, owner, id, { appId: where.appId, type: where.type, field }) : null;
+    const place = where.ids.tryField(where.type, field);
+    const row = place && UUID.test(id) ? await appFiles.tryGetIn(prisma, owner, id, { fieldId: place.fieldId }) : null;
     if (!row || (row.key !== null && row.key !== where.key)) refuse(field);
     // Only while it is no one's: swept, or taken by another entity, since it was read, it can't be this one's.
     if (row.key === null && !(await appFiles.claim(prisma, owner, id, where.key))) refuse(field);
@@ -214,7 +215,7 @@ export async function attachFiles(
  * With a save, its entity locked before it was read: the rows of the entity's files that none of `held` (what pipelines
  * wrote, what the user set) names any more go. Given back for removeFromDisk, once the save's transaction is done.
  */
-export async function releaseFiles(prisma: Db, owner: Owner, where: { appId: string; type: string; key: string }, ...held: unknown[]): Promise<AppFileRow[]> {
+export async function releaseFiles(prisma: Db, owner: Owner, where: { typeId: string; key: string }, ...held: unknown[]): Promise<AppFileRow[]> {
   const keep = new Set<string>();
   const collect = (value: unknown): void => {
     if (Array.isArray(value)) value.forEach(collect);

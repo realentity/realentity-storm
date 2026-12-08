@@ -1,4 +1,3 @@
-import { typeIdIn } from "./part-ids";
 import { ownerWhere, StormNotFoundError, type Db, type Owner } from "./resolver";
 
 /** M74-T5a: a use of an App (`uses:`) as chosen: which of the user's Apps fills it, and which of its data types. */
@@ -8,23 +7,24 @@ export interface AppUseRow {
   appId: string;
   /** The use's name in that App. */
   name: string;
-  /** The App it reads, and the acronym of its type read. */
+  /** The App it reads, and its type read: its id, and its acronym (to show, and to find its definition). */
   sourceAppId: string;
+  sourceTypeId: string;
   sourceType: string;
 }
 
 /** M74-T5b1: its type by id, read with its acronym. */
-const SELECT = { appUseId: true, appId: true, name: true, sourceAppId: true, sourceType: { select: { acronym: true } } } as const;
+const SELECT = { appUseId: true, appId: true, name: true, sourceAppId: true, sourceTypeId: true, sourceType: { select: { acronym: true } } } as const;
 
 type Row = Omit<AppUseRow, "sourceType"> & { sourceType: { acronym: string } };
 
 const rowOf = (row: Row): AppUseRow => ({ ...row, sourceType: row.sourceType.acronym });
 
-/** The id of the type a use reads; one its App doesn't have is none. */
-async function typeIdOf(db: Db, source: { appId: string; type: string }): Promise<string> {
-  const typeId = await typeIdIn(db, source.appId, source.type);
-  if (typeId === null) throw new StormNotFoundError("type");
-  return typeId;
+/** The App of the type a use reads (by its id, M74-T5b1), one of the owner's; else none. */
+async function sourceAppOf(db: Db, owner: Owner, source: { typeId: string }): Promise<string> {
+  const type = await db.appType.findFirst({ where: { typeId: source.typeId, app: ownerWhere(owner) }, select: { appId: true } });
+  if (!type) throw new StormNotFoundError("type");
+  return type.appId;
 }
 
 /** The App is the owner's: a write into another user's App is none. */
@@ -54,21 +54,21 @@ export const appUses = {
     return (await db.appUse.findMany({ where: { sourceAppId, app: ownerWhere(owner) }, orderBy: { name: "asc" }, select: SELECT })).map(rowOf);
   },
 
-  /** A use filled with an App's type, or filled again. */
-  async set(db: Db, owner: Owner, use: { appId: string; name: string }, source: { appId: string; type: string }): Promise<void> {
+  /** A use filled with a type (by its id) of one of the owner's Apps, or filled again. */
+  async set(db: Db, owner: Owner, use: { appId: string; name: string }, source: { typeId: string }): Promise<void> {
     await ownApp(db, owner, use.appId);
-    const sourceTypeId = await typeIdOf(db, source);
+    const [sourceAppId, sourceTypeId] = [await sourceAppOf(db, owner, source), source.typeId];
     await db.appUse.upsert({
       where: { appId_name: { appId: use.appId, name: use.name } },
-      create: { appId: use.appId, name: use.name, sourceAppId: source.appId, sourceTypeId },
-      update: { sourceAppId: source.appId, sourceTypeId },
+      create: { appId: use.appId, name: use.name, sourceAppId, sourceTypeId },
+      update: { sourceAppId, sourceTypeId },
     });
   },
 
   /** A use filled, not chosen before. */
-  async add(db: Db, owner: Owner, use: { appId: string; name: string }, source: { appId: string; type: string }): Promise<void> {
+  async add(db: Db, owner: Owner, use: { appId: string; name: string }, source: { typeId: string }): Promise<void> {
     await ownApp(db, owner, use.appId);
-    await db.appUse.create({ data: { appId: use.appId, name: use.name, sourceAppId: source.appId, sourceTypeId: await typeIdOf(db, source) } });
+    await db.appUse.create({ data: { appId: use.appId, name: use.name, sourceAppId: await sourceAppOf(db, owner, source), sourceTypeId: source.typeId } });
   },
 
   /** A use cleared: nothing fills it. */

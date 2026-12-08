@@ -1,4 +1,4 @@
-import { ANY_OWNER, createPrismaConnection, lockAppShared, lockItems, type PrismaConnection } from "@realentity/storm-db";
+import { ANY_OWNER, appTypes, createPrismaConnection, lockAppShared, lockItems, type PrismaConnection } from "@realentity/storm-db";
 import { attachFiles, sweepFiles } from "@realentity/storm-files";
 import { JobQueue } from "@realentity/storm-queue";
 import { type AppCheckView, type AppDetailView, type AppSaveRefusal, type BundleCheckView, type FileRef } from "@realentity/storm-shared";
@@ -240,8 +240,9 @@ describe("an App saved, and its data with it", () => {
       const [used, unused] = [await upload(), await upload()];
       await old(used.id);
       await old(unused.id);
+      const ids = await appTypes.ids(db.client, ANY_OWNER, { kind: "app", id: appId });
       const attaching = await holding(db.client, (tx) =>
-        attachFiles(tx, ANY_OWNER, { appId, type: "bill", key: "a" }, { scan: used.id }, ["scan"], () => {
+        attachFiles(tx, ANY_OWNER, { ids, type: "bill", key: "a" }, { scan: used.id }, ["scan"], () => {
           throw new Error("refused");
         }),
       );
@@ -272,7 +273,7 @@ describe("an App saved, and its data with it", () => {
       await setValues("a", { scan: scan.id });
       const change = await holding(db.client, async (tx) => {
         await lockAppShared(tx, appId, 5_000);
-        await lockItems(tx, ANY_OWNER, appId, ["bill"], ["a"]);
+        await lockItems(tx, ANY_OWNER, [await typeIdOf(tx, appId, "bill")], ["a"]);
       });
       const deleting = agent.delete(`/api/apps/${appId}`).then((r) => r);
       await waiting(db.client);

@@ -1,5 +1,4 @@
 import { type Prisma } from "../generated/prisma/client";
-import { typeIdIn, typeIdsIn } from "./part-ids";
 import { ownerWhere, StormNotFoundError, type Db, type Owner } from "./resolver";
 
 /**
@@ -10,7 +9,8 @@ import { ownerWhere, StormNotFoundError, type Db, type Owner } from "./resolver"
 export interface DataItem {
   id: string;
   appId: string;
-  /** Its type's acronym. */
+  /** Its type: its id, and its acronym (to show, and to find its definition in the App's text). */
+  typeId: string;
   type: string;
   key: string;
   value: Record<string, unknown>;
@@ -24,13 +24,15 @@ export interface DataItem {
   removedAt: Date | null;
 }
 
-/** A type's data items: of an App, of one type. */
+/**
+ * A type's data items: of one type, by its id (M74-T5b1: the caller takes it once, from `appTypes.ids`, so a type is
+ * never taken for another of the same acronym).
+ */
 export interface DataItemScope {
-  appId: string;
-  type: string;
+  typeId: string;
 }
 
-/** One data item by its signature: the App, its type and its key. */
+/** One data item by its signature: its type and its key. */
 export interface DataItemKey extends DataItemScope {
   key: string;
 }
@@ -67,6 +69,7 @@ export interface NewDataItem extends DataItemValues {
 type Row = {
   dataEntityId: string;
   appId: string;
+  typeId: string;
   type: { acronym: string };
   key: string;
   value: Prisma.JsonValue;
@@ -91,6 +94,7 @@ function itemOf(row: Row): DataItem {
   return {
     id: row.dataEntityId,
     appId: row.appId,
+    typeId: row.typeId,
     type: row.type.acronym,
     key: row.key,
     value: object(row.value),
@@ -103,7 +107,7 @@ function itemOf(row: Row): DataItem {
   };
 }
 
-/** M74-T5b1: a type's data items, by its id alone (`typeIdIn`), the owner's. */
+/** M74-T5b1: a type's data items, by its id alone, the owner's. */
 function where(owner: Owner, typeId: string, filter: DataItemFilter = {}): Prisma.DataEntityWhereInput {
   const removed = filter.removed ?? "any";
   return {
@@ -133,17 +137,11 @@ function data(values: DataItemValues): Prisma.DataEntityUncheckedUpdateInput {
   };
 }
 
-/** The App is the owner's: a write into another user's App is none. */
-async function ownApp(db: Db, owner: Owner, appId: string): Promise<void> {
-  if (!("userId" in owner)) return;
-  if ((await db.app.count({ where: { appId, userId: owner.userId } })) === 0) throw new StormNotFoundError("App");
-}
-
-/** M74-T5b1: the id of a scope's type, to write into: one its App's current version doesn't have is none. */
-async function typeIdOf(db: Db, scope: DataItemScope): Promise<string> {
-  const typeId = await typeIdIn(db, scope.appId, scope.type);
-  if (typeId === null) throw new StormNotFoundError("type");
-  return typeId;
+/** The type written into is the owner's (in one of their Apps): its App; another user's, or none, is none. */
+async function ownType(db: Db, owner: Owner, typeId: string): Promise<string> {
+  const type = await db.appType.findFirst({ where: { typeId, app: ownerWhere(owner) }, select: { appId: true } });
+  if (!type) throw new StormNotFoundError("type");
+  return type.appId;
 }
 
 /**
@@ -154,20 +152,22 @@ async function typeIdOf(db: Db, scope: DataItemScope): Promise<string> {
 export const dataItems = {
   /** A scope's data items, filtered, in an order, a page of them. */
   async list(db: Db, owner: Owner, scope: DataItemScope, filter: DataItemFilter & DataItemOrder = {}): Promise<DataItem[]> {
-    const typeId = await typeIdIn(db, scope.appId, scope.type);
-    if (typeId === null) return [];
-    const rows = await db.dataEntity.findMany({ where: where(owner, typeId, filter), orderBy: orderBy(filter.order), skip: filter.skip, take: filter.take, include: WITH_TYPE });
+    const rows = await db.dataEntity.findMany({ where: where(owner, scope.typeId, filter), orderBy: orderBy(filter.order), skip: filter.skip, take: filter.take, include: WITH_TYPE });
     return rows.map(itemOf);
   },
 
   /** How many of a scope's data items. */
   async count(db: Db, owner: Owner, scope: DataItemScope, filter: DataItemFilter = {}): Promise<number> {
-    const typeId = await typeIdIn(db, scope.appId, scope.type);
-    return typeId === null ? 0 : db.dataEntity.count({ where: where(owner, typeId, filter) });
+    return db.dataEntity.count({ where: where(owner, scope.typeId, filter) });
   },
 
   /** How many each type of these Apps has. */
-  async counts(db: Db, owner: Owner, appIds: readonly string[], filter: Pick<DataItemFilter, "removed"> = {}): Promise<{ appId: string; type: string; count: number }[]> {
+  async counts(
+    db: Db,
+    owner: Owner,
+    appIds: readonly string[],
+    filter: Pick<DataItemFilter, "removed"> = {},
+  ): Promise<{ appId: string; typeId: string; type: string; count: number }[]> {
     const removed = filter.removed ?? "any";
     const rows = await db.dataEntity.groupBy({
       by: ["appId", "typeId"],
@@ -176,29 +176,23 @@ export const dataItems = {
     });
     const types = await db.appType.findMany({ where: { typeId: { in: rows.map((r) => r.typeId) } }, select: { typeId: true, acronym: true } });
     const acronym = new Map(types.map((t) => [t.typeId, t.acronym]));
-    return rows.map((r) => ({ appId: r.appId, type: acronym.get(r.typeId) ?? "", count: r._count._all }));
+    return rows.map((r) => ({ appId: r.appId, typeId: r.typeId, type: acronym.get(r.typeId) ?? "", count: r._count._all }));
   },
 
   /** The keys of a scope's data items: which of these keys are there. */
   async keys(db: Db, owner: Owner, scope: DataItemScope, filter: DataItemFilter = {}): Promise<string[]> {
-    const typeId = await typeIdIn(db, scope.appId, scope.type);
-    if (typeId === null) return [];
-    return (await db.dataEntity.findMany({ where: where(owner, typeId, filter), select: { key: true } })).map((r) => r.key);
+    return (await db.dataEntity.findMany({ where: where(owner, scope.typeId, filter), select: { key: true } })).map((r) => r.key);
   },
 
   /** One by its key in its type; null: none. */
   async tryGet(db: Db, owner: Owner, item: DataItemKey): Promise<DataItem | null> {
-    const typeId = await typeIdIn(db, item.appId, item.type);
-    if (typeId === null) return null;
-    const row = await db.dataEntity.findFirst({ where: { ...where(owner, typeId), key: item.key }, include: WITH_TYPE });
+    const row = await db.dataEntity.findFirst({ where: { ...where(owner, item.typeId), key: item.key }, include: WITH_TYPE });
     return row ? itemOf(row) : null;
   },
 
   /** The one last seen of a scope's, not removed; null: none. */
   async latest(db: Db, owner: Owner, scope: DataItemScope): Promise<DataItem | null> {
-    const typeId = await typeIdIn(db, scope.appId, scope.type);
-    if (typeId === null) return null;
-    const row = await db.dataEntity.findFirst({ where: where(owner, typeId, { removed: false }), orderBy: { lastSeenAt: "desc" }, include: WITH_TYPE });
+    const row = await db.dataEntity.findFirst({ where: where(owner, scope.typeId, { removed: false }), orderBy: { lastSeenAt: "desc" }, include: WITH_TYPE });
     return row ? itemOf(row) : null;
   },
 
@@ -208,8 +202,7 @@ export const dataItems = {
    * than the api has.
    */
   async *batches(db: Db, owner: Owner, scope: DataItemScope): AsyncIterable<DataItem[]> {
-    const typeId = await typeIdIn(db, scope.appId, scope.type);
-    if (typeId === null) return;
+    const typeId = scope.typeId;
     for (let after: string | null = null; ; ) {
       const page: { id: string; key: string; bytes: number }[] = await db.$queryRaw`
         SELECT "dataEntityId"::text AS "id", "key", octet_length("value"::text) + octet_length("mine"::text) AS "bytes" FROM "DataEntities"
@@ -219,7 +212,7 @@ export const dataItems = {
         let [to, bytes] = [from + 1, page[from].bytes];
         while (to < page.length && bytes + page[to].bytes <= BATCH_BYTES) bytes += page[to++].bytes;
         const rows = await db.dataEntity.findMany({
-          where: { app: ownerWhere(owner), appId: scope.appId, dataEntityId: { in: page.slice(from, to).map((row) => row.id) } },
+          where: { app: ownerWhere(owner), dataEntityId: { in: page.slice(from, to).map((row) => row.id) } },
           orderBy: { key: "asc" },
           include: WITH_TYPE,
         });
@@ -243,35 +236,33 @@ export const dataItems = {
   },
 
   /**
-   * In a transaction, before they are read: the data items of these types of an App (only these `keys`, when given),
-   * locked in one order (by id), so two never wait for each other. Only their number comes back: they may be many.
+   * In a transaction, before they are read: the data items of these types (by their ids; only these `keys`, when
+   * given), locked in one order (by id), so two never wait for each other. Only their number comes back: they may be many.
    */
-  async lock(db: Db, owner: Owner, appId: string, types: readonly string[], keys?: readonly string[]): Promise<void> {
+  async lock(db: Db, owner: Owner, typeIds: readonly string[], keys?: readonly string[]): Promise<void> {
     const userId = "userId" in owner ? owner.userId : null;
-    const typeIds = await typeIdsIn(db, appId, types);
     if (typeIds.length === 0) return;
     await (keys
       ? db.$queryRaw`WITH held AS MATERIALIZED (
-          SELECT 1 FROM "DataEntities" WHERE "typeId" = ANY(${typeIds}::uuid[]) AND "key" = ANY(${[...keys]})
+          SELECT 1 FROM "DataEntities" WHERE "typeId" = ANY(${[...typeIds]}::uuid[]) AND "key" = ANY(${[...keys]})
             AND (${userId}::uuid IS NULL OR "appId" IN (SELECT "appId" FROM "Apps" WHERE "userId" = ${userId}::uuid)) ORDER BY "dataEntityId" FOR UPDATE
         ) SELECT count(*)::int FROM held`
       : db.$queryRaw`WITH held AS MATERIALIZED (
-          SELECT 1 FROM "DataEntities" WHERE "typeId" = ANY(${typeIds}::uuid[])
+          SELECT 1 FROM "DataEntities" WHERE "typeId" = ANY(${[...typeIds]}::uuid[])
             AND (${userId}::uuid IS NULL OR "appId" IN (SELECT "appId" FROM "Apps" WHERE "userId" = ${userId}::uuid)) ORDER BY "dataEntityId" FOR UPDATE
         ) SELECT count(*)::int FROM held`);
   },
 
   /** A new data item of a type. */
   async create(db: Db, owner: Owner, scope: DataItemScope, item: NewDataItem): Promise<DataItem> {
-    await ownApp(db, owner, scope.appId);
-    return itemOf(await db.dataEntity.create({ data: newRow(scope.appId, await typeIdOf(db, scope), item), include: WITH_TYPE }));
+    const appId = await ownType(db, owner, scope.typeId);
+    return itemOf(await db.dataEntity.create({ data: newRow(appId, scope.typeId, item), include: WITH_TYPE }));
   },
 
   /** New data items of a type, all at once. */
   async createMany(db: Db, owner: Owner, scope: DataItemScope, items: readonly NewDataItem[]): Promise<number> {
-    await ownApp(db, owner, scope.appId);
-    const typeId = await typeIdOf(db, scope);
-    return (await db.dataEntity.createMany({ data: items.map((item) => newRow(scope.appId, typeId, item)) })).count;
+    const appId = await ownType(db, owner, scope.typeId);
+    return (await db.dataEntity.createMany({ data: items.map((item) => newRow(appId, scope.typeId, item)) })).count;
   },
 
   /**
@@ -279,12 +270,11 @@ export const dataItems = {
    * there again. Its user's values (mine) and when it was first seen stay.
    */
   async save(db: Db, owner: Owner, scope: DataItemScope, writes: readonly { key: string; value: Record<string, unknown>; stage: string | null; stageDates: Record<string, string> }[], at: Date): Promise<void> {
-    await ownApp(db, owner, scope.appId);
-    const typeId = await typeIdOf(db, scope);
+    const [appId, typeId] = [await ownType(db, owner, scope.typeId), scope.typeId];
     for (const { key, value, stage, stageDates } of writes) {
       await db.dataEntity.upsert({
         where: { typeId_key: { typeId, key } },
-        create: { appId: scope.appId, typeId, key, value: json(value), stage, stageDates, firstSeenAt: at, lastSeenAt: at },
+        create: { appId, typeId, key, value: json(value), stage, stageDates, firstSeenAt: at, lastSeenAt: at },
         update: { value: json(value), stage, stageDates, lastSeenAt: at, removedAt: null },
       });
     }
@@ -316,8 +306,7 @@ export const dataItems = {
 
   /** Every data item of a type gone. */
   async deleteAll(db: Db, owner: Owner, scope: DataItemScope): Promise<number> {
-    const typeId = await typeIdIn(db, scope.appId, scope.type);
-    return typeId === null ? 0 : (await db.dataEntity.deleteMany({ where: where(owner, typeId) })).count;
+    return (await db.dataEntity.deleteMany({ where: where(owner, scope.typeId) })).count;
   },
 };
 

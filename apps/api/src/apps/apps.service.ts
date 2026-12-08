@@ -103,9 +103,11 @@ export class AppsService {
     if (!version) throw new NotFoundException();
     const definition = readAppSource(version.source);
     const drift: AppDriftView[] = [];
+    const ids = await appTypes.ids(this.prisma.client, { userId }, { kind: "app", id: appId });
     for (const [typeName, type] of Object.entries(definition.types)) {
-      if (type.mine) continue;
-      const rows = await dataItems.list(this.prisma.client, { userId }, { appId, type: typeName }, { removed: false, order: "lastSeen", take: 1000 });
+      const typeId = ids.tryType(typeName);
+      if (type.mine || typeId === null) continue;
+      const rows = await dataItems.list(this.prisma.client, { userId }, { typeId }, { removed: false, order: "lastSeen", take: 1000 });
       const fields = new Map<string, unknown[]>();
       for (const row of rows) {
         for (const [name, values] of leafValues(row.value)) {
@@ -676,8 +678,9 @@ export class AppsService {
     const { app, version } = (await appResources.tryCurrent(this.prisma.client, { userId }, { kind: "app", id: appId })) ?? {};
     const definition = version ? readAppSource(version.source) : undefined;
     const dataType: DataType | undefined = definition && Object.hasOwn(definition.types, typeName) ? definition.types[typeName] : undefined;
-    if (!app || !definition || !dataType) throw new NotFoundException();
-    const [scope, removed] = [{ appId, type: typeName }, { removed: !!query.removed }];
+    const typeId = app ? (await appTypes.ids(this.prisma.client, { userId }, { kind: "app", id: app.appId })).tryType(typeName) : null;
+    if (!app || !definition || !dataType || typeId === null) throw new NotFoundException();
+    const [scope, removed] = [{ typeId }, { removed: !!query.removed }];
     const [rows, total] = await Promise.all([
       dataItems.list(this.prisma.client, { userId }, scope, { ...removed, order: "firstSeen", skip: query.offset, take: query.limit }),
       dataItems.count(this.prisma.client, { userId }, scope, removed),

@@ -1,4 +1,4 @@
-import { apps as appResources, dataItems, type DataItem } from "@realentity/storm-db";
+import { apps as appResources, appTypes, dataItems, type DataItem } from "@realentity/storm-db";
 import {
   actionApplies,
   caselessFields,
@@ -121,7 +121,8 @@ export class AppPagesService {
     const page = reportPageOf(definition, type);
     if (!page) throw new NotFoundException(`"${definition.title}" has no report of ${type}`);
     const days = picked === "all" ? null : (picked ?? page.periods[0]);
-    const entities = await dataItems.list(this.prisma.client, { userId }, { appId, type }, { order: "firstSeen", take: MAX_ROWS });
+    const typeId = await this.typeIdOf(userId, appId, type);
+    const entities = typeId === null ? [] : await dataItems.list(this.prisma.client, { userId }, { typeId }, { order: "firstSeen", take: MAX_ROWS });
     const rows = await this.withTitles(
       userId,
       appId,
@@ -198,13 +199,20 @@ export class AppPagesService {
   }
 
   private async rows(userId: string, appId: string, definition: AppDefinition, type: string): Promise<ViewRow[]> {
-    const entities = await dataItems.list(this.prisma.client, { userId }, { appId, type }, { order: "firstSeen", take: MAX_ROWS });
+    const typeId = await this.typeIdOf(userId, appId, type);
+    if (typeId === null) return [];
+    const entities = await dataItems.list(this.prisma.client, { userId }, { typeId }, { order: "firstSeen", take: MAX_ROWS });
     return entities.map((e) => rowOf(e, definition.types[type]));
+  }
+
+  /** M74-T5b1: the id of an App's type, by its acronym; null: it has no such type (nothing of it is read). */
+  private async typeIdOf(userId: string, appId: string, type: string): Promise<string | null> {
+    return (await appTypes.ids(this.prisma.client, { userId }, { kind: "app", id: appId })).tryType(type);
   }
 
   /** M66: a use's rows: the chosen App's entities of its type that are there, with only the declared fields. */
   private async useRows(userId: string, use: ChosenUse): Promise<ViewRow[]> {
-    const entities = await dataItems.list(this.prisma.client, { userId }, { appId: use.appId, type: use.typeName }, { removed: false, order: "firstSeen", take: MAX_ROWS });
+    const entities = await dataItems.list(this.prisma.client, { userId }, { typeId: use.typeId }, { removed: false, order: "firstSeen", take: MAX_ROWS });
     return entities.map((e) => {
       const row = rowOf(e, use.type);
       return { ...row, value: declaredOnly(row.value, use.fields) };
@@ -240,7 +248,8 @@ export class AppPagesService {
 
   async entity(userId: string, appId: string, type: string, key: string): Promise<AppEntityView> {
     const { header, definition } = await this.header(userId, appId, type);
-    const entity = await dataItems.tryGet(this.prisma.client, { userId }, { appId, type, key });
+    const typeId = await this.typeIdOf(userId, appId, type);
+    const entity = typeId === null ? null : await dataItems.tryGet(this.prisma.client, { userId }, { typeId, key });
     if (!entity) throw new NotFoundException();
     const viewed = viewPageOf(definition, type);
     // M55: the related lists' ref filters, filled in like a list's.

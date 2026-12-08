@@ -61,3 +61,8 @@ export async function keepTypes(db: Db, appId: string): Promise<void> {
   });
   await appTypes.keep(db, ANY_OWNER, { kind: "app", id: appId }, [...parts, ...held]);
 }
+
+/** A field's place, as a file is recorded at it: its type's id and its own (M74-T5b1: callers pass ids). */
+export async function placeOf(db: Db, appId: string, type: string, field: string): Promise<{ typeId: string; fieldId: string }> {
+  return { typeId: await typeIdOf(db, appId, type), fieldId: await fieldIdOf(db, appId, type, field) };
+}

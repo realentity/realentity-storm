@@ -13,7 +13,7 @@ import {
   type AppUsedByView,
   type AppUseView,
 } from "@realentity/storm-shared";
-import { appUses, apps as appResources } from "@realentity/storm-db";
+import { appTypes, appUses, apps as appResources, type AppPartIds } from "@realentity/storm-db";
 import { BadRequestException, Injectable, NotFoundException } from "@nestjs/common";
 import { PrismaService } from "../database/prisma.service";
 
@@ -23,6 +23,8 @@ import { PrismaService } from "../database/prisma.service";
  */
 export interface ChosenUse {
   appId: string;
+  /** M74-T5b1: its type by id, and by acronym (as the chosen App's text names it). */
+  typeId: string;
   typeName: string;
   type: DataType;
   fields: string[];
@@ -83,7 +85,7 @@ export class AppUsesService {
       const owner = owners.find((a) => a.appId === row.sourceAppId);
       const type = owner && Object.hasOwn(owner.definition.types, row.sourceType) ? owner.definition.types[row.sourceType] : undefined;
       if (!use || !owner || !type || useProblems(use, type, identified.has(row.name)).length > 0) continue;
-      found.set(row.name, { appId: owner.appId, typeName: row.sourceType, type: narrowedType(type, use), fields: use.fields, title: type.titleField ?? type.key });
+      found.set(row.name, { appId: owner.appId, typeId: row.sourceTypeId, typeName: row.sourceType, type: narrowedType(type, use), fields: use.fields, title: type.titleField ?? type.key });
     }
     return found;
   }
@@ -103,9 +105,10 @@ export class AppUsesService {
         problems.push({ path: name, message: unfit(apps, appId, use, value, identified.has(name)) });
     }
     if (problems.length > 0) throw new BadRequestException({ message: "Some uses can't be filled", errors: problems });
+    const typeId = this.typeIds(userId);
     for (const [name, value] of Object.entries(body)) {
       if (value === null) await appUses.clear(this.prisma.client, { userId }, { appId, name });
-      else await appUses.set(this.prisma.client, { userId }, { appId, name }, value);
+      else await appUses.set(this.prisma.client, { userId }, { appId, name }, { typeId: await typeId(value.appId, value.type) });
     }
     return this.of(userId, appId);
   }
@@ -127,11 +130,12 @@ export class AppUsesService {
     const gone = rows.filter((r) => r.appId === appId && !Object.hasOwn(uses, r.name));
     if (gone.length > 0) await appUses.drop(this.prisma.client, { userId }, gone.map((r) => r.appUseId));
 
+    const typeId = this.typeIds(userId);
     const fill = async (consumer: InstalledApp, name: string, use: AppUse) => {
       if (rows.some((r) => r.appId === consumer.appId && r.name === name)) return;
       const named = fitting(use, apps, consumer.appId, identifiedUses(consumer.definition).has(name)).filter((f) => isNamed(f, use, apps));
       if (named.length === 1)
-        await appUses.add(this.prisma.client, { userId }, { appId: consumer.appId, name }, { appId: named[0].appId, type: named[0].type });
+        await appUses.add(this.prisma.client, { userId }, { appId: consumer.appId, name }, { typeId: await typeId(named[0].appId, named[0].type) });
     };
     for (const [name, use] of Object.entries(uses)) if (!before?.uses?.[name]) await fill(app, name, use);
     for (const other of apps) {
@@ -183,6 +187,15 @@ export class AppUsesService {
   }
 
   /** The user's Apps with a current version (`ids`: only these). */
+  /** M74-T5b1: a type's id by its App and acronym, each App's ids taken once. */
+  private typeIds(userId: string): (appId: string, type: string) => Promise<string> {
+    const taken = new Map<string, Promise<AppPartIds>>();
+    return async (appId, type) => {
+      if (!taken.has(appId)) taken.set(appId, appTypes.ids(this.prisma.client, { userId }, { kind: "app", id: appId }));
+      return (await taken.get(appId)!).type(type);
+    };
+  }
+
   private async installed(userId: string, ids?: string[]): Promise<InstalledApp[]> {
     const saved = await appResources.listCurrent(this.prisma.client, { userId }, {
       ...(ids ? { where: { appId: { in: ids } } } : {}),

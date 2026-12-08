@@ -1,5 +1,5 @@
 import { SealKeys, sealField } from "@realentity/storm-crypto";
-import { appFiles, apps as appResources, dataItems, unfinishedRuns, type AppFileRow } from "@realentity/storm-db";
+import { appFiles, apps as appResources, appTypes, dataItems, unfinishedRuns, type AppFileRow, type AppPartIds } from "@realentity/storm-db";
 import { type FileKind, type StoredFile } from "@realentity/storm-files";
 import {
   canonicalJson,
@@ -147,17 +147,22 @@ export class AppDataActionsService {
    * nothing in their entity names them.
    */
   private async walk(userId: string, appId: string, action: DataAction, type: DataType, made: StoredFile[] | null): Promise<Walked> {
-    const [owner, scope] = [{ userId }, { appId, type: action.type }];
+    const owner = { userId };
+    const walked: Walked = { counts: { items: 0, values: 0, files: 0, skipped: 0 }, skipped: [], bytes: 0 };
+    // M74-T5b1: the App's ids, once; a type it doesn't have has nothing to change.
+    const ids = await appTypes.ids(this.prisma.client, owner, { kind: "app", id: appId });
+    const typeId = ids.tryType(action.type);
+    if (typeId === null) return walked;
+    const scope = { typeId };
     if (action.kind === "deleteItems") {
       const items = await dataItems.count(this.prisma.client, owner, scope);
       const files = await appFiles.countOfType(this.prisma.client, owner, scope);
       if (made) {
-        await this.files.removeType(userId, appId, action.type);
+        await this.files.removeType(userId, typeId);
         await dataItems.deleteAll(this.prisma.client, owner, scope);
       }
       return { counts: { items, values: 0, files, skipped: 0 }, skipped: [], bytes: 0 };
     }
-    const walked: Walked = { counts: { items: 0, values: 0, files: 0, skipped: 0 }, skipped: [], bytes: 0 };
     const now = new Date();
     for await (const batch of dataItems.batches(this.prisma.client, owner, scope)) {
       const held = await appFiles.ofItems(this.prisma.client, owner, scope, batch.map((e) => e.key));
@@ -165,11 +170,11 @@ export class AppDataActionsService {
         const item: ActedItem = { value: entity.value, mine: entity.mine, stage: entity.stage, stageDates: entity.stageDates };
         const own = held.filter((f) => f.key === entity.key);
         const next =
-          action.kind === "copyField" ? await this.copying(userId, appId, action, type, entity.key, item, own, walked, made) : this.acting(action, type, item, own, walked, now);
+          action.kind === "copyField" ? await this.copying(userId, appId, ids, action, type, entity.key, item, own, walked, made) : this.acting(action, type, item, own, walked, now);
         if (!next || !made) continue;
         const { value, mine, stage, stageDates } = next;
         await dataItems.update(this.prisma.client, owner, entity.id, { value, mine, stage, stageDates });
-        if (action.kind !== "copyField") await this.files.release(userId, appId, action.type, entity.key, value, mine);
+        if (action.kind !== "copyField") await this.files.release(userId, typeId, entity.key, value, mine);
       }
     }
     return walked;
@@ -191,7 +196,18 @@ export class AppDataActionsService {
    * only when it is its own and on disk; with `made`, a copy of it is the entity's, and text an encrypted field takes
    * is sealed there.
    */
-  private async copying(userId: string, appId: string, action: Copy, type: DataType, key: string, item: ActedItem, own: AppFileRow[], walked: Walked, made: StoredFile[] | null): Promise<ActedItem | null> {
+  private async copying(
+    userId: string,
+    appId: string,
+    ids: AppPartIds,
+    action: Copy,
+    type: DataType,
+    key: string,
+    item: ActedItem,
+    own: AppFileRow[],
+    walked: Walked,
+    made: StoredFile[] | null,
+  ): Promise<ActedItem | null> {
     const skip = (reason: string) => {
       walked.counts.skipped++;
       if (walked.skipped.length < LISTED) walked.skipped.push({ key, reason });
@@ -219,7 +235,7 @@ export class AppDataActionsService {
     for (const [i, { place, value }] of copied.copies.entries()) {
       const row = rows[i];
       let kept: unknown = value;
-      if (row) kept = await this.files.copy(userId, appId, action.type, key, row, action.to, target.type as FileKind, made);
+      if (row) kept = await this.files.copy(userId, ids.field(action.type, action.to), key, row, target.type as FileKind, made);
       else if (target.encrypted && typeof value === "string") kept = sealField(this.keys, sealedAt(appId, action.type, key, action.to), value);
       if (place === "mine") copied.next.mine[action.to] = kept;
       else setAt(copied.next.value, action.to, kept);
