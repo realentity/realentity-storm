@@ -32,13 +32,14 @@ export async function lockAppShared(tx: Db, appId: string, waitMs: number): Prom
 }
 
 /**
- * In a transaction, before they are read: the items of these types (only these `keys`, when given), so nothing else
- * changes one between its read and its write: another data.save, an edit, or key rotation, which takes no lock of the
- * App. In one order, so two never wait for each other (M74-T5a: through the data items' resolver).
+ * In a transaction, before they are read: the items of these types (by their ids, M74-T5b1; only these `keys`, when
+ * given), so nothing else changes one between its read and its write: another data.save, an edit, or key rotation,
+ * which takes no lock of the App. In one order, so two never wait for each other (M74-T5a: through the data items'
+ * resolver).
  */
-export async function lockItems(tx: Prisma.TransactionClient, owner: Owner, appId: string, types: readonly string[], keys?: readonly string[]): Promise<void> {
-  if (types.length === 0 || keys?.length === 0) return;
-  await busyAfter(() => dataItems.lock(tx, owner, appId, types, keys));
+export async function lockItems(tx: Prisma.TransactionClient, owner: Owner, typeIds: readonly string[], keys?: readonly string[]): Promise<void> {
+  if (typeIds.length === 0 || keys?.length === 0) return;
+  await busyAfter(() => dataItems.lock(tx, owner, typeIds, keys));
 }
 
 /**

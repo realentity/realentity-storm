@@ -49,9 +49,9 @@ export class DedupeStep implements StepExecutor {
     if (againstType) {
       // M33: the items whose key is already an entity of the type (removed ones too: seen before is seen).
       if (!this.prisma) throw new Error("data.dedupe against a type needs the database");
-      const { appId } = await appType(this.prisma, context, againstType);
+      const { typeId } = await appType(this.prisma, context, againstType);
       const keys = items.map((item) => valueAt(item, key)).filter((value): value is string => typeof value === "string");
-      const saved = new Set(await dataItems.keys(this.prisma, { userId: context.userId }, { appId, type: againstType }, { keys }));
+      const saved = new Set(await dataItems.keys(this.prisma, { userId: context.userId }, { typeId }, { keys }));
       items = items.filter((item) => !saved.has(valueAt(item, key) as string));
     }
     return { items, duplicates: from.length - items.length };

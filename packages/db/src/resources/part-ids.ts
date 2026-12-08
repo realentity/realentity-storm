@@ -1,25 +1,59 @@
-import { type Db } from "./resolver";
+import { StormNotFoundError } from "./resolver";
+
+/** What `AppPartIds` is made from: an App's types as kept (app-types.ts), each with its fields and states. */
+export interface KeptTypeIds {
+  id: string;
+  acronym: string;
+  fields: readonly { id: string; acronym: string }[];
+  states: readonly { id: string; acronym: string }[];
+}
 
 /**
- * M74-T5b1: the one place the data resolvers (data items, files, uses) turn a type's or a field's acronym into its id:
- * a type by its acronym in its App, a field by its acronym in that type. Every query of theirs after that is by the
- * ids alone, so one type is never taken for another of the same acronym (in another App) or a field for another type's.
- * Null: the App's current version has no such type or field.
+ * M74-T5b1: the ids of an App's data types, their fields and their states, by their acronyms in its current version
+ * (`appTypes.ids`). The App's text names its parts by acronym; whatever reads or writes its data takes their ids here,
+ * once, and passes those on: the data resolvers take ids only, so a type is never taken for another App's of the same
+ * acronym, nor a field for another type's.
  */
-export async function typeIdIn(db: Db, appId: string, type: string): Promise<string | null> {
-  const found = await db.appType.findUnique({ where: { appId_acronym: { appId, acronym: type } }, select: { typeId: true } });
-  return found?.typeId ?? null;
-}
+export class AppPartIds {
+  private readonly types: ReadonlyMap<string, { id: string; fields: ReadonlyMap<string, string>; states: ReadonlyMap<string, string> }>;
 
-/** The ids of these types of an App, those it has. */
-export async function typeIdsIn(db: Db, appId: string, types: readonly string[]): Promise<string[]> {
-  return (await db.appType.findMany({ where: { appId, acronym: { in: [...types] } }, select: { typeId: true } })).map((t) => t.typeId);
-}
+  constructor(
+    readonly appId: string,
+    types: readonly KeptTypeIds[],
+  ) {
+    this.types = new Map(
+      types.map((t) => [t.acronym, { id: t.id, fields: new Map(t.fields.map((f) => [f.acronym, f.id])), states: new Map(t.states.map((s) => [s.acronym, s.id])) }]),
+    );
+  }
 
-/** A field's id, and its type's, by their acronyms. */
-export async function fieldIdIn(db: Db, appId: string, type: string, field: string): Promise<{ typeId: string; fieldId: string } | null> {
-  const typeId = await typeIdIn(db, appId, type);
-  if (typeId === null) return null;
-  const found = await db.appField.findUnique({ where: { typeId_acronym: { typeId, acronym: field } }, select: { fieldId: true } });
-  return found ? { typeId, fieldId: found.fieldId } : null;
+  /** A type's id; null: the App has no such type. */
+  tryType(type: string): string | null {
+    return this.types.get(type)?.id ?? null;
+  }
+
+  /** A type's id; the App has no such type: StormNotFoundError. */
+  type(type: string): string {
+    const id = this.tryType(type);
+    if (id === null) throw new StormNotFoundError("type");
+    return id;
+  }
+
+  /** A field's id (and its type's); null: the App's type has no such field. */
+  tryField(type: string, field: string): { typeId: string; fieldId: string } | null {
+    const kept = this.types.get(type);
+    const fieldId = kept?.fields.get(field);
+    return kept && fieldId ? { typeId: kept.id, fieldId } : null;
+  }
+
+  /** A field's id (and its type's); none: StormNotFoundError. */
+  field(type: string, field: string): { typeId: string; fieldId: string } {
+    const ids = this.tryField(type, field);
+    if (!ids) throw new StormNotFoundError("field");
+    return ids;
+  }
+
+  /** A state's id; null: the App's type has no such state. */
+  tryState(type: string, state: string): string | null {
+    return this.types.get(type)?.states.get(state) ?? null;
+  }
 }

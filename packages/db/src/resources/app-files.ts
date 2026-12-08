@@ -1,12 +1,13 @@
 import { type Prisma } from "../generated/prisma/client";
-import { fieldIdIn, typeIdIn } from "./part-ids";
 import { ownerWhere, StormNotFoundError, type Db, type Owner } from "./resolver";
 
 /** M74-T5a: a file kept for a field of an App's data type: its row (the bytes are on disk, under DOCUMENTS_DIR). */
 export interface AppFileRow {
   appFileId: string;
   appId: string;
-  /** Its type's and field's acronyms. */
+  /** Its type and field: their ids, and their acronyms (to show, and to find their definitions in the App's text). */
+  typeId: string;
+  fieldId: string;
   type: string;
   field: string;
   /** The data item it belongs to; null between the upload and the form's save (swept after a day). */
@@ -33,18 +34,21 @@ export interface StoredAppFile {
   thumbPath: string | null;
 }
 
-/** Where a file belongs: an App's type and field, and the data item it is (null: no one's yet). */
+/**
+ * Where a file belongs: a field of a data type, by their ids (M74-T5b1: the caller takes them once, from
+ * `appTypes.ids`), and the data item it is (null: no one's yet).
+ */
 export interface AppFilePlace {
-  appId: string;
-  type: string;
-  field: string;
+  typeId: string;
+  fieldId: string;
   key: string | null;
 }
 
-/** The App is the owner's: a write into another user's App is none. */
-async function ownApp(db: Db, owner: Owner, appId: string): Promise<void> {
-  if (!("userId" in owner)) return;
-  if ((await db.app.count({ where: { appId, userId: owner.userId } })) === 0) throw new StormNotFoundError("App");
+/** The field written into is of that type, of one of the owner's Apps: its App; else none. */
+async function ownField(db: Db, owner: Owner, place: { typeId: string; fieldId: string }): Promise<string> {
+  const field = await db.appField.findFirst({ where: { fieldId: place.fieldId, typeId: place.typeId, type: { app: ownerWhere(owner) } }, select: { type: { select: { appId: true } } } });
+  if (!field) throw new StormNotFoundError("field");
+  return field.type.appId;
 }
 
 const owned = (owner: Owner): Prisma.AppFileWhereInput => ({ app: ownerWhere(owner) });
@@ -52,17 +56,10 @@ const owned = (owner: Owner): Prisma.AppFileWhereInput => ({ app: ownerWhere(own
 /** M74-T5b1: stored by their type's and field's ids; read with their acronyms. */
 const PLACE = { type: { select: { acronym: true } }, field: { select: { acronym: true } } } as const;
 
-type Row = Omit<AppFileRow, "type" | "field"> & { typeId: string; fieldId: string; type: { acronym: string }; field: { acronym: string } };
+type Row = Omit<AppFileRow, "type" | "field"> & { type: { acronym: string }; field: { acronym: string } };
 
-function rowOf({ typeId: _type, fieldId: _field, type, field, ...row }: Row): AppFileRow {
+function rowOf({ type, field, ...row }: Row): AppFileRow {
   return { ...row, type: type.acronym, field: field.acronym };
-}
-
-/** The ids of a place's type and field, to write into: a type or field the App doesn't have is none. */
-async function placeIds(db: Db, place: { appId: string; type: string; field: string }): Promise<{ typeId: string; fieldId: string }> {
-  const ids = await fieldIdIn(db, place.appId, place.type, place.field);
-  if (!ids) throw new StormNotFoundError("field");
-  return ids;
 }
 
 /**
@@ -77,11 +74,9 @@ export const appFiles = {
     return row ? rowOf(row) : null;
   },
 
-  /** A file by its id, only where it is this App's, type's and field's; null: none. */
-  async tryGetIn(db: Db, owner: Owner, appFileId: string, place: { appId: string; type: string; field: string }): Promise<AppFileRow | null> {
-    const ids = await fieldIdIn(db, place.appId, place.type, place.field);
-    if (!ids) return null;
-    const row = await db.appFile.findFirst({ where: { appFileId, fieldId: ids.fieldId, ...owned(owner) }, include: PLACE });
+  /** A file by its id, only where it is this field's (by its id); null: none. */
+  async tryGetIn(db: Db, owner: Owner, appFileId: string, place: { fieldId: string }): Promise<AppFileRow | null> {
+    const row = await db.appFile.findFirst({ where: { appFileId, fieldId: place.fieldId, ...owned(owner) }, include: PLACE });
     return row ? rowOf(row) : null;
   },
 
@@ -93,8 +88,8 @@ export const appFiles = {
 
   /** A stored file recorded where it belongs. */
   async record(db: Db, owner: Owner, place: AppFilePlace, stored: StoredAppFile): Promise<AppFileRow> {
-    await ownApp(db, owner, place.appId);
-    return rowOf(await db.appFile.create({ data: { ...stored, appId: place.appId, ...(await placeIds(db, place)), key: place.key }, include: PLACE }));
+    const appId = await ownField(db, owner, place);
+    return rowOf(await db.appFile.create({ data: { ...stored, appId, typeId: place.typeId, fieldId: place.fieldId, key: place.key }, include: PLACE }));
   },
 
   /** A file no one's yet made the data item's of `key`: only while it is still no one's; whether it was. */
@@ -108,30 +103,23 @@ export const appFiles = {
   },
 
   /** A data item's files. */
-  async ofItem(db: Db, owner: Owner, item: { appId: string; type: string; key: string }): Promise<AppFileRow[]> {
-    const typeId = await typeIdIn(db, item.appId, item.type);
-    if (typeId === null) return [];
-    return (await db.appFile.findMany({ where: { typeId, key: item.key, ...owned(owner) }, include: PLACE })).map(rowOf);
+  async ofItem(db: Db, owner: Owner, item: { typeId: string; key: string }): Promise<AppFileRow[]> {
+    return (await db.appFile.findMany({ where: { typeId: item.typeId, key: item.key, ...owned(owner) }, include: PLACE })).map(rowOf);
   },
 
   /** The files of these data items of a type. */
-  async ofItems(db: Db, owner: Owner, scope: { appId: string; type: string }, keys: readonly string[]): Promise<AppFileRow[]> {
-    const typeId = await typeIdIn(db, scope.appId, scope.type);
-    if (typeId === null) return [];
-    return (await db.appFile.findMany({ where: { typeId, key: { in: [...keys] }, ...owned(owner) }, include: PLACE })).map(rowOf);
+  async ofItems(db: Db, owner: Owner, scope: { typeId: string }, keys: readonly string[]): Promise<AppFileRow[]> {
+    return (await db.appFile.findMany({ where: { typeId: scope.typeId, key: { in: [...keys] }, ...owned(owner) }, include: PLACE })).map(rowOf);
   },
 
   /** A type's files that are a data item's (not those uploaded and not saved yet). */
-  async ofType(db: Db, owner: Owner, scope: { appId: string; type: string }): Promise<AppFileRow[]> {
-    const typeId = await typeIdIn(db, scope.appId, scope.type);
-    if (typeId === null) return [];
-    return (await db.appFile.findMany({ where: { typeId, key: { not: null }, ...owned(owner) }, include: PLACE })).map(rowOf);
+  async ofType(db: Db, owner: Owner, scope: { typeId: string }): Promise<AppFileRow[]> {
+    return (await db.appFile.findMany({ where: { typeId: scope.typeId, key: { not: null }, ...owned(owner) }, include: PLACE })).map(rowOf);
   },
 
   /** How many of a type's files are a data item's. */
-  async countOfType(db: Db, owner: Owner, scope: { appId: string; type: string }): Promise<number> {
-    const typeId = await typeIdIn(db, scope.appId, scope.type);
-    return typeId === null ? 0 : db.appFile.count({ where: { typeId, key: { not: null }, ...owned(owner) } });
+  countOfType(db: Db, owner: Owner, scope: { typeId: string }): Promise<number> {
+    return db.appFile.count({ where: { typeId: scope.typeId, key: { not: null }, ...owned(owner) } });
   },
 
   /** Where every file of an App is on disk. */

@@ -1,4 +1,18 @@
-import { AppBusyError, AppPausedError, appUses, apps, dataItems, lockAppShared, lockItems, type AppFileRow, type DataItem, type Prisma, type PrismaClient } from "@realentity/storm-db";
+import {
+  AppBusyError,
+  AppPausedError,
+  appTypes,
+  appUses,
+  apps,
+  dataItems,
+  lockAppShared,
+  lockItems,
+  type AppFileRow,
+  type AppPartIds,
+  type DataItem,
+  type Prisma,
+  type PrismaClient,
+} from "@realentity/storm-db";
 import { attachFiles, releaseFiles, removeFromDisk } from "@realentity/storm-files";
 import {
   addedByHand,
@@ -73,11 +87,14 @@ export async function appType(
   prisma: Db,
   context: StepContext,
   typeName: string,
-): Promise<{ appId: string; app: AppDefinition; type: DataType }> {
+): Promise<{ appId: string; app: AppDefinition; type: DataType; ids: AppPartIds; typeId: string }> {
   const { appId, app } = await pipelineApp(prisma, context, typeName);
   const type = Object.hasOwn(app.types, typeName) ? app.types[typeName] : undefined;
-  if (!type) throw new Error(`"${app.title}" has no type "${typeName}"`);
-  return { appId, app, type };
+  // M74-T5b1: the App's ids, taken once: what reads or writes its data passes them on.
+  const ids = await appTypes.ids(prisma, { userId: context.userId }, { kind: "app", id: appId });
+  const typeId = ids.tryType(typeName);
+  if (!type || typeId === null) throw new Error(`"${app.title}" has no type "${typeName}"`);
+  return { appId, app, type, ids, typeId };
 }
 
 /** The pipeline's App as its current version says. */
@@ -103,7 +120,7 @@ async function usedType(
   app: AppDefinition,
   name: string,
   use: AppUse,
-): Promise<{ appId: string; typeName: string; type: DataType } | null> {
+): Promise<{ appId: string; typeId: string; typeName: string; type: DataType } | null> {
   const notChosen = () => {
     // An optional use not chosen reads nothing: the App works without it.
     if (use.optional) return null;
@@ -120,7 +137,7 @@ async function usedType(
   // M74-T4c: the type by its title, what people read.
   const shown = type ? typeTitle(type, chosen.sourceType) : titleFromAcronym(chosen.sourceType);
   if (!type || problems.length > 0) throw new Error(`${owner.name} › ${shown} no longer fits ${name}: ${problems.join("; ")}. Choose again on ${app.title}'s page`);
-  return { appId: owner.appId, typeName: chosen.sourceType, type };
+  return { appId: owner.appId, typeId: chosen.sourceTypeId, typeName: chosen.sourceType, type };
 }
 
 interface SaveEntitiesInput {
@@ -183,7 +200,7 @@ async function writeEntities(
   filesRoot?: string,
   vault?: CredentialVault,
 ): Promise<Written> {
-  const { appId, app, type } = await appType(prisma, context, typeName);
+  const { appId, app, type, ids, typeId } = await appType(prisma, context, typeName);
   if (type.mine) throw new Error(`${typeName} is a type of mine: pipelines read it, only the user writes it`);
   // M45: the App may have started adding by hand after the pipeline was saved; what I added would be marked removed.
   if (complete && addedByHand(app, typeName)) throw new Error(`${typeName} is added by hand too: a pipeline's list can't be complete`);
@@ -191,8 +208,8 @@ async function writeEntities(
   const invalid: { key: string | null; saved: boolean; problems: string[] }[] = [];
   // Locked before they are read: an edit saved since would be lost here, and a file it added removed as no one's.
   const keys = [...new Set(items.flatMap((item) => keyOf(type, item) ?? []))];
-  const [owner, scope] = [{ userId: context.userId }, { appId, type: typeName }];
-  if (!context.dryRun) await lockItems(prisma, owner, appId, [typeName], complete ? undefined : keys);
+  const [owner, scope] = [{ userId: context.userId }, { typeId }];
+  if (!context.dryRun) await lockItems(prisma, owner, [typeId], complete ? undefined : keys);
   const saved = await dataItems.list(prisma, owner, scope, complete ? {} : { keys });
   const before = new Map<string, DataItem>(saved.map((e) => [e.key, e]));
   // M72-T7e: each item over what pipelines wrote before, by one rule for every kind of value (nextValue): what it
@@ -213,7 +230,7 @@ async function writeEntities(
   }
   // A key Storm made (M48) is new: locked too, as nothing can hold it yet.
   const made = complete ? [] : [...keyed.keys()].filter((key) => !before.has(key));
-  if (!context.dryRun && made.length > 0) await lockItems(prisma, owner, appId, [typeName], made);
+  if (!context.dryRun && made.length > 0) await lockItems(prisma, owner, [typeId], made);
   const now = new Date();
   const added: Item[] = [];
   const changed: { key: string; item: Item; before: Item; after: Item }[] = [];
@@ -226,7 +243,7 @@ async function writeEntities(
     // M46: a file field: a file file.keep kept for this type and field (attached now), never another entity's. One that
     // isn't is as a value of another kind: the one there stays.
     for (const name of fileFields.filter((f) => sent.includes(f))) {
-      const attached = filesRoot && !context.dryRun ? await attachOne(prisma, owner, { appId, type: typeName, key }, value, name) : dryFile(value, name, filesRoot);
+      const attached = filesRoot && !context.dryRun ? await attachOne(prisma, owner, { ids, type: typeName, key }, value, name) : dryFile(value, name, filesRoot);
       if (attached === null) {
         const kept = old ? valueAt(old.value, name) : undefined;
         if (kept === undefined) delete value[name];
@@ -279,7 +296,7 @@ async function writeEntities(
     await dataItems.save(prisma, owner, scope, writes, now);
     await dataItems.markRemoved(prisma, owner, gone.map((e) => e.id), now);
     if (fileFields.length > 0 && filesRoot) {
-      for (const { key, value } of writes) released.push(...(await releaseFiles(prisma, owner, { appId, type: typeName, key }, value, before.get(key)?.mine)));
+      for (const { key, value } of writes) released.push(...(await releaseFiles(prisma, owner, { typeId, key }, value, before.get(key)?.mine)));
     }
   }
   const result = {
@@ -326,7 +343,9 @@ export class ReadStep implements StepExecutor {
     const { appId } = own;
     const type = Object.hasOwn(own.app.types, typeName) ? own.app.types[typeName] : undefined;
     if (!type) throw new Error(`"${own.app.title}" has no type "${typeName}"`);
-    const rows = await dataItems.list(this.prisma, { userId: context.userId }, { appId, type: typeName }, { removed, order: "firstSeen", take: READ_MAX });
+    // M74-T5b1: its type's id, as the App keeps it.
+    const typeId = (await appTypes.ids(this.prisma, { userId: context.userId }, { kind: "app", id: appId })).tryType(typeName);
+    const rows = typeId === null ? [] : await dataItems.list(this.prisma, { userId: context.userId }, { typeId }, { removed, order: "firstSeen", take: READ_MAX });
     // M52: an encrypted field as its sealed value (a handle), only when it is this entity's.
     const sealed = encryptedFields(type);
     const credentials = credentialFields(type);
@@ -362,8 +381,8 @@ export class ReadStep implements StepExecutor {
   ): Promise<unknown> {
     const used = await usedType(this.prisma, context, own.appId, own.app, name, use);
     if (!used) return { items: [], count: 0 };
-    const { appId, typeName, type } = used;
-    const rows = await dataItems.list(this.prisma, { userId: context.userId }, { appId, type: typeName }, { removed: query.removed, order: "firstSeen", take: READ_MAX });
+    const { typeId, type } = used;
+    const rows = await dataItems.list(this.prisma, { userId: context.userId }, { typeId }, { removed: query.removed, order: "firstSeen", take: READ_MAX });
     const entities = rows.map((row) => ({ row, item: declaredOnly(withTextLists(type, entityItem(row.value, row.mine, stageOf(type, row.stage))), use.fields) }));
     return narrowed(entities, type, query);
   }
@@ -415,7 +434,7 @@ function order(a: unknown, b: unknown, desc: boolean): number {
 }
 
 /** M46: one file field of an item attached: its reference, or null when it isn't one file.keep kept for it. */
-async function attachOne(prisma: Db, owner: { userId: string }, where: { appId: string; type: string; key: string }, value: Item, field: string): Promise<unknown> {
+async function attachOne(prisma: Db, owner: { userId: string }, where: { ids: AppPartIds; type: string; key: string }, value: Item, field: string): Promise<unknown> {
   try {
     const attached = await attachFiles(prisma, owner, where, { [field]: (value[field] as { id?: string })?.id ?? null }, [field], () => {
       throw new Refused();

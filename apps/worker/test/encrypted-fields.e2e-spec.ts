@@ -136,7 +136,7 @@ describe("encrypted fields in pipelines", () => {
     const before = await stored("API_TOKEN");
     const both = ring(2, { 1: v1, 2: randomBytes(32) });
     const change = await holding(db.client, async (tx) => {
-      await lockItems(tx, ANY_OWNER, appId, ["secret"], ["API_TOKEN"]);
+      await lockItems(tx, ANY_OWNER, [await typeIdOf(tx, appId, "secret")], ["API_TOKEN"]);
       const value = { ...before, note: "changed" } as Prisma.InputJsonObject;
       await tx.dataEntity.update({ where: await itemKey(tx, appId, "secret", "API_TOKEN"), data: { value } });
     });

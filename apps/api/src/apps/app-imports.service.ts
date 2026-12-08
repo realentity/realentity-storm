@@ -1,5 +1,5 @@
 import { SealKeys, sealField } from "@realentity/storm-crypto";
-import { apps as appResources, dataItems, type NewDataItem } from "@realentity/storm-db";
+import { apps as appResources, appTypes, dataItems, type NewDataItem } from "@realentity/storm-db";
 import {
   checkEntity,
   encryptedFields,
@@ -56,7 +56,7 @@ export class AppImportsService {
     const type = Object.hasOwn(app.types, typeName) ? app.types[typeName] : undefined;
     if (!type || type.mine) throw new ConflictException(`"${app.title}" has no type ${typeName} pipelines write`);
     const records = await this.prisma.client.dataRecord.findMany({ where: { userId, collection }, orderBy: { firstSeenAt: "asc" } });
-    const scope = { appId, type: typeName };
+    const scope = { typeId: (await appTypes.ids(this.prisma.client, { userId }, { kind: "app", id: appId })).type(typeName) };
     const here = new Set(await dataItems.keys(this.prisma.client, { userId }, scope));
     const data: NewDataItem[] = [];
     for (const record of records) {

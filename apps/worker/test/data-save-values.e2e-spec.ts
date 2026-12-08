@@ -12,7 +12,7 @@ import { NO_ATTENTION, type StepContext } from "../src/runner/step-executor";
 import { CredentialVault } from "../src/secrets/credential-vault";
 import { SaveStep } from "../src/steps/data-steps";
 import { pdfWithText } from "./support/pdf";
-import { fieldIdOf, itemKey, keepTypes } from "./support/type-ids";
+import { fieldIdOf, itemKey, keepTypes, placeOf } from "./support/type-ids";
 
 jest.setTimeout(60_000);
 
@@ -87,7 +87,7 @@ describe("data.save over what pipelines wrote before", () => {
     ) as Promise<Saved>;
   const value = async (key = "c1") =>
     (await db.client.dataEntity.findUniqueOrThrow({ where: await itemKey(db.client, appId, "case", key) })).value as Record<string, unknown>;
-  const kept = async () => recordFile(db.client, ANY_OWNER, appId, "case", "report", await storeFile(root, pdfWithText("Report"), "report.pdf", "file"));
+  const kept = async () => recordFile(db.client, ANY_OWNER, await placeOf(db.client, appId, "case", "report"), await storeFile(root, pdfWithText("Report"), "report.pdf", "file"));
   const onDisk = async () => (await readdir(join(root, "app-files")).catch(() => [])).length;
 
   const whole = async () => {
@@ -134,7 +134,7 @@ describe("data.save over what pipelines wrote before", () => {
     const report = await whole();
     // A field the type had once.
     await fieldIdOf(db.client, appId, "case", "other");
-    const other = await recordFile(db.client, ANY_OWNER, appId, "case", "other", await storeFile(root, pdfWithText("Other"), "other.pdf", "file"));
+    const other = await recordFile(db.client, ANY_OWNER, await placeOf(db.client, appId, "case", "other"), await storeFile(root, pdfWithText("Other"), "other.pdf", "file"));
     const result = await save([{ id: "c1", due: "soon", amount: "a lot", kind: "question", report: other }]);
     expect(result.invalid).toEqual([
       { key: "c1", saved: true, problems: ["due isn't a date (2026-11-03)", "amount isn't a number", "kind isn't one of bug, idea"] },

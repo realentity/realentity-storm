@@ -180,7 +180,7 @@ describe("an App saved while its data changes", () => {
   it("an edit is made on the one before it, not over it", async () => {
     const first = await holding(db.client, async (tx) => {
       await shared(tx);
-      await lockItems(tx, ANY_OWNER, appId, ["paper"], ["One"]);
+      await lockItems(tx, ANY_OWNER, [await typeIdOf(tx, appId, "paper")], ["One"]);
       await tx.dataEntity.update({ where: ONE(), data: { mine: { other: "First" } } });
     });
     const second = setValues({ note: "Second" });
@@ -195,10 +195,10 @@ describe("an App saved while its data changes", () => {
     await expect(db.client.$transaction((tx) => lockAppShared(tx, appId, 100))).rejects.toThrow(AppBusyError);
     await expect(db.client.$transaction((tx) => lockAppAlone(tx, appId, 100))).rejects.toThrow(AppBusyError);
     await save.letGo();
-    const item = await holding(db.client, (tx) => lockItems(tx, ANY_OWNER, appId, ["paper"]));
+    const item = await holding(db.client, async (tx) => lockItems(tx, ANY_OWNER, [await typeIdOf(tx, appId, "paper")]));
     const tooLong = db.client.$transaction(async (tx) => {
       await lockAppShared(tx, appId, 100);
-      await lockItems(tx, ANY_OWNER, appId, ["paper"], ["One"]);
+      await lockItems(tx, ANY_OWNER, [await typeIdOf(tx, appId, "paper")], ["One"]);
     });
     await expect(tooLong).rejects.toThrow(AppBusyError);
     await item.letGo();

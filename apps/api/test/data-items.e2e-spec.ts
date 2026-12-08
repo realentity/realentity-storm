@@ -1,6 +1,7 @@
 import {
   ANY_OWNER,
   appFiles,
+  appTypes,
   appUses,
   createPrismaConnection,
   dataItems,
@@ -9,7 +10,7 @@ import {
 } from "@realentity/storm-db";
 import { randomUUID } from "node:crypto";
 import { createTestApp, type TestApp } from "./support/test-app";
-import { fieldIdOf } from "./support/type-ids";
+import { fieldIdOf, placeOf, typeIdOf } from "./support/type-ids";
 
 // M74-T5a: one way in for saved data: data items, an App's files and its uses chosen, only through their resolvers,
 // each call about one owner's
@@ -19,6 +20,9 @@ describe("the resolvers of data items, files and uses (M74-T5a)", () => {
   let mine: { userId: string };
   let theirs: { userId: string };
   let [appId, otherAppId, theirAppId] = ["", "", ""];
+  // M74-T5b1: the resolvers take ids: the types' (mine, the other App's, theirs) and the fields' (a file's place).
+  let t: Record<"book" | "author" | "film" | "otherBook" | "otherFilm" | "otherMovie" | "otherActor" | "theirBook", string>;
+  let f: Record<"scan" | "cover" | "otherScan" | "theirScan", { typeId: string; fieldId: string }>;
 
   const stored = () => {
     const appFileId = randomUUID();
@@ -41,6 +45,23 @@ describe("the resolvers of data items, files and uses (M74-T5a)", () => {
       for (const [type, field] of [["book", "scan"], ["book", "cover"], ["author", "name"], ["film", "title"], ["movie", "title"], ["actor", "name"]])
         await fieldIdOf(db.client, id, type, field);
     }
+    const type = (id: string, name: string) => typeIdOf(db.client, id, name);
+    t = {
+      book: await type(appId, "book"),
+      author: await type(appId, "author"),
+      film: await type(appId, "film"),
+      otherBook: await type(otherAppId, "book"),
+      otherFilm: await type(otherAppId, "film"),
+      otherMovie: await type(otherAppId, "movie"),
+      otherActor: await type(otherAppId, "actor"),
+      theirBook: await type(theirAppId, "book"),
+    };
+    f = {
+      scan: await placeOf(db.client, appId, "book", "scan"),
+      cover: await placeOf(db.client, appId, "book", "cover"),
+      otherScan: await placeOf(db.client, otherAppId, "book", "scan"),
+      theirScan: await placeOf(db.client, theirAppId, "book", "scan"),
+    };
   });
 
   afterEach(async () => {
@@ -53,59 +74,64 @@ describe("the resolvers of data items, files and uses (M74-T5a)", () => {
     await api.close();
   });
 
-  const book = { appId, type: "book" };
-  const scope = (id = appId) => ({ ...book, appId: id });
+  const scope = (typeId?: string) => ({ typeId: typeId ?? t.book });
   const at = (minutes: number) => new Date(Date.UTC(2026, 11, 1, 9, minutes));
 
   it("reads only the owner's: another user's data items, files and uses are none", async () => {
-    await dataItems.create(db.client, theirs, scope(theirAppId), { key: "b1", value: { isbn: "b1" } });
-    await appFiles.record(db.client, theirs, { appId: theirAppId, type: "book", field: "scan", key: "b1" }, stored());
-    await appUses.set(db.client, theirs, { appId: theirAppId, name: "author" }, { appId: theirAppId, type: "book" });
+    await dataItems.create(db.client, theirs, scope(t.theirBook), { key: "b1", value: { isbn: "b1" } });
+    await appFiles.record(db.client, theirs, { ...f.theirScan, key: "b1" }, stored());
+    await appUses.set(db.client, theirs, { appId: theirAppId, name: "author" }, { typeId: t.theirBook });
 
-    expect(await dataItems.list(db.client, mine, scope(theirAppId))).toEqual([]);
-    expect(await dataItems.count(db.client, mine, scope(theirAppId))).toBe(0);
-    expect(await dataItems.keys(db.client, mine, scope(theirAppId))).toEqual([]);
-    expect(await dataItems.tryGet(db.client, mine, { ...scope(theirAppId), key: "b1" })).toBeNull();
-    expect(await dataItems.latest(db.client, mine, scope(theirAppId))).toBeNull();
+    expect(await dataItems.list(db.client, mine, scope(t.theirBook))).toEqual([]);
+    expect(await dataItems.count(db.client, mine, scope(t.theirBook))).toBe(0);
+    expect(await dataItems.keys(db.client, mine, scope(t.theirBook))).toEqual([]);
+    expect(await dataItems.tryGet(db.client, mine, { ...scope(t.theirBook), key: "b1" })).toBeNull();
+    expect(await dataItems.latest(db.client, mine, scope(t.theirBook))).toBeNull();
     expect(await dataItems.counts(db.client, mine, [theirAppId])).toEqual([]);
     expect(await dataItems.inIdOrder(db.client, mine)).toEqual([]);
     expect(await appFiles.ofApp(db.client, mine, theirAppId)).toEqual([]);
-    expect(await appFiles.ofType(db.client, mine, scope(theirAppId))).toEqual([]);
+    expect(await appFiles.ofType(db.client, mine, scope(t.theirBook))).toEqual([]);
     expect(await appUses.ofApps(db.client, mine, [theirAppId])).toEqual([]);
     expect(await appUses.tryGet(db.client, mine, { appId: theirAppId, name: "author" })).toBeNull();
     expect(await appUses.readersOf(db.client, mine, theirAppId)).toEqual([]);
     // Their own, and anyone's for what Storm itself does.
-    expect(await dataItems.count(db.client, theirs, scope(theirAppId))).toBe(1);
+    expect(await dataItems.count(db.client, theirs, scope(t.theirBook))).toBe(1);
     expect((await dataItems.inIdOrder(db.client, ANY_OWNER)).map((i) => i.key)).toEqual(["b1"]);
   });
 
   it("writes only into the owner's Apps: another user's data items, files and uses aren't changed", async () => {
-    const item = await dataItems.create(db.client, theirs, scope(theirAppId), { key: "b1", value: { isbn: "b1" } });
-    const file = await appFiles.record(db.client, theirs, { appId: theirAppId, type: "book", field: "scan", key: null }, stored());
-    await appUses.set(db.client, theirs, { appId: theirAppId, name: "author" }, { appId: theirAppId, type: "book" });
+    const item = await dataItems.create(db.client, theirs, scope(t.theirBook), { key: "b1", value: { isbn: "b1" } });
+    const file = await appFiles.record(db.client, theirs, { ...f.theirScan, key: null }, stored());
+    await appUses.set(db.client, theirs, { appId: theirAppId, name: "author" }, { typeId: t.theirBook });
 
-    await expect(dataItems.create(db.client, mine, scope(theirAppId), { key: "b2" })).rejects.toBeInstanceOf(StormNotFoundError);
-    await expect(dataItems.createMany(db.client, mine, scope(theirAppId), [{ key: "b2" }])).rejects.toBeInstanceOf(StormNotFoundError);
-    await expect(dataItems.save(db.client, mine, scope(theirAppId), [{ key: "b1", value: { isbn: "x" }, stage: null, stageDates: {} }], at(0))).rejects.toBeInstanceOf(StormNotFoundError);
+    await expect(dataItems.create(db.client, mine, scope(t.theirBook), { key: "b2" })).rejects.toBeInstanceOf(StormNotFoundError);
+    await expect(dataItems.createMany(db.client, mine, scope(t.theirBook), [{ key: "b2" }])).rejects.toBeInstanceOf(StormNotFoundError);
+    await expect(dataItems.save(db.client, mine, scope(t.theirBook), [{ key: "b1", value: { isbn: "x" }, stage: null, stageDates: {} }], at(0))).rejects.toBeInstanceOf(StormNotFoundError);
     await expect(dataItems.update(db.client, mine, item.id, { value: { isbn: "x" } })).rejects.toThrow();
     await expect(dataItems.delete(db.client, mine, item.id)).rejects.toThrow();
     expect(await dataItems.updateIf(db.client, mine, item.id, item, { value: { isbn: "x" } })).toBe(false);
     await dataItems.markRemoved(db.client, mine, [item.id], at(0));
-    expect(await dataItems.deleteAll(db.client, mine, scope(theirAppId))).toBe(0);
-    await expect(appFiles.record(db.client, mine, { appId: theirAppId, type: "book", field: "scan", key: null }, stored())).rejects.toBeInstanceOf(StormNotFoundError);
+    expect(await dataItems.deleteAll(db.client, mine, scope(t.theirBook))).toBe(0);
+    await expect(appFiles.record(db.client, mine, { ...f.theirScan, key: null }, stored())).rejects.toBeInstanceOf(StormNotFoundError);
     expect(await appFiles.claim(db.client, mine, file.appFileId, "b1")).toBe(false);
     await appFiles.drop(db.client, mine, [file.appFileId]);
     expect(await appFiles.sweep(db.client, mine, theirAppId, at(59 + 60 * 24 * 400))).toEqual([]);
-    await expect(appUses.set(db.client, mine, { appId: theirAppId, name: "author" }, { appId: appId, type: "book" })).rejects.toBeInstanceOf(StormNotFoundError);
-    await expect(appUses.add(db.client, mine, { appId: theirAppId, name: "editor" }, { appId: appId, type: "book" })).rejects.toBeInstanceOf(StormNotFoundError);
+    await expect(appUses.set(db.client, mine, { appId: theirAppId, name: "author" }, { typeId: t.book })).rejects.toBeInstanceOf(StormNotFoundError);
+    // Nor reads another user's type.
+    await expect(appUses.set(db.client, mine, { appId, name: "book" }, { typeId: t.theirBook })).rejects.toBeInstanceOf(StormNotFoundError);
+    await expect(appUses.add(db.client, mine, { appId, name: "book" }, { typeId: t.theirBook })).rejects.toBeInstanceOf(StormNotFoundError);
+    expect(await appUses.ofApps(db.client, mine, [appId])).toEqual([]);
+    await expect(appUses.add(db.client, mine, { appId: theirAppId, name: "editor" }, { typeId: t.book })).rejects.toBeInstanceOf(StormNotFoundError);
     await appUses.clear(db.client, mine, { appId: theirAppId, name: "author" });
-    // M74-T5b1: nor into a type or field their App doesn't have.
-    await expect(dataItems.create(db.client, theirs, { appId: theirAppId, type: "nope" }, { key: "b3" })).rejects.toBeInstanceOf(StormNotFoundError);
-    await expect(appFiles.record(db.client, theirs, { appId: theirAppId, type: "book", field: "nope", key: null }, stored())).rejects.toBeInstanceOf(StormNotFoundError);
-    await expect(appUses.set(db.client, theirs, { appId: theirAppId, name: "author" }, { appId: theirAppId, type: "nope" })).rejects.toBeInstanceOf(StormNotFoundError);
+    // M74-T5b1: nor by ids that are none of theirs: a type that isn't there, a field of another type (mine), a use of a
+    // type that isn't there; nor are another user's App's ids given.
+    await expect(dataItems.create(db.client, theirs, { typeId: randomUUID() }, { key: "b3" })).rejects.toBeInstanceOf(StormNotFoundError);
+    await expect(appFiles.record(db.client, theirs, { typeId: t.theirBook, fieldId: f.scan.fieldId, key: null }, stored())).rejects.toBeInstanceOf(StormNotFoundError);
+    await expect(appUses.set(db.client, theirs, { appId: theirAppId, name: "author" }, { typeId: randomUUID() })).rejects.toBeInstanceOf(StormNotFoundError);
+    await expect(appTypes.ids(db.client, mine, { kind: "app", id: theirAppId })).rejects.toThrow();
     await appUses.drop(db.client, mine, (await appUses.ofApps(db.client, theirs, [theirAppId])).map((u) => u.appUseId));
 
-    expect(await dataItems.list(db.client, theirs, scope(theirAppId))).toEqual([expect.objectContaining({ key: "b1", value: { isbn: "b1" }, removedAt: null })]);
+    expect(await dataItems.list(db.client, theirs, scope(t.theirBook))).toEqual([expect.objectContaining({ key: "b1", value: { isbn: "b1" }, removedAt: null })]);
     expect(await appFiles.tryGet(db.client, theirs, file.appFileId)).toMatchObject({ key: null });
     expect(await appUses.tryGet(db.client, theirs, { appId: theirAppId, name: "author" })).toMatchObject({ sourceType: "book" });
   });
@@ -116,9 +142,11 @@ describe("the resolvers of data items, files and uses (M74-T5a)", () => {
       { key: "a", value: { isbn: "a" }, firstSeenAt: at(2), lastSeenAt: at(7), removedAt: at(8) },
       { key: "b", value: { isbn: "b" }, firstSeenAt: at(3), lastSeenAt: at(3) },
     ]);
-    await dataItems.create(db.client, mine, { appId, type: "author" }, { key: "x" });
-    await dataItems.create(db.client, mine, scope(otherAppId), { key: "a" });
+    await dataItems.create(db.client, mine, scope(t.author), { key: "x" });
+    await dataItems.create(db.client, mine, scope(t.otherBook), { key: "a" });
     const keys = async (filter: Parameters<typeof dataItems.list>[3]) => (await dataItems.list(db.client, mine, scope(), filter)).map((i) => i.key);
+    // Each with its type: its id and its acronym.
+    expect((await dataItems.list(db.client, mine, scope())).map((i) => [i.appId, i.typeId, i.type])).toEqual([[appId, t.book, "book"], [appId, t.book, "book"], [appId, t.book, "book"]]);
 
     expect(await keys({ order: "firstSeen" })).toEqual(["b", "a", "c"]);
     expect(await keys({ order: "lastSeen" })).toEqual(["a", "c", "b"]);
@@ -131,15 +159,19 @@ describe("the resolvers of data items, files and uses (M74-T5a)", () => {
     expect(await keys({ order: "key", skip: 1, take: 1 })).toEqual(["b"]);
     // Seen at once (one save): by key, whatever order they were written in.
     const seenAtOnce = [{ key: "z", firstSeenAt: at(9), lastSeenAt: at(9) }, { key: "y", firstSeenAt: at(9), lastSeenAt: at(9) }];
-    await dataItems.createMany(db.client, mine, { appId, type: "author" }, seenAtOnce);
+    await dataItems.createMany(db.client, mine, scope(t.author), seenAtOnce);
     for (const order of ["firstSeen", "lastSeen"] as const)
-      expect((await dataItems.list(db.client, mine, { appId, type: "author" }, { order })).map((i) => i.key)).toEqual(["x", "y", "z"]);
+      expect((await dataItems.list(db.client, mine, scope(t.author), { order })).map((i) => i.key)).toEqual(["x", "y", "z"]);
     expect([await dataItems.count(db.client, mine, scope()), await dataItems.count(db.client, mine, scope(), { removed: false })]).toEqual([3, 2]);
     expect((await dataItems.keys(db.client, mine, scope(), { keys: ["a", "z"] })).sort()).toEqual(["a"]);
     // The latest not removed: "a" was seen last, but is removed.
     expect((await dataItems.latest(db.client, mine, scope()))?.key).toBe("c");
     expect(await dataItems.counts(db.client, mine, [appId, otherAppId], { removed: false })).toEqual(
-      expect.arrayContaining([{ appId, type: "book", count: 2 }, { appId, type: "author", count: 3 }, { appId: otherAppId, type: "book", count: 1 }]),
+      expect.arrayContaining([
+        { appId, typeId: t.book, type: "book", count: 2 },
+        { appId, typeId: t.author, type: "author", count: 3 },
+        { appId: otherAppId, typeId: t.otherBook, type: "book", count: 1 },
+      ]),
     );
     // In batches by key, all of them.
     const batches: string[][] = [];
@@ -150,8 +182,8 @@ describe("the resolvers of data items, files and uses (M74-T5a)", () => {
   it("writes by its id or its key in its type: another App's of the same key, or another type's, isn't touched", async () => {
     const [a, other, author] = [
       await dataItems.create(db.client, mine, scope(), { key: "a", value: { isbn: "a" }, stage: "unread", stageDates: { unread: "2026-12-01T00:00:00.000Z" } }),
-      await dataItems.create(db.client, mine, scope(otherAppId), { key: "a", value: { isbn: "a" } }),
-      await dataItems.create(db.client, mine, { appId, type: "author" }, { key: "a", value: { name: "a" } }),
+      await dataItems.create(db.client, mine, scope(t.otherBook), { key: "a", value: { isbn: "a" } }),
+      await dataItems.create(db.client, mine, scope(t.author), { key: "a", value: { name: "a" } }),
     ];
     await dataItems.update(db.client, mine, a.id, { mine: { note: "kept" }, stage: "read", stageDates: { read: "2026-12-02T00:00:00.000Z" } });
     expect(await dataItems.tryGet(db.client, mine, { ...scope(), key: "a" })).toMatchObject({ value: { isbn: "a" }, mine: { note: "kept" }, stage: "read" });
@@ -172,17 +204,17 @@ describe("the resolvers of data items, files and uses (M74-T5a)", () => {
 
     await dataItems.delete(db.client, mine, a.id);
     expect(await dataItems.deleteAll(db.client, mine, scope())).toBe(1);
-    expect((await dataItems.tryGet(db.client, mine, { ...scope(otherAppId), key: "a" }))?.id).toBe(other.id);
-    expect((await dataItems.tryGet(db.client, mine, { appId, type: "author", key: "a" }))?.id).toBe(author.id);
+    expect((await dataItems.tryGet(db.client, mine, { ...scope(t.otherBook), key: "a" }))?.id).toBe(other.id);
+    expect((await dataItems.tryGet(db.client, mine, { typeId: t.author, key: "a" }))?.id).toBe(author.id);
   });
 
   it("files: a data item's, a type's, an App's; claimed once, swept only when no one's", async () => {
     const [upload, kept, there] = [stored(), stored(), stored()];
-    const recorded = await appFiles.record(db.client, mine, { appId, type: "book", field: "scan", key: null }, upload);
-    await appFiles.record(db.client, mine, { appId, type: "book", field: "scan", key: "a" }, kept);
-    await appFiles.record(db.client, mine, { appId: otherAppId, type: "book", field: "scan", key: "a" }, there);
+    const recorded = await appFiles.record(db.client, mine, { ...f.scan, key: null }, upload);
+    await appFiles.record(db.client, mine, { ...f.scan, key: "a" }, kept);
+    await appFiles.record(db.client, mine, { ...f.otherScan, key: "a" }, there);
 
-    expect(await appFiles.tryGetIn(db.client, mine, recorded.appFileId, { appId, type: "book", field: "cover" })).toBeNull();
+    expect(await appFiles.tryGetIn(db.client, mine, recorded.appFileId, { fieldId: f.cover.fieldId })).toBeNull();
     expect(await appFiles.tryGetAttached(db.client, mine, recorded.appFileId, appId)).toBeNull();
     expect(await appFiles.claim(db.client, mine, recorded.appFileId, "b")).toBe(true);
     expect(await appFiles.claim(db.client, mine, recorded.appFileId, "c")).toBe(false);
@@ -192,18 +224,18 @@ describe("the resolvers of data items, files and uses (M74-T5a)", () => {
     expect(await appFiles.countOfType(db.client, mine, scope())).toBe(2);
     expect((await appFiles.ofApp(db.client, mine, appId)).length).toBe(2);
 
-    const old = await appFiles.record(db.client, mine, { appId, type: "book", field: "scan", key: null }, stored());
+    const old = await appFiles.record(db.client, mine, { ...f.scan, key: null }, stored());
     expect(await appFiles.sweep(db.client, mine, appId, new Date(Date.now() - 60_000))).toEqual([]);
     expect(await appFiles.sweep(db.client, mine, appId, new Date(Date.now() + 60_000))).toEqual([{ path: old.path, thumbPath: null }]);
     await appFiles.drop(db.client, mine, [kept.appFileId]);
     expect(await appFiles.countOfType(db.client, mine, scope())).toBe(1);
-    expect(await appFiles.countOfType(db.client, mine, scope(otherAppId))).toBe(1);
+    expect(await appFiles.countOfType(db.client, mine, scope(t.otherBook))).toBe(1);
   });
 
   it("uses: set, filled again, added, cleared and dropped within the owner's Apps; what reads an App", async () => {
-    await appUses.set(db.client, mine, { appId, name: "film" }, { appId: otherAppId, type: "film" });
-    await appUses.set(db.client, mine, { appId, name: "film" }, { appId: otherAppId, type: "movie" });
-    await appUses.add(db.client, mine, { appId, name: "actor" }, { appId: otherAppId, type: "actor" });
+    await appUses.set(db.client, mine, { appId, name: "film" }, { typeId: t.otherFilm });
+    await appUses.set(db.client, mine, { appId, name: "film" }, { typeId: t.otherMovie });
+    await appUses.add(db.client, mine, { appId, name: "actor" }, { typeId: t.otherActor });
     expect((await appUses.ofApps(db.client, mine, [appId])).map((u) => [u.name, u.sourceType]).sort()).toEqual([["actor", "actor"], ["film", "movie"]]);
     expect((await appUses.readersOf(db.client, mine, otherAppId)).map((u) => u.name)).toEqual(["actor", "film"]);
     await appUses.clear(db.client, mine, { appId, name: "film" });
@@ -216,29 +248,39 @@ describe("the resolvers of data items, files and uses (M74-T5a)", () => {
   // data item of the same key, is never taken for it.
   it("never takes one type for another: the same acronym in another App, the same field and key in another type", async () => {
     await fieldIdOf(db.client, appId, "author", "scan");
+    // The ids an App's parts have, taken once by what reads or writes its data: each App's own.
+    const [mineIds, otherIds] = [await appTypes.ids(db.client, mine, { kind: "app", id: appId }), await appTypes.ids(db.client, mine, { kind: "app", id: otherAppId })];
+    expect([mineIds.appId, mineIds.type("book"), otherIds.type("book")]).toEqual([appId, t.book, t.otherBook]);
+    expect(t.book).not.toBe(t.otherBook);
+    expect(mineIds.field("book", "scan")).toEqual(f.scan);
+    expect(mineIds.tryField("author", "scan")?.fieldId).not.toBe(f.scan.fieldId);
+    expect([mineIds.tryType("nope"), mineIds.tryField("book", "nope"), mineIds.tryField("nope", "scan")]).toEqual([null, null, null]);
+    expect(() => mineIds.type("nope")).toThrow(StormNotFoundError);
+    expect(() => mineIds.field("book", "nope")).toThrow(StormNotFoundError);
     const [bookA, authorA, otherA] = [
       await dataItems.create(db.client, mine, scope(), { key: "a" }),
-      await dataItems.create(db.client, mine, { appId, type: "author" }, { key: "a" }),
-      await dataItems.create(db.client, mine, scope(otherAppId), { key: "a" }),
+      await dataItems.create(db.client, mine, scope(t.author), { key: "a" }),
+      await dataItems.create(db.client, mine, scope(t.otherBook), { key: "a" }),
     ];
     const [bookScan, authorScan, otherScan] = [stored(), stored(), stored()];
-    await appFiles.record(db.client, mine, { appId, type: "book", field: "scan", key: "a" }, bookScan);
-    await appFiles.record(db.client, mine, { appId, type: "author", field: "scan", key: "a" }, authorScan);
-    await appFiles.record(db.client, mine, { appId: otherAppId, type: "book", field: "scan", key: "a" }, otherScan);
+    await appFiles.record(db.client, mine, { ...f.scan, key: "a" }, bookScan);
+    await appFiles.record(db.client, mine, { ...(await placeOf(db.client, appId, "author", "scan")), key: "a" }, authorScan);
+    await appFiles.record(db.client, mine, { ...f.otherScan, key: "a" }, otherScan);
 
     // Data items.
     expect((await dataItems.list(db.client, mine, scope())).map((i) => i.id)).toEqual([bookA.id]);
-    expect((await dataItems.tryGet(db.client, mine, { ...scope(otherAppId), key: "a" }))?.id).toBe(otherA.id);
-    expect(await dataItems.tryGet(db.client, mine, { appId, type: "film", key: "a" })).toBeNull();
+    expect((await dataItems.tryGet(db.client, mine, { ...scope(t.otherBook), key: "a" }))?.id).toBe(otherA.id);
+    expect(await dataItems.tryGet(db.client, mine, { typeId: t.film, key: "a" })).toBeNull();
     // Its files: read with their type's and field's acronyms.
-    expect(await appFiles.tryGet(db.client, mine, authorScan.appFileId)).toMatchObject({ appId, type: "author", field: "scan", key: "a" });
-    expect(await appFiles.tryGetIn(db.client, mine, authorScan.appFileId, { appId, type: "book", field: "scan" })).toBeNull();
-    expect(await appFiles.tryGetIn(db.client, mine, otherScan.appFileId, { appId, type: "book", field: "scan" })).toBeNull();
-    expect((await appFiles.tryGetIn(db.client, mine, bookScan.appFileId, { appId, type: "book", field: "scan" }))?.appFileId).toBe(bookScan.appFileId);
+    expect(await appFiles.tryGet(db.client, mine, authorScan.appFileId)).toMatchObject({ ...(await placeOf(db.client, appId, "author", "scan")), key: "a" });
+    expect(await appFiles.tryGetIn(db.client, mine, authorScan.appFileId, { fieldId: f.scan.fieldId })).toBeNull();
+    expect(await appFiles.tryGetIn(db.client, mine, otherScan.appFileId, { fieldId: f.scan.fieldId })).toBeNull();
+    expect((await appFiles.tryGetIn(db.client, mine, bookScan.appFileId, { fieldId: f.scan.fieldId }))?.appFileId).toBe(bookScan.appFileId);
     expect((await appFiles.ofItem(db.client, mine, { ...scope(), key: "a" })).map((f) => f.appFileId)).toEqual([bookScan.appFileId]);
     expect((await appFiles.ofItems(db.client, mine, scope(), ["a"])).map((f) => f.appFileId)).toEqual([bookScan.appFileId]);
-    expect((await appFiles.ofType(db.client, mine, scope(otherAppId))).map((f) => f.appFileId)).toEqual([otherScan.appFileId]);
-    await expect(appFiles.record(db.client, mine, { appId, type: "author", field: "cover", key: null }, stored())).rejects.toBeInstanceOf(StormNotFoundError);
+    expect((await appFiles.ofType(db.client, mine, scope(t.otherBook))).map((f) => f.appFileId)).toEqual([otherScan.appFileId]);
+    // A field of another type (book's cover, given as author's): none.
+    await expect(appFiles.record(db.client, mine, { typeId: t.author, fieldId: f.cover.fieldId, key: null }, stored())).rejects.toBeInstanceOf(StormNotFoundError);
 
     // Locked: only the type's data items of these keys; another type's of the same key can still be locked meanwhile.
     const other = createPrismaConnection();
@@ -251,11 +293,11 @@ describe("the resolvers of data items, files and uses (M74-T5a)", () => {
       );
     try {
       await db.client.$transaction(async (tx) => {
-        await dataItems.lock(tx, mine, appId, ["book"], ["a"]);
+        await dataItems.lock(tx, mine, [t.book], ["a"]);
         expect([await free(bookA.id), await free(authorA.id), await free(otherA.id)]).toEqual([false, true, true]);
       });
       await db.client.$transaction(async (tx) => {
-        await dataItems.lock(tx, mine, appId, ["author"]);
+        await dataItems.lock(tx, mine, [t.author]);
         expect([await free(bookA.id), await free(authorA.id)]).toEqual([true, false]);
       });
     } finally {

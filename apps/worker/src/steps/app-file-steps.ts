@@ -50,12 +50,12 @@ async function fileField(
   context: StepContext,
   typeName: string,
   fieldName: string,
-): Promise<{ appId: string; kind: "file" | "image" }> {
-  const { appId, type } = await appType(prisma, context, typeName);
+): Promise<{ appId: string; kind: "file" | "image"; place: { typeId: string; fieldId: string } }> {
+  const { appId, type, ids } = await appType(prisma, context, typeName);
   const field = type.fields[fieldName];
   if (!field || !FILE_KINDS.includes(field.type)) throw new Error(`${typeName}.${fieldName} isn't a file or an image`);
   if (field.mine) throw new Error(`${typeName}.${fieldName} is mine: a pipeline can't write it`);
-  return { appId, kind: field.type as "file" | "image" };
+  return { appId, kind: field.type as "file" | "image", place: ids.field(typeName, fieldName) };
 }
 
 interface KeepInput {
@@ -149,7 +149,7 @@ export class FileKeepStep implements StepExecutor {
         const recorded = changingData(this.prisma, appId, context, async (tx) => {
           const now = await fileField(tx, context, typeName, fieldName);
           if (now.appId !== appId || now.kind !== kind) throw new Error(`${typeName}.${fieldName} changed while its files were kept: run it again`);
-          return recordFile(tx, { userId: context.userId }, appId, typeName, fieldName, stored);
+          return recordFile(tx, { userId: context.userId }, now.place, stored);
         });
         kept.push(
           await recorded.catch(async (error: unknown) => {

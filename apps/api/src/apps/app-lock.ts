@@ -42,9 +42,9 @@ export function holdingApp<T>(prisma: PrismaService, userId: string, appId: stri
   return locked(prisma, userId, [appId], () => lockAppShared(prisma.client, appId, WAIT_MS), work);
 }
 
-/** In either, before they are read: the items of these types (only these keys, when given). */
-export function holdItems(prisma: PrismaService, userId: string, appId: string, types: readonly string[], keys?: readonly string[]): Promise<void> {
-  return refusingBusy(() => lockItems(prisma.client, { userId }, appId, types, keys));
+/** In either, before they are read: the items of these types (by their ids; only these keys, when given). */
+export function holdItems(prisma: PrismaService, userId: string, typeIds: readonly string[], keys?: readonly string[]): Promise<void> {
+  return refusingBusy(() => lockItems(prisma.client, { userId }, typeIds, keys));
 }
 
 /** In a transaction, before its versions are read: the pipeline, for a save, a new draft or a discarded one. */

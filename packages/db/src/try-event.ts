@@ -1,4 +1,5 @@
 import { Prisma, type PrismaClient } from "./generated/prisma/client";
+import { appTypes } from "./resources/app-types";
 import { apps } from "./resources/apps";
 import { dataItems } from "./resources/data-items";
 
@@ -58,7 +59,9 @@ async function newestEntity(client: PrismaClient, userId: string, want: RealEven
     want.appId ? { kind: "app", id: want.appId } : { kind: "app", acronym: want.app!, scope: owner },
   );
   if (!app) return null;
-  const row = await dataItems.latest(client, owner, { appId: app.appId, type: want.entityType! });
+  const typeId = (await appTypes.ids(client, owner, { kind: "app", id: app.appId })).tryType(want.entityType!);
+  if (typeId === null) return null;
+  const row = await dataItems.latest(client, owner, { typeId });
   if (!row) return null;
   const version = app.currentVersionId
     ? await apps.versions.tryGet(client, owner, app.currentVersionId, { select: { source: true } })
