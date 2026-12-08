@@ -63,30 +63,5 @@
     "apps/worker/src/steps/recipe-fallback.ts",
     "apps/worker/src/steps/recipe-steps.ts",
     "apps/worker/src/steps/teach-step.ts"
-  ],
-  "topic": [
-    "apps/api/src/topics/topic-backfills.service.ts",
-    "apps/api/src/topics/topic-facts.service.ts",
-    "apps/api/src/topics/topic-links.service.ts",
-    "apps/api/src/topics/topic-sources.service.ts",
-    "apps/api/src/topics/topic-suggestions.service.ts",
-    "apps/api/src/topics/topic-upkeep.service.ts",
-    "apps/api/src/topics/topics.service.ts",
-    "apps/worker/src/learning/reflection.ts",
-    "apps/worker/src/sources/backfill.ts",
-    "apps/worker/src/sources/topic-mailboxes.ts",
-    "apps/worker/src/steps/topic-context.ts",
-    "apps/worker/src/steps/topic-memory-steps.ts",
-    "apps/worker/src/steps/topic-source-steps.ts",
-    "apps/worker/src/steps/topic-steps.ts",
-    "apps/worker/src/steps/topic-tidy-step.ts",
-    "packages/db/src/topic-memory.ts"
-  ],
-  "topicSource": [
-    "apps/api/src/email-accounts/email-accounts.service.ts",
-    "apps/api/src/topics/topic-sources.service.ts",
-    "apps/api/src/topics/topics.service.ts",
-    "apps/worker/src/steps/topic-source-steps.ts",
-    "packages/db/src/topic-memory.ts"
   ]
 }

@@ -1,4 +1,11 @@
-import { addTopicCosts, share, type PrismaClient, type TopicLinkStatus, type TopicLinkVia } from "@realentity/storm-db";
+import {
+  addTopicCosts,
+  share,
+  topics as topicResources,
+  type PrismaClient,
+  type TopicLinkStatus,
+  type TopicLinkVia,
+} from "@realentity/storm-db";
 import { type LlmClient, type ModelRouter } from "@realentity/storm-llm";
 import { matchDirections } from "@realentity/storm-shared";
 import { type EmailMessage } from "@realentity/storm-steps";
@@ -43,11 +50,15 @@ export class TopicMatchStep extends LlmStep {
     // The user's own sent emails come untriaged; one read in both lists counts once.
     const messages = [...new Map([...triaged, ...more].map((m) => [m.messageId || `${m.uid}:${m.date}`, m])).values()];
     const { userId } = context;
-    const topics = await this.prisma.topic.findMany({
-      where: { userId, status: "ACTIVE", ...(only?.length ? { name: { in: only } } : {}) },
-      include: { directions: { orderBy: { dateCreated: "asc" } } },
-      orderBy: { name: "asc" },
-    });
+    const topics = await topicResources.list(
+      this.prisma,
+      { userId },
+      {
+        where: { status: "ACTIVE", ...(only?.length ? { name: { in: only } } : {}) },
+        include: { directions: { orderBy: { dateCreated: "asc" } } },
+        orderBy: { name: "asc" },
+      },
+    );
     const emails = messages.filter((m) => m.messageId);
     if (topics.length === 0 || emails.length === 0) return output(messages, new Map(), topics);
 

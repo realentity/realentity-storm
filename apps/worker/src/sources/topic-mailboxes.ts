@@ -1,4 +1,4 @@
-import { type PrismaClient } from "@realentity/storm-db";
+import { topics as topicResources, type PrismaClient } from "@realentity/storm-db";
 
 /**
  * M50-T16: which of the user's email accounts their topics read. A topic's MAILBOX sources name its accounts; a topic
@@ -20,10 +20,14 @@ export async function topicMailboxes(prisma: PrismaClient, userId: string, topic
       orderBy: [{ isDefault: "desc" }, { dateCreated: "asc" }],
       select: { emailAccountId: true },
     }),
-    prisma.topic.findMany({
-      where: { userId, status: "ACTIVE", ...(topicIds ? { topicId: { in: topicIds } } : {}) },
-      select: { topicId: true, sources: { where: { kind: "MAILBOX", emailAccountId: { not: null } }, select: { emailAccountId: true } } },
-    }),
+    topicResources.list(
+      prisma,
+      { userId },
+      {
+        where: { status: "ACTIVE", ...(topicIds ? { topicId: { in: topicIds } } : {}) },
+        select: { topicId: true, sources: { where: { kind: "MAILBOX", emailAccountId: { not: null } }, select: { emailAccountId: true } } },
+      },
+    ),
   ]);
   const defaultAccount = fallback?.emailAccountId ?? null;
   const ofTopic = new Map(topics.map((t) => [t.topicId, t.sources.map((s) => s.emailAccountId!)]));

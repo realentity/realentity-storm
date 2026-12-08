@@ -1,4 +1,4 @@
-import { topicCostsSince, type Topic, type TopicDirection } from "@realentity/storm-db";
+import { topicCostsSince, topics as topicResources, type Topic, type TopicDirection } from "@realentity/storm-db";
 import { factsThatFit, type TopicCounts, type TopicDirectionView, type TopicView } from "@realentity/storm-shared";
 import { ConflictException, Injectable, NotFoundException } from "@nestjs/common";
 import { PrismaService } from "../database/prisma.service";
@@ -14,11 +14,11 @@ export class TopicsService {
   constructor(private readonly prisma: PrismaService) {}
 
   async list(userId: string): Promise<TopicView[]> {
-    const topics = await this.prisma.client.topic.findMany({
-      where: { userId },
-      include: { directions: { orderBy: { dateCreated: "asc" } } },
-      orderBy: [{ status: "asc" }, { name: "asc" }],
-    });
+    const topics = await topicResources.list(
+      this.prisma.client,
+      { userId },
+      { include: { directions: { orderBy: { dateCreated: "asc" } } }, orderBy: [{ status: "asc" }, { name: "asc" }] },
+    );
     const [costs, counts] = await Promise.all([
       topicCostsSince(this.prisma.client, userId, new Date(Date.now() - COST_DAYS * DAY_MS)),
       topicCounts(this.prisma, userId, topics),
@@ -37,7 +37,7 @@ export class TopicsService {
 
   async create(userId: string, request: { name: string; description: string }): Promise<TopicView> {
     await this.nameFree(userId, request.name, null);
-    const topic = await this.prisma.client.topic.create({ data: { userId, ...request }, include: { directions: true } });
+    const topic = await topicResources.create(this.prisma.client, { userId }, request, { include: { directions: true } });
     return topicView(topic);
   }
 
@@ -48,13 +48,13 @@ export class TopicsService {
   ): Promise<TopicView> {
     await this.own(userId, topicId);
     if (request.name !== undefined) await this.nameFree(userId, request.name, topicId);
-    await this.prisma.client.topic.update({ where: { topicId }, data: request });
+    await topicResources.update(this.prisma.client, { userId }, topicId, request);
     return this.get(userId, topicId);
   }
 
   async remove(userId: string, topicId: string): Promise<void> {
     await this.own(userId, topicId);
-    await this.prisma.client.topic.delete({ where: { topicId } });
+    await topicResources.delete(this.prisma.client, { userId }, topicId);
   }
 
   async addDirection(userId: string, topicId: string, direction: Direction): Promise<TopicView> {
@@ -72,8 +72,7 @@ export class TopicsService {
   }
 
   private async own(userId: string, topicId: string): Promise<Topic & { directions: TopicDirection[] }> {
-    const topic = await this.prisma.client.topic.findFirst({
-      where: { topicId, userId },
+    const topic = await topicResources.tryGet(this.prisma.client, { userId }, topicId, {
       include: { directions: { orderBy: { dateCreated: "asc" } } },
     });
     if (!topic) throw new NotFoundException();
@@ -82,7 +81,7 @@ export class TopicsService {
 
   /** Names are unique per user, in any case (citext). */
   private async nameFree(userId: string, name: string, topicId: string | null): Promise<void> {
-    const clash = await this.prisma.client.topic.findUnique({ where: { userId_name: { userId, name } } });
+    const clash = await topicResources.named(this.prisma.client, { userId }, name);
     if (clash && clash.topicId !== topicId) throw new ConflictException(`There is a topic "${clash.name}" already`);
   }
 }
@@ -112,7 +111,7 @@ export async function topicCounts(
       select: { topicId: true, about: true, statement: true, source: true, sourceLabel: true, sourceDate: true },
     }),
     prisma.client.topicFact.groupBy({ by: ["topicId"], where: { userId, topicId, status: "DISPUTED" }, _count: { _all: true } }),
-    prisma.client.topicSource.groupBy({ by: ["topicId"], where: { userId, topicId }, _count: { _all: true } }),
+    topicResources.sources.countsByTopic(prisma.client, { userId }, topicId.in),
     prisma.client.topicLink.groupBy({
       by: ["topicId"],
       where: { userId, topicId, status: { in: ["LINKED", "CONFIRMED"] } },

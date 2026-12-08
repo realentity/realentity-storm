@@ -9,6 +9,7 @@ import {
   type TopicLinkVia,
   type TopicStatus,
 } from "./generated/prisma/client";
+import { topics } from "./resources/topics";
 
 /**
  * A topic's facts and their changes (M42-T1, docs/design.md §8.1). Every change, the user's or an approved proposal's,
@@ -68,7 +69,10 @@ class Recorder {
   readonly links: LinkEntry[] = [];
   readonly moves: MoveEntry[] = [];
 
-  constructor(readonly tx: Tx) {}
+  constructor(
+    readonly tx: Tx,
+    readonly userId: string,
+  ) {}
 
   async create(data: Omit<Prisma.TopicFactUncheckedCreateInput, "topicFactId">): Promise<TopicFact> {
     const fact = await this.tx.topicFact.create({ data });
@@ -88,12 +92,12 @@ class Recorder {
 
   /** Moves a direction, a source (with its passages) or an email's link to another topic. */
   async move(table: "direction" | "source" | "link", id: string, from: string, to: string): Promise<void> {
-    await moveRow(this.tx, table, id, to);
+    await moveRow(this.tx, this.userId, table, id, to);
     this.moves.push({ table, id, from, to });
   }
 
   async topicStatus(topicId: string, from: TopicStatus, to: TopicStatus): Promise<void> {
-    await this.tx.topic.update({ where: { topicId }, data: { status: to } });
+    await topics.update(this.tx, { userId: this.userId }, topicId, { status: to });
     this.moves.push({ table: "topic", id: topicId, from, to });
   }
 }
@@ -109,7 +113,7 @@ interface ChangeMeta {
 
 async function change<T>(prisma: PrismaClient, meta: ChangeMeta, work: (r: Recorder) => Promise<T>): Promise<T> {
   return prisma.$transaction(async (tx) => {
-    const recorder = new Recorder(tx);
+    const recorder = new Recorder(tx, meta.userId);
     const result = await work(recorder);
     await recordChange(tx, meta, recorder);
     return result;
@@ -165,7 +169,7 @@ export function sameAbout(a: string, b: string): boolean {
 }
 
 async function ownTopic(tx: Tx | PrismaClient, userId: string, topicId: string): Promise<void> {
-  const topic = await tx.topic.findFirst({ where: { topicId, userId }, select: { topicId: true } });
+  const topic = await topics.tryGet(tx, { userId }, topicId, { select: { topicId: true } });
   if (!topic) throw new TopicMemoryError("not_found", "No such topic");
 }
 
@@ -272,7 +276,7 @@ export async function settleFact(prisma: PrismaClient, userId: string, topicFact
 export async function moveFact(prisma: PrismaClient, userId: string, topicFactId: string, topicId: string): Promise<TopicFact> {
   const fact = await ownFact(prisma, userId, topicFactId);
   if (fact.topicId === topicId) throw new TopicMemoryError("invalid", "It is in this topic already");
-  const target = await prisma.topic.findFirst({ where: { topicId, userId } });
+  const target = await topics.tryGet(prisma, { userId }, topicId);
   if (!target) throw new TopicMemoryError("not_found", "No such topic");
   return change(
     prisma,
@@ -329,7 +333,7 @@ export async function undoChange(prisma: PrismaClient, userId: string, topicChan
     const links = found.links as unknown as LinkEntry[];
     const moves = found.moves as unknown as MoveEntry[];
     for (const move of moves) {
-      if (!(await isAt(tx, move))) throw new TopicMemoryError("conflict", "Something it moved has changed since: undo that first");
+      if (!(await isAt(tx, userId, move))) throw new TopicMemoryError("conflict", "Something it moved has changed since: undo that first");
     }
 
     // Each fact's state now is what the change's last touch of it left.
@@ -345,7 +349,7 @@ export async function undoChange(prisma: PrismaClient, userId: string, topicChan
     }
     for (const [topicFactId, entry] of first) {
       const before = entry.before;
-      if (before && !(await tx.topic.findFirst({ where: { topicId: before.topicId, userId } }))) {
+      if (before && !(await topics.tryGet(tx, { userId }, before.topicId))) {
         throw new TopicMemoryError("conflict", "A topic it touched was deleted");
       }
       // A fact the change made goes again: not while a later fact points at it.
@@ -376,41 +380,40 @@ export async function undoChange(prisma: PrismaClient, userId: string, topicChan
       else await tx.topicLink.delete({ where: { topicLinkId: link.topicLinkId } });
     }
     for (const move of [...moves].reverse()) {
-      if (move.table === "topic") await tx.topic.update({ where: { topicId: move.id }, data: { status: move.from as TopicStatus } });
-      else await moveRow(tx, move.table, move.id, move.from);
+      if (move.table === "topic") await topics.update(tx, { userId }, move.id, { status: move.from as TopicStatus });
+      else await moveRow(tx, userId, move.table, move.id, move.from);
     }
     await tx.topicChange.update({ where: { topicChangeId }, data: { undoneAt: new Date() } });
     // A split undone: the topic it made goes, if nothing else is in it now.
     if (found.kind === "SPLIT" && found.otherTopicId) {
-      const made = await tx.topic.findUnique({
-        where: { topicId: found.otherTopicId },
+      const made = await topics.tryGet(tx, { userId }, found.otherTopicId, {
         include: { _count: { select: { facts: true, links: true, sources: true, directions: true } } },
       });
-      if (made && Object.values(made._count).every((n) => n === 0)) await tx.topic.delete({ where: { topicId: made.topicId } });
+      if (made && Object.values(made._count).every((n) => n === 0)) await topics.delete(tx, { userId }, made.topicId);
     }
   });
 }
 
-async function moveRow(tx: Tx, table: "direction" | "source" | "link", id: string, topicId: string): Promise<void> {
+async function moveRow(tx: Tx, userId: string, table: "direction" | "source" | "link", id: string, topicId: string): Promise<void> {
   if (table === "direction") await tx.topicDirection.update({ where: { topicDirectionId: id }, data: { topicId } });
   else if (table === "link") await tx.topicLink.update({ where: { topicLinkId: id }, data: { topicId } });
   else {
-    await tx.topicSource.update({ where: { topicSourceId: id }, data: { topicId } });
+    await topics.sources.update(tx, { userId }, id, { topicId });
     await tx.topicPassage.updateMany({ where: { topicSourceId: id }, data: { topicId } });
   }
 }
 
 /** Whether a moved row is still where the move left it. */
-async function isAt(tx: Tx, move: MoveEntry): Promise<boolean> {
+async function isAt(tx: Tx, userId: string, move: MoveEntry): Promise<boolean> {
   switch (move.table) {
     case "direction":
       return (await tx.topicDirection.count({ where: { topicDirectionId: move.id, topicId: move.to } })) === 1;
     case "source":
-      return (await tx.topicSource.count({ where: { topicSourceId: move.id, topicId: move.to } })) === 1;
+      return (await topics.sources.count(tx, { userId }, { topicSourceId: move.id, topicId: move.to })) === 1;
     case "link":
       return (await tx.topicLink.count({ where: { topicLinkId: move.id, topicId: move.to } })) === 1;
     case "topic":
-      return (await tx.topic.count({ where: { topicId: move.id, status: move.to as TopicStatus } })) === 1;
+      return (await topics.count(tx, { userId }, { topicId: move.id, status: move.to as TopicStatus })) === 1;
   }
 }
 
@@ -424,23 +427,23 @@ export async function splitTopic(
   topicId: string,
   request: { name: string; description: string; facts: string[]; directions: string[]; sources: string[]; links: string[] },
 ): Promise<{ topicId: string }> {
-  const topic = await prisma.topic.findFirst({ where: { topicId, userId } });
+  const topic = await topics.tryGet(prisma, { userId }, topicId);
   if (!topic) throw new TopicMemoryError("not_found", "No such topic");
-  if (await prisma.topic.findUnique({ where: { userId_name: { userId, name: request.name } } })) {
+  if (await topics.named(prisma, { userId }, request.name)) {
     throw new TopicMemoryError("conflict", `There is a topic "${request.name}" already`);
   }
   const moving = request.facts.length + request.directions.length + request.sources.length + request.links.length;
   if (moving === 0) throw new TopicMemoryError("invalid", "Choose what moves to the new topic");
   const meta: ChangeMeta = { userId, topicId, kind: "SPLIT", summary: `Split into ${request.name}: ${moving} moved` };
   return change(prisma, meta, async (r) => {
-    const made = await r.tx.topic.create({ data: { userId, name: request.name, description: request.description } });
+    const made = await topics.create(r.tx, { userId }, { name: request.name, description: request.description });
     meta.otherTopicId = made.topicId;
     const facts = await r.tx.topicFact.findMany({ where: { topicFactId: { in: request.facts }, topicId, status: { not: "WRONG" } } });
     for (const fact of facts) await r.update(fact, { topicId: made.topicId });
     for (const d of await r.tx.topicDirection.findMany({ where: { topicDirectionId: { in: request.directions }, topicId } })) {
       await r.move("direction", d.topicDirectionId, topicId, made.topicId);
     }
-    for (const s of await r.tx.topicSource.findMany({ where: { topicSourceId: { in: request.sources }, topicId } })) {
+    for (const s of await topics.sources.list(r.tx, { userId }, { where: { topicSourceId: { in: request.sources }, topicId } })) {
       await r.move("source", s.topicSourceId, topicId, made.topicId);
     }
     for (const l of await r.tx.topicLink.findMany({ where: { topicLinkId: { in: request.links }, topicId } })) {
@@ -458,8 +461,8 @@ export async function splitTopic(
 export async function mergeTopics(prisma: PrismaClient, userId: string, fromId: string, intoId: string): Promise<{ disputed: number }> {
   if (fromId === intoId) throw new TopicMemoryError("invalid", "A topic can't be merged into itself");
   const [from, into] = await Promise.all([
-    prisma.topic.findFirst({ where: { topicId: fromId, userId }, include: { directions: true, sources: true } }),
-    prisma.topic.findFirst({ where: { topicId: intoId, userId }, include: { directions: true, sources: true } }),
+    topics.tryGet(prisma, { userId }, fromId, { include: { directions: true, sources: true } }),
+    topics.tryGet(prisma, { userId }, intoId, { include: { directions: true, sources: true } }),
   ]);
   if (!from || !into) throw new TopicMemoryError("not_found", "No such topic");
   const meta: ChangeMeta = { userId, topicId: intoId, otherTopicId: fromId, kind: "MERGE", summary: "" };
@@ -537,7 +540,7 @@ export async function applyProposal(
   proposal: FactProposal,
   runId: string | null,
 ): Promise<ApplyOutcome> {
-  const topic = await prisma.topic.findFirst({ where: { topicId: proposal.topicId, userId } });
+  const topic = await topics.tryGet(prisma, { userId }, proposal.topicId);
   if (!topic) return { applied: false, reason: "the topic is gone" };
   if (proposal.kind === "merge" || proposal.kind === "retire") return applyTidy(prisma, userId, proposal, runId);
   const fromSource = await prisma.topicFact.findMany({ where: { userId, topicId: proposal.topicId, sourceId: proposal.source.messageId } });

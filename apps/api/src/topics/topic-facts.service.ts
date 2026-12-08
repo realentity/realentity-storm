@@ -8,6 +8,7 @@ import {
   settleFact,
   splitTopic,
   TopicMemoryError,
+  topics as topicResources,
   undoChange,
   type TopicChange,
   type TopicFact,
@@ -91,7 +92,7 @@ export class TopicFactsService {
   }
 
   private async ownTopic(userId: string, topicId: string): Promise<void> {
-    if (!(await this.prisma.client.topic.findFirst({ where: { topicId, userId }, select: { topicId: true } }))) {
+    if (!(await topicResources.tryGet(this.prisma.client, { userId }, topicId, { select: { topicId: true } }))) {
       throw new NotFoundException();
     }
   }

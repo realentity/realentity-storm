@@ -1,4 +1,4 @@
-import { applyProposal, type TopicBackfill } from "@realentity/storm-db";
+import { applyProposal, topics as topicResources, type TopicBackfill } from "@realentity/storm-db";
 import { JobQueue } from "@realentity/storm-queue";
 import { looksSecret, type TopicBackfillView } from "@realentity/storm-shared";
 import { TopicProposalSchema } from "@realentity/storm-steps";
@@ -82,7 +82,7 @@ export class TopicBackfillsService {
   }
 
   private async ownTopic(userId: string, topicId: string): Promise<void> {
-    if (!(await this.prisma.client.topic.findFirst({ where: { topicId, userId }, select: { topicId: true } })))
+    if (!(await topicResources.tryGet(this.prisma.client, { userId }, topicId, { select: { topicId: true } })))
       throw new NotFoundException();
   }
 }

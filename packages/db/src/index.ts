@@ -16,3 +16,4 @@ export * from "./resources/part-ids";
 export * from "./resources/data-items";
 export * from "./resources/app-files";
 export * from "./resources/app-uses";
+export * from "./resources/topics";

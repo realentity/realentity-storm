@@ -1,4 +1,4 @@
-import { type Prisma, type PrismaClient, type TopicBackfill } from "@realentity/storm-db";
+import { topics as topicResources, type Prisma, type PrismaClient, type TopicBackfill } from "@realentity/storm-db";
 import { addUsage, costUsd, emptyUsage, type LlmBatches, type LlmUsage, type ModelRouter } from "@realentity/storm-llm";
 import { matchDirections } from "@realentity/storm-shared";
 import { type EmailMessage, type TopicProposal } from "@realentity/storm-steps";
@@ -73,7 +73,7 @@ export class TopicBackfills {
 
   /** The topic's past emails and documents, and what reading them would cost. */
   private async estimate(backfill: TopicBackfill, now: Date): Promise<void> {
-    const topic = await this.prisma.topic.findUniqueOrThrow({ where: { topicId: backfill.topicId }, include: { directions: true } });
+    const topic = await topicResources.get(this.prisma, { userId: backfill.userId }, backfill.topicId, { include: { directions: true } });
     const since = new Date(now.getTime());
     since.setMonth(since.getMonth() - backfill.months);
     // M50-T16: the topic's mailboxes (its MAILBOX sources), else the default email account.
@@ -238,7 +238,7 @@ export class TopicBackfills {
 
   /** The emails (read again from the mailbox: Storm keeps no email text) and documents found, in the estimate's order. */
   private async evidence(backfill: TopicBackfill): Promise<(Evidence & { gone?: boolean })[]> {
-    const topic = await this.prisma.topic.findUniqueOrThrow({ where: { topicId: backfill.topicId } });
+    const topic = await topicResources.get(this.prisma, { userId: backfill.userId }, backfill.topicId);
     const topics = [{ topicId: topic.topicId, name: topic.name, description: topic.description }];
     const found = backfill.emails as unknown as FoundEmail[];
     const read = new Map<string, EmailMessage>();
