@@ -99,16 +99,22 @@ test("the designer leaves the types alone while the YAML has errors", async ({ p
 
 /**
  * Drag on the diagram from one state's box to another's: a move made by the user. Aimed at the boxes themselves: the
- * first state's has "starts here" above it, which would pull the middle of the whole up and off the box.
+ * first state's has "starts here" above it, which would pull the middle of the whole up and off the box. Right after a
+ * state is renamed the diagram may still be drawing it anew, its boxes not yet where they were measured: the drag is
+ * made again, measured again, until the move is there.
  */
 async function drawMove(page: Page, from: string, to: string, nth = 0) {
   const diagram = page.getByTestId("designer-stages").nth(nth);
-  const a = await diagram.locator(`[data-testid="stage-box"][data-state="${from}"] > rect`).boundingBox();
-  const b = await diagram.locator(`[data-testid="stage-box"][data-state="${to}"] > rect`).boundingBox();
-  await page.mouse.move(a!.x + a!.width / 2, a!.y + a!.height / 2);
-  await page.mouse.down();
-  await page.mouse.move(b!.x + b!.width / 2, b!.y + b!.height / 2, { steps: 5 });
-  await page.mouse.up();
+  const drawn = diagram.locator(`[data-testid="stage-move"][data-from="${from}"][data-to="${to}"]`);
+  await expect(async () => {
+    const a = await diagram.locator(`[data-testid="stage-box"][data-state="${from}"] > rect`).boundingBox();
+    const b = await diagram.locator(`[data-testid="stage-box"][data-state="${to}"] > rect`).boundingBox();
+    await page.mouse.move(a!.x + a!.width / 2, a!.y + a!.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(b!.x + b!.width / 2, b!.y + b!.height / 2, { steps: 5 });
+    await page.mouse.up();
+    await expect(drawn).toHaveCount(1, { timeout: 1000 });
+  }).toPass({ timeout: 15_000 });
 }
 
 /** A page's field list down to these, by removing the others (their order as they were). */
