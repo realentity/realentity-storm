@@ -1,4 +1,4 @@
-import { addTopicCosts, type PrismaClient, type TopicSource } from "@realentity/storm-db";
+import { addTopicCosts, topics as topicResources, type PrismaClient, type TopicSource } from "@realentity/storm-db";
 import { embeddingsSource, type Embeddings, type EmbeddingsSource } from "@realentity/storm-llm";
 import { isTextFile, pathMatches } from "@realentity/storm-shared";
 import { type EmailMessage } from "@realentity/storm-steps";
@@ -59,11 +59,15 @@ export class GitChangesStep implements StepExecutor {
 
   async execute(input: Record<string, unknown>, context: StepContext): Promise<unknown> {
     const { topics: only } = input as { topics?: string[] };
-    const sources = await this.prisma.topicSource.findMany({
-      where: { userId: context.userId, kind: "GITHUB", topic: { status: "ACTIVE", ...(only?.length ? { name: { in: only } } : {}) } },
-      include: { topic: true },
-      orderBy: { dateCreated: "asc" },
-    });
+    const sources = await topicResources.sources.list(
+      this.prisma,
+      { userId: context.userId },
+      {
+        where: { kind: "GITHUB", topic: { status: "ACTIVE", ...(only?.length ? { name: { in: only } } : {}) } },
+        include: { topic: true },
+        orderBy: { dateCreated: "asc" },
+      },
+    );
     const changes: SourceChange[] = [];
     const reads: SourceRead[] = [];
     const problems: string[] = [];
@@ -153,11 +157,15 @@ export class DriveChangesStep implements StepExecutor {
   async execute(input: Record<string, unknown>, context: StepContext): Promise<unknown> {
     const { topics: only } = input as { topics?: string[] };
     const { userId } = context;
-    const sources = await this.prisma.topicSource.findMany({
-      where: { userId, kind: "DRIVE", topic: { status: "ACTIVE", ...(only?.length ? { name: { in: only } } : {}) } },
-      include: { topic: true },
-      orderBy: { dateCreated: "asc" },
-    });
+    const sources = await topicResources.sources.list(
+      this.prisma,
+      { userId },
+      {
+        where: { kind: "DRIVE", topic: { status: "ACTIVE", ...(only?.length ? { name: { in: only } } : {}) } },
+        include: { topic: true },
+        orderBy: { dateCreated: "asc" },
+      },
+    );
     const changes: SourceChange[] = [];
     const reads: SourceRead[] = [];
     const problems: string[] = [];
@@ -289,7 +297,10 @@ export class TopicIndexStep implements StepExecutor {
     const embeddings = (await embeddingsSource(this.embeddings)?.current(userId)) ?? null;
     const ids = [...new Set([...changes.map((c) => c.sourceId), ...reads.map((r) => r.sourceId)])];
     const sources = new Map(
-      (await this.prisma.topicSource.findMany({ where: { userId, topicSourceId: { in: ids } } })).map((s) => [s.topicSourceId, s]),
+      (await topicResources.sources.list(this.prisma, { userId }, { where: { topicSourceId: { in: ids } } })).map((s) => [
+        s.topicSourceId,
+        s,
+      ]),
     );
     const files: (SourceChange & { text: string; firstRead: boolean })[] = [];
     const firstRead = (sourceId: string) => reads.find((r) => r.sourceId === sourceId)?.from === null;
@@ -356,9 +367,10 @@ export class TopicIndexStep implements StepExecutor {
               : { path: { notIn: present.map((c) => c.path) } };
           removed += (await this.prisma.topicPassage.deleteMany({ where: { topicSourceId: read.sourceId, ...gone } })).count;
         }
-        await this.prisma.topicSource.update({
-          where: { topicSourceId: read.sourceId },
-          data: { cursor: read.to, readAt: new Date(), ...(read.title ? { title: read.title.slice(0, 300) } : {}) },
+        await topicResources.sources.update(this.prisma, { userId }, read.sourceId, {
+          cursor: read.to,
+          readAt: new Date(),
+          ...(read.title ? { title: read.title.slice(0, 300) } : {}),
         });
       }
     }
@@ -484,7 +496,7 @@ export class TopicAttachmentsStep implements StepExecutor {
           },
           select: { messageId: true, topicId: true },
         }),
-        this.prisma.topic.findMany({ where: { userId, status: "ACTIVE" }, select: { topicId: true, name: true } }),
+        topicResources.list(this.prisma, { userId }, { where: { status: "ACTIVE" }, select: { topicId: true, name: true } }),
       ]);
       for (const message of withFiles) {
         const matched = matches
@@ -495,13 +507,16 @@ export class TopicAttachmentsStep implements StepExecutor {
         for (const topicId of topicIds) {
           for (const file of message.attachments.filter(readableAttachment)) {
             const path = file.filename ?? "attachment";
-            const known = await this.prisma.topicSource.findFirst({
-              where: { topicId, kind: "ATTACHMENT", location: message.messageId, path },
-            });
+            const known = await topicResources.sources.first(
+              this.prisma,
+              { userId },
+              { where: { topicId, kind: "ATTACHMENT", location: message.messageId, path } },
+            );
             if (known) continue;
-            await this.prisma.topicSource.create({
-              data: {
-                userId,
+            await topicResources.sources.create(
+              this.prisma,
+              { userId },
+              {
                 topicId,
                 kind: "ATTACHMENT",
                 location: message.messageId,
@@ -515,7 +530,7 @@ export class TopicAttachmentsStep implements StepExecutor {
                     300,
                   ),
               },
-            });
+            );
             added++;
           }
         }
@@ -525,7 +540,11 @@ export class TopicAttachmentsStep implements StepExecutor {
     // Every attachment not read yet: just added, or rebuilt.
     const unread = context.dryRun
       ? []
-      : await this.prisma.topicSource.findMany({ where: { userId, kind: "ATTACHMENT", cursor: null, topic: { status: "ACTIVE" } } });
+      : await topicResources.sources.list(
+          this.prisma,
+          { userId },
+          { where: { kind: "ATTACHMENT", cursor: null, topic: { status: "ACTIVE" } } },
+        );
     const byEmail = new Map<string, TopicSource[]>();
     for (const source of unread) {
       const key = `${source.emailAccountId ?? ""}\n${source.mailbox ?? ""}\n${source.uid ?? ""}`;
@@ -567,10 +586,7 @@ export class TopicAttachmentsStep implements StepExecutor {
           this.type,
         );
         // Read: an attachment never changes. One that couldn't be read isn't tried again until a rebuild.
-        await this.prisma.topicSource.update({
-          where: { topicSourceId: source.topicSourceId },
-          data: { cursor: "read", readAt: new Date() },
-        });
+        await topicResources.sources.update(this.prisma, { userId }, source.topicSourceId, { cursor: "read", readAt: new Date() });
       }
     }
     return { added, passages, problems };

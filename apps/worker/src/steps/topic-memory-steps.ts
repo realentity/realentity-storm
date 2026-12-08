@@ -1,4 +1,12 @@
-import { addTopicCosts, applyProposal, sameAbout, share, type PrismaClient, type TopicFact } from "@realentity/storm-db";
+import {
+  addTopicCosts,
+  applyProposal,
+  sameAbout,
+  share,
+  topics as topicResources,
+  type PrismaClient,
+  type TopicFact,
+} from "@realentity/storm-db";
 import { type LlmClient, type ModelRouter } from "@realentity/storm-llm";
 import { canonicalJson, looksSecret } from "@realentity/storm-shared";
 import { type EmailMessage, type TopicProposal } from "@realentity/storm-steps";
@@ -66,7 +74,7 @@ export class TopicExtractStep extends LlmStep {
         where: { userId, messageId: { in: emails.map((m) => m.messageId) }, status: { in: ["LINKED", "CONFIRMED"] }, topic: active },
         include: { topic: true },
       }),
-      this.prisma.topic.findMany({ where: { userId, ...active } }),
+      topicResources.list(this.prisma, { userId }, { where: active }),
     ]);
     // topic.match's results say the same of this run's emails, also in a dry run, where it stores no link.
     const matched = (messageId: string) =>

@@ -1,4 +1,4 @@
-import { pipelines as pipelineResources, sameAbout, type Prisma, type PrismaClient } from "@realentity/storm-db";
+import { pipelines as pipelineResources, sameAbout, topics as topicResources, type Prisma, type PrismaClient } from "@realentity/storm-db";
 import { emptyUsage, type LlmBatches, type ModelRouter } from "@realentity/storm-llm";
 import { AUTO_APPROVED, isFreeMailDomain, looksSecret, maskSealed, normalizeDirection, RULE_STEP_TYPES } from "@realentity/storm-shared";
 import { type EmailMessage, type StepCatalog, type TopicProposal } from "@realentity/storm-steps";
@@ -157,7 +157,7 @@ export class Reflector {
     // M44-T2: the triaged emails no topic took, the last 30 days; new ones since the last reflection are a reason too.
     const [unlinked, topicsNow] = await Promise.all([
       this.unlinked(userId, now),
-      this.prisma.topic.findMany({ where: { userId }, select: { name: true } }),
+      topicResources.list(this.prisma, { userId }, { select: { name: true } }),
     ]);
     const newUnlinked = unlinked.filter((u) => u.dateCreated >= since).length;
     // Approvals without an edit say little about what to change; they are counted, not shown.
@@ -394,7 +394,7 @@ export class Reflector {
     const reflection = await this.prisma.reflection.findUniqueOrThrow({ where: { reflectionId } });
     const shown = reflection.unlinked as unknown as { messageId: string; from: string; subject: string; date: string }[];
     const taken = new Set(
-      (await this.prisma.topic.findMany({ where: { userId }, select: { name: true } })).map((t) => t.name.toLowerCase()),
+      (await topicResources.list(this.prisma, { userId }, { select: { name: true } })).map((t) => t.name.toLowerCase()),
     );
     const data: Prisma.TopicSuggestionCreateManyInput[] = [];
     for (const topic of answer.topics) {

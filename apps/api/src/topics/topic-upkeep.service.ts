@@ -1,5 +1,5 @@
 import { type CompiledDefinition, type TopicUpkeepView } from "@realentity/storm-shared";
-import { pipelines as pipelineResources } from "@realentity/storm-db";
+import { pipelines as pipelineResources, topics as topicResources } from "@realentity/storm-db";
 import { Injectable } from "@nestjs/common";
 import { PrismaService } from "../database/prisma.service";
 import { ExamplesService } from "../examples/examples.service";
@@ -40,7 +40,7 @@ export class TopicUpkeepService {
         { where: { currentVersionId: { not: null } }, orderBy: { dateCreated: "desc" } },
       ),
       this.examples.setup(userId),
-      this.prisma.client.topic.count({ where: { userId, status: "ACTIVE", directions: { some: {} } } }),
+      topicResources.count(this.prisma.client, { userId }, { status: "ACTIVE", directions: { some: {} } }),
       kind === "tidy" ? this.overRoom(userId) : Promise.resolve(0),
     ]);
     const versions = await pipelineResources.versions.list(
@@ -85,10 +85,11 @@ export class TopicUpkeepService {
 
   /** Active topics with more current facts than a draft has room for. */
   private async overRoom(userId: string): Promise<number> {
-    const topics = await this.prisma.client.topic.findMany({
-      where: { userId, status: "ACTIVE" },
-      select: { topicId: true, description: true },
-    });
+    const topics = await topicResources.list(
+      this.prisma.client,
+      { userId },
+      { where: { status: "ACTIVE" }, select: { topicId: true, description: true } },
+    );
     const counts = await topicCounts(this.prisma, userId, topics);
     return [...counts.values()].filter((c) => c.facts > c.fit).length;
   }

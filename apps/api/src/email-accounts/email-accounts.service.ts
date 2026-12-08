@@ -1,6 +1,6 @@
 import { shownPipeline } from "@realentity/storm-shared";
 import { SealKeys, seal } from "@realentity/storm-crypto";
-import { PIPELINE_SHOWN, Prisma } from "@realentity/storm-db";
+import { PIPELINE_SHOWN, Prisma, topics as topicResources } from "@realentity/storm-db";
 import type { EmailAccountRequestSchema, EmailAccountUpdate, EmailAccountView } from "@realentity/storm-shared";
 import { ConflictException, Injectable, NotFoundException } from "@nestjs/common";
 import { randomUUID } from "node:crypto";
@@ -109,7 +109,7 @@ export class EmailAccountsService {
   async remove(userId: string, emailAccountId: string): Promise<void> {
     await this.prisma.client.$transaction(async (tx) => {
       // M50-T16: the topics that read it read the default account again (an attachment keeps what was indexed).
-      await tx.topicSource.deleteMany({ where: { userId, kind: "MAILBOX", emailAccountId } });
+      await topicResources.sources.removeMailboxesOf(tx, { userId }, emailAccountId);
       const { count } = await tx.emailAccount.deleteMany({ where: { emailAccountId, userId } });
       if (count === 0) throw new NotFoundException();
       if ((await tx.emailAccount.count({ where: { userId, isDefault: true } })) > 0) return;

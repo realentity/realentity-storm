@@ -1,4 +1,4 @@
-import { type TopicSource } from "@realentity/storm-db";
+import { topics as topicResources, type TopicSource } from "@realentity/storm-db";
 import { type TopicSourceView } from "@realentity/storm-shared";
 import { BadRequestException, ConflictException, Injectable, NotFoundException } from "@nestjs/common";
 import { PrismaService } from "../database/prisma.service";
@@ -15,11 +15,15 @@ export class TopicSourcesService {
 
   async list(userId: string, topicId: string): Promise<TopicSourceView[]> {
     await this.ownTopic(userId, topicId);
-    const sources = await this.prisma.client.topicSource.findMany({
-      where: { userId, topicId },
-      include: { _count: { select: { passages: true } }, googleAccount: ACCOUNT, credential: TOKEN, emailAccount: MAILBOX },
-      orderBy: { dateCreated: "asc" },
-    });
+    const sources = await topicResources.sources.list(
+      this.prisma.client,
+      { userId },
+      {
+        where: { topicId },
+        include: { _count: { select: { passages: true } }, googleAccount: ACCOUNT, credential: TOKEN, emailAccount: MAILBOX },
+        orderBy: { dateCreated: "asc" },
+      },
+    );
     return sources.map((s) => sourceView(s, s._count.passages));
   }
 
@@ -37,7 +41,11 @@ export class TopicSourcesService {
     },
   ): Promise<TopicSourceView> {
     await this.ownTopic(userId, topicId);
-    const clash = await this.prisma.client.topicSource.findFirst({ where: { topicId, location: request.location, path: request.path } });
+    const clash = await topicResources.sources.first(
+      this.prisma.client,
+      { userId },
+      { where: { topicId, location: request.location, path: request.path } },
+    );
     if (clash) throw new ConflictException("The topic has this source already");
     // M50-T16: one of the user's email accounts.
     if (request.kind === "MAILBOX") {
@@ -72,9 +80,10 @@ export class TopicSourcesService {
         throw new BadRequestException(`The credential "${credential.name}" must allow ${GITHUB_API} (its allowed hosts)`);
       }
     }
-    const source = await this.prisma.client.topicSource.create({
-      data: {
-        userId,
+    const source = await topicResources.sources.create(
+      this.prisma.client,
+      { userId },
+      {
         topicId,
         kind: request.kind,
         location: request.location,
@@ -84,14 +93,14 @@ export class TopicSourcesService {
         googleAccountId: request.kind === "DRIVE" ? (request.googleAccountId ?? null) : null,
         emailAccountId: request.kind === "MAILBOX" ? (request.emailAccountId ?? null) : null,
       },
-      include: { googleAccount: ACCOUNT, credential: TOKEN, emailAccount: MAILBOX },
-    });
+      { include: { googleAccount: ACCOUNT, credential: TOKEN, emailAccount: MAILBOX } },
+    );
     return sourceView(source, 0);
   }
 
   async remove(userId: string, topicSourceId: string): Promise<void> {
     await this.own(userId, topicSourceId);
-    await this.prisma.client.topicSource.delete({ where: { topicSourceId } });
+    await topicResources.sources.delete(this.prisma.client, { userId }, topicSourceId);
   }
 
   /** The index and the position go: the next read indexes every file again. */
@@ -99,23 +108,25 @@ export class TopicSourcesService {
     await this.own(userId, topicSourceId);
     const [, source] = await this.prisma.client.$transaction([
       this.prisma.client.topicPassage.deleteMany({ where: { topicSourceId } }),
-      this.prisma.client.topicSource.update({
-        where: { topicSourceId },
-        data: { cursor: null, readAt: null },
-        include: { googleAccount: ACCOUNT, credential: TOKEN, emailAccount: MAILBOX },
-      }),
+      topicResources.sources.update(
+        this.prisma.client,
+        { userId },
+        topicSourceId,
+        { cursor: null, readAt: null },
+        { include: { googleAccount: ACCOUNT, credential: TOKEN, emailAccount: MAILBOX } },
+      ),
     ]);
     return sourceView(source, 0);
   }
 
   private async own(userId: string, topicSourceId: string): Promise<TopicSource> {
-    const source = await this.prisma.client.topicSource.findFirst({ where: { topicSourceId, userId } });
+    const source = await topicResources.sources.tryGet(this.prisma.client, { userId }, topicSourceId);
     if (!source) throw new NotFoundException();
     return source;
   }
 
   private async ownTopic(userId: string, topicId: string): Promise<void> {
-    if (!(await this.prisma.client.topic.findFirst({ where: { topicId, userId }, select: { topicId: true } })))
+    if (!(await topicResources.tryGet(this.prisma.client, { userId }, topicId, { select: { topicId: true } })))
       throw new NotFoundException();
   }
 }

@@ -1,4 +1,4 @@
-import { type PrismaClient } from "@realentity/storm-db";
+import { topics as topicResources, type PrismaClient } from "@realentity/storm-db";
 import { type Embeddings, type LlmUsage } from "@realentity/storm-llm";
 import { DESCRIPTION_TEXT, matchWords, MEMORY_TEXT, memoryLine } from "@realentity/storm-shared";
 import { type EmailMessage } from "@realentity/storm-steps";
@@ -55,7 +55,9 @@ export async function topicMemory(
 ): Promise<TopicMemory> {
   if (!prisma || topic === "none") return NO_MEMORY;
   const topics =
-    topic === "auto" ? await linkedTopics(prisma, userId, message) : await prisma.topic.findMany({ where: { userId, name: topic } });
+    topic === "auto"
+      ? await linkedTopics(prisma, userId, message)
+      : await topicResources.list(prisma, { userId }, { where: { name: topic } });
   if (topic !== "auto" && topics.length === 0) throw new Error(`No topic named "${topic}"`);
   if (topics.length === 0) return NO_MEMORY;
 
