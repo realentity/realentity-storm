@@ -236,7 +236,7 @@ export class AppDataActionsService {
       const row = rows[i];
       let kept: unknown = value;
       if (row) kept = await this.files.copy(userId, ids.field(action.type, action.to), key, row, target.type as FileKind, made);
-      else if (target.encrypted && typeof value === "string") kept = sealField(this.keys, sealedAt(appId, action.type, key, action.to), value);
+      else if (target.encrypted && typeof value === "string") kept = sealField(this.keys, sealedAt({ ...ids.field(action.type, action.to), key }), value);
       if (place === "mine") copied.next.mine[action.to] = kept;
       else setAt(copied.next.value, action.to, kept);
     }

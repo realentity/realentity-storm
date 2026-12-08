@@ -5,7 +5,7 @@ import { TestEnvironment } from "@realentity/storm-testing";
 import { randomUUID } from "node:crypto";
 import type request from "supertest";
 import { createTestApp, type TestApp } from "./support/test-app";
-import { readItem, readItems, saveItem } from "./support/type-ids";
+import { placeOf, readItem, readItems, saveItem } from "./support/type-ids";
 
 const RELEASES_APP = exampleYaml("apps/releases.yaml");
 const TABLES_APP = exampleYaml("apps/tables.yaml");
@@ -82,7 +82,7 @@ describe("moving a collection into an App", () => {
     const value = (await readItem(db.client, app.appId, "secret", "API_TOKEN"))
       .value;
     expect(JSON.stringify(value)).not.toContain("s3cret");
-    expect(isSealed(value.value) && value.value.$sealed.at).toBe(sealedAt(app.appId, "secret", "API_TOKEN", "value"));
+    expect(isSealed(value.value) && value.value.$sealed.at).toBe(sealedAt({ ...(await placeOf(db.client, app.appId, "secret", "value")), key: "API_TOKEN" }));
     expect(value).not.toHaveProperty("scan");
   });
 

@@ -93,6 +93,11 @@ const WITH_TYPE = { type: { select: { acronym: true } } } as const;
 
 const object = (json: Prisma.JsonValue): Record<string, unknown> => (json && typeof json === "object" && !Array.isArray(json) ? json : {});
 
+/** Stage dates in the order they were reached; reached at once, by state. */
+function inOrderReached(dates: Record<string, string>): Record<string, string> {
+  return Object.fromEntries(Object.entries(dates).sort(([a, at], [b, bt]) => at.localeCompare(bt) || a.localeCompare(b)));
+}
+
 /** M74-T5b2: a type's fields and states, both ways: how its data items' values and stages are stored, and read back. */
 interface TypeParts {
   fieldIds: Map<string, string>;
@@ -134,8 +139,9 @@ function itemOf(row: Row, parts: TypeParts): DataItem {
     value: fromStored({ byId: object(row.value), extra: object(row.extra) }, parts.fieldPaths),
     mine: fromStored({ byId: object(row.mine), extra: object(row.mineExtra) }, parts.fieldPaths),
     stage: row.stageId === null ? null : (parts.stateNames.get(row.stageId) ?? null),
-    // A date of a state removed since isn't read: a state removed is gone for good.
-    stageDates: renamedKeys(object(row.stageDates) as Record<string, string>, parts.stateNames),
+    // A date of a state removed since isn't read: a state removed is gone for good. In the order they were reached
+    // (as stored, by ids, their order is the database's).
+    stageDates: inOrderReached(renamedKeys(object(row.stageDates) as Record<string, string>, parts.stateNames)),
     firstSeenAt: row.firstSeenAt,
     lastSeenAt: row.lastSeenAt,
     removedAt: row.removedAt,

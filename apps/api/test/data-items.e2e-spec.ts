@@ -248,6 +248,17 @@ describe("the resolvers of data items, files and uses (M74-T5a)", () => {
 
   // M74-T5b1: a type is its id: another App's of the same acronym, or another type's field of the same acronym and its
   // data item of the same key, is never taken for it.
+  // Stored by the states' ids, whose order is the database's: read in the order they were reached, at once by state.
+  it("gives the stage dates in the order they were reached", async () => {
+    const states = ["wanted", "ordered", "owned", "lent", "back", "given"];
+    for (const state of states) await stateIdOf(db.client, appId, "book", state);
+    const reached = { given: "2026-12-06T00:00:00.000Z", back: "2026-12-03T00:00:00.000Z", ordered: "2026-12-02T00:00:00.000Z", wanted: "2026-12-01T00:00:00.000Z", owned: "2026-12-03T00:00:00.000Z", lent: "2026-12-03T00:00:00.000Z" };
+    await dataItems.create(db.client, mine, scope(), { key: "a", stage: "given", stageDates: reached });
+    const read = await dataItems.tryGet(db.client, mine, { ...scope(), key: "a" });
+    expect(Object.keys(read!.stageDates)).toEqual(["wanted", "ordered", "back", "lent", "owned", "given"]);
+    expect(read!.stageDates).toEqual(reached);
+  });
+
   it("never takes one type for another: the same acronym in another App, the same field and key in another type", async () => {
     await fieldIdOf(db.client, appId, "author", "scan");
     // The ids an App's parts have, taken once by what reads or writes its data: each App's own.

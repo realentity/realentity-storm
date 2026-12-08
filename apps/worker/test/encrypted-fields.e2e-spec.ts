@@ -11,7 +11,7 @@ import { KeyRotation } from "../src/secrets/key-rotation";
 import { SaveStep } from "../src/steps/data-steps";
 import { ReadStep } from "../src/steps/entity-steps";
 import { holding, waiting } from "./support/holding";
-import { createRow, itemKey, keepTypes, readItem, saveRow, typeIdOf, updateRow } from "./support/type-ids";
+import { createRow, itemKey, keepTypes, placeOf, readItem, saveRow, typeIdOf, updateRow } from "./support/type-ids";
 
 jest.setTimeout(60_000);
 
@@ -92,7 +92,7 @@ describe("encrypted fields in pipelines", () => {
     expect(JSON.stringify(value)).not.toContain("s3cret-token");
     expect(value.note).toBe("for the deploy");
     expect(isSealed(value.value)).toBe(true);
-    expect(openField(keys, value.value as SealedValue, sealedAt(appId, "secret", "API_TOKEN", "value"))).toBe("s3cret-token");
+    expect(openField(keys, value.value as SealedValue, sealedAt({ ...(await placeOf(db.client, appId, "secret", "value")), key: "API_TOKEN" }))).toBe("s3cret-token");
   });
 
   it("tells a change only when the value changed, and keeps it when a save doesn't give it", async () => {
@@ -112,7 +112,7 @@ describe("encrypted fields in pipelines", () => {
     expect(isSealed(item.value)).toBe(true);
     await save([{ name: "COPY", value: item.value }]);
     const copy = (await stored("COPY")).value as SealedValue;
-    expect(copy.$sealed.at).toBe(sealedAt(appId, "secret", "COPY", "value"));
+    expect(copy.$sealed.at).toBe(sealedAt({ ...(await placeOf(db.client, appId, "secret", "value")), key: "COPY" }));
     expect(openField(keys, copy)).toBe("s3cret");
   });
 
@@ -186,7 +186,7 @@ describe("encrypted fields in pipelines", () => {
           name: "OTHER",
           value: sealField(
             ring(1, { 1: randomBytes(32) }),
-            sealedAt(appId, "secret", "OTHER", "value"),
+            sealedAt({ ...(await placeOf(db.client, appId, "secret", "value")), key: "OTHER" }),
             "x",
           ) as unknown as Prisma.InputJsonObject,
         },

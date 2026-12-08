@@ -255,7 +255,7 @@ async function writeEntities(
     for (const name of encryptedFields(type).filter((f) => sent.includes(f))) {
       if (!vault) throw new Error(`${typeName}.${name} is encrypted, and this worker has no key to seal it`);
       const held = old ? old.value[name] : undefined;
-      value[name] = vault.sealFor(sealedAt(appId, typeName, key, name), value[name] as string | SealedValue, held);
+      value[name] = vault.sealFor(sealedAt({ ...ids.field(typeName, name), key }), value[name] as string | SealedValue, held);
     }
     const isNew = !old || old.removedAt !== null;
     const current = stages ? (old?.stage ?? stages.initial) : null;
@@ -344,7 +344,8 @@ export class ReadStep implements StepExecutor {
     const type = Object.hasOwn(own.app.types, typeName) ? own.app.types[typeName] : undefined;
     if (!type) throw new Error(`"${own.app.title}" has no type "${typeName}"`);
     // M74-T5b1: its type's id, as the App keeps it.
-    const typeId = (await appTypes.ids(this.prisma, { userId: context.userId }, { kind: "app", id: appId })).tryType(typeName);
+    const ids = await appTypes.ids(this.prisma, { userId: context.userId }, { kind: "app", id: appId });
+    const typeId = ids.tryType(typeName);
     const rows = typeId === null ? [] : await dataItems.list(this.prisma, { userId: context.userId }, { typeId }, { removed, order: "firstSeen", take: READ_MAX });
     // M52: an encrypted field as its sealed value (a handle), only when it is this entity's.
     const sealed = encryptedFields(type);
@@ -352,11 +353,12 @@ export class ReadStep implements StepExecutor {
     const entities = rows.map((row) => ({
       row,
       item: this.withCredentials(
+        // M74-T5b3: where each belongs, by its type's and field's ids.
         inPlace(withTextLists(type, entityItem(row.value, row.mine, stageOf(type, row.stage))), sealed, (field) =>
-          sealedAt(appId, typeName, row.key, field),
+          sealedAt({ ...ids.field(typeName, field), key: row.key }),
         ),
         credentials,
-        (field) => credentialAt(appId, typeName, row.key, field),
+        (field) => credentialAt({ ...ids.field(typeName, field), key: row.key }),
       ),
     }));
     // M71: when each first reached each stage (an outcome: an interview that ended in a rejection was still one).

@@ -1,9 +1,9 @@
-import { createPrismaConnection, type PrismaConnection } from "@realentity/storm-db";
+import { appTypes, createPrismaConnection, dataItems, type PrismaConnection } from "@realentity/storm-db";
 import { QUEUES } from "@realentity/storm-queue";
 import { type AppSaveRefusal, isSealed, sealedAt, type AppDetailView, type AppEntityView } from "@realentity/storm-shared";
 import type request from "supertest";
 import { createTestApp, type TestApp } from "./support/test-app";
-import { readItem } from "./support/type-ids";
+import { placeOf, readItem } from "./support/type-ids";
 
 const APP = (valueField: string) => `
 title: Deploy
@@ -49,6 +49,26 @@ describe("encrypted fields on an App's pages", () => {
   const row = async (appId: string, key: string) =>
     readItem(db.client, appId, "secret", key);
 
+  // M74-T5b3: a sealed value belongs to its type's and field's ids: a type removed and made again with the same acronym
+  // is another place, where what was sealed in the old one doesn't open.
+  it("seals for the type's and field's ids: a type made again is another place", async () => {
+    const appId = await create(ENCRYPTED);
+    await agent.post(`/api/apps/${appId}/pages/secret`).send({ values: { name: "API_TOKEN", value: "s3cret-token" } }).expect(201);
+    const old = (await row(appId, "API_TOKEN")).mine.value;
+    const before = await placeOf(db.client, appId, "secret", "value");
+    expect(isSealed(old) && old.$sealed.at).toBe(sealedAt({ ...before, key: "API_TOKEN" }));
+
+    // Its data deleted, the type removed, then written again.
+    const userId = (await db.client.app.findUniqueOrThrow({ where: { appId } })).userId;
+    await dataItems.deleteAll(db.client, { userId }, { typeId: before.typeId });
+    await agent.put(`/api/apps/${appId}`).send({ source: ENCRYPTED.replaceAll("secret", "vault") }).expect(200);
+    expect((await appTypes.ids(db.client, { userId }, { kind: "app", id: appId })).tryType("secret")).toBeNull();
+    await agent.put(`/api/apps/${appId}`).send({ source: ENCRYPTED }).expect(200);
+    const after = await placeOf(db.client, appId, "secret", "value");
+    expect(after.typeId).not.toBe(before.typeId);
+    expect(isSealed(old) && old.$sealed.at).not.toBe(sealedAt({ ...after, key: "API_TOKEN" }));
+  });
+
   it("seals what the form sets and answers only that it is set", async () => {
     const appId = await create(ENCRYPTED);
     await agent
@@ -58,7 +78,7 @@ describe("encrypted fields on an App's pages", () => {
     const stored = await row(appId, "API_TOKEN");
     expect(JSON.stringify(stored)).not.toContain("s3cret-token");
     const sealed = (stored.mine).value;
-    expect(isSealed(sealed) && sealed.$sealed.at).toBe(sealedAt(appId, "secret", "API_TOKEN", "value"));
+    expect(isSealed(sealed) && sealed.$sealed.at).toBe(sealedAt({ ...(await placeOf(db.client, appId, "secret", "value")), key: "API_TOKEN" }));
 
     const page = (await agent.get(`/api/apps/${appId}/pages/secret/API_TOKEN`).expect(200)).body as AppEntityView;
     expect(page.mine).toEqual({ value: "***", note: "deploy" });

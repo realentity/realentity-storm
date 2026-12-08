@@ -1,7 +1,8 @@
 import { createPrismaConnection, type PrismaConnection } from "@realentity/storm-db";
-import { type AppDetailView, type AppEntityView, type AppListView } from "@realentity/storm-shared";
+import { credentialAt, isSealed, type AppDetailView, type AppEntityView, type AppListView } from "@realentity/storm-shared";
 import type request from "supertest";
 import { createTestApp, type TestApp } from "./support/test-app";
+import { placeOf } from "./support/type-ids";
 
 const APP = `
 title: Lockbox refs
@@ -282,5 +283,8 @@ describe("credential fields", () => {
     expect(told).toContain("$sealed");
     expect(told).not.toContain(github);
     expect(told).not.toContain("made-up-token");
+    // M74-T5b3: sealed for its data item and field, by their ids.
+    const handle = events.map((e) => (e.data as { data?: { item?: { token?: unknown } } }).data?.item?.token).find((t) => isSealed(t));
+    expect(isSealed(handle) && handle.$sealed.at).toBe(credentialAt({ ...(await placeOf(db.client, appId, "owner", "token")), key: "acme" }));
   });
 });

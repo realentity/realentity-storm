@@ -1,13 +1,13 @@
 import { createPrismaConnection, type PrismaConnection } from "@realentity/storm-db";
 import { QUEUES } from "@realentity/storm-queue";
-import { isSealed, type AppDetailView, type DataAction, type DataActionPreview, type FileRef } from "@realentity/storm-shared";
+import { isSealed, sealedAt, type AppDetailView, type DataAction, type DataActionPreview, type FileRef } from "@realentity/storm-shared";
 import { mkdtemp, readdir, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import sharp from "sharp";
 import type request from "supertest";
 import { createTestApp, type TestApp } from "./support/test-app";
-import { itemKey, readItems, saveItem, saveItems, tryReadItem, updateItem } from "./support/type-ids";
+import { itemKey, placeOf, readItems, saveItem, saveItems, tryReadItem, updateItem } from "./support/type-ids";
 
 const BILLS = `title: Bills
 types:
@@ -399,7 +399,7 @@ types:
     await run(secret, (await preview(secret)).counts).expect(200);
     const sealed = (await row("a", "place")) as unknown as { value: { secret: unknown }; mine: { secret: unknown } };
     expect([isSealed(sealed.value.secret), isSealed(sealed.mine.secret)]).toEqual([true, true]);
-    expect((sealed.value.secret as { $sealed: { at: string } }).$sealed.at).toBe(`${appId}/place/a/secret`);
+    expect((sealed.value.secret as { $sealed: { at: string } }).$sealed.at).toBe(sealedAt({ ...(await placeOf(db.client, appId, "place", "secret")), key: "a" }));
 
     // To a field only the user sets: the value shown.
     const tip: DataAction = { kind: "copyField", type: "place", from: "city", to: "tip" };
