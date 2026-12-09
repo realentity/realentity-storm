@@ -1458,8 +1458,8 @@ proposes a recipe, it's checked on the page (items outlined), and Continue saves
 #### `browser.mapForm` 🖥️ 🧠
 Opens an application form (a job's, a tender's, a grant call's: following the page's Apply button if needed) and reads
 every field, typing nothing. It proposes each value from your profile (Settings), writes free-text answers following
-`message`, uses your stored facts and asks you what it can't answer, and attaches the stored `document` to the form's
-file field (a CV field first). `about` is what the form applies for (a job, a call, an offer: `{{item}}`), for the
+`message`, uses your stored facts and asks you what it can't answer, and attaches the stored `document` (by its
+acronym, M74-T6b2: the saved version holds its id) to the form's file field (a CV field first). `about` is what the form applies for (a job, a call, an offer: `{{item}}`), for the
 answers. It moves no entity: a `data.save` after it moves the App's row (M71). Its output is the payload of
 `browser.fillAndSubmit`, which you see and can edit at the gate.
 - In: `url`, `headed`, `document` (`cv`, its older name), `message`, `about`, `timeoutSeconds`.
@@ -1478,7 +1478,7 @@ the form again: a changed field, a new required field or another address pauses 
   forEach: "{{shortlist.selected}}"
   with:
     url: "{{item.url}}"
-    cv: cv-main
+    cv: cv_main
     about: "{{item}}"
     message: Why this role fits me, from my profile only, 2-3 sentences.
 - id: apply
@@ -1496,7 +1496,7 @@ limits: { browser.fillAndSubmit: 5/day }
 #### `browser.agent` 🖥️ 🧠
 For a site without a recipe: an LLM works the page towards `goal` (find the apply button and fill the form, read
 something), from the page's accessibility outline. It can navigate, click, type, select, tick, attach one of
-`documents` and read, at most `maxActions` times, only on the start site and the allowed domains. **It sends
+`documents` (stored documents by acronym) and read, at most `maxActions` times, only on the start site and the allowed domains. **It sends
 nothing**: no submit is pressed, no file is picked. Its recorded actions are the payload of `browser.submit`.
 - In: `url`, `goal`, `headed`, `documents`, `message`, `about` (what the form applies for, for the answers), `maxActions`
   [25], `timeoutSeconds`.
@@ -1515,7 +1515,7 @@ gone, or a page off the allowed sites, pauses the run with nothing sent.
   with:
     url: "{{trigger.job.url}}"
     goal: Find the application form and fill it from my profile; attach my CV.
-    documents: [cv-main]
+    documents: [cv_main]
     headed: true
 - id: send                    # gate inserted: you see every recorded action and the final button first
   type: browser.submit
@@ -1541,12 +1541,12 @@ as soon as a file is chosen, so this is always behind a gate.
 ### 4.7 Documents
 
 #### `file.read`
-Reads the text of a stored document (Documents page, e.g. `cv-main`), of a file `browser.download` kept, or of an
+Reads the text of a stored document (Documents page, by its acronym, e.g. `cv_main`), of a file `browser.download` kept, or of an
 entity's file of the pipeline's App (`file: "{{item.receipt}}"`, M46). Text files as they are, PDFs' and Word documents' (.docx, M59-T4: the body's paragraphs, a table row a line) text (an image:
-`llm.extract`'s `files`). Its output also binds the document by content, so `browser.upload` sends exactly the version
-you approved.
+`llm.extract`'s `files`). Its output also binds the document by content (its current file's id, M74-T6b2, and SHA-256),
+so `browser.upload` sends exactly the version you approved.
 - In: `document`, `artifact` or `file`, `maxChars` [20000].
-- Out: `filename`, `mime`, `sha256`, `text`, `truncated`, `document`, `documentId`, `artifactId`.
+- Out: `filename`, `mime`, `sha256`, `text`, `truncated`, `document`, `documentFileId`, `artifactId`.
 
 ```yaml
 # Download a statement, summarize it
@@ -1563,7 +1563,7 @@ you approved.
 # Upload your CV to a site (gate inserted before upload)
 - id: cv
   type: file.read
-  with: { document: cv-main }
+  with: { document: cv_main }
 - id: upload
   type: browser.upload
   with: { url: https://ats.example.com/profile, field: "#resume", file: "{{cv}}" }

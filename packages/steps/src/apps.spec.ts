@@ -328,7 +328,7 @@ describe("Apps (M30)", () => {
         { id: "form", type: "browser.mapForm", forEach: "{{read.items}}", with: { url: "{{item.url}}", ...input } },
       ],
     });
-    ok(compiler.compile(form({ about: "{{item}}", document: "company-profile" }), { app: tenders }));
+    ok(compiler.compile(form({ about: "{{item}}", document: "company_profile" }), { app: tenders }));
     expect(errorsOf(compiler.compile(form({ job: "{{item}}" }), { app: tenders }))).toEqual([expect.stringContaining("steps[1].with")]);
   });
 

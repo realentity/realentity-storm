@@ -52,6 +52,9 @@ describe("examples", () => {
         items: [],
       });
       expect(new Set(check.items.map((i) => i.action))).toEqual(new Set(["create"]));
+      // And installed: what its pipelines name outside the file and isn't there yet (M74-T6b2: Tenders' company_profile
+      // document, uploaded after) doesn't stop it.
+      await agent.post("/api/bundles").send({ text: example.text }).expect(201);
     });
   }
 

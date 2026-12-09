@@ -4,8 +4,7 @@ import { emptyUsage, ModelRouter, type LlmClient, type StructuredRequest } from 
 import { factKey } from "@realentity/storm-shared";
 import { defaultCatalog, type FormField } from "@realentity/storm-steps";
 import { TestEnvironment } from "@realentity/storm-testing";
-import { createHash } from "node:crypto";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { type z } from "zod";
@@ -22,6 +21,7 @@ import { ExecutorRegistry } from "../src/runner/step-executor";
 import { TakeoverDesk } from "../src/runner/takeovers";
 import { CredentialVault } from "../src/secrets/credential-vault";
 import { FillAndSubmitStep, MapFormStep } from "../src/steps/form-steps";
+import { storeDocument } from "./support/documents";
 import { startFixtureSites, type FixtureSites } from "./support/fixture-sites";
 import { createVersion } from "./support/test-steps";
 
@@ -108,11 +108,7 @@ describe("facts about the user", () => {
   beforeEach(async () => {
     await db.client.userSetting.upsert({ where: { userId }, create: { userId, profile: PROFILE }, update: { profile: PROFILE } });
     const cv = Buffer.from("%PDF-1.4\n% CV\n%%EOF\n");
-    const row = await db.client.document.create({
-      data: { userId, name: "cv-main", filename: "CV.pdf", mime: "application/pdf", size: cv.length, sha256: createHash("sha256").update(cv).digest("hex"), path: "x" },
-    });
-    await writeFile(join(documentsDir, `${row.documentId}.pdf`), cv);
-    await db.client.document.update({ where: { documentId: row.documentId }, data: { path: `${row.documentId}.pdf` } });
+    await storeDocument(db.client, userId, documentsDir, "cv_main", "CV.pdf", cv);
     sites.addRequiredField(); // "Salary expectation": no profile says it
   });
 
@@ -141,7 +137,7 @@ policy: { allowedDomains: [ats.localhost] }
 steps:
   - id: map
     type: browser.mapForm
-    with: { url: "${sites.url("ats", "/jobs/7")}", cv: cv-main }
+    with: { url: "${sites.url("ats", "/jobs/7")}", cv: cv_main }
   - id: apply
     type: browser.fillAndSubmit
     with: { url: "{{map.formUrl}}", fields: "{{map.fields}}", files: "{{map.files}}" }

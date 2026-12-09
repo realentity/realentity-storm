@@ -429,7 +429,7 @@ steps:
   // M10: the form's address is the page's, not the LLM's: it may be fillAndSubmit's target; LLM-written fields may not
   it("takes a form's address from browser.mapForm as a target, never its LLM-written text", () => {
     const steps = (url: string) => [
-      { id: "map", type: "browser.mapForm", with: { url: "https://ats.example.org/jobs/7", cv: "cv-main" } },
+      { id: "map", type: "browser.mapForm", with: { url: "https://ats.example.org/jobs/7", cv: "cv_main" } },
       { id: "apply", type: "browser.fillAndSubmit", with: { url, fields: "{{map.fields}}", files: "{{map.files}}" } },
     ];
     const result = ok(compiler.compile(pipeline(steps("{{map.formUrl}}"))));
@@ -441,7 +441,7 @@ steps:
   // M11-T2, M11-S3 (compile time): browser.agent sends nothing itself; browser.submit always gets its gate
   it("puts a gate between browser.agent and browser.submit; the target is the agent's start address, never its text", () => {
     const steps = (url: string) => [
-      { id: "agent", type: "browser.agent", with: { url: "https://careers.example.org/jobs/3", goal: "Apply", documents: ["cv-main"] } },
+      { id: "agent", type: "browser.agent", with: { url: "https://careers.example.org/jobs/3", goal: "Apply", documents: ["cv_main"] } },
       {
         id: "send",
         type: "browser.submit",

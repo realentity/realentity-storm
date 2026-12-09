@@ -1,7 +1,17 @@
-import { apps as appResources, appTypes, dataItems, pipelines as pipelineResources, Prisma, topics as topicResources, unfinishedRuns } from "@realentity/storm-db";
+import {
+  apps as appResources,
+  appTypes,
+  dataItems,
+  documents as documentResources,
+  pipelines as pipelineResources,
+  Prisma,
+  topics as topicResources,
+  unfinishedRuns,
+} from "@realentity/storm-db";
 import {
   appMap,
   appParts,
+  namedDocuments,
   namedPipelines,
   namedTopics,
   namedTypes,
@@ -291,9 +301,17 @@ export class AppsService {
       if (missing.length > 0) {
         return { ok: false, errors: missing.map((n) => ({ path: n.path, message: `You have no topic "${n.acronym}"` })) };
       }
+      // M74-T6b2: the stored documents it names, by id; one the user hasn't got yet is a warning (decided 2026-12-09: an
+      // example names one before it is uploaded), held by none: a run takes the user's of that acronym then.
+      const namedDocs = namedDocuments(result.definition);
+      const documents = await documentResources.byAcronyms(this.prisma.client, { userId }, namedDocs.map((n) => n.acronym));
+      for (const n of namedDocs.filter((d) => !documents.some((held) => held.acronym === d.acronym))) {
+        result.warnings.push({ path: n.path, message: `You have no document "${n.acronym}" yet: upload it before a run uses it` });
+      }
       // M39-T2: what it names, by id; a pipeline it names that is bound to none is a warning (M72-T10: it starts none).
       const { refs, unbound, questions } = await this.refsOf(userId, result.definition, held, chosen, app?.appId);
       if (topics.length > 0) refs.topics = Object.fromEntries(topics.map((t) => [t.acronym, t.topicId]));
+      if (documents.length > 0) refs.documents = Object.fromEntries(documents.map((d) => [d.acronym, d.documentId]));
       result.definition.refs = refs;
       for (const name of unbound) {
         result.warnings.push({ path: "", message: `There is no pipeline "${name}" chosen: it starts none until one is` });

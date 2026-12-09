@@ -77,7 +77,7 @@ pipelines:
     # "tenders.example/search": set the categories here) and a feed of grant calls; only the ones not kept before, each
     # scored 0 to 100 against your Profile and kept as a Tender. The ones scored 50 or more come to you: pick the ones
     # to apply to. Each one's form is found and read, its values proposed from your profile (Settings) and your stored
-    # document "company-profile" (browser.mapForm, which sends nothing), and waits at the gate field by field; approved,
+    # document "company_profile" (browser.mapForm, which sends nothing), and waits at the gate field by field; approved,
     # it is filled in the live browser and you press the final button yourself. Then the Tender is prepared. A form it
     # couldn't find is left for you (still new).
     title: Tenders
@@ -172,7 +172,7 @@ pipelines:
         with:
           url: "{{item.url}}"
           about: { call: "{{item}}", us: "{{about.value}}" }
-          document: company-profile
+          document: company_profile
           message: Why we fit this call and how we would do the work, from our profile only, 3-4 sentences.
       # The values you approved (and edited) at the gate, typed in the live browser; you press the final button.
       - id: apply

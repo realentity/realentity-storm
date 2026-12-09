@@ -107,7 +107,7 @@ export class MapFormStep extends LlmStep {
       await this.deps.facts?.used(fields.flatMap((f) => (f.source === "fact" && f.fact ? [f.fact.factId] : [])));
       const files: FormFile[] = [];
       const fileField = fileFieldOf(form.fields);
-      if (document && fileField) files.push(await this.deps.documents.attach(this.deps.prisma, context.userId, document, fileField.key));
+      if (document && fileField) files.push(await this.deps.documents.attach(this.deps.prisma, context, document, fileField.key));
       const missing = fields.filter((f) => f.required && f.type !== "file" && !f.human && (f.value === null || f.value === "")).map((f) => f.label);
       const checks = fields.filter((f) => f.human).map((f) => `"${f.label}"`);
       const notes = [
@@ -229,7 +229,7 @@ export class FillAndSubmitStep implements StepExecutor {
         form = await readForm(current);
       }
 
-      const attachments = await Promise.all(files.map(async (f) => ({ ...f, file: await this.deps.documents.approvedFile(this.deps.prisma, context.userId, f) })));
+      const attachments = await Promise.all(files.map(async (f) => ({ ...f, file: await this.deps.documents.approvedFile(this.deps.prisma, context, f) })));
       await fill(current, fields, attachments, attention);
       await this.screenshot(current, context).catch(() => undefined);
 

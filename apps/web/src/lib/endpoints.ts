@@ -414,14 +414,17 @@ export const api = {
   },
   documents: {
     list: () => request<DocumentView[]>("GET", "/documents"),
-    upload: (name: string, file: File) => {
+    /** M74-T6b2: a new document (its title, an acronym if chosen), or a new file for the one of `acronym`. */
+    upload: (document: { title?: string; acronym?: string }, file: File) => {
       const body = new FormData();
-      body.append("name", name);
+      if (document.title) body.append("title", document.title);
+      if (document.acronym) body.append("acronym", document.acronym);
       body.append("file", file);
       return request<DocumentView>("POST", "/documents", body);
     },
-    remove: (name: string) => request<void>("DELETE", `/documents/${encodeURIComponent(name)}`),
-    fileUrl: (documentId: string) => `/api/documents/${documentId}/file`,
+    remove: (acronym: string) => request<void>("DELETE", `/documents/${encodeURIComponent(acronym)}`),
+    /** Any file of the user's documents, by its id (M74-T6b2): an approved payload names the exact one. */
+    fileUrl: (documentFileId: string) => `/api/documents/files/${documentFileId}`,
   },
   recipes: {
     list: () => request<RecipeSummaryView[]>("GET", "/recipes"),

@@ -358,9 +358,8 @@ const Select = z.record(z.string().min(1).max(40), z.string().min(1).max(100));
 /** A collection of the user's own for data.save and data.history (M13). */
 export const COLLECTION = /^[a-z][a-z0-9._-]{0,63}$/;
 
-/** A stored document (Documents page), e.g. "cv-main". */
-export const DOCUMENT_NAME = /^[a-z0-9][a-z0-9._-]{0,63}$/;
-const DocumentName = z.string().regex(DOCUMENT_NAME, 'a document name, e.g. "cv-main"');
+/** A stored document (Documents page) by its acronym (M74-T6b2), e.g. "cv_main": a saved version holds its id. */
+const DocumentAcronym = AcronymSchema.describe('a stored document\'s acronym, e.g. "cv_main"');
 
 /** Where a value typed into a form came from (M10, M15). */
 export const ANSWER_SOURCES = ["profile", "written", "fact", "asked", "none"] as const;
@@ -402,11 +401,14 @@ export const FormFieldSchema = z.object({
 });
 export type FormField = z.infer<typeof FormFieldSchema>;
 
-/** A stored document attached to a file field: bound by content, so a document replaced after approval doesn't go. */
+/**
+ * A stored document attached to a file field: bound by content, so a document replaced after approval doesn't go.
+ * M74-T6b2: the document by its acronym, and the exact file approved by its id.
+ */
 export const FormFileSchema = z.object({
   key: z.string().min(1).max(500),
-  document: DocumentName,
-  documentId: z.uuid(),
+  document: DocumentAcronym,
+  documentFileId: z.uuid(),
   sha256: z.string().regex(/^[0-9a-f]{64}$/),
   filename: z.string().min(1).max(200),
 });
@@ -438,7 +440,7 @@ export const AgentActionSchema = z.discriminatedUnion("kind", [
   }),
   z.object({ kind: z.literal("select"), target: ElementTargetSchema, value: z.string().max(300) }),
   z.object({ kind: z.literal("check"), target: ElementTargetSchema, value: z.boolean() }),
-  z.object({ kind: z.literal("attach"), target: ElementTargetSchema, document: DocumentName }),
+  z.object({ kind: z.literal("attach"), target: ElementTargetSchema, document: DocumentAcronym }),
 ]);
 export type AgentAction = z.infer<typeof AgentActionSchema>;
 
@@ -1537,8 +1539,8 @@ export const CORE_STEPS: StepDefinition[] = [
     input: z.object({
       url: z.url({ protocol: /^https?$/ }),
       headed: z.boolean().default(false).describe("watchable in the live view; one headed run at a time"),
-      document: DocumentName.optional().describe('the stored document for the form\'s file field (a CV, a company profile), e.g. "cv-main"'),
-      cv: DocumentName.optional().describe("the same as document, its older name (a CV / résumé field first)"),
+      document: DocumentAcronym.optional().describe('the stored document for the form\'s file field (a CV, a company profile), by its acronym, e.g. "cv_main"'),
+      cv: DocumentAcronym.optional().describe("the same as document, its older name (a CV / résumé field first)"),
       message: z.string().max(2000).optional().describe("how to write free-text answers (a message to the employer or buyer)"),
       about: z.record(z.string(), z.unknown()).optional().describe("what the form applies for (a call, an offer), for the answers"),
       timeoutSeconds: z.number().int().min(5).max(120).default(30),
@@ -1613,14 +1615,14 @@ export const CORE_STEPS: StepDefinition[] = [
   {
     type: "file.read",
     description:
-      "Reads the text of one of the user's stored documents (`document`, e.g. cv-main), of a file browser.download " +
+      "Reads the text of one of the user's stored documents (`document`, by its acronym, e.g. cv_main), of a file browser.download " +
       "kept (`artifact`), or of an entity's file of the pipeline's App (`file`: {{item.receipt}}): text files as " +
       "they are, PDFs' and Word documents' (.docx) text (an image: llm.extract's files). Its output also binds a document by content for " +
       "browser.upload.",
     sideEffect: false,
     saasSafe: true,
     input: z.object({
-      document: DocumentName.optional(),
+      document: DocumentAcronym.optional(),
       artifact: z.uuid().optional().describe("a download's artifactId"),
       file: z.unknown().optional().describe("an entity's file field, e.g. {{item.receipt}}"),
       maxChars: z.number().int().min(100).max(100_000).default(20_000),
@@ -1632,7 +1634,7 @@ export const CORE_STEPS: StepDefinition[] = [
       text: z.string(),
       truncated: z.boolean(),
       document: z.string().nullable(),
-      documentId: z.string().nullable(),
+      documentFileId: z.string().nullable(),
       artifactId: z.string().nullable(),
     }),
   },
@@ -1683,7 +1685,7 @@ export const CORE_STEPS: StepDefinition[] = [
       url: z.url({ protocol: /^https?$/ }),
       goal: z.string().min(1).max(2000).describe("what to do, e.g. find the application form and fill it from the user's profile"),
       headed: z.boolean().default(false).describe("watchable in the live view; one headed run at a time"),
-      documents: z.array(DocumentName).max(5).default([]).describe('stored documents it may attach, e.g. ["cv-main"]'),
+      documents: z.array(DocumentAcronym).max(5).default([]).describe('stored documents it may attach, by acronym, e.g. ["cv_main"]'),
       message: z.string().max(2000).optional().describe("how to write free-text answers (a message to the employer or buyer)"),
       about: z.record(z.string(), z.unknown()).optional().describe("what the form applies for (a job, a call, an offer), for the answers"),
       maxActions: z.number().int().min(1).max(50).default(25),

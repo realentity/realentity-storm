@@ -83,7 +83,7 @@ describe("examples/apps/tenders.yaml", () => {
       return {
         formUrl: `${input.url as string}/apply`,
         fields: [{ key: "#company", label: "Company", type: "text", required: true, value: "Acme Studio", source: "profile" }],
-        files: [{ key: "#profile", document: "company-profile", documentId: "6f1d9a52-7a3c-4a5e-9f0e-2b8c1d4e5f60", sha256: SHA, filename: "profile.pdf" }],
+        files: [{ key: "#profile", document: "company_profile", documentFileId: "6f1d9a52-7a3c-4a5e-9f0e-2b8c1d4e5f60", sha256: SHA, filename: "profile.pdf" }],
         submit: "Submit application",
         notes: "",
       };
@@ -147,10 +147,10 @@ describe("examples/apps/tenders.yaml", () => {
 
     await decide(runId, ["https://tenders.example/t/1"]);
     expect(mapForm.calls).toHaveLength(1);
-    expect(mapForm.calls[0]).toMatchObject({ url: "https://tenders.example/t/1", document: "company-profile", about: { call: { title: "City portal rebuild" }, us: about } });
+    expect(mapForm.calls[0]).toMatchObject({ url: "https://tenders.example/t/1", document: "company_profile", about: { call: { title: "City portal rebuild" }, us: about } });
     expect(mapForm.calls[0].job).toBeUndefined();
     expect(fill.calls).toHaveLength(1);
-    expect(fill.calls[0]).toMatchObject({ url: "https://tenders.example/t/1/apply", stopBeforeSubmit: true, fields: [{ key: "#company", value: "Acme Studio" }], files: [{ document: "company-profile" }] });
+    expect(fill.calls[0]).toMatchObject({ url: "https://tenders.example/t/1/apply", stopBeforeSubmit: true, fields: [{ key: "#company", value: "Acme Studio" }], files: [{ document: "company_profile" }] });
     const after = await tenders();
     expect(after["https://tenders.example/t/1"]).toMatchObject({ stage: "prepared", score: 88 });
     expect(after["https://grants.example/c/9"]).toMatchObject({ stage: "new" });
