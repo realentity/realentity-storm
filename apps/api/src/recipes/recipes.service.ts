@@ -1,4 +1,4 @@
-import { pipelines as pipelineResources, Prisma, type SiteRecipe } from "@realentity/storm-db";
+import { pipelines as pipelineResources, Prisma, recipes as recipeResources, type SiteRecipe } from "@realentity/storm-db";
 import {
   type ImportRecipeRequest,
   type RecipeDetailView,
@@ -32,7 +32,7 @@ export class RecipesService {
   ) {}
 
   async list(userId: string): Promise<RecipeSummaryView[]> {
-    const rows = await this.prisma.client.siteRecipe.findMany({ where: { userId }, orderBy: [{ name: "asc" }, { version: "desc" }] });
+    const rows = await recipeResources.list(this.prisma.client, { userId }, { orderBy: [{ name: "asc" }, { version: "desc" }] });
     const latest = new Map<string, SiteRecipe>();
     for (const row of rows) if (!latest.has(row.name)) latest.set(row.name, row);
     return [...latest.values()].map((row) => ({
@@ -50,7 +50,7 @@ export class RecipesService {
   }
 
   async get(userId: string, name: string): Promise<RecipeDetailView> {
-    const rows = await this.prisma.client.siteRecipe.findMany({ where: { userId, name }, orderBy: { version: "desc" } });
+    const rows = await recipeResources.list(this.prisma.client, { userId }, { where: { name }, orderBy: { version: "desc" } });
     if (rows.length === 0) throw new NotFoundException();
     return { name, site: rows[0].site, versions: rows.map(versionView) };
   }
@@ -73,10 +73,8 @@ export class RecipesService {
     const problems = recipeProblems(name, recipe.data);
     if (problems.length > 0) throw new BadRequestException(problems.join("; "));
 
-    const latest = await this.prisma.client.siteRecipe.findFirst({ where: { userId, name }, orderBy: { version: "desc" } });
-    await this.prisma.client.siteRecipe.create({
-      data: { userId, name, site: siteOf(name), version: (latest?.version ?? 0) + 1, steps: recipe.data },
-    });
+    const latest = await recipeResources.latest(this.prisma.client, { userId }, name);
+    await recipeResources.create(this.prisma.client, { userId }, { name, site: siteOf(name), version: (latest?.version ?? 0) + 1, steps: recipe.data });
     return this.get(userId, name);
   }
 
@@ -90,10 +88,15 @@ export class RecipesService {
     const problems = recipe.success ? recipeProblems(name, recipe.data) : recipe.error.issues.map((i) => `${i.path.join(".") || "recipe"}: ${i.message}`);
     if (!recipe.success || problems.length > 0) throw new BadRequestException(`The proposed fix is not a valid recipe: ${problems.join("; ")}`);
     await this.prisma.client.$transaction([
-      this.prisma.client.siteRecipe.create({
-        data: { userId, name, site: siteOf(name), version: latest.version + 1, steps: recipe.data, lastVerifiedAt: latest.proposedAt, taughtInRunId: latest.proposedInRunId },
+      recipeResources.create(this.prisma.client, { userId }, {
+        name,
+        site: siteOf(name),
+        version: latest.version + 1,
+        steps: recipe.data,
+        lastVerifiedAt: latest.proposedAt,
+        taughtInRunId: latest.proposedInRunId,
       }),
-      this.prisma.client.siteRecipe.update({ where: { siteRecipeId: latest.siteRecipeId }, data: { proposed: Prisma.DbNull, proposedAt: null, proposedInRunId: null } }),
+      recipeResources.update(this.prisma.client, { userId }, latest.siteRecipeId, { proposed: Prisma.DbNull, proposedAt: null, proposedInRunId: null }),
     ]);
     return this.get(userId, name);
   }
@@ -101,12 +104,12 @@ export class RecipesService {
   /** M11-T3: the proposed fix, discarded; the next breakage may propose another. */
   async discardFix(userId: string, name: string): Promise<RecipeDetailView> {
     const latest = await this.latestWithFix(userId, name);
-    await this.prisma.client.siteRecipe.update({ where: { siteRecipeId: latest.siteRecipeId }, data: { proposed: Prisma.DbNull, proposedAt: null, proposedInRunId: null } });
+    await recipeResources.update(this.prisma.client, { userId }, latest.siteRecipeId, { proposed: Prisma.DbNull, proposedAt: null, proposedInRunId: null });
     return this.get(userId, name);
   }
 
   private async latestWithFix(userId: string, name: string): Promise<SiteRecipe> {
-    const latest = await this.prisma.client.siteRecipe.findFirst({ where: { userId, name }, orderBy: { version: "desc" } });
+    const latest = await recipeResources.latest(this.prisma.client, { userId }, name);
     if (!latest) throw new NotFoundException();
     if (latest.proposed === null) throw new BadRequestException(`${name} v${latest.version} has no proposed fix`);
     return latest;
@@ -139,7 +142,7 @@ export class RecipesService {
    */
   async try(userId: string, rawName: string, body: TryRecipeRequest): Promise<TeachStartedView> {
     const name = checkedName(rawName);
-    const latest = await this.prisma.client.siteRecipe.findFirst({ where: { userId, name }, orderBy: { version: "desc" } });
+    const latest = await recipeResources.latest(this.prisma.client, { userId }, name);
     if (!latest) throw new NotFoundException(`There is no recipe ${name}`);
     const pipelineName = `Try ${name}`;
     const source = JSON.stringify({

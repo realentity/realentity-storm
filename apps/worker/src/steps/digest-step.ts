@@ -1,5 +1,5 @@
 import { shownPipeline } from "@realentity/storm-shared";
-import { llmSpendSince, PIPELINE_SHOWN, type PrismaClient } from "@realentity/storm-db";
+import { llmSpendSince, PIPELINE_SHOWN, recipes as recipeResources, type PrismaClient } from "@realentity/storm-db";
 import { type StepContext, type StepExecutor } from "../runner/step-executor";
 import { RunControls } from "../runner/run-controls";
 
@@ -128,8 +128,7 @@ export class DigestStep implements StepExecutor {
 
   /** Recipes whose latest version no longer matches its page (M9-T7). */
   private async brokenRecipes(userId: string): Promise<string[]> {
-    const rows = await this.prisma.siteRecipe.findMany({
-      where: { userId },
+    const rows = await recipeResources.list(this.prisma, { userId }, {
       select: { name: true, version: true, brokenAt: true, proposedAt: true },
       orderBy: { version: "desc" },
     });

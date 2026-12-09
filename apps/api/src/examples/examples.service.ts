@@ -8,7 +8,7 @@ import {
   type ServerEnv,
   type SetupView,
 } from "@realentity/storm-shared";
-import { apps as appResources, appTypes, dataItems, Integrations } from "@realentity/storm-db";
+import { apps as appResources, appTypes, dataItems, Integrations, recipes as recipeResources } from "@realentity/storm-db";
 import { setupOf } from "@realentity/storm-steps";
 import { Inject, Injectable, NotFoundException } from "@nestjs/common";
 import { AppUsesService } from "../apps/app-uses.service";
@@ -38,7 +38,7 @@ export class ExamplesService {
     const [credentials, accounts, recipes, google, lastRead] = await Promise.all([
       this.prisma.client.credential.findMany({ where: { userId }, select: { name: true } }),
       this.prisma.client.emailAccount.count({ where: { userId } }),
-      this.prisma.client.siteRecipe.findMany({ where: { userId }, select: { name: true }, distinct: ["name"] }),
+      recipeResources.list(this.prisma.client, { userId }, { select: { name: true }, distinct: ["name"] }),
       // M50-T8: a Google account connected, allowing the calendar.
       this.prisma.client.googleAccount.findFirst({
         where: { userId, status: "CONNECTED", scopes: { has: CALENDAR_SCOPE } },

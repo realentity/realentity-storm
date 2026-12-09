@@ -1,4 +1,4 @@
-import { type SiteRecipe } from "@realentity/storm-db";
+import { recipes as recipeResources, type SiteRecipe } from "@realentity/storm-db";
 import { fillTemplate, recipeProblems, RecipeSchema, siteOf, type Recipe } from "@realentity/storm-steps";
 import { type Page } from "playwright";
 import { readList } from "../browser/recipe-runner";
@@ -67,9 +67,10 @@ export class RecipeFallback {
         outline: await pageOutline(page),
       });
       if (!context.dryRun) {
-        await this.deps.prisma.siteRecipe.update({
-          where: { siteRecipeId: row.siteRecipeId },
-          data: { proposed: recipe, proposedAt: new Date(), proposedInRunId: context.runId },
+        await recipeResources.update(this.deps.prisma, { userId: context.userId }, row.siteRecipeId, {
+          proposed: recipe,
+          proposedAt: new Date(),
+          proposedInRunId: context.runId,
         });
       }
       return recipe;

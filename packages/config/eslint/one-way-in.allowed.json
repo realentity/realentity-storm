@@ -49,15 +49,5 @@
     "packages/db/src/app-lock.ts",
     "packages/db/src/spend.ts",
     "packages/db/src/topic-costs.ts"
-  ],
-  "siteRecipe": [
-    "apps/api/src/builder/builder.service.ts",
-    "apps/api/src/examples/examples.service.ts",
-    "apps/api/src/recipes/recipes.service.ts",
-    "apps/worker/src/jobs/weekly-review.ts",
-    "apps/worker/src/steps/digest-step.ts",
-    "apps/worker/src/steps/recipe-fallback.ts",
-    "apps/worker/src/steps/recipe-steps.ts",
-    "apps/worker/src/steps/teach-step.ts"
   ]
 }
