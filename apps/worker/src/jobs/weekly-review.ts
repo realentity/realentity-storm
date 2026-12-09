@@ -1,4 +1,4 @@
-import { llmCostSince, topicCostsSince, type PrismaClient } from "@realentity/storm-db";
+import { llmCostSince, recipes as recipeResources, topicCostsSince, type PrismaClient } from "@realentity/storm-db";
 import { defaultTimeZone, type TelegramMessage } from "@realentity/storm-shared";
 import { Logger } from "@nestjs/common";
 import { type RunControls } from "../runner/run-controls";
@@ -70,8 +70,7 @@ export class WeeklyReview {
 
   /** Recipes whose latest version has found nothing for a week (M18-T2). */
   private async quietRecipes(userId: string): Promise<string[]> {
-    const rows = await this.prisma.siteRecipe.findMany({
-      where: { userId },
+    const rows = await recipeResources.list(this.prisma, { userId }, {
       select: { name: true, quietToldAt: true, lastItemsAt: true, dateCreated: true },
       orderBy: { version: "desc" },
     });

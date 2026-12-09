@@ -1,4 +1,4 @@
-import { type PrismaClient, type SiteRecipe } from "@realentity/storm-db";
+import { recipes as recipeResources, type PrismaClient, type SiteRecipe } from "@realentity/storm-db";
 import { onSite, recipeProblems, RecipeSchema, siteOf, type Recipe } from "@realentity/storm-steps";
 import { type Page } from "playwright";
 import { type ArtifactOwner } from "../browser/artifact-store";
@@ -23,7 +23,7 @@ interface ExtractInput {
 
 /** The latest version of a recipe, checked; a missing or invalid one fails the step with what to do. */
 export async function latestRecipe(prisma: PrismaClient, userId: string, name: string): Promise<{ row: SiteRecipe; recipe: Recipe }> {
-  const row = await prisma.siteRecipe.findFirst({ where: { userId, name }, orderBy: { version: "desc" } });
+  const row = await recipeResources.latest(prisma, { userId }, name);
   if (!row) throw new Error(`There is no recipe "${name}" yet: teach it or import it on the Recipes page`);
   const parsed = RecipeSchema.safeParse(row.steps);
   const problems = parsed.success ? recipeProblems(name, parsed.data) : parsed.error.issues.map((i) => `${i.path.join(".")}: ${i.message}`);
@@ -108,9 +108,11 @@ export class BrowserExtractStep implements StepExecutor {
       } else if (broken === null) {
         const now = new Date();
         const found = items.length > before;
-        await this.deps.prisma.siteRecipe.update({
-          where: { siteRecipeId: row.siteRecipeId },
-          data: { lastVerifiedAt: now, brokenAt: null, brokenReason: null, ...(found ? { lastItemsAt: now, quietToldAt: null } : {}) },
+        await recipeResources.update(this.deps.prisma, { userId: context.userId }, row.siteRecipeId, {
+          lastVerifiedAt: now,
+          brokenAt: null,
+          brokenReason: null,
+          ...(found ? { lastItemsAt: now, quietToldAt: null } : {}),
         });
         if (!found) await this.quiet(row, now);
       } else {
@@ -150,7 +152,7 @@ export class BrowserExtractStep implements StepExecutor {
   }
 
   private async markBroken(context: StepContext, row: SiteRecipe, reason: string, fixProposed: boolean): Promise<void> {
-    await this.deps.prisma.siteRecipe.update({ where: { siteRecipeId: row.siteRecipeId }, data: { brokenAt: new Date(), brokenReason: reason } });
+    await recipeResources.update(this.deps.prisma, { userId: context.userId }, row.siteRecipeId, { brokenAt: new Date(), brokenReason: reason });
     // Once per breakage: the next failures of the same version say nothing new.
     if (!row.brokenAt) {
       const next = fixProposed
@@ -171,7 +173,7 @@ export class BrowserExtractStep implements StepExecutor {
   private async quiet(row: SiteRecipe, now: Date): Promise<void> {
     const since = row.lastItemsAt ?? row.dateCreated;
     if (row.quietToldAt || now.getTime() - since.getTime() < QUIET_DAYS * DAY_MS) return;
-    await this.deps.prisma.siteRecipe.update({ where: { siteRecipeId: row.siteRecipeId }, data: { quietToldAt: now } });
+    await recipeResources.update(this.deps.prisma, { userId: row.userId }, row.siteRecipeId, { quietToldAt: now });
     const origin = this.deps.appOrigin;
     await this.deps
       .notify?.({

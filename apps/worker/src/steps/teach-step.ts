@@ -1,3 +1,4 @@
+import { recipes as recipeResources } from "@realentity/storm-db";
 import { type LlmClient, type ModelRouter } from "@realentity/storm-llm";
 import { fillTemplate, onSite, recipeProblems, RecipeSchema, siteOf, type Recipe } from "@realentity/storm-steps";
 import { type Page } from "playwright";
@@ -100,7 +101,7 @@ export class BrowserTeachStep implements StepExecutor {
       const { recipe, items } = await this.writer.write(context, page, { name, params, fields, hint, outline });
 
       await page.addStyleTag({ content: `${recipe.item} { outline: 3px solid #f59f00 !important; outline-offset: 2px !important; }` });
-      const latest = await this.deps.prisma.siteRecipe.findFirst({ where: { userId: context.userId, name }, orderBy: { version: "desc" } });
+      const latest = await recipeResources.latest(this.deps.prisma, { userId: context.userId }, name);
       const version = (latest?.version ?? 0) + 1;
       const first = items[0]?.[recipe.key] ?? "";
       await context.attention.needMe(
@@ -109,8 +110,13 @@ export class BrowserTeachStep implements StepExecutor {
       );
 
       if (context.dryRun) return { recipe: name, version: null, url: page.url(), items: items.slice(0, SAMPLE) };
-      await this.deps.prisma.siteRecipe.create({
-        data: { userId: context.userId, name, site, version, steps: recipe, lastVerifiedAt: new Date(), taughtInRunId: context.runId },
+      await recipeResources.create(this.deps.prisma, { userId: context.userId }, {
+        name,
+        site,
+        version,
+        steps: recipe,
+        lastVerifiedAt: new Date(),
+        taughtInRunId: context.runId,
       });
       return { recipe: name, version, url: page.url(), items: items.slice(0, SAMPLE) };
     } catch (error) {

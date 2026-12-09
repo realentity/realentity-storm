@@ -1,6 +1,6 @@
 import { type ExampleLookups } from "./example-lookups";
 import { Prisma, type BuilderChat, type BuilderMessage } from "@realentity/storm-db";
-import { apps as appResources, Integrations, PIPELINE_SHOWN, pipelines as pipelineResources } from "@realentity/storm-db";
+import { apps as appResources, Integrations, PIPELINE_SHOWN, pipelines as pipelineResources, recipes as recipeResources } from "@realentity/storm-db";
 import { hasCost, ModelRouter, type ChatMessage, type LlmChat, type LlmUsage } from "@realentity/storm-llm";
 import {
   definitionToSource,
@@ -630,7 +630,7 @@ export class BuilderService {
 
   /** The recipes browser.extract can use (latest versions), as the builder sees them in the user's message. */
   private async recipesBlock(userId: string): Promise<string> {
-    const rows = await this.prisma.client.siteRecipe.findMany({ where: { userId }, orderBy: [{ name: "asc" }, { version: "desc" }] });
+    const rows = await recipeResources.list(this.prisma.client, { userId }, { orderBy: [{ name: "asc" }, { version: "desc" }] });
     const lines: string[] = [];
     for (const row of rows) {
       if (lines.some((line) => line.startsWith(`- ${row.name} `))) continue;
