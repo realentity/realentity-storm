@@ -39,14 +39,14 @@ describe("setupOf (M67-T7)", () => {
     const task = compiled({
       title: "Clients · Task",
       trigger: { on: "telegram.command", command: "task" },
-      steps: [{ id: "jobs", type: "browser.extract", with: { recipes: ["jobs.example.com/search", "{{setting.board}}"] } }],
+      steps: [{ id: "jobs", type: "browser.extract", with: { recipes: ["jobs_search", "{{setting.board}}"] } }],
     });
     expect(setupOf([inquiries, task])).toEqual([
       { kind: "email", label: 'An email account, for "Inquiries"' },
       { kind: "llm", label: 'The LLM, for "Inquiries"' },
       { kind: "telegram", label: 'Telegram, for "Inquiries", "Task"' },
       // A recipe a setting names isn't known until it is set: its slot asks for it.
-      { kind: "recipe", name: "jobs.example.com/search", label: 'The recipe jobs.example.com/search (Recipes: import or teach), for "Task"' },
+      { kind: "recipe", name: "jobs_search", label: 'The recipe jobs_search (Recipes: import or teach), for "Task"' },
     ]);
   });
 

@@ -113,16 +113,16 @@ title: Jobs with descriptions
 steps:
   - id: search
     type: browser.extract
-    with: { recipes: [jobs.example.com/search], params: { category: net } }
+    with: { recipes: [jobs_search], params: { category: net } }
   - id: fresh
     type: data.save
     with: { items: "{{search.items}}", collection: jobs, key: url }
   - id: more
     type: browser.details
-    with: { recipe: jobs.example.com/search, items: "{{fresh.added}}", maxItems: 30 }
+    with: { recipe: jobs_search, items: "{{fresh.added}}", maxItems: 30 }
 `),
       );
-      expect(errorsOf(compiler.compile(pipeline([{ id: "more", type: "browser.details", with: { recipe: "jobs.example.com/search", items: [], maxItems: 500 } }])))).toEqual([
+      expect(errorsOf(compiler.compile(pipeline([{ id: "more", type: "browser.details", with: { recipe: "jobs_search", items: [], maxItems: 500 } }])))).toEqual([
         expect.stringMatching(/^steps\[0\]\.with\.maxItems: /),
       ]);
     });

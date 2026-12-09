@@ -56,7 +56,7 @@ describe("recipes and job postings", () => {
   /** The agent of the fallback (M11-T3). */
   const chat = new ScriptedChat();
 
-  /** The job board as recipe "jobs.localhost/search" (the port is the fixture server's). */
+  /** The job board as recipe "jobs_search" (the port is the fixture server's). */
   const boardRecipe = (next: Recipe["next"] = { kind: "link", selector: "a.next" }): Recipe => ({
     url: sites.url("jobs", "/search?q={query}"),
     params: { query: { description: "what to search" } },
@@ -112,7 +112,7 @@ describe("recipes and job postings", () => {
   afterEach(async () => {
     await db.client.run.deleteMany();
     await db.client.pipeline.deleteMany();
-    await db.client.siteRecipe.deleteMany();
+    await db.client.recipe.deleteMany();
     await db.client.dataRecord.deleteMany();
     notified.length = 0;
     sites.reset();
@@ -125,10 +125,15 @@ describe("recipes and job postings", () => {
     await db.close();
   });
 
-  const saveRecipe = (recipe: Recipe, version = 1) =>
-    db.client.siteRecipe.create({
-      data: { userId, name: "jobs.localhost/search", site: "jobs.localhost", version, steps: recipe },
+  /** A version of the user's recipe jobs_search, on the job board's site (made the first time). */
+  const saveRecipe = async (recipe: Recipe, version = 1) => {
+    const { recipeId } = await db.client.recipe.upsert({
+      where: { userId_acronym: { userId, acronym: "jobs_search" } },
+      create: { userId, acronym: "jobs_search", title: "Jobs", site: "jobs.localhost" },
+      update: {},
     });
+    return db.client.recipeVersion.create({ data: { recipeId, userId, version, steps: recipe } });
+  };
   const run = async (source: string) => {
     const runId = await runner.start(await createVersion(db.client, userId, source), { trigger: "manual" });
     return { runId, status: await runner.advance(runId) };
@@ -149,7 +154,7 @@ steps:
   - id: search
     type: browser.extract
     with:
-      recipes: [jobs.localhost/search]
+      recipes: [jobs_search]
       params: { query: ${query} }
       timeoutSeconds: ${timeoutSeconds}
 `;
@@ -175,10 +180,10 @@ steps:
           title: job.title,
           company: job.company,
           location: job.location,
-          source: "jobs.localhost/search",
+          source: "jobs_search",
         })),
       );
-      expect((await db.client.siteRecipe.findUniqueOrThrow({ where: { siteRecipeId: recipe.siteRecipeId } })).lastVerifiedAt).not.toBeNull();
+      expect((await db.client.recipeVersion.findUniqueOrThrow({ where: { recipeVersionId: recipe.recipeVersionId } })).lastVerifiedAt).not.toBeNull();
     }
     // Only the latest version runs.
     expect(sites.hits.filter((hit) => hit.startsWith("jobs.localhost /search"))).toHaveLength(7);
@@ -214,7 +219,7 @@ steps:
     await saveRecipe({ ...boardRecipe(), detail: { link: "url", fields: { description: { selector: ".description", required: true }, salary: { selector: ".salary", required: false } } } });
     const source = `${SEARCH()}  - id: more
     type: browser.details
-    with: { recipe: jobs.localhost/search, items: "{{search.items}}", maxItems: 3 }
+    with: { recipe: jobs_search, items: "{{search.items}}", maxItems: 3 }
 `;
     const { runId, status } = await run(source);
     expect(status).toBe("DONE");
@@ -227,7 +232,7 @@ steps:
       title: JOBS[0].title,
       company: JOBS[0].company,
       location: JOBS[0].location,
-      source: "jobs.localhost/search",
+      source: "jobs_search",
       description: `Build ${JOBS[0].title.toLowerCase()} things at ${JOBS[0].company}.`,
       salary: `${JOBS[0].id * 40} EUR`,
     });
@@ -242,7 +247,7 @@ steps:
 steps:
   - id: more
     type: browser.details
-    with: { recipe: jobs.localhost/search, items: ${items}, timeoutSeconds: 5 }
+    with: { recipe: jobs_search, items: ${items}, timeoutSeconds: 5 }
 `;
     const job = sites.url("jobs", `/jobs/${JOBS[1].id}`);
     const offSite = `http://evil.localhost:${new URL(job).port}/jobs/1`;
@@ -261,7 +266,7 @@ steps:
     const changed = await run(details(`[{ url: "${job}" }]`));
     expect(changed.status).toBe("FAILED");
     expect((await db.client.step.findFirstOrThrow({ where: { runId: changed.runId, stepKey: "more" } })).error).toBe(
-      `None of the 1 item page opened has the detail fields of jobs.localhost/search v1 (description), e.g. ${job}: the pages may have changed; edit the recipe's detail section`,
+      `None of the 1 item page opened has the detail fields of jobs_search v1 (description), e.g. ${job}: the pages may have changed; edit the recipe's detail section`,
     );
     expect(await db.client.artifact.count({ where: { runId: changed.runId, kind: "screenshot" } })).toBe(1);
 
@@ -269,7 +274,7 @@ steps:
     await saveRecipe(boardRecipe(), 2);
     const without = await run(details(`[{ url: "${job}" }]`));
     expect((await db.client.step.findFirstOrThrow({ where: { runId: without.runId, stepKey: "more" } })).error).toBe(
-      "Recipe jobs.localhost/search v2 has no detail fields: add a detail section to it on the Recipes page",
+      "Recipe jobs_search v2 has no detail fields: add a detail section to it on the Recipes page",
     );
   });
 
@@ -278,23 +283,23 @@ steps:
     const { runId, status } = await run(SEARCH("cobol"));
     expect(status).toBe("DONE");
     expect(await output(runId, "search")).toEqual({ items: [], pages: 1 });
-    expect((await db.client.siteRecipe.findFirstOrThrow()).brokenAt).toBeNull();
+    expect((await db.client.recipeVersion.findFirstOrThrow()).brokenAt).toBeNull();
   });
 
   it('M18-I2: a recipe that finds only its "no results" page for a week is told once; finding items again clears it', async () => {
     const recipe = await saveRecipe(boardRecipe());
-    const quiet = () => db.client.siteRecipe.findUniqueOrThrow({ where: { siteRecipeId: recipe.siteRecipeId } });
+    const quiet = () => db.client.recipeVersion.findUniqueOrThrow({ where: { recipeVersionId: recipe.recipeVersionId } });
     // Found items 6 days ago: an empty search now is still news to nobody.
-    await db.client.siteRecipe.update({ where: { siteRecipeId: recipe.siteRecipeId }, data: { lastItemsAt: new Date(Date.now() - 6 * 86_400_000) } });
+    await db.client.recipeVersion.update({ where: { recipeVersionId: recipe.recipeVersionId }, data: { lastItemsAt: new Date(Date.now() - 6 * 86_400_000) } });
     expect((await run(SEARCH("cobol"))).status).toBe("DONE");
     expect(notified).toEqual([]);
 
     // Eight days: told once, with the day it last found something; the next empty run says nothing new.
     const last = new Date(Date.now() - 8 * 86_400_000);
-    await db.client.siteRecipe.update({ where: { siteRecipeId: recipe.siteRecipeId }, data: { lastItemsAt: last } });
+    await db.client.recipeVersion.update({ where: { recipeVersionId: recipe.recipeVersionId }, data: { lastItemsAt: last } });
     for (let i = 0; i < 2; i++) expect((await run(SEARCH("cobol"))).status).toBe("DONE");
     expect(notified).toEqual([
-      `Storm: recipe jobs.localhost/search has found nothing since ${last.toISOString().slice(0, 10)}: the site's "no results" page every time. ` +
+      `Storm: recipe jobs_search has found nothing since ${last.toISOString().slice(0, 10)}: the site's "no results" page every time. ` +
         "If the site changed, teach it again on the Recipes page; if there's just nothing new, ignore this.",
     ]);
     expect(await quiet()).toMatchObject({ quietToldAt: expect.any(Date) as unknown, lastItemsAt: last, brokenAt: null });
@@ -313,7 +318,7 @@ steps:
     expect(await output(first.runId, "save")).toMatchObject({ saved: 12, created: 12, changed: [], removed: [] });
     const saved = await db.client.dataRecord.findMany({ where: { collection: "jobs" }, orderBy: { key: "asc" } });
     expect(saved).toHaveLength(12);
-    expect(saved[0].value).toMatchObject({ source: "jobs.localhost/search", company: expect.any(String) as unknown });
+    expect(saved[0].value).toMatchObject({ source: "jobs_search", company: expect.any(String) as unknown });
 
     const second = await run(DAILY);
     expect(second.status).toBe("DONE");
@@ -329,19 +334,19 @@ steps:
       expect(status).toBe("FAILED");
       const step = await db.client.step.findFirstOrThrow({ where: { runId, stepKey: "search" } });
       expect(step.error).toBe(
-        `Recipe jobs.localhost/search v1 no longer matches the page: "article.job" matched nothing on ${sites.url("jobs", "/search?q=net")}`,
+        `Recipe jobs_search v1 no longer matches the page: "article.job" matched nothing on ${sites.url("jobs", "/search?q=net")}`,
       );
       expect(await db.client.artifact.count({ where: { runId, kind: "screenshot" } })).toBe(1);
     }
-    expect(await db.client.siteRecipe.findUniqueOrThrow({ where: { siteRecipeId: recipe.siteRecipeId } })).toMatchObject({
+    expect(await db.client.recipeVersion.findUniqueOrThrow({ where: { recipeVersionId: recipe.recipeVersionId } })).toMatchObject({
       brokenAt: expect.any(Date) as unknown,
       brokenReason: expect.stringContaining('"article.job" matched nothing') as unknown,
     });
-    expect(notified).toEqual([expect.stringContaining("recipe jobs.localhost/search v1 is broken") as unknown]);
+    expect(notified).toEqual([expect.stringContaining("recipe jobs_search v1 is broken") as unknown]);
 
     sites.reset(); // the site is back (or a new version taught): it works and is no longer marked broken
     expect((await run(SEARCH())).status).toBe("DONE");
-    expect((await db.client.siteRecipe.findUniqueOrThrow({ where: { siteRecipeId: recipe.siteRecipeId } })).brokenAt).toBeNull();
+    expect((await db.client.recipeVersion.findUniqueOrThrow({ where: { recipeVersionId: recipe.recipeVersionId } })).brokenAt).toBeNull();
   });
 
   it("a dry run (Try) reads the list but leaves the recipe as it is: not verified, not broken, nobody told, no fallback", async () => {
@@ -350,7 +355,7 @@ steps:
       const runId = await runner.start(await createVersion(db.client, userId, source), { trigger: "manual", dryRun: true });
       return { runId, status: await runner.advance(runId) };
     };
-    const row = () => db.client.siteRecipe.findUniqueOrThrow({ where: { siteRecipeId: recipe.siteRecipeId } });
+    const row = () => db.client.recipeVersion.findUniqueOrThrow({ where: { recipeVersionId: recipe.recipeVersionId } });
 
     const works = await dry(SEARCH());
     expect(works.status).toBe("DONE");
@@ -363,7 +368,7 @@ steps:
     const fails = await dry(SEARCH("net", 5).replace("      timeoutSeconds:", "      fallback: true\n      timeoutSeconds:"));
     expect(fails.status).toBe("FAILED");
     expect((await db.client.step.findFirstOrThrow({ where: { runId: fails.runId, stepKey: "search" } })).error).toBe(
-      `Recipe jobs.localhost/search v1 doesn't match the page: "article.job" matched nothing on ${sites.url("jobs", "/search?q=net")}`,
+      `Recipe jobs_search v1 doesn't match the page: "article.job" matched nothing on ${sites.url("jobs", "/search?q=net")}`,
     );
     expect(await db.client.artifact.count({ where: { runId: fails.runId, kind: "screenshot" } })).toBe(1);
     expect(await row()).toMatchObject({ brokenAt: null, proposed: null, lastVerifiedAt: null });
@@ -402,9 +407,9 @@ steps:
     expect(sites.hits.every((hit) => hit.startsWith("jobs.localhost "))).toBe(true);
 
     // A proposal on the broken version, not a version: runs keep v1 until the user approves it.
-    const row = await db.client.siteRecipe.findUniqueOrThrow({ where: { siteRecipeId: recipe.siteRecipeId } });
+    const row = await db.client.recipeVersion.findUniqueOrThrow({ where: { recipeVersionId: recipe.recipeVersionId } });
     expect(row).toMatchObject({ brokenAt: expect.any(Date) as unknown, proposedInRunId: runId, proposed: expect.objectContaining({ item: "li.posting-card" }) as unknown });
-    expect(await db.client.siteRecipe.count()).toBe(1);
+    expect(await db.client.recipeVersion.count()).toBe(1);
     expect(notified).toEqual([expect.stringContaining("The agent found a fix: approve it on the Recipes page") as unknown]);
 
     // The next run reads with the waiting fix: no agent, no LLM.
@@ -417,7 +422,7 @@ steps:
 
   it("a recipe that would leave its site, or no recipe at all, fails before opening anything", async () => {
     expect((await run(SEARCH())).status).toBe("FAILED");
-    expect((await db.client.step.findFirstOrThrow()).error).toContain('There is no recipe "jobs.localhost/search" yet');
+    expect((await db.client.step.findFirstOrThrow()).error).toContain('There is no recipe "jobs_search" yet');
     await db.client.run.deleteMany();
     await saveRecipe({ ...boardRecipe(), url: sites.url("app", "/search?q={query}") });
     expect((await run(SEARCH())).status).toBe("FAILED");
@@ -431,7 +436,7 @@ steps:
   - id: teach
     type: browser.teach
     with:
-      recipe: jobs.localhost/search
+      recipe: jobs_search
       url: "${sites.url("jobs", "/search?q=net")}"
       params: { query: net }
       fields: [url, title, company, location]
@@ -463,8 +468,8 @@ steps:
       const runId = await runner.start(await createVersion(db.client, userId, TEACH()), { trigger: "manual" });
       const advancing = runner.advance(runId);
 
-      await continueTakeover(runId, /^Teach jobs.localhost\/search: show the list to read/);
-      await continueTakeover(runId, /^jobs.localhost\/search: 5 items read on this page \(outlined\).*Continue saves it as v2/);
+      await continueTakeover(runId, /^Teach jobs_search: show the list to read/);
+      await continueTakeover(runId, /^jobs_search: 5 items read on this page \(outlined\).*Continue saves it as v2/);
       expect(await advancing).toBe("DONE");
 
       // The LLM read the page's outline; its first proposal matched nothing and went back with what failed.
@@ -476,14 +481,46 @@ steps:
       expect(llm.cached[0]).toContain('<article.job data-id="100">');
       expect(llm.cached[1]).toBe(llm.cached[0]);
 
-      const saved = await db.client.siteRecipe.findFirstOrThrow({ where: { version: 2 } });
-      expect(saved).toMatchObject({ name: "jobs.localhost/search", site: "jobs.localhost", taughtInRunId: runId });
+      const saved = await db.client.recipeVersion.findFirstOrThrow({ where: { version: 2 }, include: { recipe: true } });
+      expect(saved).toMatchObject({ taughtInRunId: runId, recipe: { acronym: "jobs_search", site: "jobs.localhost" } });
       expect((saved.steps as Recipe).item).toBe("article.job");
-      expect(await output(runId, "teach")).toMatchObject({ recipe: "jobs.localhost/search", version: 2, items: expect.any(Array) as unknown });
+      expect(await output(runId, "teach")).toMatchObject({ recipe: "jobs_search", version: 2, items: expect.any(Array) as unknown });
       expect(((await output(runId, "teach")).items as unknown[]).length).toBe(5);
       // The taught recipe reads the whole list.
       const { runId: searchRun } = await run(SEARCH());
       expect(((await output(searchRun, "search")).items as unknown[]).length).toBe(12);
+    });
+
+    it("M74-T6c2: teaching a recipe the user hasn't got makes it, titled as asked, reading the site of its address", async () => {
+      llm = new ScriptedLlm([proposal("article.job")]);
+      const source = TEACH().replace("      recipe: jobs_search\n", "      recipe: jobs_search\n      title: Job board\n");
+      const runId = await runner.start(await createVersion(db.client, userId, source), { trigger: "manual" });
+      const advancing = runner.advance(runId);
+      await continueTakeover(runId, /show the list/);
+      await continueTakeover(runId, /Continue saves it as v1/);
+      expect(await advancing).toBe("DONE");
+      expect(await db.client.recipe.findFirstOrThrow({ include: { versions: true } })).toMatchObject({
+        acronym: "jobs_search",
+        title: "Job board",
+        site: "jobs.localhost",
+        versions: [expect.objectContaining({ version: 1, taughtInRunId: runId }) as unknown],
+      });
+    });
+
+    it("M74-T6c2: a recipe of that acronym made on another site meanwhile is not taught over: Continue refuses it", async () => {
+      llm = new ScriptedLlm([proposal("article.job")]);
+      const runId = await runner.start(await createVersion(db.client, userId, TEACH()), { trigger: "manual" });
+      const advancing = runner.advance(runId);
+      await continueTakeover(runId, /show the list/);
+      // While the user looks at the outlined items, the acronym is taken for another site (an import).
+      const other = await db.client.recipe.create({ data: { userId, acronym: "jobs_search", title: "Other", site: "other.example" } });
+      await continueTakeover(runId, /Continue saves it as v1/);
+      expect(await advancing).toBe("FAILED");
+      const step = await db.client.step.findFirstOrThrow({ where: { runId, stepKey: "teach" } });
+      expect(step.error).toContain("The recipe jobs_search reads other.example now, not jobs.localhost");
+      expect(await db.client.recipe.findMany({ include: { versions: true } })).toEqual([
+        expect.objectContaining({ recipeId: other.recipeId, site: "other.example", versions: [] }),
+      ]);
     });
 
     it("a fix that fails the same way ends it, without the third call", async () => {
@@ -504,7 +541,7 @@ steps:
       await continueTakeover(runId, /show the list/);
       await continueTakeover(runId, /Continue saves it as v1/, "ABORTED");
       expect(await advancing).toBe("ABORTED");
-      expect(await db.client.siteRecipe.count()).toBe(0);
+      expect(await db.client.recipe.count()).toBe(0);
     });
   });
 });

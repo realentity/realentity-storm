@@ -47,8 +47,8 @@ describe("examples/apps/tenders.yaml", () => {
     });
     const portal = new Counting("browser.extract", () => ({
       items: [
-        { url: "https://tenders.example/t/1", title: "City portal rebuild", buyer: "City of Example", deadline: "15 Dec 2026", budget: "€ 120 000", summary: "A new web portal.", source: "tenders.example/search" },
-        { url: "https://tenders.example/t/2", title: "Office printers", buyer: "Ministry", summary: "500 printers.", source: "tenders.example/search" },
+        { url: "https://tenders.example/t/1", title: "City portal rebuild", buyer: "City of Example", deadline: "15 Dec 2026", budget: "€ 120 000", summary: "A new web portal.", source: "tenders_search" },
+        { url: "https://tenders.example/t/2", title: "Office printers", buyer: "Ministry", summary: "500 printers.", source: "tenders_search" },
       ],
       pages: 1,
     }));

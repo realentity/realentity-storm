@@ -11,7 +11,7 @@ app:
     Open tenders and grant calls from a portal and a feed, the new ones scored against your profile; you pick
     the ones to apply to, their forms are filled from your profile, and you press the final button.
   setup:
-    - { kind: recipe, name: tenders.example/search, label: "The portal's recipe, tenders.example/search (Recipes: import or teach)" }
+    - { kind: recipe, name: tenders_search, label: "The portal's recipe, tenders_search (Recipes: import or teach)" }
     - { kind: llm, label: "The LLM, to score the calls and fill the forms" }
     - { kind: entities, type: profile, label: "What you do and what you look for (Profile)" }
 types:
@@ -73,8 +73,8 @@ pages:
 
 pipelines:
   tenders:
-    # Every working day at 07:00, the Tenders App's sources: the portal's open calls (its recipe, as
-    # "tenders.example/search": set the categories here) and a feed of grant calls; only the ones not kept before, each
+    # Every working day at 07:00, the Tenders App's sources: the portal's open calls (its recipe, by the acronym
+    # "tenders_search": set the categories here) and a feed of grant calls; only the ones not kept before, each
     # scored 0 to 100 against your Profile and kept as a Tender. The ones scored 50 or more come to you: pick the ones
     # to apply to. Each one's form is found and read, its values proposed from your profile (Settings) and your stored
     # document "company_profile" (browser.mapForm, which sends nothing), and waits at the gate field by field; approved,
@@ -91,7 +91,7 @@ pipelines:
       - id: portal
         type: browser.extract
         with:
-          recipes: [tenders.example/search]
+          recipes: [tenders_search]
           params: { category: [software, consulting] }
           maxItems: 200
       - id: feed

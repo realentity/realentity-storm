@@ -428,16 +428,15 @@ export const api = {
   },
   recipes: {
     list: () => request<RecipeSummaryView[]>("GET", "/recipes"),
-    /** `name` is "<site>/<what>", the two path segments. */
-    get: (name: string) => request<RecipeDetailView>("GET", `/recipes/${name.split("/").map(encodeURIComponent).join("/")}`),
+    /** M74-T6c2: a recipe by its acronym. */
+    get: (acronym: string) => request<RecipeDetailView>("GET", `/recipes/${encodeURIComponent(acronym)}`),
     import: (body: ImportRecipeRequest) => request<RecipeDetailView>("POST", "/recipes", body),
     teach: (body: TeachRecipeRequest) => request<TeachStartedView>("POST", "/recipes/teach", body),
     /** A dry run with the latest version: it reads the list and changes nothing. */
-    try: (name: string, body: Partial<TryRecipeRequest>) =>
-      request<TeachStartedView>("POST", `/recipes/${name.split("/").map(encodeURIComponent).join("/")}/try`, body),
+    try: (acronym: string, body: Partial<TryRecipeRequest>) => request<TeachStartedView>("POST", `/recipes/${encodeURIComponent(acronym)}/try`, body),
     /** M11-T3: the agent's fix for the broken latest version, approved (the next version) or discarded. */
-    approveFix: (name: string) => request<RecipeDetailView>("POST", `/recipes/${name.split("/").map(encodeURIComponent).join("/")}/fix`),
-    discardFix: (name: string) => request<RecipeDetailView>("DELETE", `/recipes/${name.split("/").map(encodeURIComponent).join("/")}/fix`),
+    approveFix: (acronym: string) => request<RecipeDetailView>("POST", `/recipes/${encodeURIComponent(acronym)}/fix`),
+    discardFix: (acronym: string) => request<RecipeDetailView>("DELETE", `/recipes/${encodeURIComponent(acronym)}/fix`),
   },
   examples: {
     setup: () => request<SetupView>("GET", "/examples/setup"),

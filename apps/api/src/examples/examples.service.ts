@@ -38,7 +38,7 @@ export class ExamplesService {
     const [credentials, accounts, recipes, google, lastRead] = await Promise.all([
       this.prisma.client.credential.findMany({ where: { userId }, select: { name: true } }),
       this.prisma.client.emailAccount.count({ where: { userId } }),
-      recipeResources.list(this.prisma.client, { userId }, { select: { name: true }, distinct: ["name"] }),
+      recipeResources.list(this.prisma.client, { userId }),
       // M50-T8: a Google account connected, allowing the calendar.
       this.prisma.client.googleAccount.findFirst({
         where: { userId, status: "CONNECTED", scopes: { has: CALENDAR_SCOPE } },
@@ -62,7 +62,7 @@ export class ExamplesService {
       telegram: Object.keys(await this.integrations.telegram(userId)).length > 0,
       llm: await this.integrations.configured(userId),
       credentials: names,
-      recipes: recipes.map((r) => r.name),
+      recipes: recipes.map((r) => r.acronym),
     };
   }
 

@@ -83,7 +83,7 @@ describe("live view and takeover", () => {
   it("says whether a browser window is on the display: a headed step, or waiting for the user; else the latest screenshot", async () => {
     const pipeline = await db.client.pipeline.create({ data: { userId, name: "Watch", acronym: acronymFromTitle("Watch")! } });
     const steps = [
-      { id: "search", type: "browser.extract", with: { recipes: ["jobs.bg/search"] } },
+      { id: "search", type: "browser.extract", with: { recipes: ["jobs_bg_search"] } },
       { id: "look", type: "browser.open", with: { url: "https://jobs.bg/", headed: true } },
       { id: "quiet", type: "browser.open", with: { url: "https://jobs.bg/" } },
     ];

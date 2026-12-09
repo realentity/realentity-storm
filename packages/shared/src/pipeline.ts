@@ -288,6 +288,8 @@ export interface DefinitionRefs {
   topics?: Record<string, string>;
   /** M74-T6b2: the documents it names (`namedDocuments`), acronym → id, as they were when it was saved. Absent before. */
   documents?: Record<string, string>;
+  /** M74-T6c2: the site recipes it names (`namedRecipes`), acronym → id, as they were when it was saved. Absent before. */
+  recipes?: Record<string, string>;
 }
 
 /** M74-T6a2: the steps that name topics: a list of them (`topics:`), or the one a draft uses (`topic:`). */
@@ -325,6 +327,29 @@ export function namedDocuments(definition: Pick<PipelineDefinition, "steps">): {
   definition.steps.forEach((step, i) => {
     for (const key of DOCUMENT_ONE[step.type] ?? []) add(step.with?.[key], `steps[${i}].with.${key}`);
     for (const key of DOCUMENT_LISTS[step.type] ?? []) {
+      const list: unknown = step.with?.[key];
+      if (Array.isArray(list)) list.forEach((value, j) => add(value, `steps[${i}].with.${key}[${j}]`));
+    }
+  });
+  return named;
+}
+
+/**
+ * M74-T6c2: the steps that read with site recipes, and in which of their inputs (one, or a list of them). browser.teach
+ * isn't one: it makes the recipe it names (or its next version), so it names one by acronym when it runs.
+ */
+const RECIPE_ONE: Record<string, string[]> = { "browser.details": ["recipe"] };
+const RECIPE_LISTS: Record<string, string[]> = { "browser.extract": ["recipes"] };
+
+/** M74-T6c2: the site recipes a definition reads with, by acronym, each with where (a template names none yet). */
+export function namedRecipes(definition: Pick<PipelineDefinition, "steps">): { acronym: string; path: string }[] {
+  const named: { acronym: string; path: string }[] = [];
+  const add = (value: unknown, path: string) => {
+    if (typeof value === "string" && !value.includes("{{")) named.push({ acronym: value, path });
+  };
+  definition.steps.forEach((step, i) => {
+    for (const key of RECIPE_ONE[step.type] ?? []) add(step.with?.[key], `steps[${i}].with.${key}`);
+    for (const key of RECIPE_LISTS[step.type] ?? []) {
       const list: unknown = step.with?.[key];
       if (Array.isArray(list)) list.forEach((value, j) => add(value, `steps[${i}].with.${key}[${j}]`));
     }

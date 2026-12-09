@@ -101,7 +101,8 @@ model User {
   settings         UserSetting?
   pipelines        Pipeline[]
   builderChats     BuilderChat[]
-  siteRecipes      SiteRecipe[]
+  recipes          Recipe[]
+  recipeVersions   RecipeVersion[]
   runs             Run[]
   proposals        Proposal[]
   rules            Rule[]
@@ -366,12 +367,31 @@ model BuilderMessage {
   @@map("BuilderMessages")
 }
 
-model SiteRecipe {
-  siteRecipeId    String    @id @default(uuid()) @db.Uuid
+/// A site recipe of the user's (docs/design.md §2.4). M74-T6c2: its identity: a pipeline names it by its acronym
+/// (snake_case, unique among the user's recipes, never changed) and holds its id; its title is for people. Its site is
+/// fixed when it is made (the host of its list's address) and never changed: every version reads only that site. Its
+/// content is its versions: runs use the latest.
+model Recipe {
+  recipeId    String          @id @default(uuid()) @db.Uuid
+  userId      String          @db.Uuid
+  user        User            @relation(fields: [userId], references: [userId], onDelete: Cascade)
+  acronym     String // e.g. "jobs_search"
+  title       String
+  site        String // host, e.g. "jobs.example.com"
+  versions    RecipeVersion[]
+  dateCreated DateTime        @default(now())
+
+  @@unique([userId, acronym])
+  @@map("Recipes")
+}
+
+/// A version of a recipe.
+model RecipeVersion {
+  recipeVersionId String    @id @default(uuid()) @db.Uuid
+  recipeId        String    @db.Uuid
+  recipe          Recipe    @relation(fields: [recipeId], references: [recipeId], onDelete: Cascade)
   userId          String    @db.Uuid
   user            User      @relation(fields: [userId], references: [userId], onDelete: Cascade)
-  site            String // host, e.g. "jobs.bg"
-  name            String // e.g. "jobs.bg/search"
   version         Int
   steps           Json // the recipe (@realentity/storm-steps RecipeSchema): selectors, fields, paging
   // Last run that read items with it (browser.extract or teach mode).
@@ -392,8 +412,8 @@ model SiteRecipe {
   proposedInRunId String?   @db.Uuid
   dateCreated     DateTime  @default(now())
 
-  @@unique([userId, name, version])
-  @@map("SiteRecipes")
+  @@unique([recipeId, version])
+  @@map("RecipeVersions")
 }
 
 // #endregion

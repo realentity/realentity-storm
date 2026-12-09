@@ -145,12 +145,15 @@ describe("notify.digest", () => {
         },
       },
     });
-    const recipe = { userId, site: "dev.bg", steps: {} };
-    await db.client.siteRecipe.createMany({
+    const made = (acronym: string) => db.client.recipe.create({ data: { userId, acronym, title: acronym, site: "dev.bg" } });
+    const search = await made("dev_bg_search");
+    const remote = await made("dev_bg_remote");
+    const recipe = { userId, steps: {} };
+    await db.client.recipeVersion.createMany({
       data: [
-        { ...recipe, name: "dev.bg/search", version: 1, brokenAt: new Date() },
-        { ...recipe, name: "dev.bg/search", version: 2 },
-        { ...recipe, name: "dev.bg/remote", version: 1, brokenAt: new Date(), brokenReason: "nothing matched" },
+        { ...recipe, recipeId: search.recipeId, version: 1, brokenAt: new Date() },
+        { ...recipe, recipeId: search.recipeId, version: 2 },
+        { ...recipe, recipeId: remote.recipeId, version: 1, brokenAt: new Date(), brokenReason: "nothing matched" },
       ],
     });
     try {
@@ -159,10 +162,10 @@ describe("notify.digest", () => {
       expect(text).toContain(
         "Waiting for you: 1 (Jobs · Daily jobs: 1)\n• To pick in Jobs · Daily jobs: 4, best: Senior .NET Developer · Acme (91); Lead .NET Engineer · Gamma (78); Mid .NET Engineer · Beta (62)",
       );
-      // Only the latest version counts: v2 of dev.bg/search replaced the broken v1.
-      expect(text).toContain("Broken recipes: dev.bg/remote v1 (Recipes page)");
+      // Only the latest version counts: v2 of dev_bg_search replaced the broken v1.
+      expect(text).toContain("Broken recipes: dev_bg_remote v1 (Recipes page)");
     } finally {
-      await db.client.siteRecipe.deleteMany();
+      await db.client.recipe.deleteMany();
     }
   });
 });

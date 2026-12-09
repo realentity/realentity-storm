@@ -13,7 +13,7 @@ app:
     a request for a viewing to an agent you added, the viewing in your calendar, and your favorites
     compared.
   setup:
-    - { kind: recipe, name: listings.example/rent, label: "A listing site's recipe, listings.example/rent (Recipes: import or teach)" }
+    - { kind: recipe, name: listings_rent, label: "A listing site's recipe, listings_rent (Recipes: import or teach)" }
     - { kind: entities, type: search, label: "What you look for, added on its page" }
     - { kind: llm, label: "The LLM, to mark and compare listings" }
     - { kind: telegram, label: "Telegram, for new matches and price drops" }
@@ -115,7 +115,7 @@ pipelines:
       - id: search
         type: browser.extract
         with:
-          recipes: [listings.example/rent]
+          recipes: [listings_rent]
           params: { district: [center, north] }
           maxItems: 300
       - id: prices

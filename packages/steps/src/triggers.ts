@@ -161,7 +161,7 @@ function madeUpTriggerData(trigger: Trigger): Record<string, unknown> | null {
     case "recipe.broken":
       return {
         site: trigger.site ?? "example.com",
-        recipe: `${trigger.site ?? "example.com"}/search`,
+        recipe: "example_search",
         version: 1,
         reason: "An example: the list wasn't found (dry run)",
         fixProposed: false,

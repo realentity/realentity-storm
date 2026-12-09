@@ -1,8 +1,18 @@
 import { z } from "zod";
+import { AcronymSchema } from "./app";
 
-export interface RecipeSummaryView {
-  name: string;
+/**
+ * M74-T6c2: a recipe's identity: pipelines name it by its acronym (never changed), people by its title; its site, fixed
+ * when it was made, is the only one any of its versions opens.
+ */
+export interface RecipeIdentityView {
+  recipeId: string;
+  acronym: string;
+  title: string;
   site: string;
+}
+
+export interface RecipeSummaryView extends RecipeIdentityView {
   /** The latest version: the one runs use. */
   version: number;
   lastVerifiedAt: string | null;
@@ -34,21 +44,34 @@ export interface RecipeVersionView {
   dateCreated: string;
 }
 
-export interface RecipeDetailView {
-  name: string;
-  site: string;
+export interface RecipeDetailView extends RecipeIdentityView {
   /** Newest first. */
   versions: RecipeVersionView[];
 }
 
-/** A recipe as YAML or JSON, saved as the next version of `name` (checked like a taught one). */
-export const ImportRecipeSchema = z.object({ name: z.string().trim().min(3).max(100), source: z.string().min(2).max(50_000) }).strict();
+/** M74-T6c2: a new recipe's title, for people. */
+const RecipeTitle = z.string().trim().min(1).max(200);
+
+/**
+ * A recipe as YAML or JSON (checked like a taught one), saved as the next version of the user's recipe of `acronym`
+ * (M74-T6c2; on its site only), else as a new recipe: titled `title`, its acronym as asked or made from the title, its
+ * site the host of its `url`.
+ */
+export const ImportRecipeSchema = z
+  .object({ acronym: AcronymSchema.optional(), title: RecipeTitle.optional(), source: z.string().min(2).max(50_000) })
+  .strict()
+  .refine((body) => body.acronym || body.title, { message: "an acronym (an existing recipe) or a title (a new one)", path: ["title"] });
 export type ImportRecipeRequest = z.infer<typeof ImportRecipeSchema>;
 
-/** Teach mode (docs/design.md §2.4): a run of the "Teach <name>" pipeline, in the live browser. */
+/**
+ * Teach mode (docs/design.md §2.4): a run of the "Teach <acronym>" pipeline, in the live browser. M74-T6c2: the next
+ * version of the user's recipe of `acronym` (on its site only), else a new recipe titled `title` (its acronym as asked or
+ * made from the title) that reads the site of `url`.
+ */
 export const TeachRecipeSchema = z
   .object({
-    name: z.string().trim().min(3).max(100),
+    acronym: AcronymSchema.optional(),
+    title: RecipeTitle.optional(),
     url: z.url({ protocol: /^https?$/ }),
     /** Values in the list's address that become params, e.g. { category: "net" }. */
     params: z.record(z.string().regex(/^[a-z][a-zA-Z0-9]{0,39}$/), z.string().min(1).max(200)).default({}),
@@ -59,7 +82,8 @@ export const TeachRecipeSchema = z
       .optional(),
     hint: z.string().trim().max(1000).optional(),
   })
-  .strict();
+  .strict()
+  .refine((body) => body.acronym || body.title, { message: "an acronym (an existing recipe) or a title (a new one)", path: ["title"] });
 export type TeachRecipeRequest = z.infer<typeof TeachRecipeSchema>;
 
 export interface TeachStartedView {
@@ -68,7 +92,7 @@ export interface TeachStartedView {
 }
 
 /**
- * Try a recipe: a dry run of the "Try <name>" pipeline, browser.extract with its latest version, which reads the list and
+ * Try a recipe: a dry run of the "Try <acronym>" pipeline, browser.extract with its latest version, which reads the list and
  * leaves the recipe as it is (not verified, not broken, nobody told).
  */
 export const TryRecipeSchema = z
