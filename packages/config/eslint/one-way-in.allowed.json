@@ -15,10 +15,6 @@
     "apps/api/src/apps/app-pages.service.ts",
     "apps/worker/src/steps/history-step.ts"
   ],
-  "document": [
-    "apps/api/src/documents/documents.service.ts",
-    "apps/worker/src/browser/document-store.ts"
-  ],
   "emailAccount": [
     "apps/api/src/bindings/bindings.service.ts",
     "apps/api/src/email-accounts/email-accounts.service.ts",

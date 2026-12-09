@@ -1,4 +1,4 @@
-import { Integrations, type Document } from "@realentity/storm-db";
+import { documents as documentResources, Integrations, type Document } from "@realentity/storm-db";
 import { DOCUMENT_NAME_PATTERN, type DocumentView, type ServerEnv } from "@realentity/storm-shared";
 import { BadRequestException, Inject, Injectable, NotFoundException, PayloadTooLargeException } from "@nestjs/common";
 import { createHash, randomUUID } from "node:crypto";
@@ -39,7 +39,7 @@ export class DocumentsService {
   ) {}
 
   async list(userId: string): Promise<DocumentView[]> {
-    const rows = await this.prisma.client.document.findMany({ where: { userId, replacedAt: null }, orderBy: { name: "asc" } });
+    const rows = await documentResources.list(this.prisma.client, { userId }, { where: { replacedAt: null }, orderBy: { name: "asc" } });
     return rows.map(documentView);
   }
 
@@ -61,21 +61,21 @@ export class DocumentsService {
     await writeFile(resolve(root, path), file.buffer, { mode: 0o640 });
     const sha256 = createHash("sha256").update(file.buffer).digest("hex");
     const [, created] = await this.prisma.client.$transaction([
-      this.prisma.client.document.updateMany({ where: { userId, name, replacedAt: null }, data: { replacedAt: new Date() } }),
-      this.prisma.client.document.create({ data: { documentId, userId, name, filename, mime: type.mime, size: file.size, sha256, path } }),
+      documentResources.replace(this.prisma.client, { userId }, name),
+      documentResources.create(this.prisma.client, { userId }, documentId, { name, filename, mime: type.mime, size: file.size, sha256, path }),
     ]);
     return documentView(created);
   }
 
   /** No longer offered to forms; the file stays for proposals approved with it. */
   async remove(userId: string, name: string): Promise<void> {
-    const updated = await this.prisma.client.document.updateMany({ where: { userId, name, replacedAt: null }, data: { replacedAt: new Date() } });
+    const updated = await documentResources.replace(this.prisma.client, { userId }, name);
     if (updated.count === 0) throw new NotFoundException();
   }
 
   /** Any version the user owns: an approved payload may name one that was replaced since. */
   async file(userId: string, documentId: string): Promise<{ stream: ReadStream; mime: string; name: string; size: number }> {
-    const document = await this.prisma.client.document.findFirst({ where: { documentId, userId } });
+    const document = await documentResources.tryGet(this.prisma.client, { userId }, documentId);
     if (!document) throw new NotFoundException();
     const root = resolve(this.env.DOCUMENTS_DIR);
     const path = resolve(root, document.path);
