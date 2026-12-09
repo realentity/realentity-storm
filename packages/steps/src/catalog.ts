@@ -1,7 +1,7 @@
 import { AcronymSchema, CONDITION_OPS, defaultTimeZone, isTimeZone, PipelineRefSchema, TYPE_NAME, type TargetKind } from "@realentity/storm-shared";
 import jsonata from "jsonata";
 import { z } from "zod";
-import { RecipeNameSchema } from "./recipe";
+import { RecipeAcronymSchema } from "./recipe";
 
 /** data.map's expression parses (M29): a mistake shows when the pipeline is saved, not on its first run. */
 function isJsonata(expression: string): boolean {
@@ -1453,15 +1453,15 @@ export const CORE_STEPS: StepDefinition[] = [
     type: "browser.extract",
     description:
       "Reads a list (e.g. job postings) from a site with saved recipes (Recipes page), headless and without an LLM: " +
-      "every page up to the recipe's limit, each item's fields plus `source` (the recipe). A list param runs one " +
+      "every page up to the recipe's limit, each item's fields plus `source` (the recipe's acronym). A list param runs one " +
       "search per value. Read-only. Fails clearly, and marks the recipe broken, when the page no longer matches it; " +
       "with `fallback`, browser.agent finds the list instead and a fixed recipe is proposed for the user to approve, read with now. " +
-      "A site without a recipe can't be read yet: the user teaches it first (Recipes page, Teach); a pipeline may name " +
-      "the recipe it will have (\"<site>/search\").",
+      "Recipes are named by acronym (snake_case); a saved version holds their ids. A site without a recipe can't be read " +
+      "yet: the user teaches it first (Recipes page, Teach); a pipeline may name the recipe it will have (e.g. \"jobs_search\").",
     sideEffect: false,
     saasSafe: false,
     input: z.object({
-      recipes: z.array(RecipeNameSchema).min(1).max(5).describe('saved recipes, e.g. ["jobs.example.com/search"]'),
+      recipes: z.array(RecipeAcronymSchema).min(1).max(5).describe('saved recipes by acronym, e.g. ["jobs_search"]'),
       params: z
         .record(z.string(), z.union([z.string(), z.array(z.string()).min(1).max(10)]))
         .default({})
@@ -1484,7 +1484,7 @@ export const CORE_STEPS: StepDefinition[] = [
     saasSafe: false,
     primary: ["items"],
     input: z.object({
-      recipe: RecipeNameSchema.describe("the saved recipe the items came from, with a `detail` section"),
+      recipe: RecipeAcronymSchema.describe("the saved recipe the items came from (by acronym), with a `detail` section"),
       items: Items.describe('items browser.extract read with it, e.g. "{{fresh.items}}"'),
       maxItems: z.number().int().min(1).max(100).default(20).describe("how many item pages to open at most"),
       timeoutSeconds: z.number().int().min(5).max(120).default(30),
@@ -1500,14 +1500,16 @@ export const CORE_STEPS: StepDefinition[] = [
     description:
       "Makes a recipe for browser.extract, once per site and not in scheduled pipelines (teach mode): opens `url` in the " +
       "live browser; the user brings it to the list to read and press Continue; the LLM proposes a recipe from the page, " +
-      "it is checked on the page (items outlined), and Continue saves it as the next version of `recipe`.",
+      "it is checked on the page (items outlined), and Continue saves it as the next version of `recipe` (by acronym): a new " +
+      "recipe, titled `title`, reads the site of `url` from then on; an existing one only its own site.",
     sideEffect: false,
     llm: true,
     headed: true,
     llmOutput: true,
     saasSafe: false,
     input: z.object({
-      recipe: RecipeNameSchema,
+      recipe: RecipeAcronymSchema,
+      title: z.string().trim().min(1).max(200).optional().describe("a new recipe's title, for people; default: made from its acronym"),
       url: z.url({ protocol: /^https?$/ }),
       params: z
         .record(z.string().regex(/^[a-z][a-zA-Z0-9]{0,39}$/), z.string().min(1).max(200))

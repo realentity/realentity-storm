@@ -1,5 +1,11 @@
-import { recipes as recipeResources, type PrismaClient, type SiteRecipe } from "@realentity/storm-db";
-import { onSite, recipeProblems, RecipeSchema, siteOf, type Recipe } from "@realentity/storm-steps";
+import {
+  recipes as recipeResources,
+  StormRemadeError,
+  type PrismaClient,
+  type Recipe as RecipeRow,
+  type RecipeVersion,
+} from "@realentity/storm-db";
+import { onSite, recipeProblems, RecipeSchema, type Recipe } from "@realentity/storm-steps";
 import { type Page } from "playwright";
 import { type ArtifactOwner } from "../browser/artifact-store";
 import { readList, readPage, RecipeBroken, type Item } from "../browser/recipe-runner";
@@ -21,14 +27,43 @@ interface ExtractInput {
   timeoutSeconds: number;
 }
 
-/** The latest version of a recipe, checked; a missing or invalid one fails the step with what to do. */
-export async function latestRecipe(prisma: PrismaClient, userId: string, name: string): Promise<{ row: SiteRecipe; recipe: Recipe }> {
-  const row = await recipeResources.latest(prisma, { userId }, name);
-  if (!row) throw new Error(`There is no recipe "${name}" yet: teach it or import it on the Recipes page`);
+/** Who runs a step, and the recipes its version holds by id (M74-T6c2). */
+export type RecipesNamed = Pick<StepContext, "userId" | "recipeIds">;
+
+/**
+ * M74-T6c2: the recipe a step names by acronym: the one its version holds by id (one removed and made again since:
+ * StormRemadeError); else, a version from before or one saved before the recipe was there, the user's of that acronym.
+ */
+export async function namedRecipe(prisma: PrismaClient, context: RecipesNamed, acronym: string): Promise<RecipeRow> {
+  const owner = { userId: context.userId };
+  const held = context.recipeIds ?? {};
+  if (Object.hasOwn(held, acronym)) {
+    const recipe = await recipeResources.tryGet(prisma, owner, held[acronym]);
+    if (recipe) return recipe;
+    if (await recipeResources.byAcronym(prisma, owner, acronym)) throw new StormRemadeError(`The recipe "${acronym}"`);
+    throw new Error(`There is no recipe "${acronym}" any more: teach it or import it on the Recipes page, then save the pipeline again`);
+  }
+  const recipe = await recipeResources.byAcronym(prisma, owner, acronym);
+  if (!recipe) throw new Error(`There is no recipe "${acronym}" yet: teach it or import it on the Recipes page`);
+  return recipe;
+}
+
+/**
+ * The latest version of the recipe a step names, checked against the recipe's site; a missing or invalid one fails
+ * the step with what to do.
+ */
+export async function latestRecipe(
+  prisma: PrismaClient,
+  context: RecipesNamed,
+  acronym: string,
+): Promise<{ identity: RecipeRow; row: RecipeVersion; recipe: Recipe }> {
+  const identity = await namedRecipe(prisma, context, acronym);
+  const row = await recipeResources.versions.latest(prisma, { userId: context.userId }, identity.recipeId);
+  if (!row) throw new Error(`The recipe "${acronym}" has no version yet: teach it or import it on the Recipes page`);
   const parsed = RecipeSchema.safeParse(row.steps);
-  const problems = parsed.success ? recipeProblems(name, parsed.data) : parsed.error.issues.map((i) => `${i.path.join(".")}: ${i.message}`);
-  if (!parsed.success || problems.length > 0) throw new Error(`Recipe ${name} v${row.version} is not valid: ${problems.join("; ")}`);
-  return { row, recipe: parsed.data };
+  const problems = parsed.success ? recipeProblems(identity.site, parsed.data) : parsed.error.issues.map((i) => `${i.path.join(".")}: ${i.message}`);
+  if (!parsed.success || problems.length > 0) throw new Error(`Recipe ${acronym} v${row.version} is not valid: ${problems.join("; ")}`);
+  return { identity, row, recipe: parsed.data };
 }
 
 /** Every combination of the params' values: { city: ["Sofia", "Remote"] } → two searches. */
@@ -67,9 +102,10 @@ export class BrowserExtractStep implements StepExecutor {
     let pages = 0;
 
     /** Every search with one recipe, into `items`; a page that no longer matches throws RecipeBroken. */
-    const readAll = async (page: Page, name: string, recipe: Recipe) => {
+    const readAll = async (page: Page, identity: RecipeRow, recipe: Recipe) => {
+      const name = identity.acronym;
       for (const values of combinations) {
-        const result = await readList(page, name, recipe, { values, maxItems: maxItems - items.length, timeout, attention: NO_ATTENTION, delay: this.delay });
+        const result = await readList(page, identity, recipe, { values, maxItems: maxItems - items.length, timeout, attention: NO_ATTENTION, delay: this.delay });
         pages += result.pages;
         for (const item of result.items) {
           const key = `${name} ${item[recipe.key]}`;
@@ -82,16 +118,16 @@ export class BrowserExtractStep implements StepExecutor {
     };
 
     for (const name of recipes) {
-      const { row, recipe } = await latestRecipe(this.deps.prisma, context.userId, name);
+      const { identity, row, recipe } = await latestRecipe(this.deps.prisma, context, name);
       const before = items.length;
-      const storageState = await this.deps.sessions.load(context.userId, siteOf(name));
+      const storageState = await this.deps.sessions.load(context.userId, identity.site);
       const lease = await this.deps.pool.lease(false, { storageState, acceptDownloads: false });
       let broken: string | null = null;
       try {
         const page = await lease.context.newPage();
         page.setDefaultTimeout(timeout);
         try {
-          await readAll(page, name, recipe);
+          await readAll(page, identity, recipe);
         } catch (error) {
           if (!(error instanceof RecipeBroken)) throw error;
           await this.screenshot(page, context).catch(() => undefined);
@@ -108,37 +144,37 @@ export class BrowserExtractStep implements StepExecutor {
       } else if (broken === null) {
         const now = new Date();
         const found = items.length > before;
-        await recipeResources.update(this.deps.prisma, { userId: context.userId }, row.siteRecipeId, {
+        await recipeResources.versions.update(this.deps.prisma, { userId: context.userId }, row.recipeVersionId, {
           lastVerifiedAt: now,
           brokenAt: null,
           brokenReason: null,
           ...(found ? { lastItemsAt: now, quietToldAt: null } : {}),
         });
-        if (!found) await this.quiet(row, now);
+        if (!found) await this.quiet(identity, row, now);
       } else {
         const failed = `Recipe ${name} v${row.version} no longer matches the page: ${broken}`;
         if (!fallback || !this.fallback) {
-          await this.markBroken(context, row, broken, false);
+          await this.markBroken(context, identity, row, broken, false);
           throw new Error(failed);
         }
         if (await context.budgetStops?.()) {
-          await this.markBroken(context, row, broken, false);
+          await this.markBroken(context, identity, row, broken, false);
           throw new Error(`${failed}. The fallback needs the LLM, and the monthly budget is reached`);
         }
         let fixed: Recipe;
         try {
-          fixed = await this.fallback.fix(context, row, recipe, combinations[0] ?? {}, timeout);
+          fixed = await this.fallback.fix(context, identity, row, recipe, combinations[0] ?? {}, timeout);
         } catch (error) {
           if (error instanceof RunStopped) throw error;
-          await this.markBroken(context, row, broken, false);
+          await this.markBroken(context, identity, row, broken, false);
           throw new Error(`${failed}. The fallback found no fix: ${error instanceof Error ? error.message : String(error)}`);
         }
-        await this.markBroken(context, row, broken, true);
+        await this.markBroken(context, identity, row, broken, true);
         const again = await this.deps.pool.lease(false, { storageState, acceptDownloads: false });
         try {
           const page = await again.context.newPage();
           page.setDefaultTimeout(timeout);
-          await readAll(page, name, fixed);
+          await readAll(page, identity, fixed);
         } catch (error) {
           if (!(error instanceof RecipeBroken)) throw error;
           throw new Error(`${failed}. The proposed fix didn't read every search either: ${error.message}`);
@@ -151,8 +187,8 @@ export class BrowserExtractStep implements StepExecutor {
     return { items, pages };
   }
 
-  private async markBroken(context: StepContext, row: SiteRecipe, reason: string, fixProposed: boolean): Promise<void> {
-    await recipeResources.update(this.deps.prisma, { userId: context.userId }, row.siteRecipeId, { brokenAt: new Date(), brokenReason: reason });
+  private async markBroken(context: StepContext, identity: RecipeRow, row: RecipeVersion, reason: string, fixProposed: boolean): Promise<void> {
+    await recipeResources.versions.update(this.deps.prisma, { userId: context.userId }, row.recipeVersionId, { brokenAt: new Date(), brokenReason: reason });
     // Once per breakage: the next failures of the same version say nothing new.
     if (!row.brokenAt) {
       const next = fixProposed
@@ -161,26 +197,26 @@ export class BrowserExtractStep implements StepExecutor {
       const origin = this.deps.appOrigin;
       await this.deps
         .notify?.({
-          text: `Storm: recipe ${row.name} v${row.version} is broken: ${reason}. ${next}`,
-          buttons: origin ? [[{ text: "Open the recipe", url: `${origin}/recipes/${row.name}` }]] : [],
+          text: `Storm: recipe ${identity.acronym} v${row.version} is broken: ${reason}. ${next}`,
+          buttons: origin ? [[{ text: "Open the recipe", url: `${origin}/recipes/${identity.acronym}` }]] : [],
         })
         .catch(() => undefined);
-      await context.emit?.("recipe.broken", { site: row.site, recipe: row.name, version: row.version, reason, fixProposed });
+      await context.emit?.("recipe.broken", { site: identity.site, recipe: identity.acronym, version: row.version, reason, fixProposed });
     }
   }
 
   /** Nothing found for QUIET_DAYS (since it last found items, or was saved): told once, until it finds items again. */
-  private async quiet(row: SiteRecipe, now: Date): Promise<void> {
+  private async quiet(identity: RecipeRow, row: RecipeVersion, now: Date): Promise<void> {
     const since = row.lastItemsAt ?? row.dateCreated;
     if (row.quietToldAt || now.getTime() - since.getTime() < QUIET_DAYS * DAY_MS) return;
-    await recipeResources.update(this.deps.prisma, { userId: row.userId }, row.siteRecipeId, { quietToldAt: now });
+    await recipeResources.versions.update(this.deps.prisma, { userId: row.userId }, row.recipeVersionId, { quietToldAt: now });
     const origin = this.deps.appOrigin;
     await this.deps
       .notify?.({
         text:
-          `Storm: recipe ${row.name} has found nothing since ${since.toISOString().slice(0, 10)}: the site's "no results" page every time. ` +
+          `Storm: recipe ${identity.acronym} has found nothing since ${since.toISOString().slice(0, 10)}: the site's "no results" page every time. ` +
           "If the site changed, teach it again on the Recipes page; if there's just nothing new, ignore this.",
-        buttons: origin ? [[{ text: "Open the recipe", url: `${origin}/recipes/${row.name}` }]] : [],
+        buttons: origin ? [[{ text: "Open the recipe", url: `${origin}/recipes/${identity.acronym}` }]] : [],
       })
       .catch(() => undefined);
   }
@@ -224,10 +260,10 @@ export class BrowserDetailsStep implements StepExecutor {
 
   async execute(input: Record<string, unknown>, context: StepContext): Promise<unknown> {
     const { recipe: name, items, maxItems, timeoutSeconds } = input as unknown as DetailsInput;
-    const { row, recipe } = await latestRecipe(this.deps.prisma, context.userId, name);
+    const { identity, row, recipe } = await latestRecipe(this.deps.prisma, context, name);
     const detail = recipe.detail;
     if (!detail) throw new Error(`Recipe ${name} v${row.version} has no detail fields: add a detail section to it on the Recipes page`);
-    const site = siteOf(name);
+    const site = identity.site;
     const required = Object.entries(detail.fields)
       .filter(([, field]) => field.required)
       .map(([field]) => field);

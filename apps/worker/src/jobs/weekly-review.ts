@@ -70,14 +70,9 @@ export class WeeklyReview {
 
   /** Recipes whose latest version has found nothing for a week (M18-T2). */
   private async quietRecipes(userId: string): Promise<string[]> {
-    const rows = await recipeResources.list(this.prisma, { userId }, {
-      select: { name: true, quietToldAt: true, lastItemsAt: true, dateCreated: true },
-      orderBy: { version: "desc" },
-    });
-    const latest = new Map<string, (typeof rows)[number]>();
-    for (const row of rows) if (!latest.has(row.name)) latest.set(row.name, row);
-    return [...latest.values()]
-      .filter((row) => row.quietToldAt)
-      .map((row) => `${row.name} (nothing since ${(row.lastItemsAt ?? row.dateCreated).toISOString().slice(0, 10)})`);
+    const rows = await recipeResources.list(this.prisma, { userId });
+    return rows
+      .filter(({ latest }) => latest?.quietToldAt)
+      .map(({ acronym, latest }) => `${acronym} (nothing since ${(latest!.lastItemsAt ?? latest!.dateCreated).toISOString().slice(0, 10)})`);
   }
 }

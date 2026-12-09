@@ -279,7 +279,7 @@ trigger: { schedule: "0 10 * * *", tz: Europe/Sofia }
 steps:
   - id: list
     type: browser.extract
-    with: { recipes: [shop.example/hdd], maxItems: 100 }
+    with: { recipes: [shop_hdd], maxItems: 100 }
   - id: prices
     type: data.history
     with: { items: "{{list.items}}", collection: prices, key: url, value: price }

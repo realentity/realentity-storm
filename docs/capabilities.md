@@ -607,7 +607,7 @@ steps:
 | `manual` (default) | You press Run, or send `/run <name>` on Telegram | — |
 | `{ schedule: "0 8 * * 1-5", tz: Europe/Sofia }` | A five-field cron time, in `tz` (default: the server's time zone) | — |
 | `{ on: run.finished, pipeline: bills, status: [FAILED] }` | The pipeline it names by acronym (held by id once saved: §2) ends a run (default: only `DONE`) | `runId`, `pipeline`, `status`, `summary` (for a failed run, the step and its error), `outputs` |
-| `{ on: recipe.broken, site: jobs.example.com }` | A browser recipe stops matching its site | `site`, `recipe`, `version`, `reason`, `fixProposed` |
+| `{ on: recipe.broken, site: jobs.example.com }` | A browser recipe stops matching its site | `site` (the recipe's), `recipe` (its acronym), `version`, `reason`, `fixProposed` |
 | `{ on: email.classified, label: [interview] }` | An `email.classify` step labels an email | `label`, `reason`, `message` (the email) |
 | `{ on: flow.later }` | Another pipeline's `flow.later` fires | `data`, `key`, `scheduledAt`, `scheduledByRunId` |
 | `{ on: entity.changed, type: job, field: salary, stage: interview }` | An entity of the pipeline's App is added or changed, by another pipeline or by you (`field`: only changes of it; `stage`: only a move into it) | `app`, `type`, `key`, `item`, `before` (null when added), `changed` (field names), `by`, `stage` (`from`, `to`, or null) |
@@ -1384,15 +1384,18 @@ the recipe's limit. A list value in `params` runs one search per value. When the
 matches, the step fails clearly and marks the recipe broken (event `recipe.broken`). With `fallback: true`,
 `browser.agent` finds the list instead, a fixed recipe is proposed for you to approve, and the run continues with it.
 In a dry run (a recipe's **Try**, or Try in the pipeline editor) it reads the same but leaves the recipe as it is: not
-marked as working or broken, nobody told, no `recipe.broken`, no fallback.
-- In: `recipes` (1–5), `params`, `maxItems` [200], `fallback` [false], `timeoutSeconds` [30].
-- Out: `items` (the recipe's fields plus `source`), `pages`.
+marked as working or broken, nobody told, no `recipe.broken`, no fallback. Recipes are named by their **acronym**
+(`jobs_search`); a saved version holds their ids, so a recipe removed and made again under the same acronym stops the
+run until the pipeline is saved again. One you haven't taught or imported yet is a warning when the pipeline is saved,
+and is looked up by its acronym when the step runs. Each recipe reads only its own site, set when it was made.
+- In: `recipes` (1–5, acronyms), `params`, `maxItems` [200], `fallback` [false], `timeoutSeconds` [30].
+- Out: `items` (the recipe's fields plus `source`: the recipe's acronym), `pages`.
 
 ```yaml
 - id: search
   type: browser.extract
   with:
-    recipes: [jobs.example.com/search]
+    recipes: [jobs_search]
     params: { category: [javascript, python, back-end-development] }
     maxItems: 500
     fallback: true
@@ -1412,19 +1415,19 @@ description, a listing's floor. Headless, no LLM, at the recipe's pace, on the r
 `data.save` (its `added`) or `data.dedupe` with `againstType`, so only new items are opened (each page once). Items over `maxItems`, without a link, off the site, or
 whose page fails come back as they were. When none of the pages opened has the fields, the item pages changed: the step
 fails saying so (edit the recipe's `detail`). A recipe's **Try** opens the first 5 items' pages too.
-- In: `recipe`, `items`, `maxItems` [20, at most 100], `timeoutSeconds` [30].
+- In: `recipe` (its acronym, held by id like `browser.extract`'s), `items`, `maxItems` [20, at most 100], `timeoutSeconds` [30].
 - Out: `items` (every item given; those opened with the detail fields), `opened`, `found`.
 
 ```yaml
 - id: search
   type: browser.extract
-  with: { recipes: [jobs.example.com/search], params: { category: net } }
+  with: { recipes: [jobs_search], params: { category: net } }
 - id: fresh
   type: data.save
   with: { items: "{{search.items}}", collection: jobs, key: url }
 - id: more
   type: browser.details
-  with: { recipe: jobs.example.com/search, items: "{{fresh.added}}", maxItems: 30 }
+  with: { recipe: jobs_search, items: "{{fresh.added}}", maxItems: 30 }
 ```
 
 The recipe names the field with each item's link (`url` if left out) and the fields to read on its page, new names, not
@@ -1440,16 +1443,19 @@ detail:
 
 #### `browser.teach` 🖥️ 🧠
 Teach mode, used once per site: opens `url` in the live browser, you bring it to the list and press Continue, the LLM
-proposes a recipe, it's checked on the page (items outlined), and Continue saves it as the next version of `recipe`.
-- In: `recipe`, `url`, `params` (values in the address that become params), `fields` [url, title, company, location,
-  posted], `hint`.
+proposes a recipe, it's checked on the page (items outlined), and Continue saves it as the next version of `recipe` (an
+acronym). A recipe you haven't got yet is made then: titled `title` (default: made from the acronym), reading the site of
+`url` (its host, without `www.`) from then on; a recipe's site never changes, so an existing one is taught only on its
+own site.
+- In: `recipe`, `title`, `url`, `params` (values in the address that become params), `fields` [url, title, company,
+  location, posted], `hint`.
 - Out: `recipe`, `version`, `url`, `items`.
 
 ```yaml
 - id: teach
   type: browser.teach
   with:
-    recipe: shop.example/hdd
+    recipe: shop_hdd
     url: https://shop.example/hdd?capacity=8tb
     fields: [url, title, price]
     hint: The product cards, not the "recommended" strip.

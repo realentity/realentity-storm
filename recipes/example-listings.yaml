@@ -1,6 +1,6 @@
 # An example list recipe for browser.extract (docs/design.md §2.4): a listing site's apartments to rent, per district.
 # Used by the Apartments example (pipelines/listings.yaml). Change the address and the selectors to your site's, then
-# import it on the Recipes page as "listings.example/rent" (or change the name in the pipeline too), or teach a recipe
+# import it on the Recipes page with the acronym "listings_rent" (or change the acronym in the pipeline too), or teach a recipe
 # there in the live browser instead. Check the site's terms and robots.txt first, and keep a person's pace: here one
 # page every 2 s, at most 3 pages per district.
 url: https://listings.example/rent/{district}/

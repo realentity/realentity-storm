@@ -28,6 +28,8 @@ export interface StepContext {
   topicIds?: Readonly<Record<string, string>>;
   /** M74-T6b2: the stored documents the version names, acronym → id, as they were when it was saved. */
   documentIds?: Readonly<Record<string, string>>;
+  /** M74-T6c2: the site recipes the version names, acronym → id, as they were when it was saved. */
+  recipeIds?: Readonly<Record<string, string>>;
   /** LLM steps report each call's usage; it is saved on the step (Step.llmUsage), also when the step fails. */
   recordUsage(usage: LlmUsage): void;
   /**

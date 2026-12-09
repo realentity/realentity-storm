@@ -418,11 +418,11 @@ describe("builder chat", () => {
     const started = llm.last.system;
     expect((await db.client.builderChat.findUniqueOrThrow({ where: { builderChatId: chat.chatId } })).system).toBe(started);
 
-    await db.client.siteRecipe.create({
+    const { recipeId } = await db.client.recipe.create({ data: { userId, acronym: "dev_bg_search", title: "dev.bg jobs", site: "dev.bg" } });
+    await db.client.recipeVersion.create({
       data: {
+        recipeId,
         userId,
-        name: "dev.bg/search",
-        site: "dev.bg",
         version: 1,
         steps: {
           url: "https://dev.bg/company/jobs/{category}/",
@@ -437,7 +437,7 @@ describe("builder chat", () => {
       llm.answer(say("Proposing"));
       await send(chat.chatId, "dev.bg");
       expect(userText(llm.last)).toBe(
-        "<saved_recipes>\n- dev.bg/search v1: params category (a dev.bg category); fields url; detail fields salary\n</saved_recipes>\n\ndev.bg",
+        "<saved_recipes>\n- dev_bg_search (\"dev.bg jobs\", dev.bg) v1: params category (a dev.bg category); fields url; detail fields salary\n</saved_recipes>\n\ndev.bg",
       );
       llm.answer(say("Done"));
       await send(chat.chatId, "Thanks");
@@ -449,7 +449,7 @@ describe("builder chat", () => {
       await send(chat.chatId, "Again");
       expect(llm.last.system).toBe("The prompt this chat started with");
     } finally {
-      await db.client.siteRecipe.deleteMany();
+      await db.client.recipe.deleteMany();
     }
   });
 

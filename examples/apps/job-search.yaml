@@ -11,7 +11,7 @@ app:
     New postings from a job board you choose, agencies set aside and the rest scored against what you
     look for, the best told to you; where you are with each, moved on by the employers' emails.
   setup:
-    - { kind: recipe, name: jobs.example.com/search, label: "A job board's recipe, jobs.example.com/search (Recipes: import or teach)" }
+    - { kind: recipe, name: jobs_search, label: "A job board's recipe, jobs_search (Recipes: import or teach)" }
     - { kind: llm, label: "The LLM, to score postings and read replies" }
     - { kind: telegram, label: "Telegram, for the best postings and the replies" }
     - { kind: email, label: "An email account, to read the employers' replies" }
@@ -78,8 +78,8 @@ pages:
 pipelines:
   job_board:
     # Jobs from a job board, in the Job Search App: every weekday morning,
-    # the board's categories read with a recipe (recipes/example-jobs.yaml: import it on the Recipes page as
-    # "jobs.example.com/search", and set the site and the categories here), only the postings not kept before, the agencies
+    # the board's categories read with a recipe (recipes/example-jobs.yaml: import it on the Recipes page with the acronym
+    # "jobs_search", and set the site and the categories here), only the postings not kept before, the agencies
     # set aside as skipped, the rest scored against what you look for (edit `against`; `examples` are your last
     # applications and what came of them: an interview, a rejection, an answer, or none in three weeks) and kept as
     # Jobs. You're told about the ones scored 70 or more. Nothing is sent.
@@ -92,7 +92,7 @@ pipelines:
       - id: search
         type: browser.extract
         with:
-          recipes: [jobs.example.com/search]
+          recipes: [jobs_search]
           params: { category: [back-end, full-stack] }
           maxItems: 300
       - id: fresh

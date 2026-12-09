@@ -630,10 +630,10 @@ export class BuilderService {
 
   /** The recipes browser.extract can use (latest versions), as the builder sees them in the user's message. */
   private async recipesBlock(userId: string): Promise<string> {
-    const rows = await recipeResources.list(this.prisma.client, { userId }, { orderBy: [{ name: "asc" }, { version: "desc" }] });
+    const rows = await recipeResources.list(this.prisma.client, { userId });
     const lines: string[] = [];
-    for (const row of rows) {
-      if (lines.some((line) => line.startsWith(`- ${row.name} `))) continue;
+    for (const { latest: row, ...recipe } of rows) {
+      if (!row) continue;
       const parsed = RecipeSchema.safeParse(row.steps);
       const params = parsed.success
         ? Object.entries(parsed.data.params).map(([name, p]) => `${name}${p.description ? ` (${p.description})` : ""}`)
@@ -641,7 +641,7 @@ export class BuilderService {
       const fields = parsed.success ? Object.keys(parsed.data.fields).join(", ") : "";
       const detail = parsed.success && parsed.data.detail ? `; detail fields ${Object.keys(parsed.data.detail.fields).join(", ")}` : "";
       lines.push(
-        `- ${row.name} v${row.version}: params ${params.join(", ") || "none"}; fields ${fields || "none"}${detail}${row.brokenAt ? "; broken: needs teaching again" : ""}`,
+        `- ${recipe.acronym} ("${recipe.title}", ${recipe.site}) v${row.version}: params ${params.join(", ") || "none"}; fields ${fields || "none"}${detail}${row.brokenAt ? "; broken: needs teaching again" : ""}`,
       );
     }
     return `<saved_recipes>\n${lines.length > 0 ? lines.join("\n") : "none yet"}\n</saved_recipes>`;

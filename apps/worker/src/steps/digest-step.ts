@@ -128,15 +128,10 @@ export class DigestStep implements StepExecutor {
 
   /** Recipes whose latest version no longer matches its page (M9-T7). */
   private async brokenRecipes(userId: string): Promise<string[]> {
-    const rows = await recipeResources.list(this.prisma, { userId }, {
-      select: { name: true, version: true, brokenAt: true, proposedAt: true },
-      orderBy: { version: "desc" },
-    });
-    const latest = new Map<string, (typeof rows)[number]>();
-    for (const row of rows) if (!latest.has(row.name)) latest.set(row.name, row);
-    return [...latest.values()]
-      .filter((row) => row.brokenAt)
-      .map((row) => `${row.name} v${row.version}${row.proposedAt ? " (a fix waits for you)" : ""}`);
+    const rows = await recipeResources.list(this.prisma, { userId });
+    return rows
+      .filter(({ latest }) => latest?.brokenAt)
+      .map(({ acronym, latest }) => `${acronym} v${latest!.version}${latest!.proposedAt ? " (a fix waits for you)" : ""}`);
   }
 }
 
