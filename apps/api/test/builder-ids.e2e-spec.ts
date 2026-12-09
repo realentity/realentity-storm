@@ -2,7 +2,7 @@ import { createPrismaConnection, type PrismaConnection } from "@realentity/storm
 import { type AppDetailView, type BuilderChatView, type CompiledDefinition, type PipelineDetailView } from "@realentity/storm-shared";
 import { NotFoundException } from "@nestjs/common";
 import type request from "supertest";
-import { callTools, planFor, say, ScriptedChat, statePlan, toolResults } from "./support/scripted-chat";
+import { callTools, createAppWith, planFor, say, ScriptedChat, statePlan, toolResults } from "./support/scripted-chat";
 import { AppDraftsService } from "../src/builder/app-drafts.service";
 import { PrismaService } from "../src/database/prisma.service";
 import { createTestApp, type TestApp } from "./support/test-app";
@@ -28,7 +28,8 @@ const FEED = {
 };
 const edit = (part: string, at: string, value: unknown) =>
   callTools({ name: "edit_part", input: { summary: "Renamed", part, edits: [{ op: "set", at, value }] } });
-const proposeApp = (app: unknown, pipelines: unknown[], changes: string | null = null) => callTools({ name: "propose_app", input: { summary: "Books", changes, app, pipelines } });
+/** M74-T7a: a new App and its pipelines, written with the part tools in one call. */
+const proposeApp = (app: unknown, pipelines: unknown[]) => createAppWith(app, pipelines, "Books");
 
 // M72-T10: what a chat's change is a version of, it is by id, never by a name: a rename keeps it, and another App's or
 // pipeline's name is refused, never taken for it.
@@ -241,17 +242,6 @@ describe("the builder's Apps and pipelines, by id (M72-T10)", () => {
       expect(proposed.find((p) => p.name === "Book feed")).toMatchObject({ isNew: true });
     });
 
-    it("an old-style pipeline proposal of a saved App is a pipeline's, not its draft's", async () => {
-      const { app } = await savedWithFeed();
-      const chat = await aboutApp(app.appId);
-      llm.answer(edits("Reading list", [{ op: "add", at: "types.book.fields.year", value: { type: "number" } }]), say("A year."));
-      await send(chat.chatId, "Add the year.");
-      llm.answer(callTools({ name: "propose_pipeline", input: { summary: "Other books", changes: null, pipeline: { ...FEED, title: "Other books" } } }), say("Here."), say("Here."));
-      const answered = await send(chat.chatId, "And other books.");
-      expect(lastMessage(answered).proposal).not.toBeNull();
-      expect(lastMessage(answered).appProposal).toBeNull();
-    });
-
     it("a saved pipeline in the draft isn't removed in the chat", async () => {
       const { app } = await savedWithFeed();
       const chat = await aboutApp(app.appId);
@@ -355,8 +345,6 @@ describe("the builder's Apps and pipelines, by id (M72-T10)", () => {
         createApp(READING, "Reading log"),
         createPipeline(FEED, "Old feed"),
         createPipeline(FEED, null),
-        callTools({ name: "propose_app", input: { summary: "Books", app: READING, pipelines: [] } }),
-        callTools({ name: "propose_pipeline", input: { summary: "The feed", pipeline: FEED } }),
         say("Nothing."),
       );
       const answered = await send((await aboutApp(app.appId)).chatId, "Tidy it.");
@@ -368,8 +356,6 @@ describe("the builder's Apps and pipelines, by id (M72-T10)", () => {
         [true, 'No App "Reading log" here: this chat is about the App "Reading list". Another App is changed in a chat about it.'],
         [true, 'No pipeline "Old feed" in the App "Reading list". Its pipelines: "Book feed". null makes a new one.'],
         [true, '"Book feed" is a pipeline of the App "Reading list" already: to change it, say "changes": "Book feed"; a new one gets another name.'],
-        [true, "propose_app needs { summary, changes, app, pipelines }: say what it writes again in changes: the part's title now, or null for a new part (the title written in it is only its title)"],
-        [true, "propose_pipeline needs { summary, changes, pipeline }: say what it writes again in changes: the part's title now, or null for a new part (the title written in it is only its title)"],
       ]);
       expect(lastMessage(answered).appProposal).toBeNull();
     });

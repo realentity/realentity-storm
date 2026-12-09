@@ -114,10 +114,20 @@ function answer(request: SentRequest) {
     const agreed = texts.map((t) => /\bagreed: propose it(?: as ([^.]+))?/i.exec(t)).filter((m) => m !== null);
     const nameNow = agreed.slice(0, -1).reduce((name, m) => m[1]?.trim() ?? name, named);
     const to = agreed.at(-1)![1]?.trim() ?? nameNow;
-    // Its pipelines keep their titles, in the App by its acronym (its first name's, which a rename keeps).
-    const { pipelines } = chatApp(nameNow, named);
-    const input = { ...chatApp(to, named), pipelines, changes: agreed.length > 1 ? nameNow : null };
-    return Promise.resolve({ content: [{ type: "tool_use", id: "toolu_run_app", name: "propose_app", input }], stopReason: "tool_use", usage });
+    // M74-T7a: with the part tools, each part in a create_part of its own, in one call: new, the App first, then its
+    // pipelines, which join its draft; written again, its pipelines first (by their titles), then the App. They keep their
+    // titles, in the App by its acronym (its first name's, which a rename keeps).
+    const { summary, app, pipelines } = chatApp(to, named);
+    const again = agreed.length > 1;
+    const appUse = { type: "tool_use", id: "toolu_run_app", name: "create_part", input: { summary, kind: "app", changes: again ? nameNow : null, part: app } };
+    const pipelineUses = pipelines.map((part, i) => ({
+      type: "tool_use",
+      id: `toolu_run_pipeline_${i}`,
+      name: "create_part",
+      input: { summary, kind: "pipeline", changes: again ? (part as { title: string }).title : null, part },
+    }));
+    const content = again ? [...pipelineUses, appUse] : [appUse, ...pipelineUses];
+    return Promise.resolve({ content, stopReason: "tool_use", usage });
   }
   // M70-T2: a new idea is said back as a plan first; M72-T3: "weekly, not daily" changes it.
   const weekly = /weekly, not daily/i.test(texts.at(-1) ?? "");

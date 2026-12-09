@@ -8,7 +8,7 @@ import type request from "supertest";
 import { PrismaService } from "../src/database/prisma.service";
 import { PipelinesService } from "../src/pipelines/pipelines.service";
 import { holding, waiting } from "./support/holding";
-import { callTools, planFor, say, ScriptedChat, statePlan } from "./support/scripted-chat";
+import { callTools, createAppWith, planFor, say, ScriptedChat, statePlan, toolResults } from "./support/scripted-chat";
 import { createTestApp, type TestApp } from "./support/test-app";
 import { saveRow } from "./support/type-ids";
 
@@ -36,10 +36,17 @@ const COLLECT = {
     { id: "save", type: "data.save", with: { items: "{{feed.items}}", type: "book" } },
   ],
 };
-const proposeApp = (app: unknown, pipelines: unknown[], summary = "A reading list", changes: string | null = null) =>
-  callTools({ name: "propose_app", input: { summary, changes, app, pipelines } });
-/** M72-T10: the App "Reading list" written again (its name maybe changed). */
-const changeApp = (app: unknown, pipelines: unknown[], summary?: string) => proposeApp(app, pipelines, summary, "Reading list");
+/** M74-T7a: a new App and its pipelines, written with the part tools in one call. */
+const proposeApp = (app: unknown, pipelines: unknown[], summary = "A reading list") => createAppWith(app, pipelines, summary);
+/**
+ * M72-T10: the App "Reading list" written again (its name maybe changed), with pipelines of it that are there written
+ * again too: M74-T7a: each a part of its own, in one call, the pipelines first, then the App.
+ */
+const changeApp = <P extends { title: string }>(app: unknown, pipelines: P[], summary = "A reading list") =>
+  callTools(
+    ...pipelines.map((part) => ({ name: "create_part", input: { summary, kind: "pipeline", changes: part.title, part } })),
+    { name: "create_part", input: { summary, kind: "app", changes: "Reading list", part: app } },
+  );
 
 // M72-T2: an App's draft, stored: one per App, every change a version, Save applies it whole
 describe("App drafts (M72-T2)", () => {
@@ -280,11 +287,19 @@ describe("App drafts (M72-T2)", () => {
     await saveApp(await send((await briefedChat()).chatId, "List my books.")).expect(201);
     const { appId } = await db.client.app.findFirstOrThrow({ where: { userId, name: "Reading list" } });
 
-    const { author, ...fields } = BOOK.fields;
-    const renamed = { ...READING, types: { book: { ...BOOK, fields: { ...fields, writer: author } } } };
+    // M74-T7a: with the part tools, in steps that each hold: the new field, the pipeline moved to it, the old one taken out.
+    const edit = (part: string, edits: object[]) => ({ name: "edit_part", input: { summary: "The writer", part, edits } });
     llm.reset();
-    llm.answer(changeApp(renamed, [{ ...list, steps: [{ ...list.steps[0], with: { type: "book", sort: "writer" } }] }]), say("Renamed."));
+    llm.answer(
+      callTools(
+        edit("Reading list", [{ op: "add", at: "types.book.fields.writer", value: BOOK.fields.author }]),
+        edit("By author", [{ op: "set", at: "steps.books.with.sort", value: "writer" }]),
+        edit("Reading list", [{ op: "remove", at: "types.book.fields.author" }]),
+      ),
+      say("Renamed."),
+    );
     const changed = await send((await newChat({ appId })).chatId, "Call the author the writer.");
+    expect(toolResults(llm.requests[1]).map((r) => r.is_error ?? false)).toEqual([false, false, false]);
     expect(changed.messages.at(-1)!.appProposal).not.toBeNull();
     const saved = await saveApp(changed);
     expect({ status: saved.status, message: (saved.body as { message?: string }).message }).toEqual({ status: 201, message: undefined });

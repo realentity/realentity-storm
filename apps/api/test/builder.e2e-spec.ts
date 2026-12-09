@@ -268,16 +268,6 @@ describe("builder chat", () => {
     expect(saved.plan?.parts).toEqual([{ kind: "pipeline", name: "Recruiter replies", status: "saved" }]);
   });
 
-  it("M72-T3: a chat's brief from before the plan (state_brief) is read as its plan", async () => {
-    const chat = await newChat();
-    llm.first(callTools({ name: "state_brief", input: PLAN }), say("Agreed?"));
-    const briefed = await send(chat.chatId, "I have an idea.");
-    expect(toolResults(llm.last)[0]).toMatchObject({ content: expect.stringContaining("Shown to the user as the plan") as unknown });
-    expect(briefed.plan).toMatchObject({ version: 1, plan: { summary: PLAN.summary } });
-    llm.answer(propose(replies()), say("Proposed."));
-    expect((await send(chat.chatId, "Agreed.")).messages[3].proposal).toMatchObject({ status: "open" });
-  });
-
   it("a change to a pipeline that exists, or to an editor's draft, doesn't wait for an answer to its plan", async () => {
     const pipeline = await createPipeline(replies());
     const chat = await newChat(pipeline.pipelineId);
