@@ -781,6 +781,7 @@ export class PipelineRunner {
       ...(state.definition.refs ? { pipelineIds: state.definition.refs.pipelines } : {}),
       ...(state.definition.refs?.types ? { typeIds: state.definition.refs.types } : {}),
       ...(state.definition.refs?.topics ? { topicIds: state.definition.refs.topics } : {}),
+      ...(state.definition.refs?.documents ? { documentIds: state.definition.refs.documents } : {}),
       recordUsage,
       budgetStops: () => this.controls.budgetStops(state.controlled),
       allowedDomains: [...state.policy.allowedDomains, ...approvedDomains],

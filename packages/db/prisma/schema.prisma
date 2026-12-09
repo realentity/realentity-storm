@@ -110,6 +110,7 @@ model User {
   modelSettings    ModelSetting[]
   artifacts        Artifact[]
   documents        Document[]
+  documentFiles    DocumentFile[]
   mailCursors      MailCursor[]
   reflections      Reflection[]
   suggestions      PipelineSuggestion[]
@@ -722,25 +723,42 @@ model ModelSetting {
 
 // #region Jobs
 
-/// A file of the user's that application forms may attach (their CV, a cover letter), under DOCUMENTS_DIR. Uploading one
-/// with the same name replaces it: the old row keeps its file (an approved payload names it by id and SHA-256) and
-/// gets replacedAt.
+/// A document of the user's that application forms may attach (their CV, a cover letter). M74-T6b2: its identity: a
+/// pipeline names it by its acronym (snake_case, unique among the user's documents, never changed) and holds its id; its
+/// title is for people. Its content is its files: the current one is the newest not replaced.
 model Document {
-  documentId  String    @id @default(uuid()) @db.Uuid
-  userId      String    @db.Uuid
-  user        User      @relation(fields: [userId], references: [userId], onDelete: Cascade)
-  name        String // e.g. "cv-main"
-  filename    String // as uploaded, made safe
-  mime        String
-  size        Int
-  sha256      String    @db.VarChar(64)
-  /// Relative to DOCUMENTS_DIR.
-  path        String
-  replacedAt  DateTime?
-  dateCreated DateTime  @default(now())
+  documentId  String         @id @default(uuid()) @db.Uuid
+  userId      String         @db.Uuid
+  user        User           @relation(fields: [userId], references: [userId], onDelete: Cascade)
+  acronym     String // e.g. "cv_main"
+  title       String
+  files       DocumentFile[]
+  dateCreated DateTime       @default(now())
 
-  @@index([userId, name])
+  @@unique([userId, acronym])
   @@map("Documents")
+}
+
+/// A file of a document, under DOCUMENTS_DIR. Uploading a new one replaces the document's current file: the old row
+/// keeps its file (an approved payload names it by id and SHA-256) and gets replacedAt. Removing a document marks its
+/// current file replaced (M74-T6b2).
+model DocumentFile {
+  documentFileId String    @id @default(uuid()) @db.Uuid
+  documentId     String    @db.Uuid
+  document       Document  @relation(fields: [documentId], references: [documentId], onDelete: Cascade)
+  userId         String    @db.Uuid
+  user           User      @relation(fields: [userId], references: [userId], onDelete: Cascade)
+  filename       String // as uploaded, made safe
+  mime           String
+  size           Int
+  sha256         String    @db.VarChar(64)
+  /// Relative to DOCUMENTS_DIR.
+  path           String
+  replacedAt     DateTime?
+  dateCreated    DateTime  @default(now())
+
+  @@index([documentId])
+  @@map("DocumentFiles")
 }
 
 // #endregion

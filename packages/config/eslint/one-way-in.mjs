@@ -31,6 +31,7 @@ export const RESOURCE_TABLES = [
   "topicSource",
   "siteRecipe",
   "document",
+  "documentFile",
   "credential",
   "emailAccount",
   "googleAccount",

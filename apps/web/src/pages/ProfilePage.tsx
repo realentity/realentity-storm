@@ -1,4 +1,4 @@
-import { DOCUMENT_NAME_PATTERN, type DocumentView } from "@realentity/storm-shared";
+import { acronymFromTitle, type DocumentView } from "@realentity/storm-shared";
 import { IconDownload, IconTrash, IconUpload } from "@tabler/icons-react";
 import { useEffect, useState, type FormEvent } from "react";
 import { toast } from "react-toastify";
@@ -11,7 +11,7 @@ import { useAction, useLoad } from "../lib/use-load";
 /**
  * What application forms are filled from (M10, M15): the profile (browser.mapForm proposes every value from it, and
  * nothing it doesn't state), the facts (answers the user gave or approved) and the documents (a pipeline attaches a CV
- * by name; at the gate others can be attached).
+ * by its acronym, M74-T6b2; at the gate others can be attached).
  */
 export function ProfilePage() {
   return (
@@ -70,25 +70,36 @@ function About() {
 
 function Documents() {
   const documents = useLoad(() => api.documents.list(), []);
-  const [name, setName] = useState("cv-main");
+  const [title, setTitle] = useState("");
+  const [acronym, setAcronym] = useState("");
   const [file, setFile] = useState<File | null>(null);
   const upload = useAction();
   const remove = useAction();
-  const nameOk = DOCUMENT_NAME_PATTERN.test(name);
+  const proposed = acronymFromTitle(title) ?? "cv_main";
 
+  // M74-T6b2: a new document: its title, its acronym as chosen or made from the title.
   const submit = async (event: FormEvent) => {
     event.preventDefault();
     if (!file) return;
-    const saved = await upload.run(() => api.documents.upload(name, file));
+    const saved = await upload.run(() => api.documents.upload({ title: title.trim(), ...(acronym.trim() ? { acronym: acronym.trim() } : {}) }, file));
     if (!saved) return;
-    toast.success(`Saved ${saved.name}`);
+    toast.success(`Saved ${saved.title}`);
     setFile(null);
+    setTitle("");
+    setAcronym("");
     (event.target as HTMLFormElement).reset();
+    documents.reload();
+  };
+  // M74-T6b2: a new file for a document (by its acronym): the one before stays for what was approved with it.
+  const replace = async (document: DocumentView, next: File) => {
+    const saved = await upload.run(() => api.documents.upload({ acronym: document.acronym }, next));
+    if (!saved) return;
+    toast.success(`Saved a new file for ${saved.title}`);
     documents.reload();
   };
   const drop = async (document: DocumentView) => {
     const done = await remove.run(async () => {
-      await api.documents.remove(document.name);
+      await api.documents.remove(document.acronym);
       return true;
     });
     if (done) documents.reload();
@@ -102,38 +113,61 @@ function Documents() {
       <div className="card-body">
         <ErrorAlert error={documents.error ?? upload.error ?? remove.error} />
         <form className="row g-2 mb-3" onSubmit={(e) => void submit(e)}>
-          <div className="col-sm-4">
-            <input className={`form-control ${nameOk ? "" : "is-invalid"}`} value={name} onChange={(e) => setName(e.target.value.trim())} aria-label="Document name" />
+          <div className="col-sm-6">
+            <input className="form-control" value={title} onChange={(e) => setTitle(e.target.value)} placeholder="CV (main)" aria-label="Title" required />
           </div>
-          <div className="col-sm-5">
+          <div className="col-sm-6">
+            <input className="form-control" value={acronym} onChange={(e) => setAcronym(e.target.value)} placeholder={proposed} aria-label="Acronym" />
+          </div>
+          <div className="col-sm-8">
             <input type="file" className="form-control" accept=".pdf,.docx,.odt" onChange={(e) => setFile(e.target.files?.[0] ?? null)} aria-label="File" />
           </div>
-          <div className="col-sm-3">
-            <button type="submit" className="btn btn-primary w-100" disabled={!file || !nameOk || upload.busy}>
+          <div className="col-sm-4">
+            <button type="submit" className="btn btn-primary w-100" disabled={!file || !title.trim() || upload.busy}>
               <IconUpload size={16} className="me-1" />
               Upload
             </button>
           </div>
           <div className="form-hint">
-            PDF, DOCX or ODT. A pipeline attaches one by its name (<code>cv: cv-main</code>); the same name again replaces it, and
-            applications approved before keep the file they had.
+            PDF, DOCX or ODT. A pipeline attaches one by its acronym (<code>cv: {acronym.trim() || proposed}</code>), which never changes; a new
+            file for it replaces the one before, and applications approved before keep the file they had.
           </div>
         </form>
         {!documents.data && documents.loading && <Loading />}
-        {documents.data?.length === 0 && <Empty>No documents yet. Upload your CV as cv-main.</Empty>}
+        {documents.data?.length === 0 && <Empty>No documents yet. Upload your CV as cv_main.</Empty>}
         {documents.data && documents.data.length > 0 && (
           <div className="list-group" data-testid="documents">
             {documents.data.map((d) => (
               <div key={d.documentId} className="list-group-item d-flex align-items-center gap-2">
                 <div className="flex-fill overflow-hidden">
-                  <code>{d.name}</code> <span className="text-truncate">{d.filename}</span>
-                  <div className="small text-secondary">
-                    {Math.ceil(d.size / 1024)} KB · {formatDateTime(d.dateCreated)}
-                  </div>
+                  <strong>{d.title}</strong> <code data-testid="document-acronym">{d.acronym}</code>{" "}
+                  <span className="text-truncate">{d.file?.filename}</span>
+                  {d.file && (
+                    <div className="small text-secondary">
+                      {Math.ceil(d.file.size / 1024)} KB · {formatDateTime(d.file.dateCreated)}
+                    </div>
+                  )}
                 </div>
-                <a className="btn btn-icon" href={api.documents.fileUrl(d.documentId)} title="Download">
-                  <IconDownload size={16} />
-                </a>
+                <label className="btn btn-icon mb-0" title="Upload a new file">
+                  <IconUpload size={16} />
+                  <input
+                    type="file"
+                    className="d-none"
+                    accept=".pdf,.docx,.odt"
+                    aria-label={`New file for ${d.title}`}
+                    disabled={upload.busy}
+                    onChange={(e) => {
+                      const next = e.target.files?.[0];
+                      e.target.value = "";
+                      if (next) void replace(d, next);
+                    }}
+                  />
+                </label>
+                {d.file && (
+                  <a className="btn btn-icon" href={api.documents.fileUrl(d.file.documentFileId)} title="Download">
+                    <IconDownload size={16} />
+                  </a>
+                )}
                 <button type="button" className="btn btn-icon btn-ghost-danger" title="Remove" disabled={remove.busy} onClick={() => void drop(d)}>
                   <IconTrash size={16} />
                 </button>
