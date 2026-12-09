@@ -11,10 +11,6 @@
     "apps/worker/src/secrets/credential-vault.ts",
     "apps/worker/src/secrets/key-rotation.ts"
   ],
-  "dataPoint": [
-    "apps/api/src/apps/app-pages.service.ts",
-    "apps/worker/src/steps/history-step.ts"
-  ],
   "emailAccount": [
     "apps/api/src/bindings/bindings.service.ts",
     "apps/api/src/email-accounts/email-accounts.service.ts",

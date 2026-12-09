@@ -1,5 +1,5 @@
 import { SealKeys, sealField } from "@realentity/storm-crypto";
-import { apps as appResources, appTypes, dataItems, type NewDataItem } from "@realentity/storm-db";
+import { apps as appResources, appTypes, collections as collectionResources, dataItems, type NewDataItem } from "@realentity/storm-db";
 import {
   checkEntity,
   encryptedFields,
@@ -29,8 +29,8 @@ export class AppImportsService {
   /** The collections this App can take: any, into a type pipelines write. */
   async available(userId: string, app: AppDefinition): Promise<AppImportView[]> {
     if (!Object.values(app.types).some((t) => !t.mine)) return [];
-    const collections = await this.prisma.client.dataRecord.groupBy({ by: ["collection"], where: { userId }, _count: { _all: true }, orderBy: { collection: "asc" } });
-    return collections.map((c) => ({ from: "collection", collection: c.collection, label: `the "${c.collection}" collection`, count: c._count._all }));
+    const collections = await collectionResources.records.counts(this.prisma.client, { userId });
+    return collections.map((c) => ({ from: "collection", collection: c.collection, label: `the "${c.collection}" collection`, count: c.count }));
   }
 
   move(userId: string, appId: string, request: AppImportRequest): Promise<AppImportResult> {
@@ -55,7 +55,7 @@ export class AppImportsService {
   private async moveCollection(userId: string, appId: string, app: AppDefinition, collection: string, typeName: string): Promise<AppImportResult> {
     const type = Object.hasOwn(app.types, typeName) ? app.types[typeName] : undefined;
     if (!type || type.mine) throw new ConflictException(`"${app.title}" has no type ${typeName} pipelines write`);
-    const records = await this.prisma.client.dataRecord.findMany({ where: { userId, collection }, orderBy: { firstSeenAt: "asc" } });
+    const records = await collectionResources.records.list(this.prisma.client, { userId }, { where: { collection }, orderBy: { firstSeenAt: "asc" } });
     const ids = await appTypes.ids(this.prisma.client, { userId }, { kind: "app", id: appId });
     const scope = { typeId: ids.type(typeName) };
     const here = new Set(await dataItems.keys(this.prisma.client, { userId }, scope));

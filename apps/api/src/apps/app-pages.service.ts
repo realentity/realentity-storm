@@ -1,4 +1,4 @@
-import { apps as appResources, appTypes, dataItems, type DataItem } from "@realentity/storm-db";
+import { apps as appResources, appTypes, collections as collectionResources, dataItems, type DataItem } from "@realentity/storm-db";
 import {
   actionApplies,
   caselessFields,
@@ -229,8 +229,8 @@ export class AppPagesService {
 
   /** M33 (M29-T8's, for an App): every key's values, the CHART_SERIES with the highest latest value, named by their entity. */
   private async chart(userId: string, collection: string, rows: ViewRow[], title: string): Promise<ViewChart> {
-    const points = await this.prisma.client.dataPoint.findMany({
-      where: { userId, collection },
+    const points = await collectionResources.points.list(this.prisma.client, { userId }, {
+      where: { collection },
       orderBy: { at: "asc" },
       select: { key: true, at: true, value: true },
     });
@@ -262,8 +262,8 @@ export class AppPagesService {
     const list = listPageOf(definition, type);
     const history = page.history
       ? (
-          await this.prisma.client.dataPoint.findMany({
-            where: { userId, collection: page.history.collection, key },
+          await collectionResources.points.list(this.prisma.client, { userId }, {
+            where: { collection: page.history.collection, key },
             orderBy: { at: "asc" },
             select: { at: true, value: true },
           })
