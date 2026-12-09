@@ -1,4 +1,4 @@
-import { type PrismaClient } from "@realentity/storm-db";
+import { documents as documentResources, type PrismaClient } from "@realentity/storm-db";
 import { type FormFile } from "@realentity/storm-steps";
 import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
@@ -17,7 +17,7 @@ export class DocumentStore {
 
   /** The current document with this name, as a payload's file entry for `key`. */
   async attach(prisma: PrismaClient, userId: string, name: string, key: string): Promise<FormFile> {
-    const document = await prisma.document.findFirst({ where: { userId, name, replacedAt: null }, orderBy: { dateCreated: "desc" } });
+    const document = await documentResources.current(prisma, { userId }, name);
     if (!document) throw new Error(`There is no document "${name}": upload it on the Documents page`);
     return { key, document: name, documentId: document.documentId, sha256: document.sha256, filename: document.filename };
   }
@@ -31,7 +31,7 @@ export class DocumentStore {
 
   /** The approved file, checked (the same document, the same content), as the form gets it: under its own name. */
   async approvedFile(prisma: PrismaClient, userId: string, file: FormFile): Promise<{ name: string; mimeType: string; buffer: Buffer }> {
-    const document = await prisma.document.findFirst({ where: { documentId: file.documentId, userId } });
+    const document = await documentResources.tryGet(prisma, { userId }, file.documentId);
     if (!document || document.sha256 !== file.sha256) throw new Error(`The document "${file.document}" isn't the one you approved`);
     const path = resolve(this.root, document.path);
     const inside = relative(this.root, path);
