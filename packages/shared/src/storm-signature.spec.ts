@@ -159,6 +159,16 @@ describe("lookups", () => {
     }
     expect(error).toBeInstanceOf(StormLookupError);
     expect(error).toMatchObject({ found: "several", candidates: [book, novel], message: 'More than one type titled "BOOK": "book", "novel"' });
+    // By acronym, whatever order the resolver read them in: the same answer every time.
+    expect(() => resolveIn({ kind: "type", title: "BOOK", scope }, [novel, film, book])).toThrow('More than one type titled "BOOK": "book", "novel"');
+    const reversed = (() => {
+      try {
+        return resolveIn({ kind: "type", title: "BOOK", scope }, [novel, book]);
+      } catch (e) {
+        return e;
+      }
+    })();
+    expect(reversed).toMatchObject({ candidates: [book, novel] });
   });
 
   it("several with one acronym or id (a resolver given another scope's too) is an error as well", () => {

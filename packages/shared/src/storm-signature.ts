@@ -150,17 +150,22 @@ export function isSignature(lookup: StormLookup): lookup is StormSignature {
 
 /** Why a lookup found none or more than one: never a pick among several. */
 export class StormLookupError extends Error {
+  /** The ones it found, by acronym: the same answer whatever order they were read in (M74). */
+  readonly candidates: readonly StormIdentity[];
+
   constructor(
     readonly lookup: StormLookup,
     readonly found: "none" | "several",
-    readonly candidates: readonly StormIdentity[] = [],
+    candidates: readonly StormIdentity[] = [],
   ) {
+    const sorted = [...candidates].sort((a, b) => a.acronym.localeCompare(b.acronym));
     super(
       found === "none"
         ? `No ${describeLookup(lookup)}`
-        : `More than one ${describeLookup(lookup)}: ${candidates.map((c) => `"${c.acronym}"`).join(", ")}`,
+        : `More than one ${describeLookup(lookup)}: ${sorted.map((c) => `"${c.acronym}"`).join(", ")}`,
     );
     this.name = "StormLookupError";
+    this.candidates = sorted;
   }
 }
 
