@@ -55,7 +55,7 @@ pages:
   - view: offer
     sections:
       - { title: Offer, fields: [product, shop, variant, price, in_stock, title, problem, checked_at, url] }
-    history: { collection: price-watch, label: Price, stepped: true }
+    history: { collection: price_watch, label: Price, stepped: true }
   - list: product
     menu: { label: Watched products, icon: tag }
     columns: [name, target_price, enabled]
@@ -129,7 +129,7 @@ pipelines:
         with: { items: "{{offers.items}}", where: [{ field: priced, op: eq, value: true }] }
       - id: prices
         type: data.history
-        with: { items: "{{priced.items}}", collection: price-watch, key: offer, value: price, keep: 90 }
+        with: { items: "{{priced.items}}", collection: price_watch, key: offer, value: price, keep: 90 }
       - id: target
         type: data.alert
         with: { items: "{{priced.items}}", key: offer, value: vsTarget, below: 0.005, label: offer }

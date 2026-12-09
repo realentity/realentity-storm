@@ -79,7 +79,7 @@ describe("an App's pages (M31)", () => {
         group: { by: "due", period: "month", totals: ["amount"] },
         removed: true,
       },
-      { view: "bill", sections: [{ title: "Money", fields: ["amount", "due"] }], history: { collection: "bill-amounts", stepped: true } },
+      { view: "bill", sections: [{ title: "Money", fields: ["amount", "due"] }], history: { collection: "bill_amounts", stepped: true } },
     ]);
     const list = listPageOf(written, "bill");
     expect(list.label).toBe("My bills");
@@ -96,7 +96,7 @@ describe("an App's pages (M31)", () => {
     expect(list.sort).toEqual({ by: "due", desc: true });
     expect(viewPageOf(written, "bill")).toMatchObject({
       sections: [{ title: "Money", fields: [{ field: "amount" }, { field: "due" }] }],
-      history: { collection: "bill-amounts", label: "History", stepped: true },
+      history: { collection: "bill_amounts", label: "History", stepped: true },
     });
     expect(listPageOf(app([{ list: "bill", menu: false }]), "bill").menu).toBe(false);
   });

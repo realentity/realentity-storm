@@ -86,7 +86,7 @@ pages:
     sections:
       - { title: Listing, fields: [title, price, area, rooms, size, floor, agency, url] }
       - { title: Fit, fields: [fit, fit_reason] }
-    history: { collection: listing-prices, label: Price, stepped: true }
+    history: { collection: listing_prices, label: Price, stepped: true }
     actions:
       - { label: Ask for a viewing, run: ask_for_viewing, when: { status: favorite }, confirm: "Draft a request for a viewing to this listing's agent? You see it before it goes." }
   - form: listing
@@ -120,7 +120,7 @@ pipelines:
           maxItems: 300
       - id: prices
         type: data.history
-        with: { items: "{{search.items}}", collection: listing-prices, key: url, value: price }
+        with: { items: "{{search.items}}", collection: listing_prices, key: url, value: price }
       - id: fresh
         type: data.dedupe
         with: { from: "{{search.items}}", key: url, againstType: listing }

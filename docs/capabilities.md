@@ -135,7 +135,11 @@ transformed only as `http.request` sends it, after its gate. A credential (`{{cr
 
 A pipeline outside an App keeps what it saw in a named list of yours: `data.save` with `collection` and `key` keeps
 each item once and says which are `added` (new since the last run), `changed` and, with `complete: true`, `removed`;
-`data.history` with a `collection` keeps a number per item over time. The list has no page of its own: when you want
+`data.history` with a `collection` keeps a number per item over time. M74-T6d2: a collection is named by its acronym
+(snake_case, e.g. `listing_prices`), and the first run that writes into it makes it, titled from its acronym (Listing
+prices); a dry run makes none, and what only reads one (`data.dedupe`'s `againstCollection`, an App's history charts)
+sees nothing until it is made. A saved pipeline holds the collections it names that are there by id: one removed and
+made again since stops its run until the pipeline is saved again. The list has no page of its own: when you want
 one, make an App (§2.5), and *Move it here* on the App's page moves the list into one of its types.
 
 ### 2.5 Apps and data types
@@ -322,7 +326,7 @@ pages:
   - view: bill
     sections:
       - { title: Payment, fields: [amount, due, status] }
-    history: { collection: bill-amounts }    # a data.history collection, by the entity's key, as a chart
+    history: { collection: bill_amounts }    # a data.history collection, by the entity's key, as a chart
 ```
 
 **Filters and sources (M65).** A list filters by an enum, a yes/no or a ref field (equals), a list's values
@@ -413,8 +417,8 @@ A target (an address to send to) never comes from a type pipelines write, even a
 from a `mine` type it may.
 
 A list can also draw a `data.history` collection keyed by its entities above it (`chart: { history, label?, stepped? }`,
-the five with the highest latest value), and *Move it here* on an App's page brings a pipeline's collection (§2.4)
-into one of its types.
+the collection by its acronym; the five with the highest latest value), and *Move it here* on an App's page brings a
+pipeline's collection (§2.4, by its acronym, shown by its title) into one of its types.
 
 **Reports.** A `report:` page counts a type's entities over a period, picked on the page from `periods` (in days; the
 first is shown first, *All time* is always offered). An entity is in the period by its `date`: a date field, or
@@ -633,7 +637,8 @@ Each step lists what it does, its main inputs (defaults in brackets) and its out
 #### `data.dedupe`
 Removes items whose `key` repeats, keeping the first. With `againstType: job` (a type of the pipeline's App, M33) it
 also drops the items already kept as entities of it, so each comes through once. With `againstCollection` (M71), the
-items already saved in that collection of yours by `data.save` (the same `key`), removed ones too.
+items already saved in that collection of yours by `data.save` (the same `key`), removed ones too; by its acronym, and
+one not made yet has nothing saved (reading it never makes it).
 - In: `from` (list), `key`, `againstType` (optional), `againstCollection` (optional).
 - Out: `items`, `duplicates` (how many were removed).
 
@@ -662,7 +667,8 @@ a list of text's value without case, unless the field is `caseSensitive`).
 
 #### `data.save`
 Saves items and says what changed since the last save, with `collection` or `type` (one of them).
-- **With `collection`**: a named list of your own, one item per `key`. `changed` compares `fields` (default: all).
+- **With `collection`**: a list of your own, by its acronym (§2.4: the first run that saves into it makes it), one item
+  per `key`. `changed` compares `fields` (default: all).
   `complete: true` means the items are the whole list, so saved items missing from it go to `removed`.
 - **With `type`** (a type of the pipeline's App, §2.5): as entities, by the type's key; each field as its kind, your
   (`mine`) fields never written. `fields` and `complete` as with a collection; `key` and `collection` aren't taken.
@@ -713,7 +719,7 @@ Keeps a number per item over time (a price, a count) and adds a `history` object
 change between the earlier values, once there are 3), `vsUsual` (this change ÷ the usual one: `3` is three times
 the usual growth), `median` (of the earlier values kept, once there are 2) and `vsMedian` (this value ÷ the median:
 `1.3` is 30% above the usual; M71, the Bills App's "higher than usual" with `keep: 7`). The value can be text such as
-`"1 299,00 €"`.
+`"1 299,00 €"`. Its `collection` is an acronym (§2.4: the first run that records into it makes it).
 - In: `items`, `collection`, `key`, `value` (the field with the number), `keep` [60].
 - Out: `items`, `recorded`, `unreadable`.
 
@@ -897,7 +903,7 @@ is rolled back, and is stopped after `timeoutSeconds`. Still, give it a database
     sql: SELECT relname AS name, n_live_tup AS rows FROM pg_stat_user_tables
 - id: trend
   type: data.history
-  with: { items: "{{counts.items}}", collection: table-rows, key: name, value: rows }
+  with: { items: "{{counts.items}}", collection: table_rows, key: name, value: rows }
 
 # With a value: orders stuck for more than 30 minutes
 - id: stuck
@@ -931,7 +937,7 @@ steps:
           select: { size: M, color: Black }
   - id: prices
     type: data.history
-    with: { items: "{{products.items}}", collection: product-prices, key: id, value: price }
+    with: { items: "{{products.items}}", collection: product_prices, key: id, value: price }
 ```
 
 ### 4.3 LLM

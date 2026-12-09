@@ -26,6 +26,7 @@ export const RESOURCE_TABLES = [
   "pipeline",
   "pipelineVersion",
   "dataEntity",
+  "collection",
   "dataRecord",
   "dataPoint",
   "topic",

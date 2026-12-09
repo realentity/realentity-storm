@@ -133,7 +133,7 @@ test("table-growth.yaml built on cards compiles the same as the template", async
   await page.locator('[data-testid="data-offer"][data-reference="{{counts.items}}"]').click();
   await add("data.history", "trend");
   await fill("trend", "items", "{{counts.items}}");
-  await fill("trend", "collection", "table-rows");
+  await fill("trend", "collection", "table_rows");
   await fill("trend", "key", "name");
   await fill("trend", "value", "rows");
   await fill("trend", "keep", "168");

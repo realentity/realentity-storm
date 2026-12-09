@@ -229,11 +229,14 @@ export class AppPagesService {
 
   /** M33 (M29-T8's, for an App): every key's values, the CHART_SERIES with the highest latest value, named by their entity. */
   private async chart(userId: string, collection: string, rows: ViewRow[], title: string): Promise<ViewChart> {
-    const points = await collectionResources.points.list(this.prisma.client, { userId }, {
-      where: { collection },
-      orderBy: { at: "asc" },
-      select: { key: true, at: true, value: true },
-    });
+    // M74-T6d2: by its acronym; one not made yet draws nothing (reading never makes it).
+    const found = await collectionResources.byAcronym(this.prisma.client, { userId }, collection);
+    const points = found
+      ? await collectionResources.points.list(this.prisma.client, { userId }, found.collectionId, {
+          orderBy: { at: "asc" },
+          select: { key: true, at: true, value: true },
+        })
+      : [];
     const byKey = new Map<string, { at: string; value: number }[]>();
     for (const p of points) byKey.set(p.key, [...(byKey.get(p.key) ?? []), { at: p.at.toISOString(), value: p.value }]);
     const titles = new Map(rows.map((r) => [r.key, fieldOf(r, title)]));
@@ -260,14 +263,18 @@ export class AppPagesService {
       ),
     };
     const list = listPageOf(definition, type);
+    // M74-T6d2: the collection by its acronym; one not made yet has no values (reading never makes it).
+    const collection = page.history ? await collectionResources.byAcronym(this.prisma.client, { userId }, page.history.collection) : null;
     const history = page.history
-      ? (
-          await collectionResources.points.list(this.prisma.client, { userId }, {
-            where: { collection: page.history.collection, key },
-            orderBy: { at: "asc" },
-            select: { at: true, value: true },
-          })
-        ).map((p) => ({ at: p.at.toISOString(), value: p.value }))
+      ? collection
+        ? (
+            await collectionResources.points.list(this.prisma.client, { userId }, collection.collectionId, {
+              where: { key },
+              orderBy: { at: "asc" },
+              select: { at: true, value: true },
+            })
+          ).map((p) => ({ at: p.at.toISOString(), value: p.value }))
+        : []
       : null;
     const dataType = definition.types[type];
     const [row] = await this.withTitles(userId, appId, definition, type, [rowOf(entity, dataType)]);

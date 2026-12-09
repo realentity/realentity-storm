@@ -17,7 +17,7 @@ steps:
           select: { size: M, color: Black }
   - id: prices
     type: data.history
-    with: { items: "{{products.items}}", collection: product-prices, key: id, value: price }
+    with: { items: "{{products.items}}", collection: product_prices, key: id, value: price }
   - id: cheaper
     type: data.filter
     with:

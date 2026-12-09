@@ -58,7 +58,7 @@ pages:
       - { title: Subscription, fields: [service, plan, price, period, monthly] }
       - { title: Dates, fields: [last_charged, next_renewal, trial_ends] }
       - { title: Email, fields: [from, subject] }
-    history: { collection: subscription-prices, label: Price, stepped: true }
+    history: { collection: subscription_prices, label: Price, stepped: true }
     actions:
       - { label: How to cancel, run: cancel_subscription, when: { status: active }, confirm: "Get the steps to cancel this subscription and mark it cancelling?" }
   - form: subscription
@@ -130,7 +130,7 @@ pipelines:
             )
       - id: prices
         type: data.history
-        with: { items: "{{subscriptions.items}}", collection: subscription-prices, key: id, value: price }
+        with: { items: "{{subscriptions.items}}", collection: subscription_prices, key: id, value: price }
       - id: up
         type: data.filter
         with: { items: "{{prices.items}}", where: [{ field: history.direction, op: eq, value: up }] }

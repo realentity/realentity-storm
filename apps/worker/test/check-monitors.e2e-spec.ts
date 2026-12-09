@@ -103,7 +103,7 @@ describe("checks and monitors", () => {
     await db.client.run.deleteMany();
     await db.client.pipeline.deleteMany();
     await db.client.app.deleteMany();
-    await db.client.dataPoint.deleteMany();
+    await db.client.collection.deleteMany();
   });
 
   afterAll(async () => {
@@ -150,7 +150,7 @@ describe("checks and monitors", () => {
       `Down: db. port ${closedPort} refused the connection`,
       "Down: metadata. 169.254.169.254 is a loopback, link-local or metadata address: never checked",
     ]);
-    expect(await db.client.dataPoint.count({ where: { userId, collection: "monitor-ms", key: "nas" } })).toBe(1);
+    expect(await db.client.dataPoint.count({ where: { userId, collection: { acronym: "monitor_ms" }, key: "nas" } })).toBe(1);
 
     // Still down: no new incident, nothing told. The port opens: resolved, told once.
     await run();
@@ -165,7 +165,7 @@ describe("checks and monitors", () => {
     const db1 = incidents.find((i) => (i.value as { subject: string }).subject === "db")!;
     expect(await entity("incident", db1.key)).toMatchObject({ stage: "resolved", minutes: expect.any(Number) as unknown });
     expect(telegram.calls.at(-1)?.text).toMatch(/^Up again: db, after \d+ minutes\.$/);
-    expect(await db.client.dataPoint.count({ where: { userId, collection: "monitor-ms", key: "nas" } })).toBe(3);
+    expect(await db.client.dataPoint.count({ where: { userId, collection: { acronym: "monitor_ms" }, key: "nas" } })).toBe(3);
   });
 
   describe("http.check and net.check", () => {

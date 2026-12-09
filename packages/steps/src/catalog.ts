@@ -355,8 +355,11 @@ const TimeZone = z
 /** A product variant by its attributes (shop.product), e.g. { size: "M", color: "Black" }. */
 const Select = z.record(z.string().min(1).max(40), z.string().min(1).max(100));
 
-/** A collection of the user's own for data.save and data.history (M13). */
-export const COLLECTION = /^[a-z][a-z0-9._-]{0,63}$/;
+/**
+ * A collection of the user's own for data.save and data.history (M13), by its acronym (M74-T6d2), e.g. "prices": a saved
+ * version holds its id; the first run that writes into it makes it.
+ */
+const CollectionAcronym = AcronymSchema.describe('a collection of yours, by its acronym, e.g. "prices"');
 
 /** A stored document (Documents page) by its acronym (M74-T6b2), e.g. "cv_main": a saved version holds its id. */
 const DocumentAcronym = AcronymSchema.describe('a stored document\'s acronym, e.g. "cv_main"');
@@ -462,11 +465,9 @@ export const CORE_STEPS: StepDefinition[] = [
         .regex(TYPE_NAME)
         .optional()
         .describe("also drop items whose key is already an entity of this type of the pipeline's App"),
-      againstCollection: z
-        .string()
-        .regex(COLLECTION, "lowercase letters, digits, . _ -, e.g. follow-ups")
-        .optional()
-        .describe("also drop items already saved in this collection of yours (data.save with collection)"),
+      againstCollection: CollectionAcronym.optional().describe(
+        'also drop items already saved in this collection of yours (data.save with collection), by its acronym, e.g. "follow_ups"',
+      ),
     }),
     output: z.object({ items: Items, duplicates: z.number().int() }),
   },
@@ -482,7 +483,7 @@ export const CORE_STEPS: StepDefinition[] = [
     type: "data.save",
     description:
       "Saves items and says what changed since the last save. With " +
-      "`collection`: into that named list, one item per `key`; `changed` compares `fields` (default every field); " +
+      "`collection` (an acronym, e.g. releases; the first run that saves makes it): into that list of yours, one item per `key`; `changed` compares `fields` (default every field); " +
       "`complete: true` means the items are the whole list, so missing ones are `removed`. With `type` (a type of the " +
       "pipeline's App): as entities of that type, by its key; each field read as its kind, a wrong one left out " +
       "and said in `invalid`, an item without a required field not saved.",
@@ -492,11 +493,7 @@ export const CORE_STEPS: StepDefinition[] = [
     saasSafe: true,
     input: z.object({
       items: Items,
-      collection: z
-        .string()
-        .regex(COLLECTION, "lowercase letters, digits, . _ -, e.g. releases")
-        .optional()
-        .describe("a list of the user's own (a pipeline outside an App)"),
+      collection: CollectionAcronym.optional().describe('a list of the user\'s own (a pipeline outside an App), by its acronym, e.g. "releases"'),
       key: z.string().min(1).optional().describe("the field that identifies an item in the collection, e.g. url or id"),
       fields: z.array(z.string().min(1)).min(1).optional().describe("the fields whose change counts (default: all)"),
       complete: z.boolean().default(false).describe("the items are the whole list: saved ones missing from it are removed"),
@@ -564,7 +561,8 @@ export const CORE_STEPS: StepDefinition[] = [
   {
     type: "data.history",
     description:
-      "Keeps a number per item over time (a price, a count) in `collection` by `key`, and adds `history` to each item: " +
+      "Keeps a number per item over time (a price, a count) in `collection` (an acronym, e.g. prices; the first run that " +
+      "records makes it) by `key`, and adds `history` to each item: " +
       "previous, change, changePct, min, max, count, direction (new, up, down, same), lowest (the lowest so far), " +
       "usualChange (the median change between the earlier values, once there are 3) and vsUsual (change ÷ usualChange: " +
       "3 is three times the usual growth), median (of the earlier values kept, once there are 2) and vsMedian (value ÷ " +
@@ -574,7 +572,7 @@ export const CORE_STEPS: StepDefinition[] = [
     saasSafe: true,
     input: z.object({
       items: Items,
-      collection: z.string().regex(COLLECTION, "lowercase letters, digits, . _ -, e.g. prices"),
+      collection: CollectionAcronym,
       key: z.string().min(1),
       value: z.string().min(1).describe("the field holding the number"),
       keep: z.number().int().min(2).max(365).default(60).describe("values kept per key"),

@@ -637,7 +637,7 @@ export const ListPageSchema = z
     // M33, as M29-T8's
     chart: z
       .object({
-        history: z.string().regex(/^[a-z][a-z0-9._-]{0,63}$/),
+        history: AcronymSchema.describe("the collection, by its acronym, e.g. table_rows"),
         label: z.string().trim().min(1).max(40).optional(),
         stepped: z.boolean().default(false).describe("for prices"),
       })
@@ -661,7 +661,7 @@ export const ViewPageSchema = z
       .optional(),
     history: z
       .object({
-        collection: z.string().regex(/^[a-z][a-z0-9._-]{0,63}$/),
+        collection: AcronymSchema.describe("the collection, by its acronym, e.g. bill_amounts"),
         label: z.string().trim().min(1).max(40).optional(),
         stepped: z.boolean().default(false),
       })
@@ -1628,7 +1628,9 @@ export interface AppVersionSummaryView {
 /** M33-T5: a collection a pipeline's data.save kept (M13) that this App can take: "Move the "prices" collection here". */
 export interface AppImportView {
   from: "collection";
+  /** Its title, for people: the "Releases" collection. */
   label: string;
+  /** M74-T6d2: its acronym. */
   collection: string;
   /** How many there are to move (moved ones are skipped). */
   count: number;
@@ -1638,7 +1640,8 @@ export interface AppImportView {
 export const AppImportRequestSchema = z
   .object({
     from: z.literal("collection").default("collection"),
-    collection: z.string().regex(/^[a-z][a-z0-9._-]{0,63}$/),
+    /** M74-T6d2: by its acronym. */
+    collection: AcronymSchema,
     type: z.string().regex(TYPE_NAME, TYPE_NAME_HINT),
   })
   .strict();

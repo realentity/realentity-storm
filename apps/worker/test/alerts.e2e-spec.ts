@@ -74,7 +74,7 @@ describe("M29: data.map and data.alert", () => {
   afterEach(async () => {
     await db.client.run.deleteMany();
     await db.client.pipeline.deleteMany();
-    await db.client.dataPoint.deleteMany();
+    await db.client.collection.deleteMany();
     await db.client.httpCache.deleteMany();
   });
 
