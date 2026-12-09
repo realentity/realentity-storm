@@ -47,6 +47,8 @@ describe("examples/pipelines/email-follow-ups.yaml", () => {
   });
 
   beforeEach(async () => {
+    // What another suite kept is not this pipeline's: it starts with none.
+    await db.client.dataRecord.deleteMany();
     waiting = [];
     draft = new Counting("email.draftFollowUp", () => ({ subject: "Re: Proposal", body: "Any thoughts?", language: "en", drewOn: [] }));
     runner = new PipelineRunner(
@@ -86,7 +88,7 @@ describe("examples/pipelines/email-follow-ups.yaml", () => {
   it("proposes each email once, the five waiting longest first; a dry run keeps nothing; the list keeps no email's text", async () => {
     waiting = [1, 2, 3, 4, 5, 6, 7].map((n) => thread(n, 20 - n));
     expect(await run(true)).toEqual(["<m1@storm.test>", "<m2@storm.test>", "<m3@storm.test>", "<m4@storm.test>", "<m5@storm.test>"]);
-    expect(await db.client.dataRecord.count()).toBe(0);
+    expect(await db.client.dataRecord.count({ where: { userId, collection: "follow-ups" } })).toBe(0);
 
     expect(await run()).toHaveLength(5);
     const kept = await db.client.dataRecord.findMany({ where: { userId, collection: "follow-ups" }, orderBy: { key: "asc" } });
