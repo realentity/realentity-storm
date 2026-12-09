@@ -174,8 +174,11 @@ test("a draft opened in the designer: a change made there kept as its version, t
   expect(source).toContain("kept until you have read them");
   await box.fill(source.replace("kept until you have read them", "changed by hand"));
   await page.getByTestId("keep-in-draft").click();
-  await expect(page.getByTestId("keep-in-draft")).toBeDisabled();
-  const kept = (await (await page.request.get(`/api/app-drafts/${(await draftOf(page, name)).draftId}`)).json()) as AppDraftView;
+  // The button is disabled while the keep is on its way too: the draft is read until its version 2 is there.
+  const { draftId } = await draftOf(page, name);
+  const draft = async () => (await (await page.request.get(`/api/app-drafts/${draftId}`)).json()) as AppDraftView;
+  await expect.poll(async () => (await draft()).version).toBe(2);
+  const kept = await draft();
   expect(kept).toMatchObject({ version: 2, pipelines: ["Read feeds"] });
   expect(kept.source).toContain("changed by hand");
 
