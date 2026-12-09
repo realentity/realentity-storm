@@ -78,6 +78,16 @@ export function callTools(...calls: { name: string; input: unknown }[]): Reply {
 export const propose = (pipeline: unknown, summary = "A pipeline", changes: string | null = null): Reply =>
   callTools({ name: "create_part", input: { summary, kind: "pipeline", changes, part: pipeline } });
 
+/**
+ * M74-T7a: an App written whole and its new pipelines, each with create_part, in one call: the App first (`changes`: the
+ * App it writes again, null: a new one), then each pipeline, which joins the App's draft.
+ */
+export const createAppWith = (app: unknown, pipelines: unknown[], summary: string, changes: string | null = null): Reply =>
+  callTools(
+    { name: "create_part", input: { summary, kind: "app", changes, part: app } },
+    ...pipelines.map((part) => ({ name: "create_part", input: { summary, kind: "pipeline", changes: null, part } })),
+  );
+
 /** The model ends its turn with text. */
 export function say(text: string): Reply {
   return () => ({ content: [{ type: "text", text, citations: null }], stopReason: "end_turn", usage: usage() });

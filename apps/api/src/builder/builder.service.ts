@@ -763,7 +763,7 @@ interface StatedPlan {
 }
 
 /**
- * M72-T3: the plans stated in a chat, kept in its messages' transcripts (M70-T2's briefs too): each message's last one
+ * M72-T3: the plans stated in a chat, kept in its messages' transcripts: each message's last one
  * that holds, numbered in order as the versions of the chat's plan.
  */
 function plansOf(messages: BuilderMessage[]): Map<string, StatedPlan> {

@@ -456,8 +456,8 @@ export class Builder {
         }
         if (PLAN_TOOLS.has(use.name)) {
           const parsed = BuilderPlanSchema.safeParse(use.input);
-          // M72-T6: what a change may touch is compared with what it does; a brief from before doesn't say it.
-          if (parsed.success && !planFirst && use.name === "state_plan" && parsed.data.changes.length > 0 && !parsed.data.touches) {
+          // M72-T6: what a change may touch is compared with what it does: a plan of changes says it.
+          if (parsed.success && !planFirst && parsed.data.changes.length > 0 && !parsed.data.touches) {
             results.push(toolResult(use.id, NO_TOUCHES, true));
             continue;
           }
@@ -678,15 +678,14 @@ export class Builder {
   }
 
   /**
-   * M72-T4: a part tool (and the proposals of before it): each change goes through the proposal it makes, an App's
+   * M72-T4: a part tool: each change goes through the proposal it makes, an App's
    * (the draft's next version) or a pipeline's, compiled at once, so what the turn ends with is a proposal as before.
    */
   private partTool(name: string, input: unknown, request: TurnRequest, workspace: Workspace): { ok: boolean; message: string } {
-    // A part that doesn't hold leaves the ones changed before it in the turn; a whole proposal (from before) replaces them.
-    const whole = name === "propose_app" || name === "propose_pipeline";
+    // A part that doesn't hold leaves the ones changed before it in the turn.
     // M72-T10: an App change is a version of what the App it names is, resolved once: a rename keeps that.
     const app = (given: unknown, base: AppBase, renamed?: Renamed) => {
-      const outcome = asPart(this.proposeApp(given, request, base, renamed), name);
+      const outcome = asPart(this.proposeApp(given, request, base, renamed));
       if (outcome.ok) {
         workspace.changed.add(outcome.proposal.app.title);
         workspace.appProposal = outcome.proposal;
@@ -699,10 +698,7 @@ export class Builder {
         workspace.lastProposed = outcome.proposal;
         workspace.proposal = null;
         workspace.compileErrors = null;
-      } else {
-        if (whole) workspace.appProposal = null;
-        workspace.compileErrors = outcome.errors;
-      }
+      } else workspace.compileErrors = outcome.errors;
       return outcome;
     };
     // M72-T10: `changes` is the pipeline it writes again, by its name now (null: a new one); edit_part's is the part it names.
@@ -710,9 +706,7 @@ export class Builder {
       // M70-T4: a pipeline of the App proposed (not saved) in this chat joins that proposal, changed in place. M72-T4: a
       // part tool's pipeline of the App this chat is about (saved) joins its draft too, so a turn that changes both keeps
       // both; on the App as it is now, its unsaved changes in the editor included.
-      const open = workspace.open;
-      const draftJoined = open && intoDraft(given, open) ? { app: open.app.title, source: open.source, base: { draft: open, ids: open.ids } } : null;
-      const joins = whole ? draftJoined : joinedApp(given, request, workspace);
+      const joins = joinedApp(given, request, workspace);
       if (typeof joins === "string") return { ok: false, message: joins };
       const parsed = ProposeInput.safeParse(given);
       const to = parsed.success ? String(parsed.data.pipeline.title).trim() : "";
@@ -732,22 +726,13 @@ export class Builder {
         workspace.changed.add(outcome.compiled.definition.title);
         workspace.appProposal = null;
         workspace.compileErrors = null;
-      } else {
-        if (whole) workspace.proposal = null;
-        workspace.compileErrors = outcome.errors;
-      }
+      } else workspace.compileErrors = outcome.errors;
       return outcome;
     };
 
     // M72-T10: a whole write says what it changes (`changes`), never found by the name written in it.
     const target = ChangesInput.safeParse(input);
     const NO_TARGET = 'say what it writes again in changes: the part\'s title now, or null for a new part (the title written in it is only its title)';
-    if (name === "propose_app" || name === "propose_pipeline") {
-      if (!target.success) return { ok: false, message: `${name} needs { summary, changes, ${name === "propose_app" ? "app, pipelines" : "pipeline"} }: ${NO_TARGET}` };
-      if (name === "propose_pipeline") return pipeline(input, target.data.changes);
-      const base = appTarget(target.data.changes, request, workspace);
-      return typeof base === "string" ? { ok: false, message: base } : app(input, base);
-    }
     if (name === "create_part") {
       const parsed = CreatePartInput.safeParse(input);
       if (!parsed.success) {
@@ -802,7 +787,7 @@ export class Builder {
   ): { ok: true; summary: string; compiled: Compiled; message: string } | { ok: false; errors: CompileIssue[]; message: string } {
     const parsed = ProposeInput.safeParse(input);
     if (!parsed.success) {
-      const errors = [{ path: "", message: "propose_pipeline needs { summary, pipeline }" }];
+      const errors = [{ path: "", message: "the pipeline must be one definition, written whole" }];
       return { ok: false, errors, message: errors[0].message };
     }
     if (JSON.stringify(parsed.data.pipeline).length > MAX_DEFINITION_CHARS) {
@@ -853,7 +838,7 @@ export class Builder {
       message: `It doesn't hold together:\n${errors.map((e) => `- ${e.path || "(app)"}: ${e.message}`).join("\n")}`,
     });
     const parsed = ProposeAppInput.safeParse(input);
-    if (!parsed.success) return refuse([{ path: "", message: "propose_app needs { summary, app, pipelines }" }]);
+    if (!parsed.success) return refuse([{ path: "", message: "the App must be one definition, written whole" }]);
     if (JSON.stringify(parsed.data).length > MAX_DEFINITION_CHARS) return refuse([{ path: "", message: "the proposal is too large" }]);
     const appGiven = parsed.data.app;
     const appResult = AppDefinitionSchema.safeParse(appGiven);
@@ -1014,8 +999,8 @@ function editorShown(messages: ChatMessage[]): boolean {
   return messages.some((m) => m.role === "user" && JSON.stringify(m.content).includes("<editor_draft>"));
 }
 
-/** M72-T3: the plan's tool, and M70-T2's brief, as chats and recordings from before it call it. */
-export const PLAN_TOOLS: ReadonlySet<unknown> = new Set(["state_plan", "state_brief"]);
+/** M72-T3: the plan's tool. */
+export const PLAN_TOOLS: ReadonlySet<unknown> = new Set(["state_plan"]);
 
 /** A plan stated in an earlier turn of the chat: the user has answered it since. */
 function planned(history: ChatMessage[]): boolean {
@@ -1027,7 +1012,7 @@ function failedUses(messages: ChatMessage[]): Set<unknown> {
   return new Set(messages.flatMap((m) => m.content).flatMap((b) => (b.type === "tool_result" && b.is_error ? [b.tool_use_id] : [])));
 }
 
-/** M72-T3: the plan last stated in these messages, one that holds (M70-T2's briefs too) and wasn't refused; null: none. */
+/** M72-T3: the plan last stated in these messages, one that holds and wasn't refused; null: none. */
 export function lastPlan(messages: ChatMessage[]): BuilderPlan | null {
   const failed = failedUses(messages);
   const uses = messages
@@ -1277,12 +1262,6 @@ Steps (the only ones that exist; read_step gives each one whole):
 ${index}`;
 }
 
-/** M70-T4: a pipeline proposed for the App this chat proposed (not saved yet): it joins that proposal. */
-function intoDraft(input: unknown, draft: DraftApp): boolean {
-  const named = ProposeInput.safeParse(input);
-  return named.success && namesApp(named.data.pipeline.app, draft.app) && draft.ids.appId === null;
-}
-
 /**
  * M72-T10: what an App change is a version of, by id, from the part it says it changes (`changes`: its name now, as
  * this chat has it), never from the name written in it: a different one renames it. This chat's draft or the App it is
@@ -1356,15 +1335,15 @@ function pipelineHere(changes: string | null, request: TurnRequest, workspace: W
   return here === undefined ? `No pipeline "${changes.trim()}" here. null makes a new one.` : `No pipeline "${changes.trim()}" here: this chat is about "${here}".`;
 }
 
-/** M72-T4: the part tools, and the proposals of before them (chats and recordings from before still call those). */
-const PROPOSING: ReadonlySet<unknown> = new Set(["create_part", "edit_part", "remove_part", "propose_app", "propose_pipeline"]);
+/** M72-T4: the part tools: the ones that change a part. */
+const PROPOSING: ReadonlySet<unknown> = new Set(["create_part", "edit_part", "remove_part"]);
 
 /**
  * M72-T4: a part tool's errors at the part's own places (types.Book.key, steps.feed.with.url), as edit_part takes
- * them, not at propose_app's input (app.…, pipelines[0].…). The proposals of before keep theirs.
+ * them, not at the App proposal's (app.…, pipelines[0].…).
  */
-function asPart<T extends { ok: boolean; message: string; errors?: CompileIssue[] }>(outcome: T, tool: string): T {
-  if (outcome.ok || !outcome.errors || tool === "propose_app" || tool === "propose_pipeline") return outcome;
+function asPart<T extends { ok: boolean; message: string; errors?: CompileIssue[] }>(outcome: T): T {
+  if (outcome.ok || !outcome.errors) return outcome;
   const errors = outcome.errors.map((e) => ({ ...e, path: e.path.replace(/^app\./, "").replace(/^pipelines\[\d+\]\./, "") }));
   return { ...outcome, errors, message: `It doesn't hold together:\n${errors.map((e) => `- ${e.path || "(part)"}: ${e.message}`).join("\n")}` };
 }

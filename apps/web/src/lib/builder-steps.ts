@@ -9,14 +9,11 @@ const WORDS: Record<string, string> = {
   read_run: "Read the run",
   draft_type: "Drafted a type",
   state_plan: "Stated the plan",
-  state_brief: "Stated the plan",
   build: "Built",
   create_part: "Made",
   edit_part: "Changed",
   remove_part: "Removed",
   check: "Checked what changed",
-  propose_pipeline: "Proposed a pipeline",
-  propose_app: "Proposed an App",
 };
 
 /** A tool's step in words; one it doesn't know by its name. */
