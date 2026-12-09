@@ -1,4 +1,14 @@
-import { acronymFromTitle, freeAcronym, namedDocuments, namedPipelines, namedRecipes, namedTopics, namedTypes, readPipelineRef } from "@realentity/storm-shared";
+import {
+  acronymFromTitle,
+  freeAcronym,
+  namedCollections,
+  namedDocuments,
+  namedPipelines,
+  namedRecipes,
+  namedTopics,
+  namedTypes,
+  readPipelineRef,
+} from "@realentity/storm-shared";
 import { type Prisma, type PrismaClient } from "@realentity/storm-db";
 import { defaultCatalog, PipelineCompiler, type CompileContext, type StepDefinition } from "@realentity/storm-steps";
 import { z } from "zod";
@@ -112,6 +122,12 @@ export async function createVersion(prisma: PrismaClient, userId: string, source
     recipeAcronyms.length > 0
       ? await prisma.recipe.findMany({ where: { userId, acronym: { in: recipeAcronyms } }, select: { recipeId: true, acronym: true } })
       : [];
+  // M74-T6d2: the collections it names that are there, by id (one not made yet is held by none).
+  const collectionAcronyms = namedCollections(result.definition).map((n) => n.acronym);
+  const collections =
+    collectionAcronyms.length > 0
+      ? await prisma.collection.findMany({ where: { userId, acronym: { in: collectionAcronyms } }, select: { collectionId: true, acronym: true } })
+      : [];
   result.definition.refs = {
     ...(appId ? { appId } : {}),
     pipelines,
@@ -119,6 +135,7 @@ export async function createVersion(prisma: PrismaClient, userId: string, source
     ...(topics.length > 0 ? { topics: Object.fromEntries(topics.map((t) => [t.acronym, t.topicId])) } : {}),
     ...(documents.length > 0 ? { documents: Object.fromEntries(documents.map((d) => [d.acronym, d.documentId])) } : {}),
     ...(recipes.length > 0 ? { recipes: Object.fromEntries(recipes.map((r) => [r.acronym, r.recipeId])) } : {}),
+    ...(collections.length > 0 ? { collections: Object.fromEntries(collections.map((c) => [c.acronym, c.collectionId])) } : {}),
   };
   const pipeline = await prisma.pipeline.create({ data: { userId, name, acronym, appId } });
   const v = await prisma.pipelineVersion.create({

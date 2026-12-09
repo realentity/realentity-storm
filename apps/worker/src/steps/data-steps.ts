@@ -1,4 +1,4 @@
-import { collections as collectionResources, dataItems, type Prisma, type PrismaClient } from "@realentity/storm-db";
+import { collections as collectionResources, dataItems, StormRemadeError, type Collection, type Prisma, type PrismaClient } from "@realentity/storm-db";
 import { canonicalJson, maskSealed, matchesAll, valueAt, type Condition } from "@realentity/storm-shared";
 import { type StepContext, type StepExecutor } from "../runner/step-executor";
 import { type CredentialVault } from "../secrets/credential-vault";
@@ -7,6 +7,32 @@ import { appType, saveEntities } from "./entity-steps";
 export { valueAt };
 
 type Item = Record<string, unknown>;
+
+/** Who runs a step, and the collections its version holds by id (M74-T6d2). */
+export type CollectionsNamed = Pick<StepContext, "userId" | "collectionIds">;
+
+/**
+ * M74-T6d2: the collection a step names by acronym: the one its version holds by id (one removed and made again since:
+ * StormRemadeError; one removed with none in its place: an error); else, a version from before or one saved before the
+ * collection was made, the user's of that acronym. Null: the user has none yet (a reader sees nothing; the first write
+ * makes it, `collectionToWrite`).
+ */
+export async function namedCollection(prisma: PrismaClient, context: CollectionsNamed, acronym: string): Promise<Collection | null> {
+  const owner = { userId: context.userId };
+  const held = context.collectionIds ?? {};
+  if (Object.hasOwn(held, acronym)) {
+    const collection = await collectionResources.tryGet(prisma, owner, held[acronym]);
+    if (collection) return collection;
+    if (await collectionResources.byAcronym(prisma, owner, acronym)) throw new StormRemadeError(`The collection "${acronym}"`);
+    throw new Error(`There is no collection "${acronym}" any more: save the pipeline again`);
+  }
+  return collectionResources.byAcronym(prisma, owner, acronym);
+}
+
+/** M74-T6d2: the collection a writing step writes into: the one it names, made now (by its first write) if there is none. */
+export async function collectionToWrite(prisma: PrismaClient, context: CollectionsNamed, acronym: string, named: Collection | null): Promise<Collection> {
+  return named ?? (await collectionResources.make(prisma, { userId: context.userId }, acronym));
+}
 
 /**
  * data.dedupe: the first item per `key` value wins. Items without the key are all kept. With `againstType`, items whose
@@ -30,16 +56,19 @@ export class DedupeStep implements StepExecutor {
       return true;
     });
     if (againstCollection) {
-      // Removed ones too: seen before is seen.
+      // Removed ones too: seen before is seen. M74-T6d2: one not made yet has nothing saved (reading never makes it).
       if (!this.prisma) throw new Error("data.dedupe against a collection needs the database");
+      const collection = await namedCollection(this.prisma, context, againstCollection);
       const keys = items.map((item) => keyOf(item, key)).filter((k): k is string => k !== null);
       const saved = new Set(
-        (
-          await collectionResources.records.list(this.prisma, { userId: context.userId }, {
-            where: { collection: againstCollection, key: { in: keys } },
-            select: { key: true },
-          })
-        ).map((r) => r.key),
+        collection
+          ? (
+              await collectionResources.records.list(this.prisma, { userId: context.userId }, collection.collectionId, {
+                where: { key: { in: keys } },
+                select: { key: true },
+              })
+            ).map((r) => r.key)
+          : [],
       );
       items = items.filter((item) => {
         const k = keyOf(item, key);
@@ -116,9 +145,11 @@ export class SaveStep implements StepExecutor {
       if (k) keyed.set(k, item);
     }
     const userId = context.userId;
-    const saved = await collectionResources.records.list(this.prisma, { userId }, {
-      where: complete ? { collection } : { collection, key: { in: [...keyed.keys()] } },
-    });
+    // M74-T6d2: by the id its version holds, else by acronym; none yet has nothing saved, and its first write makes it.
+    const named = await namedCollection(this.prisma, context, collection);
+    const saved = named
+      ? await collectionResources.records.list(this.prisma, { userId }, named.collectionId, { where: complete ? {} : { key: { in: [...keyed.keys()] } } })
+      : [];
     const before = new Map(saved.map((r) => [r.key, r]));
 
     const added: Item[] = [];
@@ -143,11 +174,12 @@ export class SaveStep implements StepExecutor {
     }
     const gone = complete ? saved.filter((r) => !r.removedAt && !keyed.has(r.key)) : [];
 
-    if (!context.dryRun) {
+    if (!context.dryRun && (keyed.size > 0 || gone.length > 0)) {
       const now = new Date();
+      const { collectionId } = await collectionToWrite(this.prisma, context, collection, named);
       await this.prisma.$transaction([
-        ...[...keyed].map(([k, item]) => collectionResources.records.save(this.prisma, { userId }, { collection, key: k }, item as Prisma.InputJsonValue, now)),
-        collectionResources.records.markRemoved(this.prisma, { userId }, gone.map((r) => r.dataRecordId), now),
+        ...[...keyed].map(([k, item]) => collectionResources.records.save(this.prisma, { userId }, collectionId, k, item as Prisma.InputJsonValue, now)),
+        collectionResources.records.markRemoved(this.prisma, { userId }, collectionId, gone.map((r) => r.dataRecordId), now),
       ]);
     }
     return { saved: keyed.size, created: added.length, skipped: items.length - keyed.size, added, changed, removed: gone.map((r) => r.value as Item) };

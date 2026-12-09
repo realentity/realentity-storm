@@ -290,6 +290,11 @@ export interface DefinitionRefs {
   documents?: Record<string, string>;
   /** M74-T6c2: the site recipes it names (`namedRecipes`), acronym → id, as they were when it was saved. Absent before. */
   recipes?: Record<string, string>;
+  /**
+   * M74-T6d2: the collections it names (`namedCollections`) that were there when it was saved, acronym → id. One made
+   * later (by its first run) isn't in it. Absent before.
+   */
+  collections?: Record<string, string>;
 }
 
 /** M74-T6a2: the steps that name topics: a list of them (`topics:`), or the one a draft uses (`topic:`). */
@@ -352,6 +357,25 @@ export function namedRecipes(definition: Pick<PipelineDefinition, "steps">): { a
     for (const key of RECIPE_LISTS[step.type] ?? []) {
       const list: unknown = step.with?.[key];
       if (Array.isArray(list)) list.forEach((value, j) => add(value, `steps[${i}].with.${key}[${j}]`));
+    }
+  });
+  return named;
+}
+
+/** M74-T6d2: the steps that name a collection of the user's (data.save, data.history, data.dedupe), and in which input. */
+const COLLECTION_ONE: Record<string, string[]> = {
+  "data.save": ["collection"],
+  "data.history": ["collection"],
+  "data.dedupe": ["againstCollection"],
+};
+
+/** M74-T6d2: the collections a definition names, by acronym, each with where (a template names none yet). */
+export function namedCollections(definition: Pick<PipelineDefinition, "steps">): { acronym: string; path: string }[] {
+  const named: { acronym: string; path: string }[] = [];
+  definition.steps.forEach((step, i) => {
+    for (const key of COLLECTION_ONE[step.type] ?? []) {
+      const value: unknown = step.with?.[key];
+      if (typeof value === "string" && !value.includes("{{")) named.push({ acronym: value, path: `steps[${i}].with.${key}` });
     }
   });
   return named;

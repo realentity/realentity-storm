@@ -23,11 +23,11 @@ pages:
     menu: { label: Tables, icon: chart }
     columns: [name, rows, "@lastSeen"]
     sort: -rows
-    chart: { history: table-rows, label: Rows }
+    chart: { history: table_rows, label: Rows }
     actions:
       - { label: Count now, run: table_growth }
   - view: table
-    history: { collection: table-rows, label: Rows }
+    history: { collection: table_rows, label: Rows }
 
 pipelines:
   table_growth:
@@ -53,7 +53,7 @@ pipelines:
         with: { items: "{{counts.items}}", type: table, complete: true }
       - id: trend
         type: data.history
-        with: { items: "{{counts.items}}", collection: table-rows, key: name, value: rows, keep: 168 }
+        with: { items: "{{counts.items}}", collection: table_rows, key: name, value: rows, keep: 168 }
       - id: fast
         type: data.alert
         with: { items: "{{trend.items}}", key: name, value: history.vsUsual, above: 3, clearAt: 1.5 }

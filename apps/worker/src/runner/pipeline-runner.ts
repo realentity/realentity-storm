@@ -783,6 +783,7 @@ export class PipelineRunner {
       ...(state.definition.refs?.topics ? { topicIds: state.definition.refs.topics } : {}),
       ...(state.definition.refs?.documents ? { documentIds: state.definition.refs.documents } : {}),
       ...(state.definition.refs?.recipes ? { recipeIds: state.definition.refs.recipes } : {}),
+      ...(state.definition.refs?.collections ? { collectionIds: state.definition.refs.collections } : {}),
       recordUsage,
       budgetStops: () => this.controls.budgetStops(state.controlled),
       allowedDomains: [...state.policy.allowedDomains, ...approvedDomains],

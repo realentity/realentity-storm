@@ -1,6 +1,7 @@
 import {
   apps as appResources,
   appTypes,
+  collections as collectionResources,
   dataItems,
   documents as documentResources,
   pipelines as pipelineResources,
@@ -12,6 +13,7 @@ import {
 import {
   appMap,
   appParts,
+  namedCollections,
   namedDocuments,
   namedPipelines,
   namedRecipes,
@@ -320,11 +322,15 @@ export class AppsService {
           message: `You have no recipe "${n.acronym}" yet: teach it or import it on the Recipes page before a run uses it`,
         });
       }
+      // M74-T6d2: the collections it names that are there, by id; one not made yet is fine (its first run makes it),
+      // held by none: a run takes the user's of that acronym then.
+      const collections = await collectionResources.byAcronyms(this.prisma.client, { userId }, namedCollections(result.definition).map((n) => n.acronym));
       // M39-T2: what it names, by id; a pipeline it names that is bound to none is a warning (M72-T10: it starts none).
       const { refs, unbound, questions } = await this.refsOf(userId, result.definition, held, chosen, app?.appId);
       if (topics.length > 0) refs.topics = Object.fromEntries(topics.map((t) => [t.acronym, t.topicId]));
       if (documents.length > 0) refs.documents = Object.fromEntries(documents.map((d) => [d.acronym, d.documentId]));
       if (recipes.length > 0) refs.recipes = Object.fromEntries(recipes.map((r) => [r.acronym, r.recipeId]));
+      if (collections.length > 0) refs.collections = Object.fromEntries(collections.map((c) => [c.acronym, c.collectionId]));
       result.definition.refs = refs;
       for (const name of unbound) {
         result.warnings.push({ path: "", message: `There is no pipeline "${name}" chosen: it starts none until one is` });

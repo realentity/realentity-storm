@@ -26,11 +26,14 @@ export class AppImportsService {
     private readonly keys: SealKeys,
   ) {}
 
-  /** The collections this App can take: any, into a type pipelines write. */
+  /**
+   * The collections this App can take: any with rows, into a type pipelines write. M74-T6d2: named by acronym, shown by
+   * title.
+   */
   async available(userId: string, app: AppDefinition): Promise<AppImportView[]> {
     if (!Object.values(app.types).some((t) => !t.mine)) return [];
-    const collections = await collectionResources.records.counts(this.prisma.client, { userId });
-    return collections.map((c) => ({ from: "collection", collection: c.collection, label: `the "${c.collection}" collection`, count: c.count }));
+    const collections = (await collectionResources.list(this.prisma.client, { userId })).filter((c) => c.records > 0);
+    return collections.map((c) => ({ from: "collection", collection: c.acronym, label: `the "${c.title}" collection`, count: c.records }));
   }
 
   move(userId: string, appId: string, request: AppImportRequest): Promise<AppImportResult> {
@@ -55,7 +58,9 @@ export class AppImportsService {
   private async moveCollection(userId: string, appId: string, app: AppDefinition, collection: string, typeName: string): Promise<AppImportResult> {
     const type = Object.hasOwn(app.types, typeName) ? app.types[typeName] : undefined;
     if (!type || type.mine) throw new ConflictException(`"${app.title}" has no type ${typeName} pipelines write`);
-    const records = await collectionResources.records.list(this.prisma.client, { userId }, { where: { collection }, orderBy: { firstSeenAt: "asc" } });
+    const found = await collectionResources.byAcronym(this.prisma.client, { userId }, collection);
+    if (!found) throw new ConflictException(`You have no collection "${collection}"`);
+    const records = await collectionResources.records.list(this.prisma.client, { userId }, found.collectionId, { orderBy: { firstSeenAt: "asc" } });
     const ids = await appTypes.ids(this.prisma.client, { userId }, { kind: "app", id: appId });
     const scope = { typeId: ids.type(typeName) };
     const here = new Set(await dataItems.keys(this.prisma.client, { userId }, scope));

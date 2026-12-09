@@ -10,6 +10,7 @@ import { AppFilesService } from "../src/apps/app-files.service";
 import { holding, waiting } from "./support/holding";
 import { createTestApp, type TestApp } from "./support/test-app";
 import { readItem, readRows, saveRow, typeIdOf, updateItem } from "./support/type-ids";
+import { collectionOf } from "./support/collections";
 
 const NOTE = "      note: { type: text, mine: true }\n";
 const PAPERS = `title: Papers
@@ -55,7 +56,7 @@ describe("an App saved while its data changes", () => {
 
   afterEach(async () => {
     jest.restoreAllMocks();
-    await db.client.dataRecord.deleteMany();
+    await db.client.collection.deleteMany();
     await db.client.app.deleteMany();
     await db.client.$executeRaw`DELETE FROM pgboss.job`;
     await rm(join(documentsDir, "app-files"), { recursive: true, force: true });
@@ -96,7 +97,7 @@ describe("an App saved while its data changes", () => {
 
   it("adding an item, deleting one and moving a list into a type wait too, and read the App after", async () => {
     const { userId } = await db.client.app.findUniqueOrThrow({ where: { appId } });
-    await db.client.dataRecord.create({ data: { userId, collection: "papers", key: "Two", value: { title: "Two" } } });
+    await db.client.dataRecord.create({ data: { userId, collectionId: await collectionOf(db.client, userId, "papers"), key: "Two", value: { title: "Two" } } });
     const save = await saving(RENAMED);
     const changes = [
       sent(agent.post(`/api/apps/${appId}/pages/paper`).send({ values: { title: "Three" } })),

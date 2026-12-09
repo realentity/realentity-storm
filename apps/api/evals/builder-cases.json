@@ -182,7 +182,7 @@
     "name": "Product watch",
     "file": "pipelines/product-watch.yaml",
     "description": "Every day at 9:00, check the price of products I chose on their own shop pages, in my size and color. For now, the Fjällräven Skogsö padded jacket at https://www.bergfreunde.eu/fjaellraeven-skogsoe-padded-jacket-casual-jacket/ in size M, color Black. It should only be allowed to reach www.bergfreunde.eu. Remember each product's price. When one got cheaper, send me a Telegram message \"Cheaper today:\" with one line each: title and size/color, old → new price with currency, \"lowest so far\" if so, \"sold out\" if it's out of stock, and the link. If a page can't be read, send me a separate Telegram message saying which.",
-    "notes": "No recipe: it reads the page's product data, falling back to the browser and a cheap model. Prices are kept per product id in a history collection named product-prices."
+    "notes": "No recipe: it reads the page's product data, falling back to the browser and a cheap model. Prices are kept per product id in a history collection named product_prices."
   },
   {
     "name": "Recruiter replies (M4)",

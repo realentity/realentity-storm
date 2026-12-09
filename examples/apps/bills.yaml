@@ -151,7 +151,7 @@ pipelines:
       - id: usual
         type: data.history
         when: "{{save.added}}"
-        with: { items: "{{save.added}}", collection: bill-amounts, key: issuer_key, value: amount, keep: 7 }
+        with: { items: "{{save.added}}", collection: bill_amounts, key: issuer_key, value: amount, keep: 7 }
       - id: higher
         type: data.filter
         with: { items: "{{usual.items}}", where: [{ field: history.vsMedian, op: gt, value: 1.3 }] }

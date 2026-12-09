@@ -1,6 +1,6 @@
 import { collections as collectionResources, type PrismaClient } from "@realentity/storm-db";
 import { type StepContext, type StepExecutor } from "../runner/step-executor";
-import { valueAt } from "./data-steps";
+import { collectionToWrite, namedCollection, valueAt } from "./data-steps";
 
 type Item = Record<string, unknown>;
 
@@ -13,7 +13,7 @@ interface HistoryInput {
 }
 
 /**
- * data.history (M13): a number per key over time, kept in `collection`. Each item gets `history`: the previous value,
+ * data.history (M13): a number per key over time, kept in `collection` (M74-T6d2: by its acronym, made by its first record). Each item gets `history`: the previous value,
  * the change, min and max so far, whether it is the lowest yet, the usual change and this one against it (M29), the
  * median of the earlier values and this one against it (M71: a bill against the usual amount);
  * an item whose value isn't a number gets null. One value per key per run (the first item with that key); only the
@@ -33,7 +33,11 @@ export class HistoryStep implements StepExecutor {
       return { item, key: text, number: numberIn(valueAt(item, value)) };
     });
     const keys = [...new Set(readings.filter((r) => r.key && r.number !== null).map((r) => r.key))];
-    const points = await collectionResources.points.list(this.prisma, { userId }, { where: { collection, key: { in: keys } }, orderBy: { at: "asc" } });
+    // M74-T6d2: by the id its version holds, else by acronym; none yet has no values, and its first record makes it.
+    const named = await namedCollection(this.prisma, context, collection);
+    const points = named
+      ? await collectionResources.points.list(this.prisma, { userId }, named.collectionId, { where: { key: { in: keys } }, orderBy: { at: "asc" } })
+      : [];
     const series = new Map<string, number[]>();
     for (const p of points) series.set(p.key, [...(series.get(p.key) ?? []), p.value]);
 
@@ -47,8 +51,9 @@ export class HistoryStep implements StepExecutor {
 
     if (!context.dryRun && now.size > 0) {
       const at = new Date();
-      await collectionResources.points.add(this.prisma, { userId }, collection, [...now].map(([k, v]) => ({ key: k, value: v, at })));
-      for (const k of now.keys()) await collectionResources.points.keepLatest(this.prisma, { userId }, collection, k, keep);
+      const { collectionId } = await collectionToWrite(this.prisma, context, collection, named);
+      await collectionResources.points.add(this.prisma, { userId }, collectionId, [...now].map(([k, v]) => ({ key: k, value: v, at })));
+      for (const k of now.keys()) await collectionResources.points.keepLatest(this.prisma, { userId }, collectionId, k, keep);
     }
     return { items: out, recorded: now.size, unreadable: readings.filter((r) => r.number === null).length };
   }

@@ -4,6 +4,7 @@ import { TestEnvironment } from "@realentity/storm-testing";
 import type request from "supertest";
 import { createTestApp, type TestApp } from "./support/test-app";
 import { saveItems } from "./support/type-ids";
+import { collectionOf } from "./support/collections";
 
 const BILLS = `
 title: Bills
@@ -38,7 +39,7 @@ pages:
     group: { by: due, period: month, totals: [amount] }
     removed: true
   - view: bill
-    history: { collection: bill-amounts }
+    history: { collection: bill_amounts }
   - list: payee
     menu: false
   - report: bill
@@ -84,11 +85,12 @@ describe("app pages", () => {
         bill("x1", { payee: "No date", amount: 5, currency: "BGN" }),
         bill("old", { payee: "Old gym", amount: 40, currency: "BGN", due: "2026-09-01" }, { removedAt: new Date() }),
     ]);
+    const [amounts, other] = [await collectionOf(db.client, userId, "bill_amounts"), await collectionOf(db.client, userId, "other")];
     await db.client.dataPoint.createMany({
       data: [
-        { userId, collection: "bill-amounts", key: "e1", value: 110, at: new Date("2026-10-10") },
-        { userId, collection: "bill-amounts", key: "e1", value: 120.5, at: new Date("2026-11-10") },
-        { userId, collection: "other", key: "e1", value: 1 },
+        { userId, collectionId: amounts, key: "e1", value: 110, at: new Date("2026-10-10") },
+        { userId, collectionId: amounts, key: "e1", value: 120.5, at: new Date("2026-11-10") },
+        { userId, collectionId: other, key: "e1", value: 1 },
       ],
     });
   });
@@ -96,7 +98,7 @@ describe("app pages", () => {
   afterEach(async () => {
     await db.client.pipeline.deleteMany();
     await db.client.app.deleteMany();
-    await db.client.dataPoint.deleteMany();
+    await db.client.collection.deleteMany();
   });
 
   afterAll(async () => {

@@ -114,7 +114,7 @@ pages:
       - { title: Status, fields: [status, error, ms, checked_at, cert_expires] }
       - { title: What is checked, fields: [kind, url, host, port, expect, ignore_tls_errors, paused] }
       - { title: Issues, fields: [repository] }
-    history: { collection: monitor-ms, label: Response time (ms) }
+    history: { collection: monitor_ms, label: Response time (ms) }
     related: [{ type: runbook, by: monitor, label: Runbooks, columns: [name, method, url], add: true }]
   - form: monitor
     fields: [kind, url, host, port, expect, ignore_tls_errors, paused, repository]
@@ -211,7 +211,7 @@ pipelines:
         with: { items: "{{results.items}}", type: monitor }
       - id: times
         type: data.history
-        with: { items: "{{results.items}}", collection: monitor-ms, key: name, value: ms, keep: 365 }
+        with: { items: "{{results.items}}", collection: monitor_ms, key: name, value: ms, keep: 365 }
       - id: open
         type: data.read
         with:

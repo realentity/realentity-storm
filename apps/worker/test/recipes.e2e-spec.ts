@@ -113,7 +113,7 @@ describe("recipes and job postings", () => {
     await db.client.run.deleteMany();
     await db.client.pipeline.deleteMany();
     await db.client.recipe.deleteMany();
-    await db.client.dataRecord.deleteMany();
+    await db.client.collection.deleteMany();
     notified.length = 0;
     sites.reset();
   });
@@ -316,14 +316,14 @@ steps:
     const first = await run(DAILY);
     expect(first.status).toBe("DONE");
     expect(await output(first.runId, "save")).toMatchObject({ saved: 12, created: 12, changed: [], removed: [] });
-    const saved = await db.client.dataRecord.findMany({ where: { collection: "jobs" }, orderBy: { key: "asc" } });
+    const saved = await db.client.dataRecord.findMany({ where: { collection: { acronym: "jobs" } }, orderBy: { key: "asc" } });
     expect(saved).toHaveLength(12);
     expect(saved[0].value).toMatchObject({ source: "jobs_search", company: expect.any(String) as unknown });
 
     const second = await run(DAILY);
     expect(second.status).toBe("DONE");
     expect(await output(second.runId, "save")).toMatchObject({ saved: 12, created: 0, added: [], changed: [], removed: [] });
-    expect(await db.client.dataRecord.count({ where: { collection: "jobs" } })).toBe(12);
+    expect(await db.client.dataRecord.count({ where: { collection: { acronym: "jobs" } } })).toBe(12);
   });
 
   it("M9-I3: a redesigned page fails the step clearly, marks the recipe broken and tells the user once", async () => {

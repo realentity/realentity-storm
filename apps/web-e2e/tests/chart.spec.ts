@@ -10,7 +10,7 @@ test("a list's chart: a line per key with a legend, values on hover, the list be
   const source = exampleYaml("apps/tables.yaml")
     .replace("title: Tables\nacronym: tables\n", `title: ${name}\nacronym: ${acronymOf(name)}\n`)
     .replace("menu: { label: Tables, icon: chart }", `menu: { label: "Tables ${tag}", icon: chart }`)
-    .replaceAll("table-rows", `rows-${tag.toLowerCase()}`);
+    .replaceAll("table_rows", `rows_${tag.toLowerCase()}`);
   const created = await page.request.post("/api/apps", { data: { source } });
   expect(created.status(), await created.text()).toBe(201);
   const { appId } = (await created.json()) as { appId: string };
@@ -24,14 +24,15 @@ test("a list's chart: a line per key with a legend, values on hover, the list be
     const { typeId } = await db.client.appType.findUniqueOrThrow({ where: { appId_acronym: { appId, acronym: "table" } } });
     await dataItems.createMany(db.client, ANY_OWNER, { typeId }, Object.entries(tables).map(([key, rows]) => ({ key, value: { name: key, rows } })));
     const start = Date.now() - 7 * 86_400_000;
+    // M74-T6d2: the collection, by its acronym, as data.history's first run would have made it.
+    const { collectionId } = await db.client.collection.create({ data: { userId, acronym: `rows_${tag.toLowerCase()}`, title: "Rows" } });
     const data = [];
     for (let hour = 0; hour <= 7 * 24; hour += 3) {
       const at = new Date(start + hour * 3_600_000);
       const surge = hour > 120 ? (hour - 120) * 40 : 0;
-      const collection = `rows-${tag.toLowerCase()}`;
-      data.push({ userId, collection, key: "orders", value: 12_000 + hour * 25 + surge, at });
-      data.push({ userId, collection, key: "sessions", value: 9_000 + Math.round(400 * Math.sin(hour / 4)), at });
-      data.push({ userId, collection, key: "users", value: 3_900 + hour, at });
+      data.push({ userId, collectionId, key: "orders", value: 12_000 + hour * 25 + surge, at });
+      data.push({ userId, collectionId, key: "sessions", value: 9_000 + Math.round(400 * Math.sin(hour / 4)), at });
+      data.push({ userId, collectionId, key: "users", value: 3_900 + hour, at });
     }
     await db.client.dataPoint.createMany({ data });
   } finally {

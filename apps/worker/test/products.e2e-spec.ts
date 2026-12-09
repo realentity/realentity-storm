@@ -151,7 +151,7 @@ describe("shop.product: watching a product page", () => {
   afterEach(async () => {
     await db.client.run.deleteMany();
     await db.client.pipeline.deleteMany();
-    await db.client.dataPoint.deleteMany();
+    await db.client.collection.deleteMany();
   });
 
   afterAll(async () => {
