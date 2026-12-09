@@ -24,6 +24,8 @@ export interface StepContext {
    * step stops at one removed and made again since. Undefined for a version from before M74-T5c.
    */
   typeIds?: Readonly<Record<string, HeldTypeIds>>;
+  /** M74-T6a2: the topics the version names, acronym → id, as they were when it was saved. */
+  topicIds?: Readonly<Record<string, string>>;
   /** LLM steps report each call's usage; it is saved on the step (Step.llmUsage), also when the step fails. */
   recordUsage(usage: LlmUsage): void;
   /**

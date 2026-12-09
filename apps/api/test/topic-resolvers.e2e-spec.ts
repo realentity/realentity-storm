@@ -43,8 +43,12 @@ describe("the resolver of topics and their sources: only the owner's (M74)", () 
     expect(await topics.count(db.client, mine, { topicId: other.topicId })).toBe(0);
     // A name is the user's to check: another user's of the same name isn't in the way.
     expect((await topics.named(db.client, mine, "acme"))?.topicId).toBe(acme.topicId);
+    // M74-T6a2: by acronym, only the user's.
+    expect(await topics.byAcronyms(db.client, mine, ["acme"])).toEqual([{ topicId: acme.topicId, acronym: "acme" }]);
     await db.client.topic.delete({ where: { topicId: acme.topicId } });
     expect(await topics.named(db.client, mine, "Acme")).toBeNull();
+    expect(await topics.byAcronyms(db.client, mine, ["acme"])).toEqual([]);
+    expect(other.acronym).toBe("acme");
   });
 
   it("writes the owner's topic by its id, never another user's, and never its id or owner", async () => {
@@ -57,8 +61,13 @@ describe("the resolver of topics and their sources: only the owner's (M74)", () 
     const made = await topics.create(db.client, mine, { name: "Made", userId: theirs.userId, topicId: other.topicId } as never);
     expect(made.userId).toBe(mine.userId);
     expect(made.topicId).not.toBe(other.topicId);
-    await topics.update(db.client, mine, acme.topicId, { description: "kept", userId: theirs.userId } as never);
-    expect(await db.client.topic.findUniqueOrThrow({ where: { topicId: acme.topicId } })).toMatchObject({ description: "kept", userId: mine.userId });
+    // M74-T6a2: nor its acronym, which never changes.
+    await topics.update(db.client, mine, acme.topicId, { description: "kept", userId: theirs.userId, acronym: "renamed" } as never);
+    expect(await db.client.topic.findUniqueOrThrow({ where: { topicId: acme.topicId } })).toMatchObject({
+      description: "kept",
+      userId: mine.userId,
+      acronym: acme.acronym,
+    });
     await topics.delete(db.client, mine, acme.topicId);
     expect(await db.client.topic.count({ where: { topicId: acme.topicId } })).toBe(0);
   });

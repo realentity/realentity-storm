@@ -1,8 +1,9 @@
-import { apps as appResources, appTypes, dataItems, pipelines as pipelineResources, Prisma, unfinishedRuns } from "@realentity/storm-db";
+import { apps as appResources, appTypes, dataItems, pipelines as pipelineResources, Prisma, topics as topicResources, unfinishedRuns } from "@realentity/storm-db";
 import {
   appMap,
   appParts,
   namedPipelines,
+  namedTopics,
   namedTypes,
   type AppRefs,
   type BundleOutsideView,
@@ -284,8 +285,15 @@ export class AppsService {
     }
     const result = this.compiler.compile(parsed, await this.contextFor(userId, parsed));
     if (result.ok) {
+      // M74-T6a2: the topics it names, by id; one the user hasn't got refuses it.
+      const topics = await topicResources.byAcronyms(this.prisma.client, { userId }, namedTopics(result.definition).map((n) => n.acronym));
+      const missing = namedTopics(result.definition).filter((n) => !topics.some((t) => t.acronym === n.acronym));
+      if (missing.length > 0) {
+        return { ok: false, errors: missing.map((n) => ({ path: n.path, message: `You have no topic "${n.acronym}"` })) };
+      }
       // M39-T2: what it names, by id; a pipeline it names that is bound to none is a warning (M72-T10: it starts none).
       const { refs, unbound, questions } = await this.refsOf(userId, result.definition, held, chosen, app?.appId);
+      if (topics.length > 0) refs.topics = Object.fromEntries(topics.map((t) => [t.acronym, t.topicId]));
       result.definition.refs = refs;
       for (const name of unbound) {
         result.warnings.push({ path: "", message: `There is no pipeline "${name}" chosen: it starts none until one is` });

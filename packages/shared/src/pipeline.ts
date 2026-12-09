@@ -284,6 +284,30 @@ export interface DefinitionRefs {
    * as the App kept them when it was saved: a run stops at one removed and made again since. Absent before M74-T5c.
    */
   types?: Record<string, HeldTypeIds>;
+  /** M74-T6a2: the topics it names (`namedTopics`), acronym → id, as they were when it was saved. Absent before. */
+  topics?: Record<string, string>;
+}
+
+/** M74-T6a2: the steps that name topics: a list of them (`topics:`), or the one a draft uses (`topic:`). */
+const TOPIC_LISTS = ["topic.match", "topic.extract", "topic.tidy", "git.changes", "drive.changes"];
+const TOPIC_ONE = ["email.draftReply", "email.draftFollowUp"];
+
+/** M74-T6a2: the topics a definition names, by acronym, each with where (a draft's "auto" and "none" name none). */
+export function namedTopics(definition: Pick<PipelineDefinition, "steps">): { acronym: string; path: string }[] {
+  const named: { acronym: string; path: string }[] = [];
+  definition.steps.forEach((step, i) => {
+    const topics: unknown = step.with?.topics;
+    if (TOPIC_LISTS.includes(step.type) && Array.isArray(topics)) {
+      topics.forEach((acronym, j) => {
+        if (typeof acronym === "string") named.push({ acronym, path: `steps[${i}].with.topics[${j}]` });
+      });
+    }
+    const topic: unknown = step.with?.topic;
+    if (TOPIC_ONE.includes(step.type) && typeof topic === "string" && topic !== "auto" && topic !== "none") {
+      named.push({ acronym: topic, path: `steps[${i}].with.topic` });
+    }
+  });
+  return named;
 }
 
 /** M74-T5c: a type's id and its fields' and states' ids (by acronym), as a pipeline's version holds them. */

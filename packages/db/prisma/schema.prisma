@@ -1267,6 +1267,8 @@ model Topic {
   userId      String            @db.Uuid
   user        User              @relation(fields: [userId], references: [userId], onDelete: Cascade)
   name        String            @db.Citext
+  /// M74-T6a2: what a pipeline names it by: snake_case, unique among the user's topics, never changed. `name` is its title.
+  acronym     String
   /// A few lines the user writes: what the subject is.
   description String            @default("")
   status      TopicStatus       @default(ACTIVE)
@@ -1283,6 +1285,7 @@ model Topic {
   dateUpdated DateTime          @updatedAt
 
   @@unique([userId, name])
+  @@unique([userId, acronym])
   @@map("Topics")
 }
 

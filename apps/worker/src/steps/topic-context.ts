@@ -3,6 +3,7 @@ import { type Embeddings, type LlmUsage } from "@realentity/storm-llm";
 import { DESCRIPTION_TEXT, matchWords, MEMORY_TEXT, memoryLine } from "@realentity/storm-shared";
 import { type EmailMessage } from "@realentity/storm-steps";
 import { z } from "zod";
+import { type StepContext } from "../runner/step-executor";
 
 /** Facts, by the short reference the model answers with ("F3"), as the gate shows them. */
 export type MemoryRefs = Map<string, string>;
@@ -48,17 +49,17 @@ export interface MemoryOptions {
  */
 export async function topicMemory(
   prisma: PrismaClient | undefined,
-  userId: string,
+  context: TopicsNamed,
   message: EmailMessage,
   topic: string,
   options: MemoryOptions = {},
 ): Promise<TopicMemory> {
   if (!prisma || topic === "none") return NO_MEMORY;
+  const { userId } = context;
   const topics =
     topic === "auto"
       ? await linkedTopics(prisma, userId, message)
-      : await topicResources.list(prisma, { userId }, { where: { name: topic } });
-  if (topic !== "auto" && topics.length === 0) throw new Error(`No topic named "${topic}"`);
+      : await topicResources.list(prisma, { userId }, { where: { topicId: { in: await namedTopicIds(prisma, context, [topic]) } } });
   if (topics.length === 0) return NO_MEMORY;
 
   const refs: MemoryRefs = new Map();
@@ -269,6 +270,29 @@ async function closestPassages(
     ORDER BY ts_rank(to_tsvector('simple', p."heading" || ' ' || p."text"), to_tsquery('simple', ${query})) DESC, p."path", p."ordinal"
     LIMIT ${PASSAGES * 2}`,
   );
+}
+
+/** Who runs a step, and the topics its version holds by id (M74-T6a2). */
+export type TopicsNamed = Pick<StepContext, "userId" | "topicIds">;
+
+/**
+ * M74-T6a2: the ids of the topics a step names by acronym: as its version holds them, else (a version from before) the
+ * user's of that acronym. One deleted since, or none of the user's: an error saying which.
+ */
+export async function namedTopicIds(prisma: PrismaClient, context: TopicsNamed, acronyms: readonly string[]): Promise<string[]> {
+  const owner = { userId: context.userId };
+  const held = context.topicIds ?? {};
+  const looked = acronyms.filter((a) => !Object.hasOwn(held, a));
+  const found = looked.length > 0 ? await topicResources.byAcronyms(prisma, owner, looked) : [];
+  const ids = acronyms.map((a) => (Object.hasOwn(held, a) ? held[a] : found.find((t) => t.acronym === a)?.topicId));
+  const there = new Set(
+    (await topicResources.list(prisma, owner, { where: { topicId: { in: ids.filter((id) => id !== undefined) } }, select: { topicId: true } })).map(
+      (t) => t.topicId,
+    ),
+  );
+  const gone = acronyms.filter((_, i) => ids[i] === undefined || !there.has(ids[i]));
+  if (gone.length > 0) throw new Error(`There is no topic ${gone.map((a) => `"${a}"`).join(", ")} any more`);
+  return ids as string[];
 }
 
 export async function linkedTopics(prisma: PrismaClient, userId: string, message: EmailMessage) {

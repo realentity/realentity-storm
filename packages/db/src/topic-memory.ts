@@ -425,7 +425,7 @@ export async function splitTopic(
   prisma: PrismaClient,
   userId: string,
   topicId: string,
-  request: { name: string; description: string; facts: string[]; directions: string[]; sources: string[]; links: string[] },
+  request: { name: string; acronym?: string; description: string; facts: string[]; directions: string[]; sources: string[]; links: string[] },
 ): Promise<{ topicId: string }> {
   const topic = await topics.tryGet(prisma, { userId }, topicId);
   if (!topic) throw new TopicMemoryError("not_found", "No such topic");
@@ -436,7 +436,7 @@ export async function splitTopic(
   if (moving === 0) throw new TopicMemoryError("invalid", "Choose what moves to the new topic");
   const meta: ChangeMeta = { userId, topicId, kind: "SPLIT", summary: `Split into ${request.name}: ${moving} moved` };
   return change(prisma, meta, async (r) => {
-    const made = await topics.create(r.tx, { userId }, { name: request.name, description: request.description });
+    const made = await topics.create(r.tx, { userId }, { name: request.name, description: request.description }, undefined, request.acronym);
     meta.otherTopicId = made.topicId;
     const facts = await r.tx.topicFact.findMany({ where: { topicFactId: { in: request.facts }, topicId, status: { not: "WRONG" } } });
     for (const fact of facts) await r.update(fact, { topicId: made.topicId });

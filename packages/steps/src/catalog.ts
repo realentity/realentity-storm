@@ -1,4 +1,4 @@
-import { CONDITION_OPS, defaultTimeZone, isTimeZone, PipelineRefSchema, TYPE_NAME, type TargetKind } from "@realentity/storm-shared";
+import { AcronymSchema, CONDITION_OPS, defaultTimeZone, isTimeZone, PipelineRefSchema, TYPE_NAME, type TargetKind } from "@realentity/storm-shared";
 import jsonata from "jsonata";
 import { z } from "zod";
 import { RecipeNameSchema } from "./recipe";
@@ -322,13 +322,13 @@ export const TopicProposalSchema = z.object({
 });
 export type TopicProposal = z.infer<typeof TopicProposalSchema>;
 
-/** Which topic's memory a draft uses (M42-T3): auto (the email's topics not waiting for the user), none, or one by name. */
-const Topic = z
-  .string()
-  .min(1)
-  .max(80)
-  .default("auto")
-  .describe('"auto": the email\'s (or its thread\'s) linked or confirmed topics; "none"; or a topic\'s name');
+/**
+ * Which topic's memory a draft uses (M42-T3): auto (the email's topics not waiting for the user), none, or one by its
+ * acronym (M74-T6a2: no topic has "auto" or "none" for one).
+ */
+const Topic = AcronymSchema.default("auto").describe('"auto": the email\'s (or its thread\'s) linked or confirmed topics; "none"; or a topic\'s acronym');
+/** M74-T6a2: topics by their acronyms, which a saved version holds by id. */
+const TopicAcronyms = z.array(AcronymSchema);
 /** What a draft drew on, for the gate: the facts it used, with their sources. */
 const DrewOn = z.array(z.string()).describe("the topic facts the text relies on, each with its source; empty without a topic");
 
@@ -1047,7 +1047,7 @@ export const CORE_STEPS: StepDefinition[] = [
     input: z.object({
       messages: Messages,
       more: Messages.optional().describe("more emails, untriaged: the user's own sent ones"),
-      topics: z.array(z.string().min(1).max(80)).optional().describe("only these topics, by name; default: every active one"),
+      topics: TopicAcronyms.optional().describe("only these topics, by acronym; default: every active one"),
     }),
     output: z.object({
       results: z.array(
@@ -1077,7 +1077,7 @@ export const CORE_STEPS: StepDefinition[] = [
     saasSafe: true,
     input: z.object({
       messages: Messages.default([]),
-      topics: z.array(z.string().min(1).max(80)).optional().describe("only these topics, by name; default: every active one"),
+      topics: TopicAcronyms.optional().describe("only these topics, by acronym; default: every active one"),
       documents: z
         .array(SourceFileSchema)
         .optional()
@@ -1124,10 +1124,7 @@ export const CORE_STEPS: StepDefinition[] = [
     llm: true,
     saasSafe: true,
     input: z.object({
-      topics: z
-        .array(z.string().min(1).max(80))
-        .optional()
-        .describe("only these topics, by name, tidied even when their facts fit; default: every active one with more than fit"),
+      topics: TopicAcronyms.optional().describe("only these topics, by acronym, tidied even when their facts fit; default: every active one with more than fit"),
     }),
     output: z.object({
       proposals: z.array(TopicProposalSchema),
@@ -1145,7 +1142,7 @@ export const CORE_STEPS: StepDefinition[] = [
     sideEffect: false,
     saasSafe: true,
     input: z.object({
-      topics: z.array(z.string().min(1).max(80)).optional().describe("only these topics' sources, by name; default: every active one"),
+      topics: TopicAcronyms.optional().describe("only these topics' sources, by acronym; default: every active one"),
     }),
     output: z.object({
       changes: z.array(SourceChangeSchema),
@@ -1184,7 +1181,7 @@ export const CORE_STEPS: StepDefinition[] = [
     sideEffect: false,
     saasSafe: true,
     input: z.object({
-      topics: z.array(z.string().min(1).max(80)).optional().describe("only these topics' sources, by name; default: every active one"),
+      topics: TopicAcronyms.optional().describe("only these topics' sources, by acronym; default: every active one"),
     }),
     output: z.object({
       changes: z.array(SourceChangeSchema),

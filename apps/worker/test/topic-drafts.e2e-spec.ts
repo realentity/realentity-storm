@@ -85,7 +85,7 @@ describe("drafting with a topic", () => {
   });
 
   beforeEach(async () => {
-    orion = (await db.client.topic.create({ data: { userId, name: "Orion", description: "The customer portal rebuild" } })).topicId;
+    orion = (await db.client.topic.create({ data: { userId, name: "Orion", acronym: "orion", description: "The customer portal rebuild" } })).topicId;
     const fact = (statement: string, date: string, status: "CURRENT" | "SUPERSEDED") =>
       db.client.topicFact.create({
         data: {
@@ -272,7 +272,7 @@ describe("drafting with a topic", () => {
     expect(memory).toContain("Note 29:");
   });
 
-  it("auto uses no topic waiting for the user; none uses none; a topic by name; an unknown name fails", async () => {
+  it("auto uses no topic waiting for the user; none uses none; a topic by its acronym; an unknown one fails", async () => {
     const maybe = email();
     await link(maybe, "SUGGESTED");
     const llm = new DraftLlm();
@@ -287,7 +287,7 @@ describe("drafting with a topic", () => {
 
     // Named: used even without a link; the model used no fact.
     expect((await reply(llm, email(), "orion")).drewOn).toEqual(["Orion: nothing it knows was needed"]);
-    await expect(reply(llm, email(), "Secret plans")).rejects.toThrow('No topic named "Secret plans"');
+    await expect(reply(llm, email(), "secret_plans")).rejects.toThrow('There is no topic "secret_plans" any more');
   });
 
   it("a follow-up of the user's own email uses its thread's topics", async () => {
@@ -359,7 +359,7 @@ describe("drafting with a topic's sources", () => {
   });
 
   beforeEach(async () => {
-    orion = (await db.client.topic.create({ data: { userId, name: "Orion", description: "The customer portal rebuild" } })).topicId;
+    orion = (await db.client.topic.create({ data: { userId, name: "Orion", acronym: "orion", description: "The customer portal rebuild" } })).topicId;
     const source = await db.client.topicSource.create({
       data: { userId, topicId: orion, kind: "GITHUB", location: "acme/orion", path: "docs/adr/**", cursor: "a1b2c3d4e5f6" },
     });

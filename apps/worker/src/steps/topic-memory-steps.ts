@@ -1,3 +1,4 @@
+import { namedTopicIds } from "./topic-context";
 import {
   addTopicCosts,
   applyProposal,
@@ -67,7 +68,7 @@ export class TopicExtractStep extends LlmStep {
     };
     const { userId } = context;
     const emails = messages.filter((m) => m.messageId);
-    const active = { status: "ACTIVE" as const, ...(only?.length ? { name: { in: only } } : {}) };
+    const active = { status: "ACTIVE" as const, ...(only?.length ? { topicId: { in: await namedTopicIds(this.prisma, context, only) } } : {}) };
     // Linked by a direction or the thread, or confirmed: a suggested link waits for the user, and so does memory from it.
     const [links, topics] = await Promise.all([
       this.prisma.topicLink.findMany({

@@ -1,3 +1,4 @@
+import { namedTopicIds } from "./topic-context";
 import {
   addTopicCosts,
   share,
@@ -54,7 +55,7 @@ export class TopicMatchStep extends LlmStep {
       this.prisma,
       { userId },
       {
-        where: { status: "ACTIVE", ...(only?.length ? { name: { in: only } } : {}) },
+        where: { status: "ACTIVE", ...(only?.length ? { topicId: { in: await namedTopicIds(this.prisma, context, only) } } : {}) },
         include: { directions: { orderBy: { dateCreated: "asc" } } },
         orderBy: { name: "asc" },
       },

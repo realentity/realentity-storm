@@ -1,3 +1,4 @@
+import { namedTopicIds } from "./topic-context";
 import { addTopicCosts, topics as topicResources, type PrismaClient, type TopicFact } from "@realentity/storm-db";
 import { type LlmClient, type ModelRouter } from "@realentity/storm-llm";
 import { factsThatFit, looksSecret, memoryLine } from "@realentity/storm-shared";
@@ -38,7 +39,7 @@ export class TopicTidyStep extends LlmStep {
     const topics = await topicResources.list(
       this.prisma,
       { userId },
-      { where: { status: "ACTIVE", ...(only?.length ? { name: { in: only } } : {}) }, orderBy: { name: "asc" } },
+      { where: { status: "ACTIVE", ...(only?.length ? { topicId: { in: await namedTopicIds(this.prisma, context, only) } } : {}) }, orderBy: { name: "asc" } },
     );
     const leftOut = await this.leftOut(context);
     const proposals: TopicProposal[] = [];

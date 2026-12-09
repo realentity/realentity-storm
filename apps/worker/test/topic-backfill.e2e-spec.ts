@@ -78,7 +78,7 @@ describe("a topic's backfill", () => {
       await db.client.topic.create({
         data: {
           userId,
-          name: "Orion",
+          name: "Orion", acronym: "orion",
           description: "The portal rebuild",
           directions: { create: [{ kind: "DOMAIN", value: "client.example" }] },
         },
