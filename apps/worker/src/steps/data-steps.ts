@@ -1,4 +1,4 @@
-import { dataItems, type Prisma, type PrismaClient } from "@realentity/storm-db";
+import { collections as collectionResources, dataItems, type Prisma, type PrismaClient } from "@realentity/storm-db";
 import { canonicalJson, maskSealed, matchesAll, valueAt, type Condition } from "@realentity/storm-shared";
 import { type StepContext, type StepExecutor } from "../runner/step-executor";
 import { type CredentialVault } from "../secrets/credential-vault";
@@ -35,8 +35,8 @@ export class DedupeStep implements StepExecutor {
       const keys = items.map((item) => keyOf(item, key)).filter((k): k is string => k !== null);
       const saved = new Set(
         (
-          await this.prisma.dataRecord.findMany({
-            where: { userId: context.userId, collection: againstCollection, key: { in: keys } },
+          await collectionResources.records.list(this.prisma, { userId: context.userId }, {
+            where: { collection: againstCollection, key: { in: keys } },
             select: { key: true },
           })
         ).map((r) => r.key),
@@ -116,8 +116,8 @@ export class SaveStep implements StepExecutor {
       if (k) keyed.set(k, item);
     }
     const userId = context.userId;
-    const saved = await this.prisma.dataRecord.findMany({
-      where: complete ? { userId, collection } : { userId, collection, key: { in: [...keyed.keys()] } },
+    const saved = await collectionResources.records.list(this.prisma, { userId }, {
+      where: complete ? { collection } : { collection, key: { in: [...keyed.keys()] } },
     });
     const before = new Map(saved.map((r) => [r.key, r]));
 
@@ -146,14 +146,8 @@ export class SaveStep implements StepExecutor {
     if (!context.dryRun) {
       const now = new Date();
       await this.prisma.$transaction([
-        ...[...keyed].map(([k, item]) =>
-          this.prisma.dataRecord.upsert({
-            where: { userId_collection_key: { userId, collection, key: k } },
-            create: { userId, collection, key: k, value: item as Prisma.InputJsonValue, firstSeenAt: now, lastSeenAt: now },
-            update: { value: item as Prisma.InputJsonValue, lastSeenAt: now, removedAt: null },
-          }),
-        ),
-        this.prisma.dataRecord.updateMany({ where: { dataRecordId: { in: gone.map((r) => r.dataRecordId) } }, data: { removedAt: now } }),
+        ...[...keyed].map(([k, item]) => collectionResources.records.save(this.prisma, { userId }, { collection, key: k }, item as Prisma.InputJsonValue, now)),
+        collectionResources.records.markRemoved(this.prisma, { userId }, gone.map((r) => r.dataRecordId), now),
       ]);
     }
     return { saved: keyed.size, created: added.length, skipped: items.length - keyed.size, added, changed, removed: gone.map((r) => r.value as Item) };

@@ -1,4 +1,4 @@
-import { type PrismaClient } from "@realentity/storm-db";
+import { collections as collectionResources, type PrismaClient } from "@realentity/storm-db";
 import { type StepContext, type StepExecutor } from "../runner/step-executor";
 import { valueAt } from "./data-steps";
 
@@ -33,7 +33,7 @@ export class HistoryStep implements StepExecutor {
       return { item, key: text, number: numberIn(valueAt(item, value)) };
     });
     const keys = [...new Set(readings.filter((r) => r.key && r.number !== null).map((r) => r.key))];
-    const points = await this.prisma.dataPoint.findMany({ where: { userId, collection, key: { in: keys } }, orderBy: { at: "asc" } });
+    const points = await collectionResources.points.list(this.prisma, { userId }, { where: { collection, key: { in: keys } }, orderBy: { at: "asc" } });
     const series = new Map<string, number[]>();
     for (const p of points) series.set(p.key, [...(series.get(p.key) ?? []), p.value]);
 
@@ -47,16 +47,8 @@ export class HistoryStep implements StepExecutor {
 
     if (!context.dryRun && now.size > 0) {
       const at = new Date();
-      await this.prisma.dataPoint.createMany({ data: [...now].map(([k, v]) => ({ userId, collection, key: k, value: v, at })) });
-      for (const k of now.keys()) {
-        const old = await this.prisma.dataPoint.findMany({
-          where: { userId, collection, key: k },
-          orderBy: { at: "desc" },
-          skip: keep,
-          select: { dataPointId: true },
-        });
-        if (old.length) await this.prisma.dataPoint.deleteMany({ where: { dataPointId: { in: old.map((p) => p.dataPointId) } } });
-      }
+      await collectionResources.points.add(this.prisma, { userId }, collection, [...now].map(([k, v]) => ({ key: k, value: v, at })));
+      for (const k of now.keys()) await collectionResources.points.keepLatest(this.prisma, { userId }, collection, k, keep);
     }
     return { items: out, recorded: now.size, unreadable: readings.filter((r) => r.number === null).length };
   }

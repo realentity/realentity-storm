@@ -19,3 +19,4 @@ export * from "./resources/app-uses";
 export * from "./resources/topics";
 export * from "./resources/documents";
 export * from "./resources/recipes";
+export * from "./resources/collections";
