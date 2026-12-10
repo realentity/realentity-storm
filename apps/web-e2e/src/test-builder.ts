@@ -109,22 +109,22 @@ function answer(request: SentRequest) {
     return Promise.resolve({ content: [{ type: "tool_use", id: "toolu_run_brief", name: "state_plan", input: brief }], stopReason: "tool_use", usage });
   }
   if (/\bagreed: propose it/i.test(texts.at(-1) ?? "") && idea) {
-    // M72-T10: proposed again, it writes the App of the first proposal again (`changes`: its name now); the first is new.
-    // "Agreed: propose it as <name>." renames it.
+    // M72-T10: proposed again, it writes the App of the first proposal again (`changes`: M74-T7b: its acronym, its first
+    // name's); the first is new. "Agreed: propose it as <name>." renames it.
     const agreed = texts.map((t) => /\bagreed: propose it(?: as ([^.]+))?/i.exec(t)).filter((m) => m !== null);
     const nameNow = agreed.slice(0, -1).reduce((name, m) => m[1]?.trim() ?? name, named);
     const to = agreed.at(-1)![1]?.trim() ?? nameNow;
     // M74-T7a: with the part tools, each part in a create_part of its own, in one call: new, the App first, then its
-    // pipelines, which join its draft; written again, its pipelines first (by their titles), then the App. They keep their
+    // pipelines, which join its draft; written again, its pipelines first (by their acronyms), then the App. They keep their
     // titles, in the App by its acronym (its first name's, which a rename keeps).
     const { summary, app, pipelines } = chatApp(to, named);
     const again = agreed.length > 1;
-    const appUse = { type: "tool_use", id: "toolu_run_app", name: "create_part", input: { summary, kind: "app", changes: again ? nameNow : null, part: app } };
+    const appUse = { type: "tool_use", id: "toolu_run_app", name: "create_part", input: { summary, kind: "app", changes: again ? acronymFromTitle(named) : null, part: app } };
     const pipelineUses = pipelines.map((part, i) => ({
       type: "tool_use",
       id: `toolu_run_pipeline_${i}`,
       name: "create_part",
-      input: { summary, kind: "pipeline", changes: again ? (part as { title: string }).title : null, part },
+      input: { summary, kind: "pipeline", changes: again ? acronymOf(part as { title: string; acronym?: string }) : null, part },
     }));
     const content = again ? [...pipelineUses, appUse] : [appUse, ...pipelineUses];
     return Promise.resolve({ content, stopReason: "tool_use", usage });
@@ -150,7 +150,7 @@ function answer(request: SentRequest) {
     return Promise.resolve({ content: [{ type: "text", text: "Which place should I add?" }], stopReason: "end_turn", usage });
   }
   // M72-T4: the change made at its place with edit_part, on the pipeline as shown (the editor's draft first).
-  const pipeline = parse(shown) as { title: string; steps: { id: string; with: Record<string, unknown> }[] };
+  const pipeline = parse(shown) as { title: string; acronym?: string; steps: { id: string; with: Record<string, unknown> }[] };
   const search = pipeline.steps.find((s) => s.id === "search");
   const edits = search ? [{ op: "set", at: "steps.search.with.query", value: `${String(search.with.query)} ${place}` }] : [];
   if (search && /, as planned$/i.test(texts.at(-1) ?? "")) {
@@ -160,15 +160,20 @@ function answer(request: SentRequest) {
     return Promise.resolve({
       content: [
         { type: "tool_use", id: "toolu_plan", name: "state_plan", input: plan },
-        { type: "tool_use", id: "toolu_planned", name: "edit_part", input: { summary: `Also search in ${place}`, part: pipeline.title, edits: all } },
+        { type: "tool_use", id: "toolu_planned", name: "edit_part", input: { summary: `Also search in ${place}`, part: acronymOf(pipeline), edits: all } },
       ],
       stopReason: "tool_use",
       usage,
     });
   }
   return Promise.resolve({
-    content: [{ type: "tool_use", id: "toolu_e2e", name: "edit_part", input: { summary: `Also search in ${place}`, part: pipeline.title, edits } }],
+    content: [{ type: "tool_use", id: "toolu_e2e", name: "edit_part", input: { summary: `Also search in ${place}`, part: acronymOf(pipeline), edits } }],
     stopReason: "tool_use",
     usage,
   });
+}
+
+/** M74-T7b: a part's acronym, as the builder names it: as written, else as its title makes it. */
+function acronymOf(part: { title: string; acronym?: string }): string {
+  return part.acronym ?? acronymFromTitle(part.title) ?? part.title;
 }

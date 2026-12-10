@@ -654,7 +654,7 @@ describe("M12: the Storm bot and webhooks", () => {
       llm.answer(propose(MORNING, "First"), say("One."));
       await briefed();
       const first = await talk("Say hi every morning");
-      llm.answer(propose({ ...MORNING, title: "Evening hi" }, "Second", MORNING.title), say("Two."));
+      llm.answer(propose({ ...MORNING, title: "Evening hi" }, "Second", "morning_hi"), say("Two."));
       const second = await talk("No, in the evening");
 
       await telegram(press(button(first, "Save")!)).expect(200);

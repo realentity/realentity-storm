@@ -1,4 +1,5 @@
 import { expect, test } from "@playwright/test";
+import { acronymFromTitle } from "@realentity/storm-shared";
 import { createPipeline, REPLIES, startRun, unique } from "./support";
 
 // M7-E1 (the builder's model is a stand-in, src/test-builder.ts)
@@ -184,7 +185,8 @@ test("an answer is shown as Markdown, its HTML as text and a script link dropped
   await expect(steps.locator("summary")).toHaveText("1 step");
   await expect(steps.getByTestId("builder-step")).toBeHidden();
   await steps.locator("summary").click();
-  await expect(steps.getByTestId("builder-step")).toHaveText([`Changed: ${name}`]);
+  // M74-T7b: the part it changed, by its acronym, as it named it.
+  await expect(steps.getByTestId("builder-step")).toHaveText([`Changed: ${acronymFromTitle(name)}`]);
 
   await chat.getByTestId("builder-input").fill("Say what it does, in Markdown");
   await chat.getByTestId("builder-send").click();

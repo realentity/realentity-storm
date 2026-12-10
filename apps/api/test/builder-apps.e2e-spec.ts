@@ -154,15 +154,16 @@ describe("the builder and Apps", () => {
       ...READING,
       types: { book: { ...READING.types.book, fields: { ...READING.types.book.fields, publisher: { type: "text" } } } },
     };
-    llm.answer(proposeApp(renamed, [], undefined, "Reading list"), proposeApp(withPublisher, [], "Books get their publisher", "Reading list"), say("Added the publisher."));
+    llm.answer(proposeApp(renamed, [], undefined, "reading_list"), proposeApp(withPublisher, [], "Books get their publisher", "reading_list"), say("Added the publisher."));
     const chat = await newChat({ appId: app.appId });
     const answered = await send(chat.chatId, "Add the publisher to books.");
 
     const seen = userText(llm.requests[0]);
-    expect(seen).toContain('<current_app name="Reading list">');
+    // M74-T7b: by its acronym, with its title.
+    expect(seen).toContain('<current_app acronym="reading_list" title="Reading list">');
     expect(seen).toContain("<app_pipeline>\ntitle: Book feed");
     expect(toolResults(llm.requests[1])[0].content).toContain(
-      '"Book feed" (as it is).steps[1].with.type: "Reading list" has no type "book"',
+      '"book_feed" (as it is).steps[1].with.type: "Reading list" has no type "book"',
     );
     const proposal = answered.messages[1].appProposal!;
     expect(proposal.app).toMatchObject({ isNew: false, changes: ["book.publisher added (text)"] });
@@ -189,7 +190,7 @@ describe("the builder and Apps", () => {
 
     // The App changed, its pipeline left out: it stays, checked against the App as it is now.
     const withIsbn = { ...READING, types: { book: { ...READING.types.book, fields: { ...READING.types.book.fields, isbn: { type: "text" } } } } };
-    llm.answer(proposeApp(withIsbn, [], "An ISBN too", "Reading list"), say("Added."));
+    llm.answer(proposeApp(withIsbn, [], "An ISBN too", "reading_list"), say("Added."));
     const third = (await send(chat.chatId, "Keep the ISBN too.")).messages.at(-1)!.appProposal!;
     expect(third.pipelines.map((p) => p.name)).toEqual([COLLECT.title]);
     expect(third.changedSince).toEqual([expect.stringMatching(/isbn/)]);
@@ -197,9 +198,9 @@ describe("the builder and Apps", () => {
 
     // A change that breaks the pipeline proposed before is sent back, naming it.
     const noBook = { ...READING, types: { novel: READING.types.book } };
-    llm.answer(proposeApp(noBook, [], undefined, "Reading list"), say("Hmm."));
+    llm.answer(proposeApp(noBook, [], undefined, "reading_list"), say("Hmm."));
     await send(chat.chatId, "Call them novels.");
-    expect(toolResults(llm.requests.at(-1)!)[0]).toMatchObject({ is_error: true, content: expect.stringContaining(`"${COLLECT.title}" (proposed before)`) as unknown });
+    expect(toolResults(llm.requests.at(-1)!)[0]).toMatchObject({ is_error: true, content: expect.stringContaining(`"book_feed" (proposed before)`) as unknown });
 
     // Saved: the App and the pipeline it kept, together.
     const open = (await agent.get(`/api/builder/chats/${chat.chatId}`).expect(200)).body as BuilderChatView;
@@ -216,7 +217,7 @@ describe("the builder and Apps", () => {
     const second = { ...COLLECT, title: "Second feed" };
     llm.answer(
       proposeApp(READING, [COLLECT]),
-      proposeApp(withIsbn, [], "An ISBN too", "Reading list"),
+      proposeApp(withIsbn, [], "An ISBN too", "reading_list"),
       propose(second, "Another feed"),
       say("All three."),
     );
@@ -250,8 +251,8 @@ describe("the builder and Apps", () => {
         { name: "list_examples", input: {} },
         { name: "read_example", input: { id: "bills" } },
         { name: "read_example", input: { id: "nothing" } },
-        { name: "read_app", input: { name: "Reading list" } },
-        { name: "read_app", input: { name: "Nope" } },
+        { name: "read_app", input: { app: "reading_list" } },
+        { name: "read_app", input: { app: "Reading list" } },
       ),
       say("Bills is close; you have a Reading list already."),
     );
@@ -262,7 +263,8 @@ describe("the builder and Apps", () => {
     expect(missing).toMatchObject({ is_error: true, content: "No such example: list_examples gives their ids." });
     expect(app.content).toContain("\"rating\":{\"type\":\"number\",\"mine\":true}");
     expect(app.content).toContain(`\n---\ntitle: ${COLLECT.title}`);
-    expect(none).toMatchObject({ is_error: true, content: "The user has no App of that name: <apps> lists theirs." });
+    // M74-T7b: by its acronym only: a title is none.
+    expect(none).toMatchObject({ is_error: true, content: 'The user has no App of the acronym "Reading list": <apps> lists theirs, each with its acronym (app: …).' });
   });
 
   it("T3: draft_type shows the builder what a run's step really gave", async () => {

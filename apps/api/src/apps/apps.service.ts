@@ -168,20 +168,24 @@ export class AppsService {
 
   /**
    * M34: an App's id, name, current YAML and its pipelines' current definitions, for a chat about it; M72-T10: with their
-   * ids by their names.
+   * ids by (M74-T7b) their acronyms, and the App's acronym.
    */
-  async forBuilder(userId: string, appId: string): Promise<{ name: string; source: string; pipelines: CompiledDefinition[]; pipelineIds: Record<string, string> }> {
+  async forBuilder(
+    userId: string,
+    appId: string,
+  ): Promise<{ name: string; acronym: string; source: string; pipelines: CompiledDefinition[]; pipelineIds: Record<string, string> }> {
     const { app, version } = (await appResources.tryCurrent(this.prisma.client, { userId }, { kind: "app", id: appId })) ?? {};
     if (!app || !version) throw new NotFoundException();
     const saved = await pipelineResources.listCurrent(this.prisma.client, { userId });
     const own = saved
-      .map(({ pipeline, version: v }) => ({ pipelineId: pipeline.pipelineId, definition: v.definition as unknown as CompiledDefinition }))
+      .map(({ pipeline, version: v }) => ({ pipelineId: pipeline.pipelineId, acronym: pipeline.acronym, definition: v.definition as unknown as CompiledDefinition }))
       .filter(({ definition }) => belongsTo(definition, app.appId));
     return {
       name: app.name,
+      acronym: app.acronym,
       source: version.source,
       pipelines: own.map((p) => p.definition),
-      pipelineIds: Object.fromEntries(own.map((p) => [p.definition.title, p.pipelineId])),
+      pipelineIds: Object.fromEntries(own.map((p) => [p.acronym, p.pipelineId])),
     };
   }
 

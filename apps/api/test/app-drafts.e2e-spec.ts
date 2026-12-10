@@ -1,5 +1,5 @@
 import { createPrismaConnection, lockAppAlone, type PrismaConnection } from "@realentity/storm-db";
-import { type AppDraftConflictView, type AppSaveRefusal, type AppDraftSummaryView, type AppDraftView, type BuilderChatView } from "@realentity/storm-shared";
+import { acronymFromTitle, type AppDraftConflictView, type AppSaveRefusal, type AppDraftSummaryView, type AppDraftView, type BuilderChatView } from "@realentity/storm-shared";
 import { TestEnvironment } from "@realentity/storm-testing";
 import { ConflictException } from "@nestjs/common";
 import { readFileSync } from "node:fs";
@@ -40,12 +40,13 @@ const COLLECT = {
 const proposeApp = (app: unknown, pipelines: unknown[], summary = "A reading list") => createAppWith(app, pipelines, summary);
 /**
  * M72-T10: the App "Reading list" written again (its name maybe changed), with pipelines of it that are there written
- * again too: M74-T7a: each a part of its own, in one call, the pipelines first, then the App.
+ * again too: M74-T7a: each a part of its own, in one call, the pipelines first, then the App. M74-T7b: each by its
+ * acronym.
  */
 const changeApp = <P extends { title: string }>(app: unknown, pipelines: P[], summary = "A reading list") =>
   callTools(
-    ...pipelines.map((part) => ({ name: "create_part", input: { summary, kind: "pipeline", changes: part.title, part } })),
-    { name: "create_part", input: { summary, kind: "app", changes: "Reading list", part: app } },
+    ...pipelines.map((part) => ({ name: "create_part", input: { summary, kind: "pipeline", changes: acronymFromTitle(part.title), part } })),
+    { name: "create_part", input: { summary, kind: "app", changes: "reading_list", part: app } },
   );
 
 // M72-T2: an App's draft, stored: one per App, every change a version, Save applies it whole
@@ -292,9 +293,9 @@ describe("App drafts (M72-T2)", () => {
     llm.reset();
     llm.answer(
       callTools(
-        edit("Reading list", [{ op: "add", at: "types.book.fields.writer", value: BOOK.fields.author }]),
-        edit("By author", [{ op: "set", at: "steps.books.with.sort", value: "writer" }]),
-        edit("Reading list", [{ op: "remove", at: "types.book.fields.author" }]),
+        edit("reading_list", [{ op: "add", at: "types.book.fields.writer", value: BOOK.fields.author }]),
+        edit("by_author", [{ op: "set", at: "steps.books.with.sort", value: "writer" }]),
+        edit("reading_list", [{ op: "remove", at: "types.book.fields.author" }]),
       ),
       say("Renamed."),
     );

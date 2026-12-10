@@ -11,9 +11,9 @@ export function appsBlock(apps: AppDefinition[]): string {
   return `<apps>\n${lines.join("\n") || "none yet"}\n</apps>`;
 }
 
-/** <current_app>: the App this chat is about, whole, with its pipelines. */
-export function currentAppBlock(about: { name: string; source: string; pipelines: CompiledDefinition[] }): string {
-  return `<current_app name="${about.name}">\n${about.source}${about.pipelines.map((p) => `\n<app_pipeline>\n${definitionToSource(p)}</app_pipeline>`).join("")}\n</current_app>`;
+/** <current_app>: the App this chat is about, whole, with its pipelines (M74-T7b: by its acronym, with its title). */
+export function currentAppBlock(about: { name: string; acronym: string; source: string; pipelines: CompiledDefinition[] }): string {
+  return `<current_app acronym="${about.acronym}" title="${about.name}">\n${about.source}${about.pipelines.map((p) => `\n<app_pipeline>\n${definitionToSource(p)}</app_pipeline>`).join("")}\n</current_app>`;
 }
 
 /** What read_app gives (M70-T3): the App's source, then each of its pipelines as a document of its own. */

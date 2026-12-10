@@ -192,7 +192,7 @@ describe("the builder's budget", () => {
 
     llm.requests.length = 0;
     const cheap = costing(0.001, read());
-    llm.answer(costing(0.001, create("pipeline", { ...COLLECT, description: "New books" }, "Book feed")), ...Array.from({ length: MAX_CALLS_PER_TURN }, () => cheap));
+    llm.answer(costing(0.001, create("pipeline", { ...COLLECT, description: "New books" }, "book_feed")), ...Array.from({ length: MAX_CALLS_PER_TURN }, () => cheap));
     const stopped = await send(chat.chatId, "Describe the feed.");
     expect(llm.requests).toHaveLength(MAX_CALLS_PER_TURN);
     expect(answer(stopped)).toMatchObject({

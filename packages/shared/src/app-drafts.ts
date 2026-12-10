@@ -20,14 +20,14 @@ export interface DraftPipeline {
 
 /**
  * M72-T10: what a change of an App is a version of, by id, never by its name: a rename keeps it, and another App's
- * name is never taken for it.
+ * name is never taken for it. M74-T7b: its pipelines by their acronyms, which a rename doesn't change.
  */
 export interface AppDraftIds {
   /** The saved App it changes; null: a new App. */
   appId: string | null;
   /** The open draft it is the next version of; null: a draft begins. */
   draftId: string | null;
-  /** Its pipelines that change saved ones: their names in it, to the saved pipelines' ids. */
+  /** Its pipelines that change saved ones: their acronyms, to the saved pipelines' ids. */
   pipelines: Record<string, string>;
 }
 
