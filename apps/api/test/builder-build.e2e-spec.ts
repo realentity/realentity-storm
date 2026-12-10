@@ -31,10 +31,10 @@ const BROKEN = { steps: [{ id: "x", type: "no.such" }] };
 const { app: _, ...ALONE } = pipeline("Release feed", { steps: pipeline("x").steps.slice(0, 1) });
 const PLAN = {
   summary: "A reading list, from two feeds.",
-  app: { name: "Reading list", types: [{ name: "Book", about: "a book", fields: ["title"] }] },
+  app: { acronym: "reading_list", title: "Reading list", types: [{ acronym: "book", title: "Book", about: "a book", fields: ["title"] }] },
   pipelines: [
-    { name: "New books", trigger: "every day", does: "reads the new books" },
-    { name: "Old books", trigger: "every week", does: "reads the old books" },
+    { acronym: "new_books", title: "New books", trigger: "every day", does: "reads the new books" },
+    { acronym: "old_books", title: "Old books", trigger: "every week", does: "reads the old books" },
   ],
 };
 
@@ -170,7 +170,7 @@ describe("the builder's build", () => {
     const done = await send(chat.chatId, "Agreed.");
     expect(built().content).toMatch(/^Built 2 of 3:\n- "reading_list": built\. Books\.\n- "new_books": not built\. There is no step for it\.\n[\s\S]*no\.such[\s\S]*\n- "old_books": built\. The old ones\.\nWhat isn't built isn't done: say so\./);
     expect(names(done)).toEqual(["Old books"]);
-    expect(done.plan).toMatchObject({ estimate: { parts: 1 }, parts: [{ status: "built" }, { name: "New books", status: "planned" }, { status: "built" }] });
+    expect(done.plan).toMatchObject({ estimate: { parts: 1 }, parts: [{ status: "built" }, { acronym: "new_books", title: "New books", status: "planned" }, { status: "built" }] });
   });
 
   it("an App that can't be built: its pipelines aren't begun", async () => {

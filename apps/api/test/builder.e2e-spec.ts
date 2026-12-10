@@ -253,7 +253,7 @@ describe("builder chat", () => {
     const chat = await newChat();
     llm.first(...statePlan());
     const planned = await send(chat.chatId, "I have an idea.");
-    expect(planned.plan).toMatchObject({ version: 1, plan: { summary: PLAN.summary }, parts: [{ kind: "pipeline", name: "Recruiter replies", status: "planned" }] });
+    expect(planned.plan).toMatchObject({ version: 1, plan: { summary: PLAN.summary }, parts: [{ kind: "pipeline", acronym: "recruiter_replies", title: "Recruiter replies", status: "planned" }] });
 
     // A change of mind: the plan stated again, whole; it is what is current, and building to it doesn't wait.
     const weekly = { ...PLAN, pipelines: [{ ...PLAN.pipelines[0], trigger: "every Monday at 9:00" }] };
@@ -261,11 +261,26 @@ describe("builder chat", () => {
     const changed = await send(chat.chatId, "Weekly, not every 15 minutes.");
     expect(toolResults(llm.requests.at(-2)!)[0]).toMatchObject({ content: expect.stringContaining("Kept as the plan") as unknown });
     expect(changed.messages.map((m) => m.plan?.version ?? null)).toEqual([null, 1, null, 2]);
-    expect(changed.plan).toMatchObject({ version: 2, plan: { pipelines: [{ trigger: "every Monday at 9:00" }] }, parts: [{ name: "Recruiter replies", status: "built" }] });
+    expect(changed.plan).toMatchObject({ version: 2, plan: { pipelines: [{ trigger: "every Monday at 9:00" }] }, parts: [{ acronym: "recruiter_replies", status: "built" }] });
     expect(changed.plan!.dateUpdated).toBe(changed.messages[3].dateCreated);
 
     const saved = (await agent.post(`/api/builder/chats/${chat.chatId}/messages/${changed.messages[3].messageId}/save`).expect(200)).body as BuilderChatView;
-    expect(saved.plan?.parts).toEqual([{ kind: "pipeline", name: "Recruiter replies", status: "saved" }]);
+    expect(saved.plan?.parts).toEqual([{ kind: "pipeline", acronym: "recruiter_replies", title: "Recruiter replies", status: "saved" }]);
+  });
+
+  it("M74-T7c: in a pipeline's chat, only the plan's pipeline with the proposal's acronym is built, then saved; another stays planned", async () => {
+    const chat = await newChat();
+    const digest = { ...PLAN.pipelines[0], acronym: "weekly_digest", title: "Weekly digest" };
+    llm.first(...statePlan({ ...PLAN, pipelines: [...PLAN.pipelines, digest] }));
+    await send(chat.chatId, "I have an idea.");
+    llm.answer(propose(replies()), say("Here it is."));
+    const built = await send(chat.chatId, "Agreed.");
+    expect(built.plan?.parts).toEqual([
+      { kind: "pipeline", acronym: "recruiter_replies", title: "Recruiter replies", status: "built" },
+      { kind: "pipeline", acronym: "weekly_digest", title: "Weekly digest", status: "planned" },
+    ]);
+    const saved = (await agent.post(`/api/builder/chats/${chat.chatId}/messages/${built.messages.at(-1)!.messageId}/save`).expect(200)).body as BuilderChatView;
+    expect(saved.plan?.parts.map((p) => p.status)).toEqual(["saved", "planned"]);
   });
 
   it("a change to a pipeline that exists, or to an editor's draft, doesn't wait for an answer to its plan", async () => {
@@ -274,7 +289,7 @@ describe("builder chat", () => {
     llm.answer(propose(replies(undefined, "Work"), undefined, "recruiter_replies"), say("It reads Work now."));
     expect(lastProposal(await send(chat.chatId, "Read Work instead.")).proposal).toMatchObject({ status: "open" });
     // Its plan says what changes and what stays, and it is made in the same message.
-    const plan = { summary: "Reads Archive.", pipelines: [], changes: ["read the Archive folder"], touches: [{ part: "Recruiter replies", at: ["steps.fetch.with.mailbox"] }], keeps: ["the replies, as they are"] };
+    const plan = { summary: "Reads Archive.", pipelines: [], changes: ["read the Archive folder"], touches: [{ part: "recruiter_replies", at: ["steps.fetch.with.mailbox"] }], keeps: ["the replies, as they are"] };
     llm.answer(callTools({ name: "state_plan", input: plan }, { name: "create_part", input: { summary: "Archive", kind: "pipeline", changes: "recruiter_replies", part: replies(undefined, "Archive") } }), say("Archive now."));
     const changed = await send(chat.chatId, "Read Archive, and keep the replies.");
     expect(toolResults(llm.requests.at(-1)!)).toMatchObject([{ content: expect.stringContaining("Kept as the plan") as unknown }, { content: expect.stringContaining("Compiled.") as unknown }]);

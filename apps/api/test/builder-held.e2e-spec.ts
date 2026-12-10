@@ -5,7 +5,8 @@ import { callTools, planFor, say, ScriptedChat, statePlan, toolResults, userText
 import { createTestApp, type TestApp } from "./support/test-app";
 
 // M72-T6: what the builder changes is held to its plan, in code: the places its changes may touch in the parts that are
-// there, the new parts and a new App's types by name. What is beyond it goes back once, then is shown as not in the plan.
+// there, the new parts and a new App's types by name (M74-T7c: by acronym, a type by its key). What is beyond it goes
+// back once, then is shown as not in the plan.
 
 const READING = `title: Reading list
 types:
@@ -48,7 +49,7 @@ const ADD_YEAR = { op: "add", at: "types.book.fields.year", value: { type: "numb
 const LABEL = { op: "add", at: "types.book.fields.author.label", value: "Written by" };
 const UNLABEL = { op: "remove", at: "types.book.fields.author.label" };
 const YEAR = "types.book.fields.year";
-const LABELLED = '"Reading list": types.book.fields.author.label added';
+const LABELLED = '"reading_list" ("Reading list"): types.book.fields.author.label added';
 
 const create = (kind: "app" | "pipeline", part: unknown, changes: string | null = null) => callTools({ name: "create_part", input: { summary: "A part", kind, changes, part } });
 const editing = (part: string, ...edits: unknown[]) => ({ name: "edit_part", input: { summary: "A change", part, edits } });
@@ -57,7 +58,7 @@ const changing = (touches: { part: string; at: string[] }[] | undefined, more: o
   name: "state_plan",
   input: { summary: "The year too.", pipelines: [], changes: ["add the year to Book"], ...(touches ? { touches } : {}), ...more },
 });
-const inReading = (...at: string[]) => [{ part: "Reading list", at }];
+const inReading = (...at: string[]) => [{ part: "reading_list", at }];
 
 describe("the builder held to its plan", () => {
   let api: TestApp;
@@ -166,7 +167,30 @@ describe("the builder held to its plan", () => {
     expect(JSON.stringify(llm.requests.at(-2)!.messages[0])).not.toContain("<plan>");
 
     llm.answer(callTools(changing([]), editing("reading_list", ADD_YEAR)), say("The year."), say("The year."));
-    expect(checkOf(await send(chatId, "Add the year."))?.beyond).toEqual([`"Reading list": ${YEAR} added`]);
+    expect(checkOf(await send(chatId, "Add the year."))?.beyond).toEqual([`"reading_list" ("Reading list"): ${YEAR} added`]);
+  });
+
+  it("touches name parts by acronym: a title, or a part that isn't there, isn't kept (M74-T7c)", async () => {
+    const chatId = await aboutReading();
+    llm.answer(callTools(changing([{ part: "Reading list", at: [YEAR] }])), say("What else?"));
+    const refused = await send(chatId, "Add the year.");
+    expect(toolResults(llm.requests[1])[0]).toMatchObject({
+      is_error: true,
+      content: expect.stringContaining('never its title. No part "Reading list" here. The parts, by acronym:') as unknown,
+    });
+    expect(refused.plan).toBeNull();
+
+    for (const part of ["Book feed", "reading_list/nope", "other_app/book_feed"]) {
+      llm.answer(callTools(changing([{ part, at: ["description"] }])), say("What else?"));
+      expect((await send(chatId, "Describe the feed.")).plan).toBeNull();
+      expect(toolResults(llm.requests.at(-1)!)[0]).toMatchObject({ is_error: true, content: expect.stringContaining(`No part "${part}" here.`) as unknown });
+      llm.reset();
+    }
+
+    // One the plan makes needs no part that is there.
+    const made = changing([{ part: "second_feed", at: ["description"] }], { pipelines: [{ acronym: "second_feed", title: "Second feed", trigger: "every day", does: "reads it" }] });
+    llm.answer(callTools(made), say("Planned."));
+    expect((await send(chatId, "Add a second feed.")).plan?.plan.touches).toEqual([{ part: "second_feed", at: ["description"] }]);
   });
 
   it("a change without a plan isn't held, nor is a later one to the plan before it", async () => {
@@ -180,35 +204,38 @@ describe("the builder held to its plan", () => {
     expect(checkOf(await send(chatId, "No label after all."))).toEqual(CLEAN);
   });
 
-  it("a saved pipeline of the App: held at its places too; a new one by its name", async () => {
+  it("a saved pipeline of the App: held at its places too; a new one by its acronym", async () => {
     const chatId = await aboutReading();
     const url = { op: "set", at: "steps.feed.with.url", value: "https://books.example.org/all.atom" };
     llm.answer(callTools(changing(inReading(YEAR)), editing("reading_list", ADD_YEAR), editing("book_feed", url)), say("Both."), say("Both."));
-    expect(checkOf(await send(chatId, "Add the year."))?.beyond).toEqual(['"Book feed": steps.feed.with.url changed']);
+    expect(checkOf(await send(chatId, "Add the year."))?.beyond).toEqual(['"book_feed" ("Book feed"): steps.feed.with.url changed']);
 
     const second = { ...COLLECT, title: "Second feed" };
-    const planned = changing([{ part: "Book feed", at: ["description"] }], { pipelines: [{ name: "second feed", trigger: "every day", does: "reads it" }] });
+    // Its App's pipeline also as app/pipeline; a planned one by its acronym, under any title.
+    const planned = changing([{ part: "reading_list/book_feed", at: ["description"] }], {
+      pipelines: [{ acronym: "second_feed", title: "Another feed", trigger: "every day", does: "reads it" }],
+    });
     llm.answer(callTools(planned, editing("book_feed", { op: "add", at: "description", value: "New books" })), create("pipeline", second), create("pipeline", { ...second, title: "Third feed" }), say("All."), say("All."));
-    expect(checkOf(await send(chatId, "Describe the feed, and add a second one."))?.beyond).toEqual(['the new pipeline "Third feed"']);
+    expect(checkOf(await send(chatId, "Describe the feed, and add a second one."))?.beyond).toEqual(['the new pipeline "third_feed" ("Third feed")']);
   });
 
   it("a pipeline's chat: written whole again, only what differs counts, not the gate the compiler puts in", async () => {
     const saved = await pipeline(replies("INBOX"));
     expect(saved.current?.definition.steps.some((step) => step.autoInserted)).toBe(true);
     const { chatId } = await newChat({ pipelineId: saved.pipelineId });
-    const planned = (at: string) => changing([{ part: "Replies", at: [at] }]);
+    const planned = (at: string) => changing([{ part: "replies", at: [at] }]);
     const written = (part: object) => ({ name: "create_part", input: { summary: "Another mailbox", kind: "pipeline", changes: "replies", part } });
     llm.answer(callTools(planned("steps.fetch.with.mailbox"), written(replies("Work"))), say("Work."));
     expect(checkOf(await send(chatId, "Read Work."))).toEqual(CLEAN);
 
     llm.answer(callTools(planned("steps.draft"), written(replies("Archive"))), say("Archive."), say("Archive."));
-    expect(checkOf(await send(chatId, "Reply in English."))?.beyond).toEqual(['"Replies": steps.fetch.with.mailbox changed']);
+    expect(checkOf(await send(chatId, "Reply in English."))?.beyond).toEqual(['"replies" ("Replies"): steps.fetch.with.mailbox changed']);
 
-    // Its chat's pipeline under another name is still that one, not a new part.
+    // Its chat's pipeline under another title is still that one, not a new part: by its acronym (M74-T7c).
     llm.answer(callTools(planned("title"), written({ ...replies("Archive"), title: "Answers" })), say("Renamed."));
     expect(checkOf(await send(chatId, "Call it Answers."))).toEqual(CLEAN);
     llm.answer(callTools(planned("steps.draft"), written({ ...replies("Archive"), title: "My answers" })), say("Renamed."), say("Renamed."));
-    expect(checkOf(await send(chatId, "Reply in English."))?.beyond).toEqual(['"My answers": title changed']);
+    expect(checkOf(await send(chatId, "Reply in English."))?.beyond).toEqual(['"replies" ("My answers"): title changed']);
   });
 
   it("what the user changed in the editor isn't the builder's", async () => {
@@ -246,11 +273,43 @@ describe("the builder held to its plan", () => {
       await send(chatId, "Agreed.");
       const more = READING.replace("pages:\n", "  author:\n    key: name\n    fields: { name: { type: text } }\npages:\n");
       llm.answer(create("app", more), create("pipeline", { ...COLLECT, title: "Second feed" }), say("Built."), say("Built."));
-      expect(checkOf(await send(chatId, "Try again."))?.beyond).toEqual(['"Reading list": the type author', 'the new pipeline "Second feed"']);
+      expect(checkOf(await send(chatId, "Try again."))?.beyond).toEqual(['"reading_list" ("Reading list"): the type author', 'the new pipeline "second_feed" ("Second feed")']);
 
       const other = await planned();
       llm.answer(create("app", READING.replace("Reading list", "Library")), say("Built."), say("Built."));
-      expect(checkOf(await send(other, "Agreed."))?.beyond).toEqual(['the new App "Library"']);
+      expect(checkOf(await send(other, "Agreed."))?.beyond).toEqual(['the new App "library" ("Library")']);
+    });
+
+    it("by acronym, never by title: retitled, a planned part is still the one (M74-T7c)", async () => {
+      const { chatId } = await newChat();
+      const retitled = planFor({ name: { acronym: "reading_list", title: "My books" }, types: [{ acronym: "book", title: "Novel" }] }, { acronym: "book_feed", title: "New novels" });
+      llm.first(...statePlan(retitled));
+      await send(chatId, "I have an idea.");
+      llm.answer(create("app", READING), create("pipeline", FEED), say("Built."));
+      expect(checkOf(await send(chatId, "Agreed."))).toEqual(CLEAN);
+      expect((await agent.get(`/api/builder/chats/${chatId}`).expect(200)).body).toMatchObject({
+        plan: { parts: [{ kind: "app", acronym: "reading_list", title: "My books", status: "built" }, { kind: "pipeline", acronym: "book_feed", title: "New novels", status: "built" }] },
+      });
+    });
+
+    it("by acronym, never by title: another acronym under its title isn't the one (M74-T7c)", async () => {
+      const other = (await newChat()).chatId;
+      const titled = planFor({ name: { acronym: "library", title: "Reading list" }, types: [{ acronym: "novel", title: "book" }] }, { acronym: "feed", title: "Book feed" });
+      llm.first(...statePlan(titled));
+      await send(other, "I have an idea.");
+      llm.answer(create("app", READING), create("pipeline", FEED), say("Built."), say("Built."));
+      expect(checkOf(await send(other, "Agreed."))?.beyond).toEqual(['the new App "reading_list" ("Reading list")', 'the new pipeline "book_feed" ("Book feed")']);
+      expect((await agent.get(`/api/builder/chats/${other}`).expect(200)).body).toMatchObject({
+        plan: { parts: [{ acronym: "library", status: "planned" }, { acronym: "feed", status: "planned" }] },
+      });
+    });
+
+    it("a new App's type by its key, not its title (M74-T7c)", async () => {
+      const { chatId } = await newChat();
+      llm.first(...statePlan(planFor({ name: "Reading list", types: [{ acronym: "novel", title: "book" }] }, "Book feed")));
+      await send(chatId, "I have an idea.");
+      llm.answer(create("app", READING), create("pipeline", FEED), say("Built."), say("Built."));
+      expect(checkOf(await send(chatId, "Agreed."))?.beyond).toEqual(['"reading_list" ("Reading list"): the type book']);
     });
   });
 });

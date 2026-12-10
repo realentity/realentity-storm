@@ -88,8 +88,8 @@ describe("the builder's part tools", () => {
     expect(toolResults(llm.requests[1])[0]).toMatchObject({ content: expect.stringContaining('A new App "Reading list" (reading_list).') as unknown });
     expect(lastAnswer(built).appProposal).toMatchObject({ app: { name: "Reading list", isNew: true }, pipelines: [{ name: "Book feed", isNew: true }] });
     expect(built.plan?.parts).toEqual([
-      { kind: "app", name: "Reading list", status: "built" },
-      { kind: "pipeline", name: "Book feed", status: "built" },
+      { kind: "app", acronym: "reading_list", title: "Reading list", status: "built" },
+      { kind: "pipeline", acronym: "book_feed", title: "Book feed", status: "built" },
     ]);
 
     // A field added to the App and the pipeline's url changed: each at its place, the rest (its comment too) kept.

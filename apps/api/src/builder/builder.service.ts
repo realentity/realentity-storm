@@ -39,7 +39,7 @@ import { PipelinesService } from "../pipelines/pipelines.service";
 import { RunsService } from "../runs/runs.service";
 import { AppDraftsService, type OpenDraft } from "./app-drafts.service";
 import { appLookupText, appsBlock, currentAppBlock, editorDraftBlock } from "./blocks";
-import { Builder, chatLimit, chatState, lastPlan, sameName, tokensOf, type BuilderRuns, type DraftApp, type TurnBudget } from "./builder";
+import { Builder, chatLimit, chatState, lastPlan, tokensOf, type BuilderRuns, type DraftApp, type TurnBudget } from "./builder";
 import { estimateOf } from "./estimate";
 import { runData, runList } from "./run-data";
 import { stepsOf } from "./steps-taken";
@@ -192,27 +192,28 @@ export class BuilderService {
 
   /**
    * M72-T3: the chat's plan as it is now (its latest version), each part built when the chat's draft (an App's) or its
-   * latest proposal (a pipeline's) has it, saved when that was saved.
+   * latest proposal (a pipeline's) has it, saved when that was saved. M74-T7c: by acronym, whatever its title is now.
    */
   private async planView(userId: string, chat: BuilderChat, messages: BuilderMessage[], plans: Map<string, StatedPlan>): Promise<BuilderPlanView | null> {
     const last = messages.findLast((m) => plans.has(m.builderMessageId));
     if (!last) return null;
     const { version, plan } = plans.get(last.builderMessageId)!;
-    const draft = chat.appDraftId ? await this.drafts.get(userId, chat.appDraftId).catch(() => null) : null;
+    const draft = chat.appDraftId ? await this.drafts.latestOf(userId, chat.appDraftId).catch(() => null) : null;
     const proposed = messages
       .map((m) => m.proposal as unknown as (StoredProposal & { kind?: undefined }) | StoredAppProposal | null)
       .findLast((p): p is StoredProposal & { kind?: undefined } => p !== null && p.kind !== "app");
-    const statusOf = (name: string): BuilderPlanPartStatus => {
-      if (draft?.pipelines.some((p) => sameName(name, p))) return draft.status === "saved" ? "saved" : "built";
-      if (proposed && sameName(name, proposed.definition.title)) return proposed.status === "saved" ? "saved" : "built";
+    const done = (status: string): BuilderPlanPartStatus => (status === "saved" ? "saved" : "built");
+    const statusOf = (acronym: string): BuilderPlanPartStatus => {
+      if (draft?.pipelines.some((p) => pipelineAcronym(p.definition) === acronym)) return done(draft.status);
+      if (proposed && pipelineAcronym(proposed.definition) === acronym) return done(proposed.status);
       return "planned";
     };
     const parts: BuilderPlanView["parts"] = [];
     if (plan.app) {
-      const built = draft && sameName(plan.app.name, draft.name);
-      parts.push({ kind: "app", name: plan.app.name, status: built ? (draft.status === "saved" ? "saved" : "built") : "planned" });
+      const built = draft && appAcronym(readAppSource(draft.source)) === plan.app.acronym;
+      parts.push({ kind: "app", acronym: plan.app.acronym, title: plan.app.title, status: built ? done(draft.status) : "planned" });
     }
-    for (const p of plan.pipelines) parts.push({ kind: "pipeline", name: p.name, status: statusOf(p.name) });
+    for (const p of plan.pipelines) parts.push({ kind: "pipeline", acronym: p.acronym, title: p.title, status: statusOf(p.acronym) });
     const estimate = estimateOf(chat.model, parts.filter((p) => p.status === "planned").length);
     return { version, plan, parts, estimate, dateUpdated: last.dateCreated.toISOString() };
   }
@@ -224,7 +225,7 @@ export class BuilderService {
   private async chatStateBlock(userId: string, chat: BuilderChat, messages: BuilderMessage[]): Promise<string | null> {
     const view = await this.planView(userId, chat, messages, plansOf(messages));
     if (!view) return null;
-    const parts = view.parts.map((p) => `- ${p.kind === "app" ? "The App" : "Pipeline"} ${p.name}: ${p.status}`);
+    const parts = view.parts.map((p) => `- ${p.kind === "app" ? "The App" : "Pipeline"} "${p.acronym}" ("${p.title}"): ${p.status}`);
     return [
       "<chat_state>",
       `Where this chat stands. Only its last ${EXCHANGES_SENT} exchanges are shown again: what was decided before them is in the plan.`,

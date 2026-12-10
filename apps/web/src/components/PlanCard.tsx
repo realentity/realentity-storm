@@ -55,9 +55,9 @@ export function PlanBeside({ plan }: Readonly<{ plan: BuilderPlanView }>) {
         {plan.parts.length > 0 && (
           <ul className="list-unstyled mb-2">
             {plan.parts.map((part) => (
-              <li key={`${part.kind}:${part.name}`} className="d-flex align-items-center gap-2 py-1" data-testid="plan-part">
+              <li key={`${part.kind}:${part.acronym}`} className="d-flex align-items-center gap-2 py-1" data-testid="plan-part">
                 <span className="text-secondary small">{part.kind === "app" ? "App" : "Pipeline"}</span>
-                <span>{part.name}</span>
+                <span>{part.title}</span>
                 <span className={`badge ${STATUS[part.status].badge} ms-auto`}>{STATUS[part.status].label}</span>
               </li>
             ))}
@@ -88,11 +88,11 @@ function PlanBody({ plan, summary = true }: Readonly<{ plan: BuilderPlan; summar
       {summary && <div>{plan.summary}</div>}
       {plan.app && (
         <div data-testid="plan-app">
-          <div className="fw-bold mb-1">The App: {plan.app.name}</div>
+          <div className="fw-bold mb-1">The App: {plan.app.title}</div>
           <ul className="mb-0 ps-3">
             {plan.app.types.map((type) => (
-              <li key={type.name}>
-                <strong>{type.name}</strong>: {type.about}
+              <li key={type.acronym}>
+                <strong>{type.title}</strong>: {type.about}
                 {type.fields.length > 0 && <div className="small text-secondary">{type.fields.join("; ")}</div>}
               </li>
             ))}
@@ -105,8 +105,8 @@ function PlanBody({ plan, summary = true }: Readonly<{ plan: BuilderPlan; summar
           <div className="fw-bold mb-1">{plan.pipelines.length === 1 ? "Its pipeline" : "Its pipelines"}</div>
           <ul className="mb-0 ps-3">
             {plan.pipelines.map((p) => (
-              <li key={p.name}>
-                <strong>{p.name}</strong> ({p.trigger}): {p.does}
+              <li key={p.acronym}>
+                <strong>{p.title}</strong> ({p.trigger}): {p.does}
                 {p.waitsForMe && <div className="small">Waits for you: {p.waitsForMe}</div>}
                 {p.sends && <div className="small">Sends: {p.sends}</div>}
               </li>
@@ -122,7 +122,7 @@ function PlanBody({ plan, summary = true }: Readonly<{ plan: BuilderPlan; summar
           <ul className="small mb-0 ps-3">
             {plan.touches.map((t) => (
               <li key={t.part}>
-                {t.part}:{" "}
+                {touchedTitle(plan, t.part)}:{" "}
                 {t.at.map((at) => (
                   <code key={at} className="me-1 text-break">
                     {at}
@@ -144,6 +144,16 @@ function PlanBody({ plan, summary = true }: Readonly<{ plan: BuilderPlan; summar
       )}
     </div>
   );
+}
+
+/**
+ * M74-T7c: a part the plan touches, by its acronym (another App's pipeline: app/pipeline), shown by its title when the
+ * plan names it, else as written.
+ */
+function touchedTitle(plan: BuilderPlan, part: string): string {
+  const acronym = part.slice(part.indexOf("/") + 1).trim();
+  const named = part.includes("/") ? plan.pipelines : [...(plan.app ? [plan.app] : []), ...plan.pipelines];
+  return named.find((p) => p.acronym === acronym)?.title ?? part;
 }
 
 function Lines({ title, lines, testId }: Readonly<{ title: string; lines: string[]; testId?: string }>) {
