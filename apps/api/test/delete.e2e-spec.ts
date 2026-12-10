@@ -58,6 +58,13 @@ describe("deleting Apps and pipelines", () => {
       db.client.run.create({ data: { userId, pipelineVersionId: versionId, status, trigger: "manual" } });
     const done = await run("DONE");
     await db.client.step.create({ data: { runId: done.runId, stepKey: "save", type: "data.save", status: "DONE" } });
+    // M74-T9d: an example learned from it goes with it; one of another pipeline stays.
+    const example = (pipelineId: string | null) =>
+      db.client.$executeRaw`
+        INSERT INTO "Examples" ("exampleId", "userId", "stepType", "pipelineId", "context", "output")
+        VALUES (gen_random_uuid(), ${userId}::uuid, 'email.draftReply', ${pipelineId}::uuid, 'the email', 'the reply')`;
+    await example(pipeline.pipelineId);
+    await example(null);
 
     // A run still going: refused.
     const going = await run("RUNNING");
@@ -79,6 +86,9 @@ describe("deleting Apps and pipelines", () => {
     expect(await db.client.pipelineVersion.count({ where: { pipelineId: pipeline.pipelineId } })).toBe(0);
     expect(await db.client.run.count({ where: { pipelineVersionId: versionId } })).toBe(0);
     expect(await db.client.step.count({ where: { runId: done.runId } })).toBe(0);
+    expect(await db.client.example.count({ where: { userId, pipelineId: pipeline.pipelineId } })).toBe(0);
+    expect(await db.client.example.count({ where: { userId, pipelineId: null } })).toBe(1);
+    await db.client.example.deleteMany({ where: { userId } });
     await agent.delete(`/api/pipelines/${pipeline.pipelineId}`).expect(404);
   });
 

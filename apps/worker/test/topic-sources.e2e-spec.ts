@@ -158,6 +158,18 @@ describe("git.changes and topic.index", () => {
       ["docs/adr/0013-hosting.md", first.slice(0, 7), "ADR-0013: Hosting", "On the client's cloud.", true],
     ]);
     expect((await db.client.topicSource.findUniqueOrThrow({ where: { topicSourceId: source } })).cursor).toBe(first);
+    // M74-T9d: each passage's place in its file, its commit's date, and the model of its vector.
+    expect(
+      await db.client.$queryRaw`
+        SELECT "path", "ordinal", "refDate", "embeddingModel" FROM "TopicPassages"
+        WHERE "topicSourceId" = ${source}::uuid ORDER BY "path", "ordinal"`,
+    ).toEqual(
+      [
+        ["docs/adr/0012-database.md", 0],
+        ["docs/adr/0012-database.md", 1],
+        ["docs/adr/0013-hosting.md", 0],
+      ].map(([path, ordinal]) => ({ path, ordinal, refDate: new Date(github.commits[0].date), embeddingModel: "test-embeddings" })),
+    );
 
     // Nothing new: one call, nothing read.
     github.requests = [];

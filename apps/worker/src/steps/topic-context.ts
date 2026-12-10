@@ -1,4 +1,4 @@
-import { topics as topicResources, type PrismaClient } from "@realentity/storm-db";
+import { topics as topicResources, type FoundPassageRow, type PrismaClient, type UserOwner } from "@realentity/storm-db";
 import { type Embeddings, type LlmUsage } from "@realentity/storm-llm";
 import { DESCRIPTION_TEXT, matchWords, MEMORY_TEXT, memoryLine } from "@realentity/storm-shared";
 import { type EmailMessage } from "@realentity/storm-steps";
@@ -75,7 +75,9 @@ export async function topicMemory(
     orderBy: [{ sourceDate: "desc" }, { topicFactId: "asc" }],
   });
   const email = emailVector(message, options);
-  const chosen = fitAll(facts, budget) ? facts : chooseFacts(facts, budget, await factCloseness(prisma, facts, message, options, email));
+  const chosen = fitAll(facts, budget)
+    ? facts
+    : chooseFacts(facts, budget, await factCloseness(prisma, { userId }, facts, message, options, email));
   topics.forEach((t, i) => {
     const lines: string[] = [];
     for (const fact of chosen.filter((f) => f.topicId === t.topicId)) {
@@ -150,6 +152,7 @@ const factText = (f: MemoryFact) => `${f.about}: ${f.statement}`;
  */
 async function factCloseness<F extends StoredFact>(
   prisma: PrismaClient,
+  owner: UserOwner,
   facts: F[],
   message: EmailMessage,
   options: MemoryOptions,
@@ -166,20 +169,20 @@ async function factCloseness<F extends StoredFact>(
       const { vectors, usage } = await embeddings.embed(batch.map(factText));
       options.recordUsage?.(usage);
       await prisma.$transaction(
-        batch.map(
-          (f, i) => prisma.$executeRaw`
-            UPDATE "TopicFacts" SET "embedding" = ${`[${vectors[i].join(",")}]`}::vector, "embeddingModel" = ${embeddings.model},
-              "embeddingOf" = ${factText(f)}
-            WHERE "topicFactId" = ${f.topicFactId}::uuid`,
+        batch.map((f, i) =>
+          topicResources.facts.setEmbedding(prisma, owner, f.topicFactId, { vector: vectors[i], model: embeddings.model, of: factText(f) }),
         ),
       );
     }
     const vector = await email();
     if (!vector) return byWords;
-    const rows = await prisma.$queryRaw<{ topicFactId: string; distance: number }[]>`
-      SELECT "topicFactId", ("embedding" <=> ${`[${vector.join(",")}]`}::vector)::float8 AS "distance"
-      FROM "TopicFacts"
-      WHERE "topicFactId" = ANY(${facts.map((f) => f.topicFactId)}::uuid[]) AND "embeddingModel" = ${embeddings.model}`;
+    const rows = await topicResources.facts.distances(
+      prisma,
+      owner,
+      facts.map((f) => f.topicFactId),
+      embeddings.model,
+      vector,
+    );
     const distance = new Map(rows.map((r) => [r.topicFactId, Number(r.distance)]));
     if (facts.some((f) => !distance.has(f.topicFactId))) return byWords;
     return (f) => -distance.get(f.topicFactId)!;
@@ -236,23 +239,15 @@ async function closestPassages(
   const ids = topics.map((t) => t.topicId);
   const name = new Map(topics.map((t) => [t.topicId, t.name]));
   const about = emailText(message);
-  type Row = { topicId: string; kind: string; title: string; location: string; path: string; ref: string; heading: string; text: string };
-  const named = (rows: Row[]) => rows.map((r) => ({ ...r, topic: name.get(r.topicId) ?? "" }));
+  const owner = { userId };
+  const named = (rows: FoundPassageRow[]) => rows.map((r) => ({ ...r, topic: name.get(r.topicId) ?? "" }));
   const model = options.embeddings?.model;
   if (options.embeddings && model) {
     const embedded = await prisma.topicPassage.count({ where: { userId, topicId: { in: ids }, embeddingModel: model } });
     const made = embedded > 0 ? await email() : null;
     if (made) {
       try {
-        const vector = `[${made.join(",")}]`;
-        return named(
-          await prisma.$queryRaw<Row[]>`
-          SELECT p."topicId", s."kind"::text AS "kind", s."title", s."location", p."path", p."ref", p."heading", p."text"
-          FROM "TopicPassages" p JOIN "TopicSources" s ON s."topicSourceId" = p."topicSourceId"
-          WHERE p."userId" = ${userId}::uuid AND p."topicId" = ANY(${ids}::uuid[]) AND p."embeddingModel" = ${model}
-          ORDER BY p."embedding" <=> ${vector}::vector
-          LIMIT ${PASSAGES * 2}`,
-        );
+        return named(await topicResources.passages.closest(prisma, owner, ids, model, made, PASSAGES * 2));
       } catch {
         // Embeddings unavailable: by words.
       }
@@ -261,15 +256,7 @@ async function closestPassages(
   const words = [...new Set((about.toLowerCase().match(/[\p{L}\p{N}]{4,}/gu) ?? []).slice(0, 200))].slice(0, 40);
   if (words.length === 0) return [];
   const query = words.join(" | ");
-  return named(
-    await prisma.$queryRaw<Row[]>`
-    SELECT p."topicId", s."kind"::text AS "kind", s."title", s."location", p."path", p."ref", p."heading", p."text"
-    FROM "TopicPassages" p JOIN "TopicSources" s ON s."topicSourceId" = p."topicSourceId"
-    WHERE p."userId" = ${userId}::uuid AND p."topicId" = ANY(${ids}::uuid[])
-      AND to_tsvector('simple', p."heading" || ' ' || p."text") @@ to_tsquery('simple', ${query})
-    ORDER BY ts_rank(to_tsvector('simple', p."heading" || ' ' || p."text"), to_tsquery('simple', ${query})) DESC, p."path", p."ordinal"
-    LIMIT ${PASSAGES * 2}`,
-  );
+  return named(await topicResources.passages.matching(prisma, owner, ids, query, PASSAGES * 2));
 }
 
 /** Who runs a step, and the topics its version holds by id (M74-T6a2). */

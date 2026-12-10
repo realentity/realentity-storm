@@ -38,6 +38,7 @@ export const RESOURCE_TABLES = [
   "credential",
   "emailAccount",
   "googleAccount",
+  "example",
 ];
 
 /** A query of a model: what reads or writes its rows. */

@@ -152,8 +152,12 @@ describe("learning from the user's decisions (M6)", () => {
   // M6-I1
   describe("examples from approved proposals", () => {
     it("an edited reply becomes an example of the draft step: the email as context, the user's edit as output, embedded", async () => {
-      const { proposalId, message } = await decided("EDITED", { approved: "Hi Ana, thanks! Happy to talk." });
+      const { proposalId, pipelineId, message } = await decided("EDITED", { approved: "Hi Ana, thanks! Happy to talk." });
       await expect(learning.fromProposal(proposalId)).resolves.toBe(1);
+      // M74-T9d: of its pipeline and proposal.
+      expect(
+        await db.client.$queryRaw`SELECT "pipelineId"::text AS "pipelineId", "proposalId"::text AS "proposalId" FROM "Examples"`,
+      ).toEqual([{ pipelineId, proposalId }]);
       expect(await examples()).toEqual([
         {
           stepType: "email.draftReply",
@@ -187,6 +191,22 @@ describe("learning from the user's decisions (M6)", () => {
       await expect(learning.backfill()).resolves.toBe(1);
       expect(await examples()).toMatchObject([{ embedded: true, embeddingModel: "fake-embedding" }]);
       await expect(learning.backfill()).resolves.toBe(0);
+    });
+
+    it("the backfill embeds each example with its own context's vector (M74-T9d)", async () => {
+      embeddings.failing = true;
+      await learning.fromProposal((await decided("EDITED", { approved: "Thanks!" })).proposalId);
+      await learning.fromProposal((await decided("EDITED", { approved: "Thanks, but no." })).proposalId);
+      await db.client.$executeRaw`UPDATE "Examples" SET "context" = 'Invoice for consulting hours' WHERE "output" = 'Thanks, but no.'`;
+      embeddings.failing = false;
+      await expect(learning.backfill()).resolves.toBe(2);
+      const stored = await db.client.$queryRaw<{ context: string; embedding: string }[]>`
+        SELECT "context", "embedding"::text AS "embedding" FROM "Examples"`;
+      expect(stored).toHaveLength(2);
+      for (const example of stored) {
+        const [vector] = (await embeddings.embed([example.context])).vectors;
+        expect(example.embedding).toBe(`[${vector.join(",")}]`);
+      }
     });
   });
 

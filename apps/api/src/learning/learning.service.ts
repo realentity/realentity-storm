@@ -1,4 +1,10 @@
-import { Integrations, PIPELINE_SHOWN, pipelines as pipelineResources, type Prisma } from "@realentity/storm-db";
+import {
+  examples as exampleResources,
+  Integrations,
+  PIPELINE_SHOWN,
+  pipelines as pipelineResources,
+  type Prisma,
+} from "@realentity/storm-db";
 import { JobQueue } from "@realentity/storm-queue";
 import {
   type CreateRuleRequest,
@@ -42,7 +48,7 @@ export class LearningService {
         orderBy: { dateCreated: "desc" },
       }),
       db.reflection.findMany({ where: { userId }, orderBy: { startedAt: "desc" }, take: RECENT_REFLECTIONS }),
-      db.example.groupBy({ by: ["stepType"], where: { userId }, _count: { _all: true }, orderBy: { stepType: "asc" } }),
+      exampleResources.countsByStepType(db, { userId }),
       pipelineResources.list(db, { userId }, { select: { pipelineId: true, name: true } }),
     ]);
     const names = new Map(pipelines.map((p) => [p.pipelineId, p.name]));
