@@ -132,7 +132,7 @@ export const EntityFieldSchema = z
     type: z
       .enum(FIELD_KINDS)
       .describe(
-        "money: with `currency`; file, image: uploaded on the form or kept by a pipeline's file.keep; ref: an entity of " +
+        "money: with `currency`; file, image: uploaded on the form or kept by a pipeline's file.keep; ref: a data item of " +
           "the type `to` (it holds its key); list: of ref or of text (`of`); credential: one of the user's credentials " +
           "(`for` its host), only on a type of mine",
       ),
@@ -157,7 +157,7 @@ export const EntityFieldSchema = z
       .string()
       .regex(ENTITY_FIELD, ENTITY_FIELD_HINT)
       .optional()
-      .describe("ref: picked only among those whose field of this name is this entity's (an Entry's path among its project's: match: project)"),
+      .describe("ref: picked only among those whose field of this name is this data item's (an Entry's path among its project's: match: project)"),
     /**
      * M57: the field holds one of the user's credentials, by id; a pipeline gets it as a handle, opened only as
      * http.fetch or http.request sends it to a host the credential allows.
@@ -175,7 +175,7 @@ export const EntityFieldSchema = z
     auto: z
       .boolean()
       .optional()
-      .describe("the key only (text): Storm makes it when an entity is added, so a task's or a note's title can change"),
+      .describe("the key only (text): Storm makes it when a data item is added, so a task's or a note's title can change"),
     /**
      * M52: sealed in the database like a credential (docs/design.md §7); a pipeline holds it as a handle that prints
      * `***`, opened only by the worker as an `http.request` sends it.
@@ -359,7 +359,7 @@ export const StagesSchema = z
       .max(40),
   })
   .strict()
-  .describe("where an entity is (new, applied, interview…), moved only as `moves` allow and by whom");
+  .describe("where a data item is (new, applied, interview…), moved only as `moves` allow and by whom");
 export type Stages = z.output<typeof StagesSchema>;
 
 /** Can `by` move an entity from `from` to `to`? */
@@ -379,12 +379,12 @@ export const DataTypeSchema = z
     mine: z
       .boolean()
       .default(false)
-      .describe("a type the user writes, on its forms (things to watch, people); pipelines only read it, and an entity of it may be a target"),
+      .describe("a type the user writes, on its forms (things to watch, people); pipelines only read it, and a data item of it may be a target"),
     stages: StagesSchema.optional(),
     key: z
       .string()
       .regex(ENTITY_FIELD, ENTITY_FIELD_HINT)
-      .describe("the field that identifies an entity (one per key, as data.save's key): text, url, email or number, never mine"),
+      .describe("the field that identifies a data item (one per key, as data.save's key): text, url, email or number, never mine"),
     // M74-T4b1: its title, what people read; the field it is named by is `titleField` (it was `title`).
     title: titleSchema(60).optional().describe("what people read; default made from its key"),
     titleField: z.string().regex(ENTITY_FIELD, ENTITY_FIELD_HINT).optional().describe("the field it is named by on its page; default the key"),
@@ -487,7 +487,7 @@ const PageAction = z
 
 // An entity's button (M32).
 const EntityAction = PageAction.extend({
-  run: PageAction.shape.run.describe("the pipeline it starts, by acronym, triggered by { on: entity.action } with the entity"),
+  run: PageAction.shape.run.describe("the pipeline it starts, by acronym, triggered by { on: entity.action } with the data item"),
   when: Conditions.optional().describe("only while its fields have these values (one, or one of a list): { status: favorite }"),
 }).strict();
 export type EntityActionDef = z.output<typeof EntityAction>;
@@ -525,7 +525,7 @@ export const PageSourceSchema = z.union([
       limit: z.number().int().min(1).max(500).default(200),
     })
     .strict()
-    .describe("entities of a type, each with an id and a label"),
+    .describe("data items of a type, each with an id and a label"),
 ]);
 export type PageSource = z.output<typeof PageSourceSchema>;
 
@@ -582,7 +582,7 @@ export const ListPageSchema = z
                 .object({ days: z.number().int().min(0).max(60).default(3), unless: Conditions.optional() })
                 .strict()
                 .optional()
-                .describe("a date field: a badge when it is past, today or within `days`, unless the entity is as `unless` says"),
+                .describe("a date field: a badge when it is past, today or within `days`, unless the data item is as `unless` says"),
             })
             .strict(),
         ]),
@@ -621,7 +621,7 @@ export const ListPageSchema = z
       .strict()
       .optional()
       .describe("rows in groups, with counts and totals"),
-    removed: z.boolean().default(false).describe("a Removed tab: entities a complete save no longer had"),
+    removed: z.boolean().default(false).describe("a Removed tab: data items a complete save no longer had"),
     // M32
     actions: z.array(PageAction).max(4).default([]).describe("buttons above the list, each starting a manual or scheduled pipeline"),
     // M33
@@ -643,7 +643,7 @@ export const ListPageSchema = z
       })
       .strict()
       .optional()
-      .describe("a data.history collection keyed by the entities' keys, drawn above the list: the five with the highest latest value"),
+      .describe("a data.history collection keyed by the data items' keys, drawn above the list: the five with the highest latest value"),
   })
   .strict()
   .describe("a type's list page");
@@ -667,8 +667,8 @@ export const ViewPageSchema = z
       })
       .strict()
       .optional()
-      .describe("a data.history collection by the entity's key, as a chart"),
-    actions: z.array(EntityAction).max(6).default([]).describe("the entity's buttons"),
+      .describe("a data.history collection by the data item's key, as a chart"),
+    actions: z.array(EntityAction).max(6).default([]).describe("the data item's buttons"),
     // M55
     related: z
       .array(
@@ -708,10 +708,10 @@ export const ViewPageSchema = z
       )
       .max(4)
       .optional()
-      .describe("the entities pointing at this one, listed on its page"),
+      .describe("the data items pointing at this one, listed on its page"),
   })
   .strict()
-  .describe("an entity's own page");
+  .describe("a data item's own page");
 export type ViewPage = z.output<typeof ViewPageSchema>;
 
 /**
@@ -729,7 +729,7 @@ export const FormPageSchema = z
       .describe("which, in what order (default the fields of mine): any but the key and the stage"),
   })
   .strict()
-  .describe("the form on an entity's page: what the user sets there stays over what pipelines write");
+  .describe("the form on a data item's page: what the user sets there stays over what pipelines write");
 export type FormPage = z.output<typeof FormPageSchema>;
 
 /**
@@ -739,7 +739,7 @@ export type FormPage = z.output<typeof FormPageSchema>;
 const ReportState = z.string().trim().min(1).max(40);
 const ReportMeasure = {
   label: z.string().trim().min(1).max(30),
-  count: z.literal(true).optional().describe("the entities"),
+  count: z.literal(true).optional().describe("the data items"),
   sum: z.string().regex(ENTITY_FIELD, ENTITY_FIELD_HINT).optional().describe("a number or money field"),
   reached: z.union([ReportState, z.array(ReportState).min(1).max(10)]).optional().describe("the ones that reached this state (or any of these)"),
   when: Conditions.optional().describe("only the ones as it says"),
@@ -753,7 +753,7 @@ export const ReportPageSchema = z
   .object({
     report: z.string().regex(TYPE_NAME, TYPE_NAME_HINT),
     menu: PageMenu.optional().describe('in the menu, after the App\'s lists; default "<type> report"'),
-    date: PageField.default("@firstSeen").describe("what puts an entity in a period: a date field, or when it was first or last seen"),
+    date: PageField.default("@firstSeen").describe("what puts a data item in a period: a date field, or when it was first or last seen"),
     periods: z
       .array(z.number().int().min(1).max(3650))
       .min(1)
@@ -790,7 +790,7 @@ export const ReportPageSchema = z
       .describe("the tiles again, a row per value of a field (or per band of a number)"),
   })
   .strict()
-  .describe("a type's report, a page of its own beside the list: of the entities whose `date` falls in the period");
+  .describe("a type's report, a page of its own beside the list: of the data items whose `date` falls in the period");
 export type ReportPage = z.output<typeof ReportPageSchema>;
 
 export const AppPageSchema = z.union([ListPageSchema, ViewPageSchema, FormPageSchema, ReportPageSchema]);

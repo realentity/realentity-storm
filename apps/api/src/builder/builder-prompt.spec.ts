@@ -54,7 +54,7 @@ describe("the builder's system prompt (M72-U1)", () => {
     expect(index.match(/^- [a-z]+\.[a-zA-Z]+( \[side effect\])?: /gm)).toHaveLength(types.size);
     expect(index).toContain("- email.send [side effect]: Sends an email");
     // The whole catalog alone was 54,000 characters, the prompt with it 67,000.
-    expect(system.length).toBeLessThan(40_000);
+    expect(system.length).toBeLessThan(42_000);
   });
 
   it("has the formats generated from their schemas, so a change of a schema reaches it", () => {
@@ -62,6 +62,21 @@ describe("the builder's system prompt (M72-U1)", () => {
     expect(system).toContain(describeFormat(AppDefinitionSchema, { Needs: NeedsSchema }));
     for (const kind of FIELD_KINDS) expect(system).toContain(`"${kind}"`);
     for (const event of TRIGGER_EVENTS) expect(system).toContain(`on: "${event}"`);
+  });
+
+  // M74-T7d: the object model of docs/glossary.md, in the prompt's own words
+  it("says what Storm is made of: data items, never entities; ids it never sees; everything named by acronym", () => {
+    expect(system).toContain("\nWhat Storm is made of:\n");
+    expect(system).toMatch(/An id, Storm's own, which you never see or write/);
+    expect(system).toMatch(/An acronym, which names it everywhere/);
+    expect(system).toMatch(/a rename is a new title on the same\s+acronym/);
+    // The written parts and the formats (from the schemas) say data item; the trigger events keep their names.
+    const beforeSteps = system.slice(0, system.indexOf("\nSteps ("));
+    expect(beforeSteps.replace(/entity\.(changed|action)/g, "")).not.toMatch(/entit(y|ies)/i);
+  });
+
+  it("changes what an App and its pipelines both depend on in three steps, each holding on its own", () => {
+    expect(system).toMatch(/1\. add the new one to\s+the App, keeping the old; 2\. move the pipelines to the new one; 3\. remove the old one\./);
   });
 
   it("is the same for every builder: nothing in it changes during a chat", () => {
