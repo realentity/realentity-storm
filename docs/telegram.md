@@ -46,7 +46,7 @@ user id. See [self-hosting.md](self-hosting.md) ("Webhooks and Telegram") for th
 
 | Command | What it does |
 | --- | --- |
-| `/run <pipeline>` | Starts a saved pipeline by its full name or the start of its name |
+| `/run <pipeline>` | Starts a saved pipeline by its title, its acronym (`app/pipeline` for one in an App), or the start of its title |
 | `/status` | Kill switch state, number of running and waiting runs, pending proposals, the last 5 runs |
 | `/inbox` | The proposals waiting for you: one message each with buttons (up to 5), or a list if there are more |
 | `/pause` | Turns the kill switch **on**: nothing runs or acts, and running runs are stopped |
@@ -62,8 +62,10 @@ user id. See [self-hosting.md](self-hosting.md) ("Webhooks and Telegram") for th
 Rules:
 - Commands older than **5 minutes** are dropped. This happens when the bot couldn't be reached and Telegram sends
   them later.
-- Pipeline names don't need to match exactly. `/run price` works if exactly one pipeline starts with "price". If more
-  than one matches, or none does, the bot lists your pipelines.
+- A pipeline is found by its title (alone, or with its App's: "Prices · Check prices") or its acronym (`price_watch`;
+  `prices/prices` for one in an App), in any case. Failing those, the start of its title will do: `/run price`
+  works if exactly one pipeline's title starts with "price". If more than one matches, or none does, the bot lists your
+  pipelines. `/edit` finds one the same way.
 
 ### Your own commands
 
@@ -274,7 +276,7 @@ something to say.
 From [examples/pipelines/price-watch.yaml](../examples/pipelines/price-watch.yaml):
 
 ```yaml
-name: Price watch
+title: Price watch
 trigger: { schedule: "0 10 * * *", tz: Europe/Sofia }
 steps:
   - id: list
@@ -292,7 +294,7 @@ steps:
     type: llm.generate
     when: "{{cheaper.items}}"            # nothing cheaper → this step and the message are skipped
     with:
-      instruction: One line per product: title, old price → new price, then its url.
+      instruction: "One line per product: title, old price → new price, then its url."
       context: "{{cheaper.items}}"
   - id: tell
     type: notify.telegram
@@ -302,7 +304,7 @@ steps:
 ### Example: a simple reminder
 
 ```yaml
-name: Water the plants
+title: Water the plants
 trigger: { schedule: "0 18 * * 3,6", tz: Europe/Sofia }   # Wednesday and Saturday at 18:00
 steps:
   - id: tell
@@ -327,7 +329,7 @@ item, and `when` limits it to items whose status changed:
 ### Example: the daily digest
 
 ```yaml
-name: Daily digest
+title: Daily digest
 trigger: { schedule: "0 19 * * *", tz: Europe/Sofia }
 steps:
   - id: digest

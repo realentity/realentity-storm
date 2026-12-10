@@ -414,7 +414,7 @@ export const DataTypeSchema = z
       if (field.type === "credential") {
         if (!field.for) issue([...at, "for"], "a credential says the host it is for: for: api.github.com");
         if (!type.mine) issue(at, "a credential is only on a type of mine: pipelines never write which one it is");
-        if (name === type.key || name === type.titleField) issue(at, "a credential doesn't name the entity");
+        if (name === type.key || name === type.titleField) issue(at, "a credential doesn't name the data item");
         if (field.encrypted) issue([...at, "encrypted"], "a credential is kept as one already");
       } else if (field.for) issue([...at, "for"], "only a credential is for a host");
       if (field.auto && name !== type.key) issue([...at, "auto"], "only the key is made by Storm");
@@ -422,7 +422,7 @@ export const DataTypeSchema = z
         if (name.includes(".")) issue([...at, "encrypted"], "an encrypted field isn't nested: write it as one name");
         if (!ENCRYPTABLE_KINDS.includes(field.type))
           issue([...at, "encrypted"], `only text and longtext can be encrypted, not ${field.type}`);
-        if (name === type.key) issue([...at, "encrypted"], "the key names the entity, so it can't be encrypted");
+        if (name === type.key) issue([...at, "encrypted"], "the key names the data item, so it can't be encrypted");
         if (name === type.titleField) issue([...at, "encrypted"], "the title field is shown, so it can't be encrypted");
         if (Object.values(type.fields).some((other) => other.currency === name))
           issue([...at, "encrypted"], "a currency is shown, so it can't be encrypted");
@@ -999,7 +999,7 @@ function checkPages(
     if (type.mine || addedByHand(app, typeName)) continue;
     for (const [name, field] of Object.entries(type.fields)) {
       if (field.mine && field.required) {
-        issue(["types", typeName, "fields", name, "required"], "a field of mine can't be required unless its type is added by hand (add: true on its list): pipelines write the entity first");
+        issue(["types", typeName, "fields", name, "required"], "a field of mine can't be required unless its type is added by hand (add: true on its list): pipelines write the data item first");
       }
     }
   }
@@ -1039,7 +1039,7 @@ function checkPages(
       for (const [j, name] of (page.fields ?? []).entries()) {
         field(name, [...at, "fields", j]);
         if (name === type.stages?.field) issue([...at, "fields", j], `${typeName}.${name} is its stage: it moves by its buttons, not on the form`);
-        else if (name === type.key && !type.mine) issue([...at, "fields", j], `${typeName}.${name} is its key: it names the entity and stays`);
+        else if (name === type.key && !type.mine) issue([...at, "fields", j], `${typeName}.${name} is its key: it names the data item and stays`);
       }
       return;
     }

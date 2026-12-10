@@ -221,7 +221,7 @@ const Attachments = z.preprocess(
     .max(MAX_ATTACHMENTS, `at most ${MAX_ATTACHMENTS} attachments`)
     .refine((files) => files.reduce((sum, f) => sum + f.size, 0) <= MAX_ATTACHMENTS_BYTES, `attachments are at most ${MAX_ATTACHMENTS_BYTES / 1_048_576} MB together`)
     .optional()
-    .describe("an entity's file field ({{trigger.item.document}}) or a list of them"),
+    .describe("a data item's file field ({{trigger.item.document}}) or a list of them"),
 ).optional();
 
 const Messages = z.array(EmailMessageSchema).describe("list of emails");
@@ -453,7 +453,7 @@ export const CORE_STEPS: StepDefinition[] = [
     type: "data.dedupe",
     description:
       "Removes items whose `key` field repeats, keeping the first; with `againstType` (a type of the pipeline's App), " +
-      "also the items whose key is already an entity of it, so each comes through once; with `againstCollection`, " +
+      "also the items whose key is already a data item of it, so each comes through once; with `againstCollection`, " +
       "the items already saved in that list of yours (data.save's `collection`, the same `key`).",
     sideEffect: false,
     saasSafe: true,
@@ -464,7 +464,7 @@ export const CORE_STEPS: StepDefinition[] = [
         .string()
         .regex(TYPE_NAME)
         .optional()
-        .describe("also drop items whose key is already an entity of this type of the pipeline's App"),
+        .describe("also drop items whose key is already a data item of this type of the pipeline's App"),
       againstCollection: CollectionAcronym.optional().describe(
         'also drop items already saved in this collection of yours (data.save with collection), by its acronym, e.g. "follow_ups"',
       ),
@@ -485,7 +485,7 @@ export const CORE_STEPS: StepDefinition[] = [
       "Saves items and says what changed since the last save. With " +
       "`collection` (an acronym, e.g. releases; the first run that saves makes it): into that list of yours, one item per `key`; `changed` compares `fields` (default every field); " +
       "`complete: true` means the items are the whole list, so missing ones are `removed`. With `type` (a type of the " +
-      "pipeline's App): as entities of that type, by its key; each field read as its kind, a wrong one left out " +
+      "pipeline's App): as data items of that type, by its key; each field read as its kind, a wrong one left out " +
       "and said in `invalid`, an item without a required field not saved.",
     sideEffect: false,
     // M52: an encrypted field's value stays sealed into an encrypted field of the App (sealed again for its entity).
@@ -501,7 +501,7 @@ export const CORE_STEPS: StepDefinition[] = [
         .string()
         .regex(TYPE_NAME, "a type of the pipeline's App, e.g. job")
         .optional()
-        .describe("an entity type of the pipeline's App instead of a collection"),
+        .describe("a data type of the pipeline's App instead of a collection"),
       stage: z
         .string()
         .trim()
@@ -536,10 +536,10 @@ export const CORE_STEPS: StepDefinition[] = [
   {
     type: "data.read",
     description:
-      "Reads entities of a type of the pipeline's App, as items: their fields, mine included. `where` keeps " +
+      "Reads data items of a type of the pipeline's App, as items: their fields, mine included. `where` keeps " +
       'those matching every condition (as data.filter, on the type\'s fields), `sort` orders them ("-salary": highest ' +
       "first), `limit` caps them; `removed: true` reads the removed ones instead. `stageDates: true` adds " +
-      '"@stages": when each entity first reached each stage (data.save never keeps an @ name).',
+      '"@stages": when each data item first reached each stage (data.save never keeps an @ name).',
     sideEffect: false,
     saasSafe: true,
     input: z.object({
@@ -645,7 +645,7 @@ export const CORE_STEPS: StepDefinition[] = [
       "(ETag / Last-Modified), it reuses what it read then. An API key goes in `headers` or `query` as {{cred:name}} " +
       "(a stored credential): it is sent only to the hosts the credential allows, also after a redirect. An App's " +
       "credential field (or encrypted one) from data.read goes there too, as {{owner.value.token}}, opened only as it is sent. " +
-      "A `url` that is a field of mine of an App entity (a Feed's url the user typed: {{item.url}} over data.read's " +
+      "A `url` that is a field of mine of an App's data item (a Feed's url the user typed: {{item.url}} over data.read's " +
       "items) is read though its host isn't in allowedDomains, still never at a private address.",
     sideEffect: false,
     saasSafe: true,
@@ -714,7 +714,7 @@ export const CORE_STEPS: StepDefinition[] = [
       "the answer, and for https the certificate's expiry (`certExpires`, `certDays`). Up: the status is `expect`, else " +
       "any 2xx or 3xx. It never fails the step (a timeout, a refused connection, a bad certificate are `down` with the " +
       "`error`) and never reads the page. The address is written in the pipeline or comes from a field of mine of an " +
-      "App entity (a Monitor's url the user typed): only such a one may be a private, LAN or Tailscale address; a " +
+      "App's data item (a Monitor's url the user typed): only such a one may be a private, LAN or Tailscale address; a " +
       "cloud's metadata or a link-local address never. `ignoreTlsErrors` for a self-signed certificate on your network.",
     sideEffect: false,
     saasSafe: true,
@@ -744,7 +744,7 @@ export const CORE_STEPS: StepDefinition[] = [
     description:
       "Checks whether a host answers: `kind` tcp (a connection to `port`) or ping (one ICMP echo). `state` up or " +
       "down, `ms`, `error`. Never fails the step. The host is written in the pipeline or comes from a field of mine of " +
-      "an App entity: only such a one may be a private, LAN or Tailscale address; a cloud's metadata or a link-local " +
+      "an App's data item: only such a one may be a private, LAN or Tailscale address; a cloud's metadata or a link-local " +
       "address never. Ping needs the system's ping and ICMP allowed: where it isn't, the check says so (use tcp).",
     sideEffect: false,
     saasSafe: true,
@@ -907,7 +907,7 @@ export const CORE_STEPS: StepDefinition[] = [
       "Reads named fields out of `content` (an email, a page's text) with the LLM: `fields` maps each name to what it " +
       "is. `values` has each as text (\"\" when the content doesn't say), `missing` the ones it doesn't, `found` is " +
       "true when none is missing. Dates and times come as ISO 8601 with the offset the content implies (else " +
-      "`timeZone`'s), e.g. 2026-11-12T10:00:00+02:00. `files`: an entity's images and PDFs of the pipeline's App " +
+      "`timeZone`'s), e.g. 2026-11-12T10:00:00+02:00. `files`: a data item's images and PDFs of the pipeline's App " +
       "({{item.scan}}, {{trigger.item.receipt}}), which the model sees too: a receipt's merchant, a warranty's date; " +
       "an empty one is skipped. Not for a score or how well something fits criteria: that is llm.score.",
     sideEffect: false,
@@ -916,7 +916,7 @@ export const CORE_STEPS: StepDefinition[] = [
     saasSafe: true,
     input: z.object({
       content: z.unknown().optional(),
-      files: z.array(z.unknown()).max(5).optional().describe('an entity\'s file or image fields, e.g. ["{{item.scan}}"]'),
+      files: z.array(z.unknown()).max(5).optional().describe('a data item\'s file or image fields, e.g. ["{{item.scan}}"]'),
       fields: z
         .record(z.string().regex(/^[a-z][a-zA-Z0-9_]{0,39}$/, "a name, e.g. due_date"), z.string().min(1).max(300))
         .refine((fields) => Object.keys(fields).length >= 1 && Object.keys(fields).length <= 20, "1 to 20 fields")
@@ -1299,7 +1299,7 @@ export const CORE_STEPS: StepDefinition[] = [
       "Sends an email from one of the user's email accounts (SMTP); with `inReplyTo` (and the original's `references`) a reply in " +
       "the same thread: the message replied to is added to the references. A reply goes from the account the email came to: " +
       "account {{item.message.account}} (or the item's own `account`). `attachments`: files kept in the " +
-      "pipeline's App, an entity's file field or a list of them (a receipt: {{trigger.item.document}}; the papers picked: " +
+      "pipeline's App, a data item's file field or a list of them (a receipt: {{trigger.item.document}}; the papers picked: " +
       "{{pick.selected.document}}), at most 20 and 18 MB together; the gate shows them by name and size, and only " +
       "those files go.",
     sideEffect: true,
@@ -1616,7 +1616,7 @@ export const CORE_STEPS: StepDefinition[] = [
     type: "file.read",
     description:
       "Reads the text of one of the user's stored documents (`document`, by its acronym, e.g. cv_main), of a file browser.download " +
-      "kept (`artifact`), or of an entity's file of the pipeline's App (`file`: {{item.receipt}}): text files as " +
+      "kept (`artifact`), or of a data item's file of the pipeline's App (`file`: {{item.receipt}}): text files as " +
       "they are, PDFs' and Word documents' (.docx) text (an image: llm.extract's files). Its output also binds a document by content for " +
       "browser.upload.",
     sideEffect: false,
@@ -1624,7 +1624,7 @@ export const CORE_STEPS: StepDefinition[] = [
     input: z.object({
       document: DocumentAcronym.optional(),
       artifact: z.uuid().optional().describe("a download's artifactId"),
-      file: z.unknown().optional().describe("an entity's file field, e.g. {{item.receipt}}"),
+      file: z.unknown().optional().describe("a data item's file field, e.g. {{item.receipt}}"),
       maxChars: z.number().int().min(100).max(100_000).default(20_000),
     }),
     output: z.object({
@@ -1645,7 +1645,7 @@ export const CORE_STEPS: StepDefinition[] = [
       "file sent with a Telegram command (`telegram`: {{trigger.file}}; null keeps nothing) as files of the " +
       "pipeline's App, for `type`'s file or image `field`: checked by content (an image field takes only " +
       "images), at most `max`. `files` (and `first`) are their references, to put in that field of data.save's items, " +
-      "which attaches them to the entity; kept files no entity takes go after a day. Nothing leaves Storm. A dry run " +
+      "which attaches them to the data item; kept files no data item takes go after a day. Nothing leaves Storm. A dry run " +
       "keeps nothing: `found` says how many it would.",
     sideEffect: false,
     saasSafe: true,

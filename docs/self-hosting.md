@@ -84,7 +84,7 @@ TZ=Europe/London
   Ollama and how the containers reach it: [local-models.md](local-models.md).
 
 **Files.** Run artifacts (screenshots, traces, downloads) and your documents (CVs, letters that forms attach; the files
-and images on your Apps' entities, under `documents/app-files`) live in
+and images on your Apps' data items, under `documents/app-files`) live in
 `STORM_DATA_DIR` (empty: the repository's `data/`). The folders must exist and belong to uid 1000; the containers
 refuse to start without them, so nothing lands elsewhere if a disk isn't mounted:
 

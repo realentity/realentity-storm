@@ -23,7 +23,7 @@ export class AppFileStore {
   /** An entity's file of the pipeline's App: its row and content. Anything else (another App's, a made-up id) isn't found. */
   async read(prisma: PrismaClient, context: StepContext, value: unknown): Promise<{ row: AppFileRow; content: Buffer }> {
     const id = fileRefId(value);
-    if (!id) throw new Error("Not a stored file: give an entity's file field, e.g. {{item.scan}}");
+    if (!id) throw new Error("Not a stored file: give a data item's file field, e.g. {{item.scan}}");
     const appId = await appOf(prisma, context);
     const row = await appFiles.tryGetAttached(prisma, { userId: context.userId }, id, appId);
     if (!row) throw new Error(`No file ${id} in this pipeline's App`);

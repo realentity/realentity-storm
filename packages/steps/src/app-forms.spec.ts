@@ -255,7 +255,7 @@ describe("forms, stages and buttons (M32)", () => {
         );
       ok(send("{{trigger.item.email}}", "company"));
       expect(errorsOf(send("{{trigger.item.contact}}", "job"))).toEqual([
-        "steps[0].with.to: {{trigger.item.contact}} can't be a target: an entity holds what a pipeline read from pages, feeds or emails (only a type of mine can be)",
+        "steps[0].with.to: {{trigger.item.contact}} can't be a target: a data item holds what a pipeline read from pages, feeds or emails (only a type of mine can be)",
       ]);
     });
   });

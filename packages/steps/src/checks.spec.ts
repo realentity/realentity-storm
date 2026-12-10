@@ -19,7 +19,7 @@ function errorsOf(result: CompileResult): string[] {
 }
 
 const WHY =
-  "a check's address is written in the pipeline, or is exactly a field of mine of an App entity (a Monitor's url you " +
+  "a check's address is written in the pipeline, or is exactly a field of mine of an App's data item (a Monitor's url you " +
   "typed: {{item.url}} over data.read's items, or {{trigger.item.url}}), never from emails, pages or other steps";
 
 // M47-U1, S1 (the compiler's half): a check's address is written in the pipeline or typed by the user

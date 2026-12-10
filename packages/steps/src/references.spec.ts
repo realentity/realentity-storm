@@ -282,7 +282,7 @@ describe("credential fields (M57)", () => {
     ).toEqual(
       expect.arrayContaining([
         "types.owner.fields.token.for: a credential says the host it is for: for: api.github.com",
-        "types.owner.fields.token: a credential doesn't name the entity",
+        "types.owner.fields.token: a credential doesn't name the data item",
         "types.owner.fields.site.for: only a credential is for a host",
         "types.log.fields.token: a credential is only on a type of mine: pipelines never write which one it is",
       ]),
