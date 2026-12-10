@@ -1,6 +1,7 @@
 import { pipelineCost } from "../runs/run-costs";
 import {
   apps as appResources,
+  examples as exampleResources,
   googleAccounts as googleAccountResources,
   pipelines as pipelineResources,
   Prisma,
@@ -367,7 +368,7 @@ export class PipelinesService {
     await this.prisma.client.$transaction(async (tx) => {
       await tx.run.deleteMany({ where: { pipelineVersion: { pipelineId } } });
       await tx.rule.deleteMany({ where: { userId, pipelineId } });
-      await tx.example.deleteMany({ where: { userId, pipelineId } });
+      await exampleResources.deleteOfPipelines(tx, { userId }, pipelineIds);
       for (const id of pipelineIds) await pipelineResources.delete(tx, { userId }, { kind: "pipeline", id });
     });
     if (wereOn) await this.prisma.afterCommit(() => this.queue.requestScheduleSync());

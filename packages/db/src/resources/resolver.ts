@@ -8,7 +8,7 @@ import {
   type StormLookup,
   type StormSignature,
 } from "@realentity/storm-shared";
-import { type Prisma, type PrismaClient } from "../generated/prisma/client";
+import { Prisma, type PrismaClient } from "../generated/prisma/client";
 
 /**
  * M74-T1b, one way in (notes: everything by id §6b). Each kind of Storm resource has one resolver here, the only code
@@ -49,6 +49,19 @@ export const ANY_OWNER: AnyOwner = { anyUser: true };
 /** The rows of the owner's (a `userId` condition), or of anyone's. */
 export function ownerWhere(owner: Owner): { userId?: string } {
   return "userId" in owner ? { userId: owner.userId } : {};
+}
+
+/**
+ * M74-T9d: the same in raw SQL, after a WHERE's other conditions: `AND <column> = the user`, or nothing for anyone's.
+ * The column is the table's `userId`, named with its alias where the query has one (`p."userId"`).
+ */
+export function ownerAnd(owner: Owner, column: Prisma.Sql = Prisma.sql`"userId"`): Prisma.Sql {
+  return "userId" in owner ? Prisma.sql`AND ${column} = ${owner.userId}::uuid` : Prisma.empty;
+}
+
+/** pgvector's text form of a vector, `[0.1,0.2,…]`, to cast with `::vector`. */
+export function vectorText(vector: readonly number[]): string {
+  return `[${vector.join(",")}]`;
 }
 
 /** Whether a scope that names a user is the owner's. */

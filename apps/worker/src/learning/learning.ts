@@ -1,4 +1,4 @@
-import { type Prisma, type PrismaClient } from "@realentity/storm-db";
+import { ANY_OWNER, examples as exampleResources, type Prisma, type PrismaClient } from "@realentity/storm-db";
 import { embeddingsSource, type Embeddings, type EmbeddingsSource, type LlmUsage } from "@realentity/storm-llm";
 import { maskSealed, WHOLE_REFERENCE, type CompiledDefinition } from "@realentity/storm-shared";
 import { type EmailMessage, type StepCatalog } from "@realentity/storm-steps";
@@ -135,7 +135,7 @@ export class Learning implements StepLearning {
     const embeddings = await this.embeddings?.current(userId);
     if (!embeddings) return [];
     const model = embeddings.model;
-    const stored = await this.prisma.example.count({ where: { userId, stepType, embeddingModel: model } });
+    const stored = await exampleResources.countEmbedded(this.prisma, { userId }, stepType, model);
     if (stored === 0) return [];
     let vector: number[];
     try {
@@ -147,11 +147,7 @@ export class Learning implements StepLearning {
       this.logger.warn(`Drafting without examples: ${(error as Error).message}`);
       return [];
     }
-    return this.prisma.$queryRaw<ExampleText[]>`
-      SELECT "context", "output" FROM "Examples"
-      WHERE "userId" = ${userId}::uuid AND "stepType" = ${stepType} AND "embeddingModel" = ${model} AND "embedding" IS NOT NULL
-      ORDER BY "embedding" <=> ${toVector(vector)}::vector
-      LIMIT ${EXAMPLES_PER_CALL}`;
+    return exampleResources.closest(this.prisma, { userId }, stepType, model, vector, EXAMPLES_PER_CALL);
   }
 
   /** An approved proposal (the `learning` job): its LLM-written fields as examples. Returns how many were added. */
@@ -168,13 +164,18 @@ export class Learning implements StepLearning {
     const embeddings = await this.embeddings?.current(proposal.userId);
     for (const learned of await learnedFields(this.prisma, this.catalog, proposal)) {
       const embedded = await this.tryEmbed(embeddings ?? null, learned.context);
-      const inserted = await this.prisma.$executeRaw`
-        INSERT INTO "Examples" ("exampleId", "userId", "stepType", "pipelineId", "context", "output", "embedding", "embeddingModel", "proposalId")
-        VALUES (gen_random_uuid(), ${proposal.userId}::uuid, ${learned.stepType}, ${proposal.run.pipelineVersion.pipelineId}::uuid,
-                ${learned.context}, ${learned.approved}, ${embedded ? toVector(embedded) : null}::vector,
-                ${embedded ? embeddings!.model : null}, ${proposalId}::uuid)
-        ON CONFLICT ("proposalId", "stepType") DO NOTHING`;
-      added += inserted;
+      added += await exampleResources.add(
+        this.prisma,
+        { userId: proposal.userId },
+        {
+          stepType: learned.stepType,
+          pipelineId: proposal.run.pipelineVersion.pipelineId,
+          context: learned.context,
+          output: learned.approved,
+          embedding: embedded ? { vector: embedded, model: embeddings!.model } : null,
+          proposalId,
+        },
+      );
     }
     return added;
   }
@@ -187,16 +188,11 @@ export class Learning implements StepLearning {
     const model = embeddings.model;
     let done = 0;
     for (;;) {
-      const pending = await this.prisma.$queryRaw<{ exampleId: string; context: string }[]>`
-        SELECT "exampleId", "context" FROM "Examples"
-        WHERE "embedding" IS NULL OR "embeddingModel" IS DISTINCT FROM ${model}
-        ORDER BY "dateCreated" LIMIT ${batchSize}`;
+      const pending = await exampleResources.unembedded(this.prisma, ANY_OWNER, model, batchSize);
       if (pending.length === 0) return done;
       const { vectors } = await embeddings.embed(pending.map((p) => p.context));
       for (const [i, example] of pending.entries()) {
-        await this.prisma.$executeRaw`
-          UPDATE "Examples" SET "embedding" = ${toVector(vectors[i])}::vector, "embeddingModel" = ${model}
-          WHERE "exampleId" = ${example.exampleId}::uuid`;
+        await exampleResources.setEmbedding(this.prisma, ANY_OWNER, example.exampleId, vectors[i], model);
       }
       done += pending.length;
     }
@@ -211,11 +207,6 @@ export class Learning implements StepLearning {
       return null;
     }
   }
-}
-
-/** pgvector's text form: [0.1,0.2,…]. */
-function toVector(vector: number[]): string {
-  return `[${vector.join(",")}]`;
 }
 
 function asText(value: unknown): string {

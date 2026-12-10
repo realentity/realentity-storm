@@ -5,9 +5,6 @@
     "apps/api/src/runs/last-runs.ts",
     "apps/api/src/runs/run-costs.ts",
     "apps/worker/src/jobs/jobs.module.ts",
-    "apps/worker/src/learning/learning.ts",
-    "apps/worker/src/steps/topic-context.ts",
-    "apps/worker/src/steps/topic-source-steps.ts",
     "packages/db/src/app-lock.ts",
     "packages/db/src/spend.ts",
     "packages/db/src/topic-costs.ts"

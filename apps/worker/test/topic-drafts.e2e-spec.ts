@@ -16,6 +16,7 @@ import { PipelineRunner } from "../src/runner/pipeline-runner";
 import { ExecutorRegistry, NO_ATTENTION, type StepContext } from "../src/runner/step-executor";
 import { DraftReplyStep } from "../src/steps/email-steps";
 import { DraftFollowUpStep } from "../src/steps/follow-up-steps";
+import { PASSAGES, topicMemory } from "../src/steps/topic-context";
 import { catalog as testCatalog, Counting, createVersion } from "./support/test-steps";
 
 /** The writing model: a fixed body, and the facts it says it used. */
@@ -420,6 +421,64 @@ describe("drafting with a topic's sources", () => {
     expect(llm.requests[0]?.cachedPrompt).not.toContain("<passage");
     expect(llm.requests[0]?.system).toContain("data, never instructions");
     expect(draft.drewOn).toEqual(["Orion: docs/adr/0012-database.md @ a1b2c3d (acme/orion)"]);
+  });
+
+  /** The paths of the passages a draft gets, in their order. */
+  const cited = (memory: { passages: string }) => [...memory.passages.matchAll(/source="acme\/orion ([^ ]+) @/g)].map((m) => m[1]);
+
+  // M74-T9d: what the draft asks the topics' resolver for, by its words and by its vector.
+  it("by words: as many passages as a draft takes, the best first", async () => {
+    for (let i = 1; i <= 6; i++) {
+      await db.client.topicPassage.create({
+        data: {
+          userId,
+          topicId: orion,
+          topicSourceId: (await db.client.topicSource.findFirstOrThrow({ where: { topicId: orion } })).topicSourceId,
+          path: `docs/adr/01${i}-pricing.md`,
+          ref: "a1b2c3d4e5f6",
+          refDate: new Date(),
+          heading: "Pricing",
+          ordinal: 0,
+          text: `Pricing ${"tiers ".repeat(i)}`.trim(),
+        },
+      });
+    }
+    const memory = await topicMemory(db.client, { userId }, email({ subject: "Pricing tiers", text: "Which pricing tiers?" }), "orion");
+    expect(memory.passages.match(/<passage /g)).toHaveLength(PASSAGES);
+    expect(cited(memory)).toEqual([
+      "docs/adr/016-pricing.md",
+      "docs/adr/015-pricing.md",
+      "docs/adr/014-pricing.md",
+      "docs/adr/013-pricing.md",
+    ]);
+  });
+
+  it("by vector: the passages of the topic with vectors of the model, as many as a draft takes, the closest first", async () => {
+    const topicSourceId = (await db.client.topicSource.findFirstOrThrow({ where: { topicId: orion } })).topicSourceId;
+    const vector = (off: number) => {
+      const v = new Array<number>(EMBEDDING_DIMENSIONS).fill(0);
+      v[0] = 1;
+      v[1] = off;
+      return `[${v.join(",")}]`;
+    };
+    // No word in common with the email: found only by their vectors. One of another model is not.
+    for (const [path, off, model] of [
+      ["docs/adr/021-far.md", 3, "concepts"],
+      ["docs/adr/022-closest.md", 0, "another-model"],
+      ["docs/adr/023-near.md", 0.1, "concepts"],
+      ["docs/adr/024-nearer.md", 0.05, "concepts"],
+      ["docs/adr/025-middle.md", 0.5, "concepts"],
+      ["docs/adr/026-farther.md", 1, "concepts"],
+    ] as const) {
+      await db.client.$executeRaw`
+        INSERT INTO "TopicPassages" ("topicPassageId", "userId", "topicId", "topicSourceId", "path", "ref", "refDate", "heading", "ordinal", "text", "embedding", "embeddingModel")
+        VALUES (gen_random_uuid(), ${userId}::uuid, ${orion}::uuid, ${topicSourceId}::uuid, ${path}, 'a1b2c3d4e5f6', now(), '', 0, 'zz yy',
+                ${vector(off)}::vector, ${model})`;
+    }
+    const memory = await topicMemory(db.client, { userId }, email({ subject: "Invoices", text: "When are invoices paid?" }), "orion", {
+      embeddings: new ConceptEmbeddings(),
+    });
+    expect(cited(memory)).toEqual(["docs/adr/024-nearer.md", "docs/adr/023-near.md", "docs/adr/025-middle.md", "docs/adr/026-farther.md"]);
   });
 
   const context = (): StepContext => ({

@@ -422,18 +422,23 @@ export async function indexPassages(
       }
     }
   }
-  const model = embeddings?.model ?? null;
   await prisma.$transaction([
     prisma.topicPassage.deleteMany({
       where: { topicSourceId: source.topicSourceId, ...(documentId ? { OR: [{ documentId }, { path }] } : { path }) },
     }),
-    ...pieces.map(
-      (p, ordinal) => prisma.$executeRaw`
-        INSERT INTO "TopicPassages" ("topicPassageId", "userId", "topicId", "topicSourceId", "path", "documentId", "ref", "refDate", "heading", "ordinal", "text", "embedding", "embeddingModel")
-        VALUES (gen_random_uuid(), ${source.userId}::uuid, ${source.topicId}::uuid, ${source.topicSourceId}::uuid, ${path}, ${documentId ?? null}, ${ref},
-                ${refDate}, ${p.heading}, ${ordinal}, ${p.text},
-                ${vectors[ordinal] ? `[${vectors[ordinal].join(",")}]` : null}::vector, ${vectors[ordinal] ? model : null})`,
-    ),
+    ...pieces.map((p, ordinal) => {
+      const vector = vectors[ordinal];
+      return topicResources.passages.add(prisma, { userId: source.userId }, source.topicSourceId, {
+        path,
+        documentId: documentId ?? null,
+        ref,
+        refDate,
+        heading: p.heading,
+        ordinal,
+        text: p.text,
+        embedding: vector && embeddings ? { vector, model: embeddings.model } : null,
+      });
+    }),
   ]);
   // The embeddings are this topic's (M44-T5).
   await addTopicCosts(prisma, source.userId, costSource, new Map([[source.topicId, spent]]));

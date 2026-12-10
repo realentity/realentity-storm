@@ -1,5 +1,17 @@
-import { type Prisma, type Topic } from "../generated/prisma/client";
-import { chosenAcronym, orNull, ownerWhere, StormNotFoundError, without, type Db, type NoArgs, type Owner, type UserOwner } from "./resolver";
+import { Prisma, type Topic } from "../generated/prisma/client";
+import {
+  chosenAcronym,
+  orNull,
+  ownerAnd,
+  ownerWhere,
+  StormNotFoundError,
+  vectorText,
+  without,
+  type Db,
+  type NoArgs,
+  type Owner,
+  type UserOwner,
+} from "./resolver";
 
 /** What a read may ask for besides the row: its relations, or some of its fields. */
 export type TopicShape = { select?: Prisma.TopicSelect | null; include?: Prisma.TopicInclude | null };
@@ -58,6 +70,36 @@ async function listSources<A extends TopicSourceListArgs = NoArgs>(
   const rows = await db.topicSource.findMany({ ...asked, where: { AND: [asked.where ?? {}, ownerWhere(owner)] } });
   return rows as unknown as Prisma.TopicSourceGetPayload<A>[];
 }
+
+/** A passage of a topic's source as a draft gets it (M43-T4): where it is, and its text. */
+export interface FoundPassageRow {
+  topicId: string;
+  kind: string;
+  title: string;
+  location: string;
+  path: string;
+  ref: string;
+  heading: string;
+  text: string;
+}
+
+/** A new passage of a source's file (M43-T3): where it is in the file, and its vector when one was made. */
+export interface NewTopicPassage {
+  path: string;
+  /** DRIVE: the file's id. */
+  documentId: string | null;
+  ref: string;
+  refDate: Date;
+  heading: string;
+  ordinal: number;
+  text: string;
+  /** The vector and the model that made it; none: found by its words only. */
+  embedding: { vector: readonly number[]; model: string } | null;
+}
+
+/** A passage's source, its kind, title and location, and where in it the passage is: what a draft cites. */
+const PASSAGE_COLUMNS = Prisma.sql`p."topicId", s."kind"::text AS "kind", s."title", s."location", p."path", p."ref", p."heading", p."text"`;
+const PASSAGES_FROM = Prisma.sql`"TopicPassages" p JOIN "TopicSources" s ON s."topicSourceId" = p."topicSourceId"`;
 
 /**
  * M74-T6a1, one way in for topics (docs/design.md §8.1) and their sources: the only code that queries them (the tables
@@ -174,5 +216,81 @@ export const topics = {
     async removeMailboxesOf(db: Db, owner: Owner, emailAccountId: string): Promise<void> {
       await db.topicSource.deleteMany({ where: { ...ownerWhere(owner), kind: "MAILBOX", emailAccountId } });
     },
+  },
+
+  /** M74-T9d: the vectors of the topics' facts (M44-T9), made when a draft first needs them. */
+  facts: {
+    /**
+     * The owner's fact (by its id) embedded: its vector, the model that made it and the text it is of (`about: statement`).
+     * How many it changed (0 or 1). Not awaited here: it can go in a batch transaction.
+     */
+    setEmbedding: (
+      db: Db,
+      owner: Owner,
+      topicFactId: string,
+      embedding: { vector: readonly number[]; model: string; of: string },
+    ): Prisma.PrismaPromise<number> =>
+      db.$executeRaw`
+        UPDATE "TopicFacts" SET "embedding" = ${vectorText(embedding.vector)}::vector, "embeddingModel" = ${embedding.model},
+          "embeddingOf" = ${embedding.of}
+        WHERE "topicFactId" = ${topicFactId}::uuid ${ownerAnd(owner)}`,
+
+    /** How far each of the owner's facts (of these ids) with a vector of this model is from a vector (cosine distance). */
+    distances: (
+      db: Db,
+      owner: Owner,
+      topicFactIds: readonly string[],
+      model: string,
+      vector: readonly number[],
+    ): Promise<{ topicFactId: string; distance: number }[]> =>
+      db.$queryRaw<{ topicFactId: string; distance: number }[]>`
+        SELECT "topicFactId", ("embedding" <=> ${vectorText(vector)}::vector)::float8 AS "distance"
+        FROM "TopicFacts"
+        WHERE "topicFactId" = ANY(${[...topicFactIds]}::uuid[]) AND "embeddingModel" = ${model} ${ownerAnd(owner)}`,
+  },
+
+  /** M74-T9d: the passages of the topics' sources (M43-T3, M43-T4), found by their vectors or their words. */
+  passages: {
+    /** The user's passages of these topics with a vector of this model closest to a vector (cosine), the closest first, at most `limit`. */
+    closest: (
+      db: Db,
+      owner: UserOwner,
+      topicIds: readonly string[],
+      model: string,
+      vector: readonly number[],
+      limit: number,
+    ): Promise<FoundPassageRow[]> =>
+      db.$queryRaw<FoundPassageRow[]>`
+        SELECT ${PASSAGE_COLUMNS}
+        FROM ${PASSAGES_FROM}
+        WHERE p."userId" = ${owner.userId}::uuid AND p."topicId" = ANY(${[...topicIds]}::uuid[]) AND p."embeddingModel" = ${model}
+        ORDER BY p."embedding" <=> ${vectorText(vector)}::vector
+        LIMIT ${limit}`,
+
+    /**
+     * The user's passages of these topics that a full-text query (`to_tsquery('simple', …)`: any language, no stemming)
+     * answers, the best ranked first (then by path and place in the file), at most `limit`.
+     */
+    matching: (db: Db, owner: UserOwner, topicIds: readonly string[], query: string, limit: number): Promise<FoundPassageRow[]> =>
+      db.$queryRaw<FoundPassageRow[]>`
+        SELECT ${PASSAGE_COLUMNS}
+        FROM ${PASSAGES_FROM}
+        WHERE p."userId" = ${owner.userId}::uuid AND p."topicId" = ANY(${[...topicIds]}::uuid[])
+          AND to_tsvector('simple', p."heading" || ' ' || p."text") @@ to_tsquery('simple', ${query})
+        ORDER BY ts_rank(to_tsvector('simple', p."heading" || ' ' || p."text"), to_tsquery('simple', ${query})) DESC, p."path", p."ordinal"
+        LIMIT ${limit}`,
+
+    /**
+     * A new passage of the user's topic source (by its id), of its topic. Another user's source gets none. How many it
+     * added (0 or 1). Not awaited here: it goes in a batch transaction with the passages it replaces.
+     */
+    add: (db: Db, owner: UserOwner, topicSourceId: string, passage: NewTopicPassage): Prisma.PrismaPromise<number> =>
+      db.$executeRaw`
+        INSERT INTO "TopicPassages" ("topicPassageId", "userId", "topicId", "topicSourceId", "path", "documentId", "ref", "refDate", "heading", "ordinal", "text", "embedding", "embeddingModel")
+        SELECT gen_random_uuid(), s."userId", s."topicId", s."topicSourceId", ${passage.path}, ${passage.documentId}, ${passage.ref},
+               ${passage.refDate}::timestamp(3), ${passage.heading}, ${passage.ordinal}::integer, ${passage.text},
+               ${passage.embedding ? vectorText(passage.embedding.vector) : null}::vector, ${passage.embedding?.model ?? null}
+        FROM "TopicSources" s
+        WHERE s."topicSourceId" = ${topicSourceId}::uuid AND s."userId" = ${owner.userId}::uuid`,
   },
 };
