@@ -1,4 +1,4 @@
-import { apps as appResources, pipelines as pipelineResources, type Credential } from "@realentity/storm-db";
+import { apps as appResources, credentials as credentialResources, pipelines as pipelineResources, type Credential } from "@realentity/storm-db";
 import {
   CALENDAR_SCOPE,
   DRIVE_SCOPE,
@@ -107,7 +107,7 @@ export class BindingsService {
       } else if (need.kind === "credential") {
         if (value.text !== undefined) problems.push({ path: slot, message: "takes a credential, not text" });
         if (value.credentialId) {
-          const credential = await this.prisma.client.credential.findFirst({ where: { credentialId: value.credentialId, userId } });
+          const credential = await credentialResources.tryGet(this.prisma.client, { userId }, value.credentialId);
           if (!credential) problems.push({ path: slot, message: "no such credential" });
           else if (!fits(need, credential)) problems.push({ path: slot, message: `${credential.name} doesn't fit: ${describe(need)}` });
         }
@@ -180,8 +180,8 @@ export class BindingsService {
 
   /** The user's credentials a slot may take: not Storm's own (a site's browser session). */
   private mine(userId: string) {
-    return this.prisma.client.credential.findMany({
-      where: { userId, name: { not: { startsWith: "session:" } } },
+    return credentialResources.list(this.prisma.client, { userId }, {
+      where: { name: { not: { startsWith: "session:" } } },
       select: { credentialId: true, name: true, kind: true, allowedHosts: true },
       orderBy: { name: "asc" },
     });

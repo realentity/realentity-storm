@@ -1,4 +1,11 @@
-import { apps as appResources, appTypes, collections as collectionResources, dataItems, type DataItem } from "@realentity/storm-db";
+import {
+  apps as appResources,
+  appTypes,
+  collections as collectionResources,
+  credentials as credentialResources,
+  dataItems,
+  type DataItem,
+} from "@realentity/storm-db";
 import {
   actionApplies,
   caselessFields,
@@ -349,7 +356,7 @@ export class AppPagesService {
     const names =
       credentials.length > 0
         ? new Map(
-            (await this.prisma.client.credential.findMany({ where: { userId }, select: { credentialId: true, name: true } })).map((c) => [
+            (await credentialResources.list(this.prisma.client, { userId }, { select: { credentialId: true, name: true } })).map((c) => [
               c.credentialId,
               c.name,
             ]),

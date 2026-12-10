@@ -1,4 +1,4 @@
-import { topics as topicResources, type TopicSource } from "@realentity/storm-db";
+import { credentials as credentialResources, topics as topicResources, type TopicSource } from "@realentity/storm-db";
 import { type TopicSourceView } from "@realentity/storm-shared";
 import { BadRequestException, ConflictException, Injectable, NotFoundException } from "@nestjs/common";
 import { PrismaService } from "../database/prisma.service";
@@ -74,7 +74,7 @@ export class TopicSourcesService {
     }
     // M50-T9: the token by id, one of the user's, allowed on api.github.com.
     if (request.credentialId) {
-      const credential = await this.prisma.client.credential.findFirst({ where: { userId, credentialId: request.credentialId } });
+      const credential = await credentialResources.tryGet(this.prisma.client, { userId }, request.credentialId);
       if (!credential) throw new BadRequestException("No such credential");
       if (!credential.allowedHosts.some((host) => host.toLowerCase() === GITHUB_API)) {
         throw new BadRequestException(`The credential "${credential.name}" must allow ${GITHUB_API} (its allowed hosts)`);

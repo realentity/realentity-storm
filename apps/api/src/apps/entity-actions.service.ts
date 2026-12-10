@@ -1,5 +1,13 @@
 import { SealKeys, sealField } from "@realentity/storm-crypto";
-import { apps as appResources, appTypes, dataItems, pipelines as pipelineResources, type AppPartIds, type DataItem } from "@realentity/storm-db";
+import {
+  apps as appResources,
+  appTypes,
+  credentials as credentialResources,
+  dataItems,
+  pipelines as pipelineResources,
+  type AppPartIds,
+  type DataItem,
+} from "@realentity/storm-db";
 import { JobQueue } from "@realentity/storm-queue";
 import {
   actionApplies,
@@ -289,7 +297,7 @@ export class EntityActionsService {
     for (const name of credentialFields(type)) {
       const id = values[name];
       if (typeof id !== "string") continue;
-      const credential = await this.prisma.client.credential.findFirst({ where: { credentialId: id, userId } });
+      const credential = await credentialResources.tryGet(this.prisma.client, { userId }, id);
       const host = type.fields[name].for!;
       if (!credential) errors.push({ path: name, message: "isn't one of your credentials" });
       else if (!hostMatches(host, credential.allowedHosts))

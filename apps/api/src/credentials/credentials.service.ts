@@ -1,5 +1,5 @@
 import { SealKeys, seal } from "@realentity/storm-crypto";
-import { PIPELINE_SHOWN, Prisma } from "@realentity/storm-db";
+import { credentials as credentialResources, PIPELINE_SHOWN, Prisma } from "@realentity/storm-db";
 import {
   type CreateCredentialRequest,
   CredentialKind,
@@ -38,7 +38,7 @@ export class CredentialsService {
   ) {}
 
   async list(userId: string): Promise<CredentialView[]> {
-    const rows = await this.prisma.client.credential.findMany({ where: { userId }, select: viewSelect, orderBy: { name: "asc" } });
+    const rows = await credentialResources.list(this.prisma.client, { userId }, { select: viewSelect, orderBy: { name: "asc" } });
     // M50-T14: where each is used, so a delete can say what loses it.
     const bindings = await this.prisma.client.binding.findMany({
       where: { credentialId: { in: rows.map((r) => r.credentialId) } },
@@ -64,18 +64,13 @@ export class CredentialsService {
     const credentialId = randomUUID();
     const sealed = seal(this.keys, credentialId, request.secret);
     try {
-      const row = await this.prisma.client.credential.create({
-        data: {
-          credentialId,
-          userId,
-          name: request.name,
-          allowedHosts: request.allowedHosts,
-          username: request.username,
-          kind: request.kind,
-          ...sealed,
-        },
-        select: viewSelect,
-      });
+      const row = await credentialResources.create(
+        this.prisma.client,
+        { userId },
+        credentialId,
+        { name: request.name, allowedHosts: request.allowedHosts, username: request.username, kind: request.kind, ...sealed },
+        { select: viewSelect },
+      );
       return CredentialsService.toView(row);
     } catch (error) {
       if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2002") {
@@ -87,30 +82,25 @@ export class CredentialsService {
 
   /** Seals a new value for the same row (new data key, current key version). */
   async replaceSecret(userId: string, credentialId: string, secret: string): Promise<CredentialView> {
-    await this.requireOwned(userId, credentialId);
-    const { kind, allowedHosts } = await this.prisma.client.credential.findUniqueOrThrow({
-      where: { credentialId },
-      select: { kind: true, allowedHosts: true },
-    });
+    const found = await credentialResources.tryGet(this.prisma.client, { userId }, credentialId, { select: { kind: true, allowedHosts: true } });
+    if (!found) throw new NotFoundException();
+    const { kind, allowedHosts } = found;
     // A database's new connection string stays on its hosts (M29-T7): another server is another credential.
     const problem = kind === CredentialKind.DATABASE ? databaseProblem(secret, allowedHosts) : null;
     if (problem) throw new BadRequestException({ message: "Validation failed", errors: [{ path: "", message: problem }] });
-    const row = await this.prisma.client.credential.update({
-      where: { credentialId },
-      data: { ...seal(this.keys, credentialId, secret) },
-      select: viewSelect,
-    });
+    const row = await credentialResources.update(
+      this.prisma.client,
+      { userId },
+      credentialId,
+      { ...seal(this.keys, credentialId, secret) },
+      { select: viewSelect },
+    );
     return CredentialsService.toView(row);
   }
 
   async remove(userId: string, credentialId: string): Promise<void> {
-    const { count } = await this.prisma.client.credential.deleteMany({ where: { credentialId, userId } });
+    const { count } = await credentialResources.delete(this.prisma.client, { userId }, credentialId);
     if (count === 0) throw new NotFoundException();
-  }
-
-  private async requireOwned(userId: string, credentialId: string): Promise<void> {
-    const found = await this.prisma.client.credential.count({ where: { credentialId, userId } });
-    if (found === 0) throw new NotFoundException();
   }
 
   private static toView(row: CredentialRow, usedBy: CredentialView["usedBy"] = []): CredentialView {
