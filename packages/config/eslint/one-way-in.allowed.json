@@ -1,16 +1,4 @@
 {
-  "credential": [
-    "apps/api/src/apps/app-pages.service.ts",
-    "apps/api/src/apps/entity-actions.service.ts",
-    "apps/api/src/bindings/bindings.service.ts",
-    "apps/api/src/credentials/credentials.service.ts",
-    "apps/api/src/examples/examples.service.ts",
-    "apps/api/src/topics/topic-sources.service.ts",
-    "apps/worker/src/browser/session-store.ts",
-    "apps/worker/src/secrets/credential-check.ts",
-    "apps/worker/src/secrets/credential-vault.ts",
-    "apps/worker/src/secrets/key-rotation.ts"
-  ],
   "emailAccount": [
     "apps/api/src/bindings/bindings.service.ts",
     "apps/api/src/email-accounts/email-accounts.service.ts",

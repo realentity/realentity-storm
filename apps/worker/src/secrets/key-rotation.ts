@@ -1,5 +1,5 @@
 import { fieldNeedsRewrap, type KeyRing, needsRewrap, rewrap, rewrapField, rewrapIntegration } from "@realentity/storm-crypto";
-import { ANY_OWNER, dataItems, type Prisma, type PrismaClient } from "@realentity/storm-db";
+import { ANY_OWNER, credentials, dataItems, type Prisma, type PrismaClient } from "@realentity/storm-db";
 import { isSealed } from "@realentity/storm-shared";
 
 export interface RotationResult {
@@ -34,7 +34,8 @@ export class KeyRotation {
 
     for (;;) {
       // Keyset paging on the id, not a Prisma cursor: re-wrapped rows leave the filter, so a cursor + skip would skip rows.
-      const batch = await this.prisma.credential.findMany({
+      // Every user's (M74-T9a: ANY_OWNER).
+      const batch = await credentials.list(this.prisma, ANY_OWNER, {
         where: lastId ? { credentialId: { gt: lastId } } : {},
         select: { credentialId: true, wrappedDek: true, keyVersion: true },
         orderBy: { credentialId: "asc" },
@@ -46,11 +47,8 @@ export class KeyRotation {
         if (!needsRewrap(row, toVersion)) continue;
         fromVersions.add(row.keyVersion);
         const next = rewrap(this.keys, row.credentialId, row, toVersion);
-        const { count } = await this.prisma.credential.updateMany({
-          where: { credentialId: row.credentialId, keyVersion: row.keyVersion, wrappedDek: { equals: row.wrappedDek } },
-          data: next,
-        });
-        if (count === 1) rewrapped++;
+        const done = await credentials.updateIf(this.prisma, ANY_OWNER, row.credentialId, row, next);
+        if (done) rewrapped++;
         else skipped++;
       }
       lastId = batch[batch.length - 1]?.credentialId;

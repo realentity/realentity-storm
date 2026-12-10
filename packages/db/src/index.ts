@@ -20,3 +20,4 @@ export * from "./resources/topics";
 export * from "./resources/documents";
 export * from "./resources/recipes";
 export * from "./resources/collections";
+export * from "./resources/credentials";
