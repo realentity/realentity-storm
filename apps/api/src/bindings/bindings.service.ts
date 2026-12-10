@@ -2,6 +2,7 @@ import {
   apps as appResources,
   credentials as credentialResources,
   emailAccounts as emailAccountResources,
+  googleAccounts as googleAccountResources,
   pipelines as pipelineResources,
   type Credential,
 } from "@realentity/storm-db";
@@ -96,7 +97,7 @@ export class BindingsService {
         if (value.text !== undefined || value.credentialId !== undefined)
           problems.push({ path: slot, message: "takes one of your Google accounts" });
         else if (value.googleAccountId) {
-          const account = await this.prisma.client.googleAccount.findFirst({ where: { googleAccountId: value.googleAccountId, userId } });
+          const account = await googleAccountResources.tryGet(this.prisma.client, { userId }, value.googleAccountId);
           if (!account) problems.push({ path: slot, message: "no such Google account" });
           else if (!googleFits(need, account.scopes))
             problems.push({ path: slot, message: `${account.email} doesn't allow ${need.uses?.join(" and ")}: reconnect it and tick it` });
@@ -159,11 +160,14 @@ export class BindingsService {
           orderBy: [{ isDefault: "desc" }, { address: "asc" }],
         },
       ),
-      this.prisma.client.googleAccount.findMany({
-        where: { userId },
-        select: { googleAccountId: true, email: true, scopes: true },
-        orderBy: [{ isDefault: "desc" }, { email: "asc" }],
-      }),
+      googleAccountResources.list(
+        this.prisma.client,
+        { userId },
+        {
+          select: { googleAccountId: true, email: true, scopes: true },
+          orderBy: [{ isDefault: "desc" }, { email: "asc" }],
+        },
+      ),
     ]);
     return Object.entries(needs).map(([slot, need]) => {
       const binding = bound.find((b) => b.slot === slot);

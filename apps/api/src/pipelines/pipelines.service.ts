@@ -1,5 +1,11 @@
 import { pipelineCost } from "../runs/run-costs";
-import { apps as appResources, pipelines as pipelineResources, Prisma, type PipelineVersion } from "@realentity/storm-db";
+import {
+  apps as appResources,
+  googleAccounts as googleAccountResources,
+  pipelines as pipelineResources,
+  Prisma,
+  type PipelineVersion,
+} from "@realentity/storm-db";
 import { JobQueue } from "@realentity/storm-queue";
 import {
   acronymTakenProblem,
@@ -584,11 +590,7 @@ export class PipelinesService {
     const index = definition.steps.findIndex((step) => step.type.startsWith("calendar."));
     if (index < 0) return [];
     // M50-T8: the default account (a step's own slot is checked on its page).
-    const google = await this.prisma.client.googleAccount.findFirst({
-      where: { userId },
-      orderBy: [{ isDefault: "desc" }, { dateCreated: "asc" }],
-      select: { status: true },
-    });
+    const google = await googleAccountResources.tryDefault(this.prisma.client, { userId }, { select: { status: true } });
     if (google?.status === "CONNECTED") return [];
     const state = google ? "needs reconnecting" : "isn't connected";
     return [{ path: `steps[${index}]`, message: `Google Calendar ${state}: connect it in Settings, or the run waits for it there` }];

@@ -1,4 +1,4 @@
-import { Integrations } from "@realentity/storm-db";
+import { googleAccounts, Integrations } from "@realentity/storm-db";
 import { embeddingsFrom, llmOver, ModelRouter, type LlmBatches, type LlmChat, type LlmClient } from "@realentity/storm-llm";
 import { TopicBackfills } from "../sources/backfill";
 import { JobQueue, publishEvent } from "@realentity/storm-queue";
@@ -48,7 +48,7 @@ const limits = (integrations: Integrations) => (userId?: string) => integrations
 function calendarEvents(db: PrismaService, google: GoogleConnection): TodaysEvents {
   return async (userId, from, to) => {
     // M50-T8: the default Google account's primary calendar.
-    if ((await db.client.googleAccount.count({ where: { userId } })) === 0) return null;
+    if ((await googleAccounts.count(db.client, { userId })) === 0) return null;
     const events = await listEvents(google, { userId }, undefined, from, to, undefined, 20);
     return events.map((e) => ({
       title: e.summary ?? "(no title)",

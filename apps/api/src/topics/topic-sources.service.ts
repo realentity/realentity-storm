@@ -1,6 +1,7 @@
 import {
   credentials as credentialResources,
   emailAccounts as emailAccountResources,
+  googleAccounts as googleAccountResources,
   topics as topicResources,
   type TopicSource,
 } from "@realentity/storm-db";
@@ -63,11 +64,8 @@ export class TopicSourcesService {
       // Read through one of the user's Google accounts (M50-T8), else the default. Whether it allows Drive shows on the
       // form and on the source's first read.
       const google = request.googleAccountId
-        ? await this.prisma.client.googleAccount.findFirst({
-            where: { userId, googleAccountId: request.googleAccountId },
-            select: { userId: true },
-          })
-        : await this.prisma.client.googleAccount.findFirst({ where: { userId }, select: { userId: true } });
+        ? await googleAccountResources.tryGet(this.prisma.client, { userId }, request.googleAccountId, { select: { userId: true } })
+        : await googleAccountResources.first(this.prisma.client, { userId }, { select: { userId: true } });
       if (!google) {
         throw new BadRequestException(
           request.googleAccountId

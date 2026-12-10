@@ -22,3 +22,4 @@ export * from "./resources/recipes";
 export * from "./resources/collections";
 export * from "./resources/credentials";
 export * from "./resources/email-accounts";
+export * from "./resources/google-accounts";

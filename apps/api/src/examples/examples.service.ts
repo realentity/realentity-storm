@@ -14,6 +14,7 @@ import {
   credentials as credentialResources,
   dataItems,
   emailAccounts as emailAccountResources,
+  googleAccounts as googleAccountResources,
   Integrations,
   recipes as recipeResources,
 } from "@realentity/storm-db";
@@ -48,10 +49,11 @@ export class ExamplesService {
       emailAccountResources.count(this.prisma.client, { userId }),
       recipeResources.list(this.prisma.client, { userId }),
       // M50-T8: a Google account connected, allowing the calendar.
-      this.prisma.client.googleAccount.findFirst({
-        where: { userId, status: "CONNECTED", scopes: { has: CALENDAR_SCOPE } },
-        select: { status: true },
-      }),
+      googleAccountResources.first(
+        this.prisma.client,
+        { userId },
+        { where: { status: "CONNECTED", scopes: { has: CALENDAR_SCOPE } }, select: { status: true } },
+      ),
       // The last time mail was read: an account that is there but refused (its app password revoked) isn't set up.
       this.prisma.client.step.findFirst({
         where: { type: "email.fetch", status: { in: ["DONE", "FAILED"] }, run: { userId } },
