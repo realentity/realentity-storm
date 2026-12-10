@@ -143,6 +143,13 @@ export class AppDraftsService {
     return latest && { ...latest, status: draft.status as AppDraftStatus };
   }
 
+  /** M74-T7c: a draft at its latest version, open or not, with how it stands; null: it has none yet. */
+  async latestOf(userId: string, draftId: string): Promise<(OpenDraft & { status: AppDraftStatus }) | null> {
+    const draft = await this.find(userId, draftId);
+    const latest = await this.latest(this.prisma.client, draft);
+    return latest && { ...latest, status: draft.status as AppDraftStatus };
+  }
+
   /**
    * A change a chat proposed, as the next version of the draft it is a version of (M72-T10: by id), else of its App's
    * open draft, else of a new one; the chat works on that draft from now on. Each pipeline keeps the version it changes:

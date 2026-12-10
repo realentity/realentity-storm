@@ -63,7 +63,7 @@ describe("a chat continued", () => {
     expect(sixth.map((text) => text.split("\n").at(-1))).toEqual(["Message 3.", "Message 4.", "Message 5.", "Message 6."]);
     expect(sixth.join("\n")).not.toContain("each morning");
     expect(sixth.at(-1)).toMatch(/<chat_state>[\s\S]*weekly, not daily: one email a week is enough[\s\S]*no Telegram[\s\S]*<\/chat_state>/);
-    expect(sixth.at(-1)).toContain("- Pipeline Weekly news: planned");
+    expect(sixth.at(-1)).toContain('- Pipeline "weekly_news" ("Weekly news"): planned');
     expect(sixth.join("\n")).toContain("<apps>");
   });
 
@@ -81,7 +81,7 @@ describe("a chat continued", () => {
     // Not refused as a new idea's, whose plan waits for an answer: the plan was stated, four messages before.
     expect(toolResults(llm.requests.at(-1)!)[0]).not.toMatchObject({ is_error: true });
     expect(built.messages.at(-1)).toMatchObject({ text: "Built.", error: null, proposal: { summary: "The weekly news" } });
-    expect(built.plan?.parts).toEqual([{ kind: "pipeline", name: "Weekly news", status: "built" }]);
+    expect(built.plan?.parts).toEqual([{ kind: "pipeline", acronym: "weekly_news", title: "Weekly news", status: "built" }]);
   });
 
   it("a message that failed isn't one of the three", async () => {

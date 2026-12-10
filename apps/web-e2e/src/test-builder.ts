@@ -99,10 +99,16 @@ function answer(request: SentRequest) {
   const idea = texts.map((t) => /a new idea to run(?: as ([^:]+))?:/i.exec(t)).filter(Boolean).at(-1);
   const named = idea?.[1]?.trim() ?? CHAT_APP;
   if (/a new idea to run(?: as [^:]+)?:/i.test(texts.at(-1) ?? "")) {
+    // M74-T7c: its App and pipeline by the acronyms they will be written with.
+    const feeds = chatApp(named).pipelines[0] as { title: string; acronym?: string };
     const brief = {
       summary: "Reads the release feeds of the projects you follow and keeps each new release to read.",
-      app: { name: named, types: [{ name: "Release", about: "a release of a project you follow", fields: ["its title", "its page"] }] },
-      pipelines: [{ name: "Read feeds", trigger: "every day at 9:00, and its Check now button", does: "reads each feed", sends: "nothing" }],
+      app: {
+        acronym: acronymFromTitle(named),
+        title: named,
+        types: [{ acronym: "release", title: "Release", about: "a release of a project you follow", fields: ["its title", "its page"] }],
+      },
+      pipelines: [{ acronym: acronymOf(feeds), title: feeds.title, trigger: "every day at 9:00, and its Check now button", does: "reads each feed", sends: "nothing" }],
       setup: [],
       cannot: [],
     };
@@ -134,8 +140,8 @@ function answer(request: SentRequest) {
   if (/a new idea:/i.test(texts.at(-1) ?? "") || (weekly && texts.some((t) => /a new idea:/i.test(t)))) {
     const brief = {
       summary: "Watches the prices of the products you choose and tells you when one gets cheaper.",
-      app: { name: "Prices", types: [{ name: "Product", about: "a product you watch, by its page", fields: ["its page (you type it)", "the price"] }] },
-      pipelines: [{ name: "Watch", trigger: weekly ? "every Monday at 8:00" : "every day at 8:00", does: "reads each product's price", sends: "a Telegram message to you" }],
+      app: { acronym: "prices", title: "Prices", types: [{ acronym: "product", title: "Product", about: "a product you watch, by its page", fields: ["its page (you type it)", "the price"] }] },
+      pipelines: [{ acronym: "watch", title: "Watch", trigger: weekly ? "every Monday at 8:00" : "every day at 8:00", does: "reads each product's price", sends: "a Telegram message to you" }],
       setup: ["Telegram"],
       cannot: ["buying for you"],
       ...(weekly ? { decisions: ["weekly, not daily: one message a week is enough"] } : {}),
@@ -154,7 +160,7 @@ function answer(request: SentRequest) {
   const search = pipeline.steps.find((s) => s.id === "search");
   const edits = search ? [{ op: "set", at: "steps.search.with.query", value: `${String(search.with.query)} ${place}` }] : [];
   if (search && /, as planned$/i.test(texts.at(-1) ?? "")) {
-    const touches = [{ part: pipeline.title, at: ["steps.search.with.query"] }];
+    const touches = [{ part: acronymOf(pipeline), at: ["steps.search.with.query"] }];
     const plan = { summary: `Searches in ${place} too.`, pipelines: [], changes: [`search in ${place} too`], touches };
     const all = [...edits, { op: "add", at: "description", value: `Searches in ${place}` }];
     return Promise.resolve({

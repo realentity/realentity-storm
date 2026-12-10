@@ -332,7 +332,9 @@ export class Builder {
         "The plan, whole: what you will make (the App and its types: what identifies each, its stages, the fields that " +
         "matter and which the user types; its pages; each pipeline: what starts it, what it does, what waits for the " +
         "user, what it sends and to whom), for a change of what exists what changes and what stays as it is, what the " +
-        "user sets up after, what Storm can't do of what they asked, and what was decided in the chat. It is kept beside the chat as what is current: " +
+        "user sets up after, what Storm can't do of what they asked, and what was decided in the chat. The App, each type " +
+        "and each pipeline by its acronym (what it is matched by: a saved one's as it has it, a new one's the one it will " +
+        "be written with) and its title; touches name parts by acronym too. It is kept beside the chat as what is current: " +
         "state it again, whole and changed, when the user changes their mind. A new idea's first plan waits for their " +
         "answer: propose only after it.",
       input: BuilderPlanSchema,
@@ -483,6 +485,12 @@ export class Builder {
           // M72-T6: what a change may touch is compared with what it does: a plan of changes says it.
           if (parsed.success && !planFirst && parsed.data.changes.length > 0 && !parsed.data.touches) {
             results.push(toolResult(use.id, NO_TOUCHES, true));
+            continue;
+          }
+          // M74-T7c: what it touches, by acronym: a title (or a part that isn't there) would hold the change to nothing.
+          const stray = parsed.success ? strayTouches(parsed.data, request, workspace) : null;
+          if (stray) {
+            results.push(toolResult(use.id, stray, true));
             continue;
           }
           if (parsed.success) plan = parsed.data;
@@ -1085,59 +1093,89 @@ function unbuiltPlan(history: ChatMessage[]): BuilderPlan | null {
   return plan;
 }
 
-/** M72-T3: a part of the plan and what was built, by title: the same, whatever the case. */
-export function sameName(planned: string, built: string): boolean {
-  return planned.trim().toLowerCase() === built.trim().toLowerCase();
+/**
+ * M74-T7c: whether a plan's name for a part (touches' part) names this one: by its acronym, never by its title; a
+ * pipeline also as `app/pipeline`, its App's acronym first. An App is never named `app/…`.
+ */
+export function namesPart(written: string, kind: "app" | "pipeline", acronym: string, app?: string): boolean {
+  const wanted = targetOf(written);
+  if (wanted.acronym !== acronym) return false;
+  return wanted.app === undefined || (kind === "pipeline" && wanted.app === app);
+}
+
+/**
+ * M74-T7c: whether the plan names a part of this kind, by its acronym: as its App or one of its pipelines, or in its
+ * touches (namesPart).
+ */
+export function plannedPart(plan: BuilderPlan, kind: "app" | "pipeline", acronym: string, app?: string): boolean {
+  const listed = kind === "app" ? plan.app?.acronym === acronym : plan.pipelines.some((p) => p.acronym === acronym);
+  return listed || (plan.touches ?? []).some((t) => namesPart(t.part, kind, acronym, app));
+}
+
+/**
+ * M74-T7c: why a plan's touches can't be kept: one names no part that is there (by its acronym, never its title) and
+ * none the plan makes. Null: each names one.
+ */
+function strayTouches(plan: BuilderPlan, request: TurnRequest, workspace: Workspace): string | null {
+  const made = new Set([...(plan.app ? [plan.app.acronym] : []), ...plan.pipelines.map((p) => p.acronym)]);
+  for (const touch of plan.touches ?? []) {
+    const found = partOf(touch.part, request, workspace);
+    if (typeof found === "string" && !made.has(targetOf(touch.part).acronym)) {
+      return `The plan doesn't hold:\n- touches: each part by its acronym (another App's pipeline: app/pipeline), never its title. ${found}`;
+    }
+  }
+  return null;
 }
 
 /**
  * M72-T6: what this turn changed that the plan doesn't say, against the parts as they were when it began: a part that
  * was there, outside the places the plan touches (a plan from before says none, and holds no such part); a new part, or
  * a new App's type, that it doesn't name. What a new part has in it the plan says in words, for the user to compare.
+ * M74-T7c: each by its acronym, as the plan names it (namesPart, plannedPart); a type by its key.
  */
 function beyondPlan(plan: BuilderPlan | null, request: TurnRequest, workspace: Workspace): string[] {
   if (!plan || workspace.changed.size === 0) return [];
   const began = workspaceOf(request);
   const touches = plan.touches ?? [];
-  const named = [plan.app?.name, ...plan.pipelines.map((p) => p.name), ...touches.map((t) => t.part)].filter((n) => n !== undefined);
-  // The part as it was, and what it was called: M74-T7b: by its acronym, under any title; its chat's pipeline under
-  // another acronym is still that one.
-  const before = (kind: "app" | "pipeline", acronym: string): { name: string; part: unknown } | null => {
+  // The part as it was: M74-T7b: by its acronym, under any title. M74-T7c: an acronym never changes, so a part not
+  // there by it when the turn began is new.
+  const before = (kind: "app" | "pipeline", acronym: string): unknown => {
     const found = partOf(acronym, request, began, kind);
-    if (typeof found !== "string") return { name: found.title, part: { source: found.source } };
-    const app = kind === "app" ? request.apps.find((a) => appAcronym(a) === acronym) : undefined;
-    if (app) return { name: app.title, part: app };
-    const renamed = kind === "pipeline" && workspace.proposal ? (request.proposed ?? request.current) : null;
-    return renamed ? { name: renamed.title, part: { source: definitionToSource(renamed) } } : null;
+    if (typeof found !== "string") return { source: found.source };
+    return (kind === "app" ? request.apps.find((a) => appAcronym(a) === acronym) : undefined) ?? null;
   };
-  const beyond = (kind: "app" | "pipeline", name: string, acronym: string, after: unknown): string[] => {
-    const was = before(kind, acronym);
+  const beyond = (kind: "app" | "pipeline", named: Named, after: unknown, app?: string): string[] => {
+    const label = `"${named.acronym}" ("${named.title}")`;
+    const was = before(kind, named.acronym);
     if (!was) {
-      if (!named.some((n) => sameName(n, name))) return [`the new ${kind === "app" ? "App" : "pipeline"} "${name}"`];
-      const planned = plan.app?.types.map((t) => t.name.trim().toLowerCase()) ?? [];
+      if (!plannedPart(plan, kind, named.acronym, app)) return [`the new ${kind === "app" ? "App" : "pipeline"} ${label}`];
+      const planned = plan.app?.types.map((t) => t.acronym) ?? [];
       const types = kind === "app" && plan.app ? Object.keys((after as AppDefinition).types) : [];
-      return types.filter((type) => !planned.includes(type.toLowerCase())).map((type) => `"${name}": the type ${type}`);
+      return types.filter((type) => !planned.includes(type)).map((type) => `${label}: the type ${type}`);
     }
     if (!plan.touches) return [];
-    const [from, to] = [asWritten(kind, was.part), asWritten(kind, after)];
+    const [from, to] = [asWritten(kind, was), asWritten(kind, after)];
     // What the editor had that doesn't hold can't be compared.
     if (!from || !to) return [];
     // M74-T2c1: an acronym that one side's text leaves out (a save keeps it) is no change.
     const [a, b] = [from as { acronym?: unknown }, to as { acronym?: unknown }];
     if (a.acronym === undefined || b.acronym === undefined) [a, b].forEach((part) => delete part.acronym);
-    const allowed = touches.filter((t) => sameName(t.part, name) || sameName(t.part, was.name)).flatMap((t) => t.at);
-    return beyondPlaces(from, to, allowed).map((c) => `"${name}": ${c.at} ${{ add: "added", change: "changed", remove: "removed" }[c.kind]}`);
+    const allowed = touches.filter((t) => namesPart(t.part, kind, named.acronym, app)).flatMap((t) => t.at);
+    return beyondPlaces(from, to, allowed).map((c) => `${label}: ${c.at} ${{ add: "added", change: "changed", remove: "removed" }[c.kind]}`);
   };
 
   if (workspace.proposal) {
     const { definition } = workspace.proposal.compiled;
-    return beyond("pipeline", definition.title, pipelineAcronym(definition), { source: definitionToSource(definition) });
+    return beyond("pipeline", { acronym: pipelineAcronym(definition), title: definition.title }, { source: definitionToSource(definition) }, definition.app);
   }
   const made = workspace.appProposal ?? workspace.lastProposed;
   if (!made) return [];
+  const app = appAcronym(made.app);
   return [
-    ...beyond("app", made.app.title, appAcronym(made.app), made.app),
-    ...made.pipelines.flatMap(({ definition }) => beyond("pipeline", definition.title, pipelineAcronym(definition), { source: definitionToSource(definition) })),
+    ...beyond("app", { acronym: app, title: made.app.title }, made.app),
+    ...made.pipelines.flatMap(({ definition }) =>
+      beyond("pipeline", { acronym: pipelineAcronym(definition), title: definition.title }, { source: definitionToSource(definition) }, app),
+    ),
   ];
 }
 
@@ -1208,8 +1246,8 @@ How to work:
   Storm comes with: when one fits, say so and start from it (read_example), changed to what the user wants.
 - A change to what exists (the current pipeline, the App this chat is about, an editor's draft) doesn't wait for an
   answer: when it is more than one small edit, state the plan first (changes: what changes; touches: every place it
-  changes in the parts that are there, read first with read_part; keeps: what stays as it is), then in the same
-  message make exactly that with edit_part, and say what changed.
+  changes in the parts that are there, each part by its acronym, read first with read_part; keeps: what stays as it
+  is), then in the same message make exactly that with edit_part, and say what changed.
 - What you change is compared with the plan: a place its touches don't cover, a new part or a new App's type it
   doesn't name is said to the user as not in the plan. Stating the plan again after a change doesn't take that in.
 - The steps below are listed one line each: what each is for and its parameters' names. Before you use a step,
@@ -1594,7 +1632,7 @@ const READ_ONLY =
 
 /** M72-T6: a plan of changes that doesn't say where they are. */
 const NO_TOUCHES =
-  "The plan doesn't hold:\n- touches: say every place the changes touch in the parts that are there, by part (read_part " +
+  "The plan doesn't hold:\n- touches: say every place the changes touch in the parts that are there, by part's acronym (read_part " +
   "shows them); [] when they only add new parts. Then state the plan again, whole.";
 
 /** M72-T4: what of a check goes back to the builder, its errors and (M72-T6) what is beyond the plan; empty: nothing. */
