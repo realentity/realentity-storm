@@ -1,5 +1,5 @@
 import { type KeyRing, open, openField } from "@realentity/storm-crypto";
-import { ANY_OWNER, credentials, dataItems, type PrismaClient } from "@realentity/storm-db";
+import { ANY_OWNER, credentials, dataItems, emailAccounts, type PrismaClient } from "@realentity/storm-db";
 import { isSealed } from "@realentity/storm-shared";
 
 export interface CredentialCheck {
@@ -21,8 +21,8 @@ export async function checkCredentials(prisma: PrismaClient, keys: KeyRing): Pro
       result.failed.push({ name: row.name, keyVersion: row.keyVersion });
     }
   }
-  // M50-T7: email accounts' app passwords, by their address.
-  for (const row of await prisma.emailAccount.findMany({ orderBy: { address: "asc" } })) {
+  // M50-T7: email accounts' app passwords, by their address; every user's (M74-T9b: ANY_OWNER).
+  for (const row of await emailAccounts.list(prisma, ANY_OWNER, { orderBy: { address: "asc" } })) {
     try {
       open(keys, row.emailAccountId, row);
       result.ok.push(`email ${row.address}`);

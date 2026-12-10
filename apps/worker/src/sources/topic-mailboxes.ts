@@ -1,4 +1,4 @@
-import { topics as topicResources, type PrismaClient } from "@realentity/storm-db";
+import { emailAccounts, topics as topicResources, type PrismaClient } from "@realentity/storm-db";
 
 /**
  * M50-T16: which of the user's email accounts their topics read. A topic's MAILBOX sources name its accounts; a topic
@@ -15,11 +15,7 @@ export interface TopicMailboxes {
 
 export async function topicMailboxes(prisma: PrismaClient, userId: string, topicIds?: string[]): Promise<TopicMailboxes> {
   const [fallback, topics] = await Promise.all([
-    prisma.emailAccount.findFirst({
-      where: { userId },
-      orderBy: [{ isDefault: "desc" }, { dateCreated: "asc" }],
-      select: { emailAccountId: true },
-    }),
+    emailAccounts.tryDefault(prisma, { userId }, { select: { emailAccountId: true } }),
     topicResources.list(
       prisma,
       { userId },

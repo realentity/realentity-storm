@@ -1,4 +1,10 @@
-import { apps as appResources, credentials as credentialResources, pipelines as pipelineResources, type Credential } from "@realentity/storm-db";
+import {
+  apps as appResources,
+  credentials as credentialResources,
+  emailAccounts as emailAccountResources,
+  pipelines as pipelineResources,
+  type Credential,
+} from "@realentity/storm-db";
 import {
   CALENDAR_SCOPE,
   DRIVE_SCOPE,
@@ -100,7 +106,7 @@ export class BindingsService {
           problems.push({ path: slot, message: "takes one of your email accounts" });
         else if (
           value.emailAccountId &&
-          (await this.prisma.client.emailAccount.count({ where: { emailAccountId: value.emailAccountId, userId } })) === 0
+          (await emailAccountResources.count(this.prisma.client, { userId }, { emailAccountId: value.emailAccountId })) === 0
         ) {
           problems.push({ path: slot, message: "no such email account" });
         }
@@ -145,11 +151,14 @@ export class BindingsService {
         },
       }),
       this.mine(userId),
-      this.prisma.client.emailAccount.findMany({
-        where: { userId },
-        select: { emailAccountId: true, address: true },
-        orderBy: [{ isDefault: "desc" }, { address: "asc" }],
-      }),
+      emailAccountResources.list(
+        this.prisma.client,
+        { userId },
+        {
+          select: { emailAccountId: true, address: true },
+          orderBy: [{ isDefault: "desc" }, { address: "asc" }],
+        },
+      ),
       this.prisma.client.googleAccount.findMany({
         where: { userId },
         select: { googleAccountId: true, email: true, scopes: true },
@@ -180,11 +189,15 @@ export class BindingsService {
 
   /** The user's credentials a slot may take: not Storm's own (a site's browser session). */
   private mine(userId: string) {
-    return credentialResources.list(this.prisma.client, { userId }, {
-      where: { name: { not: { startsWith: "session:" } } },
-      select: { credentialId: true, name: true, kind: true, allowedHosts: true },
-      orderBy: { name: "asc" },
-    });
+    return credentialResources.list(
+      this.prisma.client,
+      { userId },
+      {
+        where: { name: { not: { startsWith: "session:" } } },
+        select: { credentialId: true, name: true, kind: true, allowedHosts: true },
+        orderBy: { name: "asc" },
+      },
+    );
   }
 
   /**

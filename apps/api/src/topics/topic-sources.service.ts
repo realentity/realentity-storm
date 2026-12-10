@@ -1,4 +1,9 @@
-import { credentials as credentialResources, topics as topicResources, type TopicSource } from "@realentity/storm-db";
+import {
+  credentials as credentialResources,
+  emailAccounts as emailAccountResources,
+  topics as topicResources,
+  type TopicSource,
+} from "@realentity/storm-db";
 import { type TopicSourceView } from "@realentity/storm-shared";
 import { BadRequestException, ConflictException, Injectable, NotFoundException } from "@nestjs/common";
 import { PrismaService } from "../database/prisma.service";
@@ -49,8 +54,7 @@ export class TopicSourcesService {
     if (clash) throw new ConflictException("The topic has this source already");
     // M50-T16: one of the user's email accounts.
     if (request.kind === "MAILBOX") {
-      const account = await this.prisma.client.emailAccount.findFirst({
-        where: { userId, emailAccountId: request.emailAccountId ?? "" },
+      const account = await emailAccountResources.tryGet(this.prisma.client, { userId }, request.emailAccountId ?? "", {
         select: { emailAccountId: true },
       });
       if (!account) throw new BadRequestException("No such email account");

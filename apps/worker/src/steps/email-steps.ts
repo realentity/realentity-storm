@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { type PrismaClient } from "@realentity/storm-db";
+import { emailAccounts, type PrismaClient } from "@realentity/storm-db";
 import { embeddingsSource, type Embeddings, type EmbeddingsSource, type LlmClient, type ModelRouter } from "@realentity/storm-llm";
 import { type FileRef } from "@realentity/storm-shared";
 import { isNoReplyAddress, unanswerable, type EmailMessage } from "@realentity/storm-steps";
@@ -51,11 +51,7 @@ export class EmailFetchStep implements StepExecutor {
   private async accountOf(context: StepContext, account: string | undefined): Promise<string> {
     const who = mailWho(context, account);
     if (who.account) return who.account;
-    const fallback = await this.prisma.emailAccount.findFirst({
-      where: { userId: context.userId },
-      orderBy: [{ isDefault: "desc" }, { dateCreated: "asc" }],
-      select: { emailAccountId: true },
-    });
+    const fallback = await emailAccounts.tryDefault(this.prisma, { userId: context.userId }, { select: { emailAccountId: true } });
     if (!fallback) throw new NoEmailAccountError();
     return fallback.emailAccountId;
   }
@@ -248,7 +244,14 @@ export class EmailSendStep implements StepExecutor {
     // The thread is the original's references plus the message replied to (RFC 5322 §3.6.4).
     const thread = inReplyTo ? [...(references ?? []).filter((id) => id !== inReplyTo), inReplyTo] : references;
     const files = attachments?.length ? await this.attached(attachments, context) : undefined;
-    return this.mail.send(mailWho(context, account), { to, subject, body, inReplyTo, references: thread, ...(files ? { attachments: files } : {}) });
+    return this.mail.send(mailWho(context, account), {
+      to,
+      subject,
+      body,
+      inReplyTo,
+      references: thread,
+      ...(files ? { attachments: files } : {}),
+    });
   }
 
   /** Each file as approved, read from the pipeline's App; one changed or gone since sends nothing. */

@@ -1,5 +1,5 @@
 import { fieldNeedsRewrap, type KeyRing, needsRewrap, rewrap, rewrapField, rewrapIntegration } from "@realentity/storm-crypto";
-import { ANY_OWNER, credentials, dataItems, type Prisma, type PrismaClient } from "@realentity/storm-db";
+import { ANY_OWNER, credentials, dataItems, emailAccounts, type Prisma, type PrismaClient } from "@realentity/storm-db";
 import { isSealed } from "@realentity/storm-shared";
 
 export interface RotationResult {
@@ -76,15 +76,18 @@ export class KeyRotation {
       else skipped++;
     }
 
-    // M50-T7: email accounts' app passwords (AAD emailAccountId).
-    for (const row of await this.prisma.emailAccount.findMany()) {
+    // M50-T7: email accounts' app passwords (AAD emailAccountId); every user's (M74-T9b: ANY_OWNER).
+    for (const row of await emailAccounts.list(this.prisma, ANY_OWNER)) {
       if (!needsRewrap(row, toVersion)) continue;
       fromVersions.add(row.keyVersion);
-      const { count } = await this.prisma.emailAccount.updateMany({
-        where: { emailAccountId: row.emailAccountId, keyVersion: row.keyVersion, wrappedDek: { equals: row.wrappedDek } },
-        data: rewrap(this.keys, row.emailAccountId, row, toVersion),
-      });
-      if (count === 1) rewrapped++;
+      const done = await emailAccounts.updateIf(
+        this.prisma,
+        ANY_OWNER,
+        row.emailAccountId,
+        row,
+        rewrap(this.keys, row.emailAccountId, row, toVersion),
+      );
+      if (done) rewrapped++;
       else skipped++;
     }
 

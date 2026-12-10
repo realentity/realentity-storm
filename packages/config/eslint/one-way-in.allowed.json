@@ -1,16 +1,4 @@
 {
-  "emailAccount": [
-    "apps/api/src/bindings/bindings.service.ts",
-    "apps/api/src/email-accounts/email-accounts.service.ts",
-    "apps/api/src/examples/examples.service.ts",
-    "apps/api/src/topics/topic-sources.service.ts",
-    "apps/worker/src/mail/imap-smtp-connector.ts",
-    "apps/worker/src/secrets/credential-check.ts",
-    "apps/worker/src/secrets/key-rotation.ts",
-    "apps/worker/src/sources/topic-mailboxes.ts",
-    "apps/worker/src/steps/email-steps.ts",
-    "packages/db/src/email-senders.ts"
-  ],
   "googleAccount": [
     "apps/api/src/bindings/bindings.service.ts",
     "apps/api/src/examples/examples.service.ts",
