@@ -299,7 +299,7 @@ export class PipelineCompiler {
     if (typeof typeName !== "string") return {};
     const at = `${path}.with`;
     if (!inApp) {
-      errors.push({ path: `${at}.type`, message: "entity types belong to an App: say which with `app:` at the top of the pipeline" });
+      errors.push({ path: `${at}.type`, message: "data types belong to an App: say which with `app:` at the top of the pipeline" });
       return {};
     }
     if (!scope.app) return {}; // the missing App is already said
@@ -365,7 +365,7 @@ export class PipelineCompiler {
       if (step.with.collection !== undefined)
         errors.push({ path: `${at}.collection`, message: "saves into a type or a collection, not both" });
       if (step.with.key !== undefined)
-        errors.push({ path: `${at}.key`, message: `${typeName}'s key (${type.key}) identifies its entities` });
+        errors.push({ path: `${at}.key`, message: `${typeName}'s key (${type.key}) identifies its data items` });
       if (Array.isArray(step.with.fields)) step.with.fields.forEach((field, i) => fieldIssue(field, `${at}.fields[${i}]`));
       const items = typeof step.with.items === "string" ? WHOLE_REFERENCE.exec(step.with.items)?.[1]?.trim() : undefined;
       const resolved = items ? this.resolve(items, scope, known) : undefined;
@@ -420,7 +420,7 @@ export class PipelineCompiler {
     const at = `${scope.path}.with.${field}`;
     const whole = WHOLE_REFERENCE.exec(value)?.[1]?.trim();
     const why =
-      "a check's address is written in the pipeline, or is exactly a field of mine of an App entity (a Monitor's url you " +
+      "a check's address is written in the pipeline, or is exactly a field of mine of an App's data item (a Monitor's url you " +
       "typed: {{item.url}} over data.read's items, or {{trigger.item.url}}), never from emails, pages or other steps";
     if (!whole) {
       if (referencesIn(value).length > 0) errors.push({ path: at, message: why });

@@ -56,12 +56,12 @@ shows what changes in the App and in each of its pipelines.
 Apps are typed and versioned, so they keep working as they grow:
 
 - A pipeline that writes a field its type doesn't have is refused when you save it, not discovered later on a page.
-- Stages say who may move an entity where: a pipeline can mark a job *applied*, never move it back.
+- Stages say who may move a data item where: a pipeline can mark a job *applied*, never move it back.
 - Fields you own are never overwritten by a pipeline.
 - A change to an App that would break one of its pipelines is refused, naming the pipeline.
-- A change to an entity can start another pipeline: a job reaching *interview*, a price falling, a bill arriving.
+- A change to a data item can start another pipeline: a job reaching *interview*, a price falling, a bill arriving.
 - Forms take files and images, and pipelines can keep them too: an email's attachment, a download or a photo sent to
-  the bot is kept on an entity and read back.
+  the bot is kept on a data item and read back.
 - Types point at each other: an entry's project and path are picked from lists (only the paths of that project), a
   project's page lists its entries grouped by path, each group with its own Add buttons, and deleting a project in use
   asks first.

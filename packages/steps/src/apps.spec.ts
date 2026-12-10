@@ -98,7 +98,7 @@ describe("Apps (M30)", () => {
         });
       expect(app(true).success).toBe(true);
       expect(app(false).error?.issues.map((i) => `${i.path.join(".")}: ${i.message}`)).toEqual([
-        "types.monitor.fields.address.required: a field of mine can't be required unless its type is added by hand (add: true on its list): pipelines write the entity first",
+        "types.monitor.fields.address.required: a field of mine can't be required unless its type is added by hand (add: true on its list): pipelines write the data item first",
       ]);
     });
   });
@@ -217,7 +217,7 @@ describe("Apps (M30)", () => {
         'steps[2].with.text: {{item.salery}}: the item has no field "salery" (fields: url, position, company, salary, salary_currency, tech, posted, favorite)',
       ]);
       expect(errorsOf(compiler.compile({ title: "Loose", steps: [{ id: "read", type: "data.read", with: { type: "job" } }] }))).toEqual([
-        "steps[0].with.type: entity types belong to an App: say which with `app:` at the top of the pipeline",
+        "steps[0].with.type: data types belong to an App: say which with `app:` at the top of the pipeline",
       ]);
     });
 
@@ -255,7 +255,7 @@ describe("Apps (M30)", () => {
         ),
       ).toEqual([
         "steps[1].with.collection: saves into a type or a collection, not both",
-        "steps[1].with.key: job's key (url) identifies its entities",
+        "steps[1].with.key: job's key (url) identifies its data items",
         "steps[1].with.items: job.favorite is mine: a pipeline can't write it",
       ]);
     });
@@ -293,7 +293,7 @@ describe("Apps (M30)", () => {
       ).toEqual([
         'trigger.field: job has no field "salery" (fields: url, position, company, salary, salary_currency, tech, posted, favorite)',
         'steps[0].with.text: {{trigger.item.salery}}: "item" has no field "salery" (fields: url, position, company, salary, salary_currency, tech, posted, favorite)',
-        "steps[1].with.to: {{trigger.item.company}} can't be a target: an entity holds what a pipeline read from pages, feeds or emails (only a type of mine can be)",
+        "steps[1].with.to: {{trigger.item.company}} can't be a target: a data item holds what a pipeline read from pages, feeds or emails (only a type of mine can be)",
       ]);
       expect(
         errorsOf(compiler.compile({ title: "Loose", trigger, steps: [{ id: "tell", type: "notify.telegram", with: { text: "hi" } }] })),
