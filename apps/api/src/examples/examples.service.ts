@@ -13,6 +13,7 @@ import {
   appTypes,
   credentials as credentialResources,
   dataItems,
+  emailAccounts as emailAccountResources,
   Integrations,
   recipes as recipeResources,
 } from "@realentity/storm-db";
@@ -44,7 +45,7 @@ export class ExamplesService {
   async setup(userId: string): Promise<SetupView> {
     const [credentials, accounts, recipes, google, lastRead] = await Promise.all([
       credentialResources.list(this.prisma.client, { userId }, { select: { name: true } }),
-      this.prisma.client.emailAccount.count({ where: { userId } }),
+      emailAccountResources.count(this.prisma.client, { userId }),
       recipeResources.list(this.prisma.client, { userId }),
       // M50-T8: a Google account connected, allowing the calendar.
       this.prisma.client.googleAccount.findFirst({
@@ -119,7 +120,11 @@ export class ExamplesService {
    * M50-T6: each slot not filled yet, the App's (on its page) and its pipelines' (on theirs). An App's slot its
    * pipelines don't all use says which do: only they wait for it.
    */
-  private async emptySlotItems(userId: string, appId: string, pipelines: { pipelineId: string; name: string }[]): Promise<ChecklistView["items"]> {
+  private async emptySlotItems(
+    userId: string,
+    appId: string,
+    pipelines: { pipelineId: string; name: string }[],
+  ): Promise<ChecklistView["items"]> {
     const slotsOf = await Promise.all(pipelines.map(async (p) => ({ ...p, views: await this.bindings.ofPipeline(userId, p.pipelineId) })));
     const items: ChecklistView["items"] = [];
     for (const slot of emptySlots(await this.bindings.ofApp(userId, appId))) {

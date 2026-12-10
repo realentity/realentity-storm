@@ -1,5 +1,5 @@
 import { type KeyRing, open } from "@realentity/storm-crypto";
-import { type PrismaClient } from "@realentity/storm-db";
+import { emailAccounts, type PrismaClient } from "@realentity/storm-db";
 import { LOCAL_MAIL_HOSTS } from "@realentity/storm-shared";
 import { type EmailMessage } from "@realentity/storm-steps";
 import { ImapFlow, type FetchMessageObject, type MessageStructureObject } from "imapflow";
@@ -198,19 +198,17 @@ export class ImapSmtpConnector implements MailConnector {
 
   /** The account asked for (the user's), else their default one; its password opened for this use only. */
   private async account(who: MailWho): Promise<Account> {
+    const owner = { userId: who.userId };
     const row = who.account
-      ? await this.prisma.emailAccount.findFirst({ where: { emailAccountId: who.account, userId: who.userId } })
-      : await this.prisma.emailAccount.findFirst({
-          where: { userId: who.userId },
-          orderBy: [{ isDefault: "desc" }, { dateCreated: "asc" }],
-        });
+      ? await emailAccounts.tryGet(this.prisma, owner, who.account)
+      : await emailAccounts.tryDefault(this.prisma, owner);
     if (!row) throw new NoEmailAccountError(who.account);
     // The api refuses it too: the app password never travels unencrypted to anything but a local test server.
     if (!row.tls && ![row.imapHost, row.smtpHost].every((host) => LOCAL_MAIL_HOSTS.includes(host))) {
       throw new Error(`${row.address}: TLS is off for a server that isn't local`);
     }
     const pass = open(this.keys, row.emailAccountId, row);
-    await this.prisma.emailAccount.update({ where: { emailAccountId: row.emailAccountId }, data: { lastUsedAt: new Date() } });
+    await emailAccounts.markUsed(this.prisma, owner, row.emailAccountId);
     return { ...row, user: row.address, pass };
   }
 }

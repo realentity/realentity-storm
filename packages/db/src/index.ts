@@ -21,3 +21,4 @@ export * from "./resources/documents";
 export * from "./resources/recipes";
 export * from "./resources/collections";
 export * from "./resources/credentials";
+export * from "./resources/email-accounts";

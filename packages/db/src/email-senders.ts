@@ -1,5 +1,6 @@
 import { type PrismaClient } from "./generated/prisma/client";
 import { apps } from "./resources/apps";
+import { emailAccounts } from "./resources/email-accounts";
 
 /** The email account an email goes out from. */
 export interface EmailSender {
@@ -32,11 +33,14 @@ export async function emailSenders(
 ): Promise<Map<string, EmailSender | null>> {
   const senders = new Map<string, EmailSender | null>();
   if (emails.length === 0) return senders;
-  const accounts = await prisma.emailAccount.findMany({
-    where: { userId },
-    orderBy: [{ isDefault: "desc" }, { dateCreated: "asc" }],
-    select: { emailAccountId: true, address: true, label: true },
-  });
+  const accounts = await emailAccounts.list(
+    prisma,
+    { userId },
+    {
+      orderBy: [{ isDefault: "desc" }, { dateCreated: "asc" }],
+      select: { emailAccountId: true, address: true, label: true },
+    },
+  );
   const byId = new Map(accounts.map((a) => [a.emailAccountId, a]));
   const slotsOf = new Map<string, Record<string, string>>();
   for (const email of emails) {
