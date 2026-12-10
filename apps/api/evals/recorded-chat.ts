@@ -1,6 +1,6 @@
 import { type ChatBlock, type ChatRequest, type ChatResponse, type LlmChat, type LlmUsage } from "@realentity/storm-llm";
 import { acronymFromTitle } from "@realentity/storm-shared";
-import { parse } from "yaml";
+import { parse, stringify } from "yaml";
 import { type SavedRun, type SavedTurn } from "./builder.eval";
 
 const USAGE: LlmUsage = { models: ["claude-opus-5-5"], calls: 1, inputTokens: 1000, outputTokens: 100, cacheReadTokens: 0, cacheWriteTokens: 0, costUsd: 0.01 };
@@ -20,6 +20,8 @@ export class RecordedChat implements LlmChat {
    */
   private app: string | null = null;
   private readonly pipelines = new Set<string>();
+  /** M74-T7d: the chat's App as it was (<current_app>), then as the last answer wrote it. */
+  private was: string | null = null;
 
   constructor(private readonly run: SavedRun) {}
 
@@ -41,8 +43,11 @@ export class RecordedChat implements LlmChat {
 
   /** M72-T10: the parts that are there already, as the user's message shows them: the chat's App, its pipelines, the editor's draft. */
   private learn(said: string): void {
-    const app = /<current_app acronym="([^"]+)"/.exec(said)?.[1];
-    if (app) this.app ??= app;
+    const app = /<current_app acronym="([^"]+)"[^>]*>\n([\s\S]*?)(?=\n<app_pipeline>|\n<\/current_app>)/.exec(said);
+    if (app) {
+      this.app ??= app[1];
+      this.was ??= app[2];
+    }
     const blocks = (tag: string) => [...said.matchAll(new RegExp(`<${tag}[^>]*>\\n([\\s\\S]*?)\\n?</${tag}>`, "g"))].map((m) => m[1]);
     for (const source of [...blocks("app_pipeline"), ...blocks("current_pipeline")]) {
       const acronym = acronymIn(source);
@@ -67,12 +72,48 @@ export class RecordedChat implements LlmChat {
     };
     const parts: ChatBlock[] = [];
     if (turn.appProposal) {
-      parts.push(use("create_part", { summary: "As recorded.", kind: "app", changes: this.app, part: turn.appProposal.source }));
+      const app = (part: string) => use("create_part", { summary: "As recorded.", kind: "app", changes: this.app, part });
+      // M74-T7d: an answer that removes a type or field its pipelines leave was three changes (the App with the old
+      // ones kept, the pipelines, the App without them): a part at a time, as the builder writes them.
+      const keeping = this.was === null ? null : keepingRemoved(this.was, turn.appProposal.source);
+      parts.push(app(keeping ?? turn.appProposal.source));
       // Its acronym stays what it was first, whatever it is titled later.
       this.app ??= acronymIn(turn.appProposal.source);
       parts.push(...turn.appProposal.pipelines.map(pipeline));
+      if (keeping !== null) parts.push(app(turn.appProposal.source));
+      this.was = turn.appProposal.source;
     } else if (turn.proposal) parts.push(pipeline(turn.proposal));
     return [...(plan ? [plan] : []), ...parts];
+  }
+}
+
+/**
+ * M74-T7d: an App as `next` writes it, with the types and fields of `was` it removes kept; null: it removes none (or
+ * either doesn't read).
+ */
+function keepingRemoved(was: string, next: string): string | null {
+  type Types = Record<string, { fields?: Record<string, unknown> } | undefined>;
+  try {
+    const [before, after] = [parse(was) as { types?: Types }, parse(next) as { types?: Types }];
+    if (!before?.types || !after?.types) return null;
+    let removed = false;
+    const types: Types = { ...after.types };
+    for (const [name, type] of Object.entries(before.types)) {
+      const now = types[name];
+      if (!now) {
+        types[name] = type;
+        removed = true;
+        continue;
+      }
+      const lost = Object.entries(type?.fields ?? {}).filter(([field]) => !(field in (now.fields ?? {})));
+      if (lost.length > 0) {
+        types[name] = { ...now, fields: { ...now.fields, ...Object.fromEntries(lost) } };
+        removed = true;
+      }
+    }
+    return removed ? stringify({ ...after, types }) : null;
+  } catch {
+    return null;
   }
 }
 
