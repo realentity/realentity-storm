@@ -190,7 +190,7 @@ describe("builder chat", () => {
     const pipeline = await createPipeline(replies());
     const chat = await newChat(pipeline.pipelineId);
 
-    llm.answer(propose(replies(undefined, "Work"), "Read the Work mailbox", "Recruiter replies"), say("It now reads Work."));
+    llm.answer(propose(replies(undefined, "Work"), "Read the Work mailbox", "recruiter_replies"), say("It now reads Work."));
     const answered = await send(chat.chatId, "Read the Work mailbox instead of INBOX");
     expect(userText(llm.requests[0])).toMatch(/^<current_pipeline version="1" id="[0-9a-f-]+">\ntitle: Recruiter replies\nacronym: recruiter_replies\n/);
     expect(userText(llm.requests[0])).toMatch(/Read the Work mailbox instead of INBOX$/);
@@ -200,7 +200,7 @@ describe("builder chat", () => {
     ]);
 
     // An unchanged proposal is refused to the builder, not shown to the user.
-    llm.answer(propose(replies(), undefined, "Recruiter replies"), say("That's what it does already."));
+    llm.answer(propose(replies(), undefined, "recruiter_replies"), say("That's what it does already."));
     await send(chat.chatId, "Keep INBOX after all?");
     expect(toolResults(llm.requests[3])[0]).toMatchObject({ is_error: true, content: "No changes compared to the current version." });
 
@@ -271,11 +271,11 @@ describe("builder chat", () => {
   it("a change to a pipeline that exists, or to an editor's draft, doesn't wait for an answer to its plan", async () => {
     const pipeline = await createPipeline(replies());
     const chat = await newChat(pipeline.pipelineId);
-    llm.answer(propose(replies(undefined, "Work"), undefined, "Recruiter replies"), say("It reads Work now."));
+    llm.answer(propose(replies(undefined, "Work"), undefined, "recruiter_replies"), say("It reads Work now."));
     expect(lastProposal(await send(chat.chatId, "Read Work instead.")).proposal).toMatchObject({ status: "open" });
     // Its plan says what changes and what stays, and it is made in the same message.
     const plan = { summary: "Reads Archive.", pipelines: [], changes: ["read the Archive folder"], touches: [{ part: "Recruiter replies", at: ["steps.fetch.with.mailbox"] }], keeps: ["the replies, as they are"] };
-    llm.answer(callTools({ name: "state_plan", input: plan }, { name: "create_part", input: { summary: "Archive", kind: "pipeline", changes: "Recruiter replies", part: replies(undefined, "Archive") } }), say("Archive now."));
+    llm.answer(callTools({ name: "state_plan", input: plan }, { name: "create_part", input: { summary: "Archive", kind: "pipeline", changes: "recruiter_replies", part: replies(undefined, "Archive") } }), say("Archive now."));
     const changed = await send(chat.chatId, "Read Archive, and keep the replies.");
     expect(toolResults(llm.requests.at(-1)!)).toMatchObject([{ content: expect.stringContaining("Kept as the plan") as unknown }, { content: expect.stringContaining("Compiled.") as unknown }]);
     expect(changed.plan).toMatchObject({ version: 1, plan: { changes: plan.changes, touches: plan.touches, keeps: plan.keeps }, parts: [] });
@@ -284,7 +284,7 @@ describe("builder chat", () => {
     expect(lastProposal(changed).proposal?.check).toEqual({ errors: [], warnings: [] });
 
     const draft = await newChat();
-    llm.answer(propose(replies(), undefined, "Recruiter replies"), say("Done."));
+    llm.answer(propose(replies(), undefined, "recruiter_replies"), say("Done."));
     await agent
       .post(`/api/builder/chats/${draft.chatId}/messages`)
       .send({ text: "Tidy this", editor: { source: "title: Recruiter replies\nsteps: []\n" } })
@@ -292,7 +292,7 @@ describe("builder chat", () => {
     // Saved as a new pipeline beside the saved one (M74-T2c1: titles may repeat), so the check finds nothing to send back.
     expect(toolResults(llm.requests.at(-1)!)[0]).toMatchObject({ content: expect.stringContaining("Compiled.") as unknown });
     // M72-T8: the draft unchanged, it isn't shown again: that it was is known from the chat's earlier messages.
-    llm.answer(propose(replies(undefined, "Work"), undefined, "Recruiter replies"), say("Done again."));
+    llm.answer(propose(replies(undefined, "Work"), undefined, "recruiter_replies"), say("Done again."));
     await agent
       .post(`/api/builder/chats/${draft.chatId}/messages`)
       .send({ text: "And read Work", editor: { source: "title: Recruiter replies\nsteps: []\n" } })
@@ -302,7 +302,7 @@ describe("builder chat", () => {
   });
 
   it("a new proposal supersedes the open one before it", async () => {
-    llm.answer(propose(replies("First")), say("One."), propose(replies("Second"), undefined, "Recruiter replies"), say("Two."));
+    llm.answer(propose(replies("First")), say("One."), propose(replies("Second"), undefined, "recruiter_replies"), say("Two."));
     const chat = await briefedChat();
     await send(chat.chatId, "Draft replies");
     const after = await send(chat.chatId, "Change the instruction");
@@ -370,7 +370,7 @@ describe("builder chat", () => {
     const chat = await newChat(pipeline.pipelineId);
     expect(chat.suggestions).toEqual([expect.objectContaining({ suggestionId, text: "Only draft for emails written to me personally." })]);
 
-    llm.answer(propose(replies("Reply only if it was written to me personally."), undefined, "Recruiter replies"), say("Tightened."));
+    llm.answer(propose(replies("Reply only if it was written to me personally."), undefined, "recruiter_replies"), say("Tightened."));
     const answered = await send(chat.chatId, "Apply this suggestion", suggestionId);
     expect(userText(llm.requests[0])).toContain(
       "<reflection_suggestion>\nOnly draft for emails written to me personally.\nWhy: 8 of 10 rejected were newsletters\n</reflection_suggestion>",

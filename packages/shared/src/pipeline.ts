@@ -3,6 +3,7 @@ import { z } from "zod";
 import { AcronymSchema, ENTITY_FIELD, ENTITY_FIELD_HINT, PipelineRefSchema, titleSchema, TYPE_NAME, TYPE_NAME_HINT } from "./app";
 import { HOST_PATTERN } from "./credentials";
 import { NeedsSchema } from "./needs";
+import { acronymFromTitle } from "./storm-signature";
 
 /**
  * Pipeline definition (docs/design.md §2.2): what a pipeline is authored as (YAML or JSON) before compilation.
@@ -259,6 +260,14 @@ const PipelineObjectSchema = z
 // M74-T2d: `title:`, as a pipeline is written (`name:` was read as it until then).
 export const PipelineDefinitionSchema = PipelineObjectSchema;
 export type PipelineDefinition = z.infer<typeof PipelineObjectSchema>;
+
+/**
+ * M74-T7b: a pipeline's acronym: as its text has it (a saved one's always does: Storm writes it in), else the one its
+ * title proposes, as a new pipeline gets.
+ */
+export function pipelineAcronym(pipeline: Pick<PipelineDefinition, "title" | "acronym">): string {
+  return pipeline.acronym ?? acronymFromTitle(pipeline.title) ?? "pipeline";
+}
 
 /** A step after compilation: defaults applied, and marked when the compiler inserted it (gates). */
 export interface CompiledStep extends PipelineStep {

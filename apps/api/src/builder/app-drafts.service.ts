@@ -4,6 +4,7 @@ import {
   definitionToSource,
   freePipelineAcronyms,
   appAcronym,
+  pipelineAcronym,
   readAppSource,
   setAppProperty,
   type AppDefinition,
@@ -398,7 +399,8 @@ export class AppDraftsService {
   private async withBases(db: Db, userId: string, before: OpenDraft | null, change: Pick<DraftChange, "ids" | "pipelines">): Promise<SavedPipelineOf[]> {
     const pipelines: SavedPipelineOf[] = [];
     for (const definition of change.pipelines) {
-      const pipelineId = change.ids.pipelines[definition.title] ?? null;
+      // M74-T7b: by its acronym, which a rename keeps.
+      const pipelineId = change.ids.pipelines[pipelineAcronym(definition)] ?? null;
       const kept = pipelineId ? before?.pipelines.find((p) => p.pipelineId === pipelineId) : undefined;
       pipelines.push({ definition, pipelineId, baseVersionId: kept ? kept.baseVersionId : await this.savedVersionOf(db, userId, pipelineId) });
     }

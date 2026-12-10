@@ -38,10 +38,11 @@ const PLAN = {
   ],
 };
 
-const APP = { kind: "app", name: "Reading list", needs: "Books by their page." };
-const NEW = { kind: "pipeline", name: "New books", app: "Reading list", needs: "The feed at books.example.org/new.atom." };
-const OLD = { kind: "pipeline", name: "Old books", app: "Reading list", needs: "The old ones." };
-const FEED = { kind: "pipeline", name: "Release feed", needs: "The releases." };
+// M74-T7b: each part by its acronym, a pipeline's App by its acronym.
+const APP = { kind: "app", acronym: "reading_list", needs: "Books by their page." };
+const NEW = { kind: "pipeline", acronym: "new_books", app: "reading_list", needs: "The feed at books.example.org/new.atom." };
+const OLD = { kind: "pipeline", acronym: "old_books", app: "reading_list", needs: "The old ones." };
+const FEED = { kind: "pipeline", acronym: "release_feed", needs: "The releases." };
 
 const build = (...parts: object[]) => callTools({ name: "build", input: { summary: "The reading list", parts } });
 const create = (kind: "app" | "pipeline", part: unknown, changes: string | null = null) => callTools({ name: "create_part", input: { summary: "A part", kind, changes, part } });
@@ -115,13 +116,15 @@ describe("the builder's build", () => {
     const done = await send(chat.chatId, "Agreed.");
     expect(llm.requests).toHaveLength(8);
     expect([1, 3, 5].map((i) => /Build one part: (.*?)\. Only/.exec(told(i))?.[1])).toEqual([
-      'the App "Reading list"',
-      'the pipeline "Old books" of the App "Reading list"',
-      'the pipeline "New books" of the App "Reading list"',
+      'the App "reading_list"',
+      'the pipeline "old_books" of the App "reading_list"',
+      'the pipeline "new_books" of the App "reading_list"',
     ]);
     // What a part is told: the plan, its App as just made, what it needs; not the chat, nor the other parts.
     expect(told(5)).toContain("A reading list, from two feeds.");
-    expect(told(5)).toContain(`<part_app name="Reading list">\n${READING}`);
+    expect(told(5)).toContain(`<part_app acronym="reading_list">\n${READING}`);
+    // M74-T7b: a new part is told the acronym it is written with.
+    expect(told(5)).toContain('Its acronym is "new_books": write it so ("acronym": "new_books") and say "app": "reading_list".');
     expect(told(5)).toContain("<needs>\nThe feed at books.example.org/new.atom.\n</needs>");
     expect(told(5)).toContain("<saved_recipes>");
     expect(JSON.stringify(llm.requests[5].messages)).not.toMatch(/secret idea|Agreed\.|It reads the old ones/);
@@ -129,7 +132,7 @@ describe("the builder's build", () => {
     for (const sent of llm.requests) expect([sent.system, sent.tools]).toEqual([llm.requests[0].system, llm.requests[0].tools]);
 
     expect(built()).toMatchObject({
-      content: 'Built 3 of 3:\n- "Reading list": built. It keeps books.\n- "Old books": built. It reads the old ones.\n- "New books": built. It reads the new ones.',
+      content: 'Built 3 of 3:\n- "reading_list": built. It keeps books.\n- "old_books": built. It reads the old ones.\n- "new_books": built. It reads the new ones.',
     });
     expect(answer(done)).toMatchObject({ text: "All three are there.", costUsd: 0.08, appProposal: { summary: "The reading list", check: { errors: [], warnings: [] } } });
     expect(names(done)).toEqual(["New books", "Old books"]);
@@ -165,7 +168,7 @@ describe("the builder's build", () => {
       say("Not the new ones."),
     );
     const done = await send(chat.chatId, "Agreed.");
-    expect(built().content).toMatch(/^Built 2 of 3:\n- "Reading list": built\. Books\.\n- "New books": not built\. There is no step for it\.\n[\s\S]*no\.such[\s\S]*\n- "Old books": built\. The old ones\.\nWhat isn't built isn't done: say so\./);
+    expect(built().content).toMatch(/^Built 2 of 3:\n- "reading_list": built\. Books\.\n- "new_books": not built\. There is no step for it\.\n[\s\S]*no\.such[\s\S]*\n- "old_books": built\. The old ones\.\nWhat isn't built isn't done: say so\./);
     expect(names(done)).toEqual(["Old books"]);
     expect(done.plan).toMatchObject({ estimate: { parts: 1 }, parts: [{ status: "built" }, { name: "New books", status: "planned" }, { status: "built" }] });
   });
@@ -175,7 +178,7 @@ describe("the builder's build", () => {
     llm.answer(build(NEW, APP), create("app", READING.replace("key: url", "key: isbn")), say("I can't tell the books apart."), say("How do you tell books apart?"));
     const done = await send(chat.chatId, "Agreed.");
     expect(llm.requests).toHaveLength(4);
-    expect(built()).toMatchObject({ is_error: true, content: expect.stringMatching(/^Built 0 of 2:\n- "Reading list": not built\.[\s\S]*- "New books": not begun: "Reading list" comes first/) as unknown });
+    expect(built()).toMatchObject({ is_error: true, content: expect.stringMatching(/^Built 0 of 2:\n- "reading_list": not built\.[\s\S]*- "new_books": not begun: "reading_list" comes first/) as unknown });
     expect(answer(done)).toMatchObject({ text: "How do you tell books apart?", appProposal: null });
   });
 
@@ -187,33 +190,33 @@ describe("the builder's build", () => {
       create("pipeline", { ...ALONE, title: "New books" }),
       // M74-T2d: its App by its acronym, never by its title.
       create("pipeline", pipeline("New books", { app: "Reading list" })),
-      // M72-T10: it writes another part again under this one's name: a build renames nothing.
-      create("pipeline", pipeline("New books"), "Old books"),
-      edit("Reading list", [{ op: "remove", at: "types.book.title" }]),
-      callTools({ name: "state_plan", input: PLAN }, { name: "build", input: { summary: "x", parts: [OLD] } }, { name: "remove_part", input: { summary: "x", part: "Reading list" } }),
+      // M72-T10: it writes another part again under this one's acronym.
+      create("pipeline", pipeline("New books"), "old_books"),
+      edit("reading_list", [{ op: "remove", at: "types.book.title" }]),
+      callTools({ name: "state_plan", input: PLAN }, { name: "build", input: { summary: "x", parts: [OLD] } }, { name: "remove_part", input: { summary: "x", part: "reading_list" } }),
     ];
     llm.answer(build(APP, NEW), create("app", READING), say("Books."), ...tries, create("pipeline", pipeline("New books")), say("The new ones."), say("Done."));
     const done = await send(chat.chatId, "Agreed.");
     const results = [4, 5, 6, 7, 8, 9, 10].flatMap((i) => toolResults(llm.requests[i]));
     expect(results.map((r) => [r.is_error, r.content])).toEqual([
-      [true, 'Only the pipeline "New books" is built here, under exactly that name.'],
-      [true, 'Only the pipeline "New books" is built here, under exactly that name.'],
-      [true, 'It is in the App "Reading list": say "app": "reading_list".'],
-      [true, 'It is in the App "Reading list": say "app": "reading_list".'],
-      [true, 'Only the pipeline "New books" is built here: "changes" is "New books" or null.'],
-      [true, 'Only the pipeline "New books" is built here, under exactly that name.'],
+      [true, 'Only the pipeline "new_books" is built here, under exactly that acronym.'],
+      [true, 'Only the pipeline "new_books" is built here, under exactly that acronym.'],
+      [true, 'It is in the App "reading_list": say "app": "reading_list".'],
+      [true, 'It is in the App "reading_list": say "app": "reading_list".'],
+      [true, 'Only the pipeline "new_books" is built here: "changes" is "new_books" or null.'],
+      [true, 'Only the pipeline "new_books" is built here, under exactly that acronym.'],
       ...["state_plan", "build", "remove_part"].map((tool) => [true, expect.stringMatching(new RegExp(`^${tool} isn't for here`)) as unknown]),
     ]);
     expect(names(done)).toEqual(["New books"]);
     expect(answer(done)).toMatchObject({ plan: null, appProposal: { app: { source: READING } } });
 
-    llm.answer(build(NEW), edit("New books", [{ op: "set", at: "title", value: "Newer" }]), edit("New books", [{ op: "add", at: "description", value: "Daily" }]), say("Described."), say("Done."));
+    llm.answer(build(NEW), edit("new_books", [{ op: "set", at: "title", value: "Newer" }]), edit("new_books", [{ op: "add", at: "description", value: "Daily" }]), say("Described."), say("Done."));
     llm.requests.length = 0;
     const described = await send(chat.chatId, "Describe it.");
     expect(toolResults(llm.requests[2])[0]).toMatchObject({ is_error: true, content: "Its name and its App stay as they are." });
     expect(names(described)).toEqual(["New books"]);
     // A part that is there: as it is now, with the steps it uses whole.
-    expect(told(1)).toMatch(/It is there: change it with edit_part, only what is needed; write it whole with create_part \("changes": "New books"\) when most of it changes\.[\s\S]*<part>\ntitle: New books\n[\s\S]*<\/part>[\s\S]*<steps_used>\n## http\.fetch\n[\s\S]*## data\.save\n/);
+    expect(told(1)).toMatch(/Keep its acronym "new_books" and say "app": "reading_list"\. It is there: change it with edit_part \("part": "new_books"\), only what is needed; write it whole with create_part \("changes": "new_books"\) when most of it changes\.[\s\S]*<part>\ntitle: New books\n[\s\S]*<\/part>[\s\S]*<steps_used>\n## http\.fetch\n[\s\S]*## data\.save\n/);
   });
 
   it("at a limit between parts: those built are kept, what is left is said, and go on builds it", async () => {
@@ -222,7 +225,7 @@ describe("the builder's build", () => {
     const stopped = await send(chat.chatId, "Agreed.");
     expect(llm.requests).toHaveLength(5);
     expect(answer(stopped)).toMatchObject({
-      text: `This message has reached its $1.00 limit. What I've built so far is kept. Not finished: "Old books". Should I go on? Say go on, and I'll continue from here.`,
+      text: `This message has reached its $1.00 limit. What I've built so far is kept. Not finished: "old_books". Should I go on? Say go on, and I'll continue from here.`,
       costUsd: 1.04,
       appProposal: { summary: "The reading list", check: { errors: [] } },
     });
@@ -231,7 +234,7 @@ describe("the builder's build", () => {
     llm.requests.length = 0;
     llm.answer(build(OLD), create("pipeline", pipeline("Old books")), say("The old ones."), say("That's all."));
     const done = await send(chat.chatId, "go on");
-    expect(JSON.stringify(llm.requests[0].messages)).toContain('\\"Old books\\": not built. This message has reached its $1.00 limit.');
+    expect(JSON.stringify(llm.requests[0].messages)).toContain('\\"old_books\\": not built. This message has reached its $1.00 limit.');
     expect(names(done)).toEqual(["New books", "Old books"]);
   });
 
@@ -239,12 +242,12 @@ describe("the builder's build", () => {
     const chat = await plannedChat();
     llm.answer(build(APP, NEW), costing(1, create("app", READING)));
     const stopped = await send(chat.chatId, "Agreed.");
-    expect(answer(stopped)).toMatchObject({ text: expect.stringContaining('Not finished: "Reading list", "New books".') as unknown, appProposal: { app: { name: "Reading list" } } });
+    expect(answer(stopped)).toMatchObject({ text: expect.stringContaining('Not finished: "reading_list", "new_books".') as unknown, appProposal: { app: { name: "Reading list" } } });
 
     const other = await plannedChat();
     llm.answer(build(APP), create("app", READING), cutOff, say("It may not be all there."));
     const cut = await send(other.chatId, "Agreed.");
-    expect(built().content).toContain('- "Reading list": begun, not finished. The answer was cut off at the output limit.');
+    expect(built().content).toContain('- "reading_list": begun, not finished. The answer was cut off at the output limit.');
     expect(answer(cut)).toMatchObject({ text: "It may not be all there.", error: null });
   });
 
@@ -252,7 +255,7 @@ describe("the builder's build", () => {
     const chat = await plannedChat();
     llm.answer(build(APP, NEW, OLD), create("app", READING), say("Books."), unreachable, say("Only the App."));
     const done = await send(chat.chatId, "Agreed.");
-    expect(built().content).toMatch(/- "New books": not built\. The builder could not be reached: overloaded\n- "Old books": not begun: no more calls could be made/);
+    expect(built().content).toMatch(/- "new_books": not built\. The builder could not be reached: overloaded\n- "old_books": not begun: no more calls could be made/);
     expect(answer(done)).toMatchObject({ text: "Only the App.", error: null, appProposal: { app: { name: "Reading list" }, pipelines: [] } });
 
     // Nor for the chat after it: what was built is kept, and what is left is said.
@@ -260,29 +263,31 @@ describe("the builder's build", () => {
     llm.answer(build(APP, NEW), create("app", READING), say("Books."), unreachable, unreachable);
     expect(answer(await send(other.chatId, "Agreed."))).toMatchObject({
       error: null,
-      text: expect.stringMatching(/^I had to stop: .*overloaded\. What I've built so far is kept\. Not finished: "New books"\./) as unknown,
+      text: expect.stringMatching(/^I had to stop: .*overloaded\. What I've built so far is kept\. Not finished: "new_books"\./) as unknown,
     });
   });
 
   it(`a part stops after ${MAX_CALLS_PER_PART} calls, and the next one is built`, async () => {
     const chat = await plannedChat();
-    const reads = Array.from({ length: MAX_CALLS_PER_PART }, () => callTools({ name: "read_part", input: { part: "Reading list" } }));
+    const reads = Array.from({ length: MAX_CALLS_PER_PART }, () => callTools({ name: "read_part", input: { part: "reading_list" } }));
     llm.answer(build(APP, NEW, OLD), create("app", READING), say("Books."), ...reads, create("pipeline", pipeline("Old books")), say("The old ones."), say("Not the new ones."));
     const done = await send(chat.chatId, "Agreed.");
-    expect(built().content).toContain(`- "New books": not built. It needed more than ${MAX_CALLS_PER_PART} steps.\n- "Old books": built.`);
+    expect(built().content).toContain(`- "new_books": not built. It needed more than ${MAX_CALLS_PER_PART} steps.\n- "old_books": built.`);
     expect(names(done)).toEqual(["Old books"]);
   });
 
   it("parts that would replace each other's proposal aren't begun", async () => {
     await agent.post("/api/apps").send({ source: READING.replace("Reading list", "Other list") }).expect(201);
-    const other = (name: string) => ({ ...NEW, name, app: "Other list" });
+    const other = (acronym: string) => ({ ...NEW, acronym, app: "other_list" });
     const refused: [object[], string][] = [
       [[NEW, NEW], "a part is given twice."],
-      [[FEED, { ...FEED, name: "Another" }], "a pipeline of no App is built alone."],
+      [[FEED, { ...FEED, acronym: "another" }], "a pipeline of no App is built alone."],
       [[APP, FEED], "all the parts must be one App's"],
-      [[APP, { ...APP, name: "Another" }], "all the parts must be one App's"],
-      [[NEW], 'there is no App "Reading list"'],
-      [[other("One"), other("Two")], `this chat isn't about the App "Other list"`],
+      [[APP, { ...APP, acronym: "another" }], "all the parts must be one App's"],
+      [[NEW], 'there is no App "reading_list"'],
+      // M74-T7b: an App by its title is none.
+      [[{ ...NEW, app: "Other list" }], 'there is no App "Other list": give it as a part too, or correct its acronym.'],
+      [[other("one"), other("two")], `this chat isn't about the App "other_list"`],
     ];
     const chat = await plannedChat();
     llm.answer(...refused.map(([parts]) => build(...parts)), say("None of them."));
@@ -308,7 +313,7 @@ describe("the builder's build", () => {
     const chat = await plannedChat();
     llm.answer(build(FEED), create("pipeline", ALONE), say("It reads the feed."), say("There it is."));
     const done = await send(chat.chatId, "Just the feed.");
-    expect(told(1)).toContain('the pipeline "Release feed", of no App');
+    expect(told(1)).toContain('the pipeline "release_feed", of no App');
     expect(told(1)).toContain('Write it whole with create_part ("changes": null).');
     expect(answer(done)).toMatchObject({ appProposal: null, proposal: { summary: "The reading list", definition: { title: "Release feed" }, check: { errors: [] } } });
   });
@@ -316,11 +321,11 @@ describe("the builder's build", () => {
   it("an App of the user's that the chat isn't about is shown whole to its part", async () => {
     await agent.post("/api/apps").send({ source: READING }).expect(201);
     const chat = await plannedChat();
-    llm.answer(build(APP), create("app", `${READING}      year: { type: number }\n`, "Reading list"), say("With the year."), say("Done."));
+    llm.answer(build(APP), create("app", `${READING}      year: { type: number }\n`, "reading_list"), say("With the year."), say("Done."));
     const done = await send(chat.chatId, "Add the year.");
     // M74-T2c1: as saved, with its acronym written in.
     expect(told(1)).toContain(`<part>\n${READING.replace("title: Reading list\n", "title: Reading list\nacronym: reading_list\n")}`);
-    expect(told(1)).toContain('write the App whole with create_part ("changes": "Reading list"), everything that stays as it is here');
+    expect(told(1)).toContain('write the App whole with create_part ("changes": "reading_list"), everything that stays as it is here');
     expect(answer(done).appProposal?.app).toMatchObject({ isNew: false, changes: [expect.stringContaining("year") as unknown] });
   });
 });

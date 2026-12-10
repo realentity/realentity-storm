@@ -102,7 +102,7 @@ describe("the builder held to its plan", () => {
   it("only what the plan touches: nothing said, no call more; the App's other parts and Storm's own field don't count", async () => {
     const chatId = await aboutReading();
     const stage = { op: "set", at: "types.book.stages.states", value: ["new", "read", "kept"] };
-    llm.answer(callTools(changing(inReading(YEAR, "types.book.stages.states")), editing("Reading list", ADD_YEAR, stage)), say("The year, and kept."));
+    llm.answer(callTools(changing(inReading(YEAR, "types.book.stages.states")), editing("reading_list", ADD_YEAR, stage)), say("The year, and kept."));
     const changed = await send(chatId, "Add the year, and a kept stage.");
     expect(checkOf(changed)).toEqual(CLEAN);
     expect(llm.requests).toHaveLength(2);
@@ -111,7 +111,7 @@ describe("the builder held to its plan", () => {
 
   it("what is beyond it goes back once: taken out, the user sees only the second answer", async () => {
     const chatId = await aboutReading();
-    llm.answer(callTools(changing(inReading(YEAR)), editing("Reading list", ADD_YEAR, LABEL)), say("Both."), callTools(editing("Reading list", UNLABEL)), say("The year."));
+    llm.answer(callTools(changing(inReading(YEAR)), editing("reading_list", ADD_YEAR, LABEL)), say("Both."), callTools(editing("reading_list", UNLABEL)), say("The year."));
     const changed = await send(chatId, "Add the year.");
     expect(userText(llm.requests[2])).toMatch(/^<check>\nIt fits together\. Nothing was run\.\nNot in the plan\. Take it out/);
     expect(userText(llm.requests[2])).toContain(`- ${LABELLED}\n</check>`);
@@ -122,7 +122,7 @@ describe("the builder held to its plan", () => {
 
   it("what is left is shown, only once, and Save all isn't stopped by it", async () => {
     const chatId = await aboutReading();
-    llm.answer(callTools(changing(inReading(YEAR)), editing("Reading list", ADD_YEAR, LABEL)), say("Both."), say("The label helps."));
+    llm.answer(callTools(changing(inReading(YEAR)), editing("reading_list", ADD_YEAR, LABEL)), say("Both."), say("The label helps."));
     const changed = await send(chatId, "Add the year.");
     expect(llm.requests).toHaveLength(3);
     expect(checkOf(changed)).toEqual({ ...CLEAN, beyond: [LABELLED] });
@@ -134,7 +134,7 @@ describe("the builder held to its plan", () => {
 
   it("the check tool says it too, and what it said isn't sent back again", async () => {
     const chatId = await aboutReading();
-    llm.answer(callTools(changing(inReading(YEAR)), editing("Reading list", ADD_YEAR, LABEL)), callTools({ name: "check", input: {} }), say("Both."));
+    llm.answer(callTools(changing(inReading(YEAR)), editing("reading_list", ADD_YEAR, LABEL)), callTools({ name: "check", input: {} }), say("Both."));
     const changed = await send(chatId, "Add the year.");
     expect(toolResults(llm.requests[2])[0].content).toContain(`- ${LABELLED}`);
     expect(llm.requests).toHaveLength(3);
@@ -144,11 +144,11 @@ describe("the builder held to its plan", () => {
   it("the plan stated again after a change doesn't take it in; before any, it does", async () => {
     const chatId = await aboutReading();
     const wide = changing(inReading("types"));
-    llm.answer(callTools(changing(inReading(YEAR)), editing("Reading list", ADD_YEAR, LABEL)), callTools(wide), say("Both."), say("Both."));
+    llm.answer(callTools(changing(inReading(YEAR)), editing("reading_list", ADD_YEAR, LABEL)), callTools(wide), say("Both."), say("Both."));
     expect(checkOf(await send(chatId, "Add the year."))?.beyond).toEqual([LABELLED]);
 
     await agent.post(`/api/app-drafts/${(await db.client.appDraft.findFirstOrThrow()).appDraftId}/discard`).expect(204);
-    llm.answer(callTools(changing(inReading(YEAR))), callTools(wide), callTools(editing("Reading list", ADD_YEAR, LABEL)), say("Both."));
+    llm.answer(callTools(changing(inReading(YEAR))), callTools(wide), callTools(editing("reading_list", ADD_YEAR, LABEL)), say("Both."));
     expect(checkOf(await send(chatId, "Add the year, and label the author."))).toEqual(CLEAN);
   });
 
@@ -160,35 +160,35 @@ describe("the builder held to its plan", () => {
     expect(refused.plan).toBeNull();
 
     // Nor is it the plan a later message builds.
-    llm.answer(callTools({ name: "build", input: { summary: "x", parts: [{ kind: "pipeline", name: "Second feed", app: "Reading list", needs: "x" }] } }), say("None."), say("None."));
+    llm.answer(callTools({ name: "build", input: { summary: "x", parts: [{ kind: "pipeline", acronym: "second_feed", app: "reading_list", needs: "x" }] } }), say("None."), say("None."));
     await send(chatId, "Build it.");
     expect(JSON.stringify(llm.requests.at(-2)!.messages[0])).toContain("<build_part>");
     expect(JSON.stringify(llm.requests.at(-2)!.messages[0])).not.toContain("<plan>");
 
-    llm.answer(callTools(changing([]), editing("Reading list", ADD_YEAR)), say("The year."), say("The year."));
+    llm.answer(callTools(changing([]), editing("reading_list", ADD_YEAR)), say("The year."), say("The year."));
     expect(checkOf(await send(chatId, "Add the year."))?.beyond).toEqual([`"Reading list": ${YEAR} added`]);
   });
 
   it("a change without a plan isn't held, nor is a later one to the plan before it", async () => {
     const chatId = await aboutReading();
-    llm.answer(callTools(editing("Reading list", LABEL)), say("Labelled."));
+    llm.answer(callTools(editing("reading_list", LABEL)), say("Labelled."));
     expect(checkOf(await send(chatId, "Label the author."))).toEqual(CLEAN);
-    llm.answer(callTools(changing(inReading(YEAR)), editing("Reading list", ADD_YEAR)), say("The year."));
+    llm.answer(callTools(changing(inReading(YEAR)), editing("reading_list", ADD_YEAR)), say("The year."));
     // Only this message's changes: the label was asked for before it.
     expect(checkOf(await send(chatId, "Add the year."))).toEqual(CLEAN);
-    llm.answer(callTools(editing("Reading list", UNLABEL)), say("No label."));
+    llm.answer(callTools(editing("reading_list", UNLABEL)), say("No label."));
     expect(checkOf(await send(chatId, "No label after all."))).toEqual(CLEAN);
   });
 
   it("a saved pipeline of the App: held at its places too; a new one by its name", async () => {
     const chatId = await aboutReading();
     const url = { op: "set", at: "steps.feed.with.url", value: "https://books.example.org/all.atom" };
-    llm.answer(callTools(changing(inReading(YEAR)), editing("Reading list", ADD_YEAR), editing("Book feed", url)), say("Both."), say("Both."));
+    llm.answer(callTools(changing(inReading(YEAR)), editing("reading_list", ADD_YEAR), editing("book_feed", url)), say("Both."), say("Both."));
     expect(checkOf(await send(chatId, "Add the year."))?.beyond).toEqual(['"Book feed": steps.feed.with.url changed']);
 
     const second = { ...COLLECT, title: "Second feed" };
     const planned = changing([{ part: "Book feed", at: ["description"] }], { pipelines: [{ name: "second feed", trigger: "every day", does: "reads it" }] });
-    llm.answer(callTools(planned, editing("Book feed", { op: "add", at: "description", value: "New books" })), create("pipeline", second), create("pipeline", { ...second, title: "Third feed" }), say("All."), say("All."));
+    llm.answer(callTools(planned, editing("book_feed", { op: "add", at: "description", value: "New books" })), create("pipeline", second), create("pipeline", { ...second, title: "Third feed" }), say("All."), say("All."));
     expect(checkOf(await send(chatId, "Describe the feed, and add a second one."))?.beyond).toEqual(['the new pipeline "Third feed"']);
   });
 
@@ -197,7 +197,7 @@ describe("the builder held to its plan", () => {
     expect(saved.current?.definition.steps.some((step) => step.autoInserted)).toBe(true);
     const { chatId } = await newChat({ pipelineId: saved.pipelineId });
     const planned = (at: string) => changing([{ part: "Replies", at: [at] }]);
-    const written = (part: object) => ({ name: "create_part", input: { summary: "Another mailbox", kind: "pipeline", changes: "Replies", part } });
+    const written = (part: object) => ({ name: "create_part", input: { summary: "Another mailbox", kind: "pipeline", changes: "replies", part } });
     llm.answer(callTools(planned("steps.fetch.with.mailbox"), written(replies("Work"))), say("Work."));
     expect(checkOf(await send(chatId, "Read Work."))).toEqual(CLEAN);
 
@@ -214,7 +214,7 @@ describe("the builder held to its plan", () => {
   it("what the user changed in the editor isn't the builder's", async () => {
     const chatId = await aboutReading();
     const edited = READING.replace("author: { type: text }", "author: { type: text, label: Mine }");
-    llm.answer(callTools(changing(inReading(YEAR)), editing("Reading list", ADD_YEAR)), say("The year."));
+    llm.answer(callTools(changing(inReading(YEAR)), editing("reading_list", ADD_YEAR)), say("The year."));
     const changed = await send(chatId, "Add the year.", { editor: { source: edited } });
     expect(checkOf(changed)).toEqual(CLEAN);
     expect(answer(changed).appProposal?.app.source).toContain("label: Mine");

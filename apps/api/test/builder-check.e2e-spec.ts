@@ -49,7 +49,7 @@ const TAKEN_FEED = { ...COLLECT, acronym: "book_feed" };
 
 const create = (kind: "app" | "pipeline", part: unknown, changes: string | null = null) => callTools({ name: "create_part", input: { summary: "A part", kind, changes, part } });
 const edit = (part: string, edits: unknown[]) => callTools({ name: "edit_part", input: { summary: "A change", part, edits } });
-const removeAuthor = () => edit("Reading list", [{ op: "remove", at: "types.book.fields.author" }]);
+const removeAuthor = () => edit("reading_list", [{ op: "remove", at: "types.book.fields.author" }]);
 const check = () => callTools({ name: "check", input: {} });
 
 describe("the builder's check", () => {
@@ -145,7 +145,7 @@ describe("the builder's check", () => {
       create("app", READING),
       create("pipeline", TAKEN_FEED),
       say("The App and its feed."),
-      callTools({ name: "remove_part", input: { summary: "Taken", part: "Book feed" } }, { name: "create_part", input: { summary: "The feed", kind: "pipeline", changes: null, part: { ...COLLECT, title: "Reading feed" } } }),
+      callTools({ name: "remove_part", input: { summary: "Taken", part: "book_feed" } }, { name: "create_part", input: { summary: "The feed", kind: "pipeline", changes: null, part: { ...COLLECT, title: "Reading feed" } } }),
       say("The App and its Reading feed."),
     );
     const built = await send(chat.chatId, "Agreed.");
@@ -185,7 +185,7 @@ describe("the builder's check", () => {
     expect(await db.client.appDraftVersion.count()).toBe(1);
 
     const other = await plannedChat();
-    llm.answer(create("app", READING), create("pipeline", TAKEN_FEED), say("Built."), ...Array.from({ length: MAX_CALLS_PER_TURN - 3 }, () => callTools({ name: "read_part", input: { part: "Book feed" } })));
+    llm.answer(create("app", READING), create("pipeline", TAKEN_FEED), say("Built."), ...Array.from({ length: MAX_CALLS_PER_TURN - 3 }, () => callTools({ name: "read_part", input: { part: "book_feed" } })));
     expect(answer(await send(other.chatId, "Agreed."))).toMatchObject(kept);
     expect(llm.requests).toHaveLength(MAX_CALLS_PER_TURN);
   });
@@ -205,7 +205,7 @@ describe("the builder's check", () => {
   it("too few calls left to fix and answer: the errors are only shown", async () => {
     await takeName();
     const chat = await plannedChat();
-    const reads = Array.from({ length: MAX_CALLS_PER_TURN - 4 }, () => callTools({ name: "read_part", input: { part: "Reading list" } }));
+    const reads = Array.from({ length: MAX_CALLS_PER_TURN - 4 }, () => callTools({ name: "read_part", input: { part: "reading_list" } }));
     llm.answer(create("app", READING), ...reads, create("pipeline", TAKEN_FEED), say("Built."), say("Never asked."));
     const built = await send(chat.chatId, "Agreed.");
     expect(llm.requests).toHaveLength(MAX_CALLS_PER_TURN - 1);
@@ -215,7 +215,7 @@ describe("the builder's check", () => {
   it("out of calls: what it had made is checked too", async () => {
     await takeName();
     const chat = await plannedChat();
-    llm.answer(create("app", READING), create("pipeline", TAKEN_FEED), ...Array.from({ length: MAX_CALLS_PER_TURN - 2 }, () => callTools({ name: "read_part", input: { part: "Book feed" } })));
+    llm.answer(create("app", READING), create("pipeline", TAKEN_FEED), ...Array.from({ length: MAX_CALLS_PER_TURN - 2 }, () => callTools({ name: "read_part", input: { part: "book_feed" } })));
     const built = await send(chat.chatId, "Agreed.");
     expect(answer(built)).toMatchObject({ text: expect.stringContaining("What I've built so far is kept.") as unknown, appProposal: { check: { errors: [{ message: TAKEN }] } } });
   });
@@ -224,7 +224,7 @@ describe("the builder's check", () => {
     await install(READING);
     await pipeline(BY_AUTHOR);
     const chat = await plannedChat();
-    llm.answer(create("app", WITHOUT_AUTHOR, "Reading list"), say("No author."), say("By author needs it."));
+    llm.answer(create("app", WITHOUT_AUTHOR, "reading_list"), say("No author."), say("By author needs it."));
     const changed = await send(chat.chatId, "Drop the author from my reading list.");
     expect(answer(changed).appProposal?.check?.errors).toEqual([{ path: expect.stringMatching(/^By author: steps/) as unknown, message: expect.stringContaining("author") as unknown }]);
     const refused = await saveApp(changed).expect(409);
@@ -260,7 +260,7 @@ describe("the builder's check", () => {
     llm.answer(removeAuthor(), say("No author."));
     await send(chat.chatId, "Drop the author.");
     await agent.put(`/api/apps/${appId}`).send({ source: `${READING}      isbn: { type: text }\n` }).expect(200);
-    llm.answer(edit("Reading list", [{ op: "add", at: "types.book.fields.year", value: { type: "number" } }]), check(), say("The year."));
+    llm.answer(edit("reading_list", [{ op: "add", at: "types.book.fields.year", value: { type: "number" } }]), check(), say("The year."));
     const changed = await send(chat.chatId, "Add the year.");
     const warnings = [expect.stringMatching(/^Changed since this draft began: the App: .*isbn/) as unknown, expect.stringContaining('"Report" reads its Book') as unknown];
     expect(answer(changed).appProposal?.check).toEqual({ errors: [], warnings });
@@ -279,7 +279,7 @@ describe("the builder's check", () => {
     await pipeline(COLLECT);
     await agent.put(`/api/apps/${appId}`).send({ source: WITHOUT_AUTHOR }).expect(200);
     const chat = await newChat({ appId });
-    llm.answer(edit("Book feed", [{ op: "add", at: "description", value: "New books" }]), say("Described."));
+    llm.answer(edit("book_feed", [{ op: "add", at: "description", value: "New books" }]), say("Described."));
     const changed = await send(chat.chatId, "Describe the feed.");
     expect(answer(changed).appProposal?.check).toEqual({ errors: [], warnings: [] });
     await saveApp(changed).expect(201);
@@ -322,8 +322,8 @@ describe("the builder's check", () => {
 
     const chat = await newChat({ appId });
     llm.answer(
-      edit("Reading list", [{ op: "remove", at: "types.book.fields.author.encrypted" }]),
-      edit("List books", [{ op: "set", at: "trigger.command", value: "titles" }]),
+      edit("reading_list", [{ op: "remove", at: "types.book.fields.author.encrypted" }]),
+      edit("list_books", [{ op: "set", at: "trigger.command", value: "titles" }]),
       say("Done."),
       say("Both need you."),
     );
@@ -340,7 +340,7 @@ describe("the builder's check", () => {
     const { app: _, ...feed } = { ...COLLECT, title: "Release feed", steps: COLLECT.steps.slice(0, 1) };
     const saved = await pipeline(feed);
     const own = await newChat({ pipelineId: saved.pipelineId });
-    llm.answer(edit("Release feed", [{ op: "add", at: "description", value: "New releases" }]), say("Described."));
+    llm.answer(edit("release_feed", [{ op: "add", at: "description", value: "New releases" }]), say("Described."));
     expect(answer(await send(own.chatId, "Describe it.")).proposal?.check).toEqual({ errors: [], warnings: [] });
 
     const chat = await plannedChat();
