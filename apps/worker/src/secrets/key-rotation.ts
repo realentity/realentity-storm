@@ -1,5 +1,5 @@
 import { fieldNeedsRewrap, type KeyRing, needsRewrap, rewrap, rewrapField, rewrapIntegration } from "@realentity/storm-crypto";
-import { ANY_OWNER, credentials, dataItems, emailAccounts, type Prisma, type PrismaClient } from "@realentity/storm-db";
+import { ANY_OWNER, credentials, dataItems, emailAccounts, googleAccounts, type Prisma, type PrismaClient } from "@realentity/storm-db";
 import { isSealed } from "@realentity/storm-shared";
 
 export interface RotationResult {
@@ -54,7 +54,8 @@ export class KeyRotation {
       lastId = batch[batch.length - 1]?.credentialId;
     }
 
-    // Webhook secrets (AAD webhookId) and Google refresh tokens (AAD googleAccountId, M50-T8): a few rows each.
+    // Webhook secrets (AAD webhookId) and Google refresh tokens (AAD googleAccountId, M50-T8; every user's, M74-T9c:
+    // ANY_OWNER): a few rows each.
     for (const row of await this.prisma.webhook.findMany()) {
       if (!needsRewrap(row, toVersion)) continue;
       fromVersions.add(row.keyVersion);
@@ -65,14 +66,17 @@ export class KeyRotation {
       if (count === 1) rewrapped++;
       else skipped++;
     }
-    for (const row of await this.prisma.googleAccount.findMany()) {
+    for (const row of await googleAccounts.list(this.prisma, ANY_OWNER)) {
       if (!needsRewrap(row, toVersion)) continue;
       fromVersions.add(row.keyVersion);
-      const { count } = await this.prisma.googleAccount.updateMany({
-        where: { googleAccountId: row.googleAccountId, keyVersion: row.keyVersion, wrappedDek: { equals: row.wrappedDek } },
-        data: rewrap(this.keys, row.googleAccountId, row, toVersion),
-      });
-      if (count === 1) rewrapped++;
+      const done = await googleAccounts.updateIf(
+        this.prisma,
+        ANY_OWNER,
+        row.googleAccountId,
+        row,
+        rewrap(this.keys, row.googleAccountId, row, toVersion),
+      );
+      if (done) rewrapped++;
       else skipped++;
     }
 

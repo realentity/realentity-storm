@@ -1,14 +1,4 @@
 {
-  "googleAccount": [
-    "apps/api/src/bindings/bindings.service.ts",
-    "apps/api/src/examples/examples.service.ts",
-    "apps/api/src/google/google.service.ts",
-    "apps/api/src/pipelines/pipelines.service.ts",
-    "apps/api/src/topics/topic-sources.service.ts",
-    "apps/worker/src/google/google-connection.ts",
-    "apps/worker/src/jobs/jobs.module.ts",
-    "apps/worker/src/secrets/key-rotation.ts"
-  ],
   "raw": [
     "apps/api/src/events/events.service.ts",
     "apps/api/src/health/health.controller.ts",
