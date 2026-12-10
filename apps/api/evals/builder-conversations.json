@@ -37,5 +37,20 @@
     "installed": { "file": "apps/tasks.yaml", "without": ["From Telegram"] },
     "pipeline": "From Telegram",
     "description": "I'd like to add tasks from Telegram too: /task and then the task's title, any #word in it a tag. Reply 'Added' with the title."
+  },
+  {
+    "name": "a field a pipeline uses replaced: the new one added, the pipelines moved to it, the old one removed (M74-T7d)",
+    "file": null,
+    "installed": { "file": "apps/car.yaml" },
+    "about": true,
+    "description": "On car papers, replace the expires field with a new date field valid_until, still shown as Until. Move everything that uses expires to it, then remove expires. I haven't added any papers yet.",
+    "changes": {
+      "app": ["^paper\\.valid_until added", "^paper\\.expires removed"],
+      "alsoFine": ["page of paper changed$"],
+      "pipelines": {
+        "Paper in calendar": ["^trigger: ", "^step ahead: with\\.expression "],
+        "Papers due": ["^step (left: with\\.expression|soon: with\\.text|urgent: with\\.text|renewed: with\\.text) ", "^\\s"]
+      }
+    }
   }
 ]

@@ -128,14 +128,14 @@ export const EventTriggerSchema = z.discriminatedUnion("on", [
     })
     .strict()
     .describe(
-      "an entity of the pipeline's App was added or changed, by a pipeline's data.save or by the user. {{trigger.*}}: " +
+      "a data item of the pipeline's App was added or changed, by a pipeline's data.save or by the user. {{trigger.*}}: " +
         "type, key, item, before (null when added), changed (field names), by, stage (from, to)",
     ),
   // M32
   z
     .object({ on: z.literal("entity.action"), type: z.string().regex(TYPE_NAME, TYPE_NAME_HINT).optional() })
     .strict()
-    .describe("an entity's button on its page. {{trigger.*}}: type, key, item, action"),
+    .describe("a data item's button on its page. {{trigger.*}}: type, key, item, action"),
   /** M49: only from the user's own chat, and only while the pipeline is on; one pipeline per command. */
   z
     .object({
