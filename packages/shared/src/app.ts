@@ -917,8 +917,9 @@ const AppObjectSchema = z
     icon: z.enum(VIEW_ICONS).default("list"),
     types: z
       .record(z.string().regex(TYPE_NAME, 'a type name, e.g. "job" or "job_offer": snake_case').describe("Type"), DataTypeSchema)
-      .refine((types) => Object.keys(types).length >= 1, "at least one type")
+      // M77-T3a: none is fine (left out: none): a small App, of a pipeline that keeps nothing (every pipeline is in an App).
       .refine((types) => Object.keys(types).length <= 20, "at most 20 types")
+      .default({})
       .describe("what it keeps; a type means what the schema.org type of the same name does, with only the fields this App needs"),
     // M31
     pages: z.array(AppPageSchema).max(40).default([]).describe("a type without a list or view page gets one from its fields"),

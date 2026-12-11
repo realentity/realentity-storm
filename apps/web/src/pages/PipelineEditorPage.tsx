@@ -182,7 +182,8 @@ export function PipelineEditorPage() {
     setAsked(null);
     const saved = await action.run(
       async () => {
-        const pipeline = pipelineId ? await api.pipelines.addVersion(pipelineId, text, chosen) : await api.pipelines.create(text, chosen);
+        // M77-T3a: a new one that names no App goes into a new App of its own, made with it.
+        const pipeline = pipelineId ? await api.pipelines.addVersion(pipelineId, text, chosen) : await api.pipelines.create(text, chosen, !appName);
         await fillChosen(pipeline.pipelineId);
         return pipeline;
       },
@@ -310,6 +311,7 @@ export function PipelineEditorPage() {
                   issues={shownIssues}
                   apps={(apps.data ?? []).map((a) => ({ id: a.appId, name: a.name, acronym: a.acronym }))}
                   appId={appId}
+                  isNew={!pipelineId}
                   onApp={(chosen) => {
                     // M74-T2c1: the text names it by its acronym.
                     edit((s) => setPipelineProperty(s, "app", chosen?.acronym ?? ""));

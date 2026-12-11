@@ -153,8 +153,9 @@ export const api = {
         ...(stopAfter ? { stopAfter } : {}),
         ...(bindings ? { bindings } : {}),
       }),
-    create: (source: string, bindings?: ReferenceBindings) =>
-      request<PipelineDetailView>("POST", "/pipelines", { source, ...(bindings ? { bindings } : {}) }),
+    /** M77-T3a: `newApp`: in a new App of its own, made with it (its text names none). */
+    create: (source: string, bindings?: ReferenceBindings, newApp = false) =>
+      request<PipelineDetailView>("POST", "/pipelines", { source, ...(bindings ? { bindings } : {}), ...(newApp ? { newApp } : {}) }),
     addVersion: (pipelineId: string, source: string, bindings?: ReferenceBindings) =>
       request<PipelineDetailView>("POST", `/pipelines/${pipelineId}/versions`, { source, ...(bindings ? { bindings } : {}) }),
     discardDraft: (pipelineId: string) => request<void>("DELETE", `/pipelines/${pipelineId}/draft`),

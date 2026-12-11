@@ -35,7 +35,7 @@ export function AppPage() {
   if (!app.data) return app.error ? <ErrorAlert error={app.error} /> : <Loading />;
   const { data } = app;
   const Icon = VIEW_ICON[data.icon] ?? VIEW_ICON.list;
-  const shown = type && type in data.definition.types ? type : Object.keys(data.definition.types)[0];
+  const shown: string | undefined = type && type in data.definition.types ? type : Object.keys(data.definition.types)[0];
   const entities = data.types.reduce((n, t) => n + t.entities, 0);
   // M74-T4b2: a type as people read it.
   const titleOf = (name: string) => (data.definition.types[name] ? typeTitle(data.definition.types[name], name) : titleFromAcronym(name));
@@ -217,32 +217,41 @@ export function AppPage() {
       )}
       <div className="row g-3">
         <div className="col-xl-9">
-          <div className="card">
-            <div className="card-header">
-              <ul className="nav nav-tabs card-header-tabs" role="tablist">
-                {data.types.map((t) => (
-                  <li key={t.name} className="nav-item">
-                    <button
-                      type="button"
-                      role="tab"
-                      aria-selected={t.name === shown}
-                      className={`nav-link ${t.name === shown ? "active" : ""}`}
-                      onClick={() => setType(t.name)}
-                    >
-                      {titleOf(t.name)}
-                      <span className="badge bg-secondary-lt ms-2">{t.entities}</span>
-                    </button>
-                  </li>
-                ))}
-              </ul>
+          {/* M77-T3a: a small App keeps no data: its pipelines are all there is. */}
+          {shown === undefined ? (
+            <div className="card">
+              <div className="card-body text-secondary" data-testid="app-no-types">
+                It keeps no data: it is its pipelines. Edit it to give it a type.
+              </div>
             </div>
-            <div className="card-body border-bottom py-2">
-              <Link to={`/a/${appId}/${encodeURIComponent(shown)}`} data-testid="open-list">
-                Open the {titleOf(shown)} list
-              </Link>
+          ) : (
+            <div className="card">
+              <div className="card-header">
+                <ul className="nav nav-tabs card-header-tabs" role="tablist">
+                  {data.types.map((t) => (
+                    <li key={t.name} className="nav-item">
+                      <button
+                        type="button"
+                        role="tab"
+                        aria-selected={t.name === shown}
+                        className={`nav-link ${t.name === shown ? "active" : ""}`}
+                        onClick={() => setType(t.name)}
+                      >
+                        {titleOf(t.name)}
+                        <span className="badge bg-secondary-lt ms-2">{t.entities}</span>
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+              <div className="card-body border-bottom py-2">
+                <Link to={`/a/${appId}/${encodeURIComponent(shown)}`} data-testid="open-list">
+                  Open the {titleOf(shown)} list
+                </Link>
+              </div>
+              <Entities key={shown} appId={appId} type={shown} dataType={data.definition.types[shown]} />
             </div>
-            <Entities key={shown} appId={appId} type={shown} dataType={data.definition.types[shown]} />
-          </div>
+          )}
         </div>
         <div className="col-xl-3 d-flex flex-column gap-3">
           <div className="card">

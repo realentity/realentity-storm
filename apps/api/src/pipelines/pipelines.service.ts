@@ -101,6 +101,30 @@ export class PipelinesService {
     return { result, diff: diffDefinitions(current.definition as unknown as CompiledDefinition, result.definition) };
   }
 
+  /**
+   * M77-T3a: a new pipeline in a new App of its own, titled as it (an App's title is at most 60 characters), made with it
+   * in one transaction: neither is saved without the other. Its text names no App: it is bound to the new one by id.
+   */
+  async createInNewApp(userId: string, source: string, options: SaveOptions = {}): Promise<PipelineDetailView> {
+    const parsed: unknown = (() => {
+      try {
+        return parseYaml(source) as unknown;
+      } catch {
+        return null;
+      }
+    })();
+    const written = (parsed && typeof parsed === "object" ? parsed : {}) as { title?: unknown; app?: unknown };
+    if (written.app !== undefined) throw new BadRequestException("It names its App (app:): save it there, or leave app: out for a new App of its own");
+    if (typeof written.title !== "string") throw new BadRequestException("It has no title: a new App is titled as its pipeline");
+    const title = written.title;
+    const pipelineId = await this.prisma.transaction(async () => {
+      const app = await this.apps.create(userId, `title: ${JSON.stringify(title.slice(0, 60).trim())}\n`);
+      // Bound by its id: the saved version names it (app:) by its acronym.
+      return (await this.create(userId, source, { ...options, app: app.appId })).pipelineId;
+    });
+    return this.get(userId, pipelineId);
+  }
+
   async create(userId: string, source: string, options: SaveOptions = {}): Promise<PipelineDetailView> {
     const appIds = await this.appsOf(userId, await this.compileHeld(userId, source, undefined, options, options.keep), null);
     const pipelineId = await savingApps(this.prisma, userId, appIds, () => this.createNow(userId, source, appIds, options));

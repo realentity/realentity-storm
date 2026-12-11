@@ -1,6 +1,7 @@
 import {
   CompilePipelineSchema,
   DryRunPipelineSchema,
+  CreatePipelineSchema,
   PipelineSourceSchema,
   UpdatePipelineSchema,
   type CompilePipelineRequest,
@@ -8,6 +9,7 @@ import {
   type DryRunPipelineRequest,
   type DryRunPipelineResponse,
   type PipelineDetailView,
+  type CreatePipelineRequest,
   type PipelineSourceRequest,
   type PipelineSummaryView,
   type PipelineVersionView,
@@ -50,8 +52,9 @@ export class PipelinesController {
   @Post()
   create(
     @CurrentUser() user: AuthenticatedUser,
-    @Body(new ZodBodyPipe(PipelineSourceSchema)) body: PipelineSourceRequest,
+    @Body(new ZodBodyPipe(CreatePipelineSchema)) body: CreatePipelineRequest,
   ): Promise<PipelineDetailView> {
+    if (body.newApp) return this.pipelines.createInNewApp(user.userId, body.source, { ...body.bindings });
     return this.pipelines.create(user.userId, body.source, { ...body.bindings });
   }
 
