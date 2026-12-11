@@ -237,7 +237,7 @@ const BuildInput = z.object({
       z.object({
         kind: z.enum(["app", "pipeline"]),
         acronym: z.string().trim().min(1).describe("The part's acronym: the one it has, or, for a new part, the one it will be written with."),
-        app: z.string().trim().min(1).optional().describe("For a pipeline of an App: the App's acronym. Left out: it is in no App."),
+        app: z.string().trim().min(1).optional().describe("For a pipeline of an App: the App's acronym. Left out: a new pipeline saved in a small App of its own."),
         needs: z
           .string()
           .trim()
@@ -312,7 +312,7 @@ export class Builder {
         "Build parts, each in calls of its own that see the plan, the App, that part as it is and what you say it needs, " +
         "not this conversation: an App first, then its pipelines, one after another without stopping. Each part by its " +
         "acronym (a new one's: the one it will be written with), a pipeline's App by its acronym. All the parts are " +
-        "one App's; a pipeline of no App is built alone. Give every part of the plan that is left. For a new App or " +
+        "one App's; a pipeline of an App of its own is built alone. Give every part of the plan that is left. For a new App or " +
         "pipeline, or most of one changed; make a small change yourself with edit_part. You get what was built and what " +
         "wasn't, with why.",
       input: BuildInput,
@@ -680,7 +680,7 @@ export class Builder {
     };
     // An App of the user's that this chat isn't about, as read_app gives it: by its acronym.
     const saved = async (acronym: string) => (request.apps.some((a) => appAcronym(a) === acronym) ? ((await request.lookups?.app(acronym)) ?? null) : null);
-    const what = part.kind === "app" ? `the App "${part.acronym}"` : `the pipeline "${part.acronym}"${part.app ? ` of the App "${part.app}"` : ", of no App"}`;
+    const what = part.kind === "app" ? `the App "${part.acronym}"` : `the pipeline "${part.acronym}"${part.app ? ` of the App "${part.app}"` : ", in an App of its own"}`;
     const now = here(part.acronym, part.kind);
     const whole = !now && part.kind === "app" ? await saved(part.acronym) : null;
     const blocks = [
@@ -1520,7 +1520,7 @@ function unbuildable(parts: BuildPart[], request: TurnRequest, workspace: Worksp
   if (new Set(keys).size < keys.length) return "a part is given twice.";
   if (parts.some((p) => p.kind === "app" && p.app)) return "an App isn't in another App: leave out its \"app\".";
   const apps = new Set(parts.map((p) => (p.kind === "app" ? p.acronym : (p.app ?? null))));
-  if (apps.size > 1) return "all the parts must be one App's, and a pipeline of no App is built alone. Build the rest in the next message.";
+  if (apps.size > 1) return "all the parts must be one App's, and a pipeline of an App of its own is built alone. Build the rest in the next message.";
   const [app] = [...apps];
   const made = parts.some((p) => p.kind === "app");
   // M74-T7b: its App by its acronym.
@@ -1531,7 +1531,7 @@ function unbuildable(parts: BuildPart[], request: TurnRequest, workspace: Worksp
   const joins = made || (found !== null && typeof found !== "string");
   if (!joins && parts.length > 1) {
     return app === null
-      ? "a pipeline of no App is built alone. Build the rest in the next message."
+      ? "a pipeline of an App of its own is built alone. Build the rest in the next message."
       : `this chat isn't about the App "${app}", so its pipelines are proposed one at a time. Build the rest in the next message.`;
   }
   const other = joins ? workspace.proposal !== null || (workspace.appProposal !== null && appAcronym(workspace.appProposal.app) !== app) : workspace.appProposal !== null;
@@ -1590,7 +1590,7 @@ function notForPart(part: BuildPart, use: { name: string; input: unknown }): str
   if (named.acronym !== part.acronym || (named.kind && named.kind !== part.kind)) return `Only the ${part.kind} "${part.acronym}" is built here, under exactly that acronym.`;
   const inPartApp = part.app ? named.app === part.app : named.app === undefined;
   if (use.name === "create_part" && part.kind === "pipeline" && !inPartApp) {
-    return part.app ? `It is in the App "${part.app}": say "app": "${part.app}".` : `It is in no App: leave out "app".`;
+    return part.app ? `It is in the App "${part.app}": say "app": "${part.app}".` : `It is in an App of its own: leave out "app".`;
   }
   const moved = use.name === "edit_part" && EditPartInput.parse(use.input).edits.some((e) => ["title", "acronym", "app"].includes(e.at.trim()));
   return moved ? "Its name and its App stay as they are." : null;
