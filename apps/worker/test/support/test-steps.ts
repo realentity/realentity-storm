@@ -8,8 +8,10 @@ import {
   namedTopics,
   namedTypes,
   readPipelineRef,
+  systemAppDefinition,
+  systemAppOfAcronym,
 } from "@realentity/storm-shared";
-import { type Prisma, type PrismaClient } from "@realentity/storm-db";
+import { apps as appResources, type Prisma, type PrismaClient } from "@realentity/storm-db";
 import { defaultCatalog, PipelineCompiler, type CompileContext, type StepDefinition } from "@realentity/storm-steps";
 import { z } from "zod";
 import { type StepExecutor } from "../../src/runner/step-executor";
@@ -81,6 +83,13 @@ export class Counting implements StepExecutor {
 
 /** Compiles a pipeline and stores it as version 1 of a new pipeline. Returns the pipelineVersionId. */
 export async function createVersion(prisma: PrismaClient, userId: string, source: string, using = compiler, context: CompileContext = {}): Promise<string> {
+  // M77-T2: one of Storm's own Apps (`app: topics`), as the api's save takes it: its definition, its row made if missing.
+  const namedApp = /^app:\s*["']?(\w+)["']?\s*$/m.exec(source)?.[1];
+  const system = !context.app && namedApp ? systemAppOfAcronym(namedApp) : null;
+  if (system) {
+    await appResources.system(prisma, { userId }, system);
+    context = { ...context, app: systemAppDefinition(system) };
+  }
   const result = using.compileText(source, context);
   if (!result.ok) throw new Error(result.errors.map((e) => `${e.path}: ${e.message}`).join("\n"));
   // M74-T2c1: its title as written; its acronym as its text asks, else made from its title, free among the user's.

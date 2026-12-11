@@ -1,5 +1,6 @@
 import { apps as appResources, createPrismaConnection, StormSystemAppError, type PrismaConnection } from "@realentity/storm-db";
-import { type AppDetailView, type AppSummaryView, type BuilderChatView } from "@realentity/storm-shared";
+import { type AppDetailView, type AppSummaryView, type BuilderChatView, type PipelineDetailView } from "@realentity/storm-shared";
+import { exampleYaml } from "@realentity/storm-shared/example-files";
 import { TestEnvironment } from "@realentity/storm-testing";
 import type request from "supertest";
 import { AppDraftsService } from "../src/builder/app-drafts.service";
@@ -70,6 +71,19 @@ describe("Storm's own Apps (M77)", () => {
       api.app.get(PrismaService).client.$transaction((tx) => api.app.get(AppDraftsService).record(tx, userId, chatId, null, change)),
     ).rejects.toThrow(conflict("edited"));
     expect([await db.client.appVersion.count({ where: { appId: app.appId } }), await db.client.appDraft.count()]).toEqual([0, 0]);
+  });
+
+  it("M77-T2: saves a pipeline naming one into it, made if the user hasn't got it; its steps checked against no types", async () => {
+    expect(await db.client.app.count({ where: { userId, systemKey: "daily_digest" } })).toBe(0);
+    const digest = (await agent.post("/api/pipelines").send({ source: exampleYaml("daily-digest.yaml") }).expect(201)).body as PipelineDetailView;
+    const app = await db.client.app.findFirstOrThrow({ where: { userId, systemKey: "daily_digest" } });
+    expect((await db.client.pipeline.findUniqueOrThrow({ where: { pipelineId: digest.pipelineId } })).appId).toBe(app.appId);
+    expect(await db.client.app.count({ where: { userId, systemKey: "daily_digest" } })).toBe(1);
+    const refused = await agent
+      .post("/api/pipelines")
+      .send({ source: "title: Saves\napp: daily_digest\nsteps:\n  - id: s\n    type: data.save\n    with: { items: [], type: run }\n" })
+      .expect(400);
+    expect(JSON.stringify(refused.body)).toContain("run");
   });
 
   it("pins one as any App", async () => {

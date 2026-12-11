@@ -105,6 +105,9 @@ describe("recipes", () => {
     const run = await db.client.run.findUniqueOrThrow({ where: { runId: first.runId }, include: { pipelineVersion: { include: { pipeline: true } } } });
     expect(run).toMatchObject({ headed: true, status: "QUEUED", trigger: "manual" });
     expect(run.pipelineVersion.pipeline.name).toBe("Teach dev_bg_search");
+    // M77-T2: in Site recipes, one of Storm's own Apps.
+    const siteRecipes = await db.client.app.findFirstOrThrow({ where: { systemKey: "site_recipes" } });
+    expect([run.pipelineVersion.pipeline.appId, run.pipelineVersion.definition]).toEqual([siteRecipes.appId, expect.objectContaining({ app: "site_recipes" })]);
     expect(run.pipelineVersion.definition).toMatchObject({
       steps: [{ id: "teach", type: "browser.teach", with: { recipe: "dev_bg_search", title: "dev.bg jobs", url: body.url, params: { category: "net" } } }],
     });
@@ -128,6 +131,8 @@ describe("recipes", () => {
     const run = await db.client.run.findUniqueOrThrow({ where: { runId: first.runId }, include: { pipelineVersion: { include: { pipeline: true } } } });
     expect(run).toMatchObject({ dryRun: true, headed: false, status: "QUEUED" });
     expect(run.pipelineVersion.pipeline.name).toBe("Try dev_bg_search");
+    const siteRecipes = await db.client.app.findFirstOrThrow({ where: { systemKey: "site_recipes" } });
+    expect(run.pipelineVersion.pipeline.appId).toBe(siteRecipes.appId);
     expect(run.pipelineVersion.definition).toMatchObject({
       steps: [{ id: "read", type: "browser.extract", with: { recipes: ["dev_bg_search"], params: { category: "net" }, maxItems: 50 } }],
     });

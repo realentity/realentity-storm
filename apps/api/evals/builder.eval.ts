@@ -1,6 +1,6 @@
 import { exampleFiles, exampleYaml } from "@realentity/storm-shared/example-files";
 import { config } from "dotenv";
-import { readAppPackage, readAppSource } from "@realentity/storm-shared";
+import { readAppPackage, readAppSource, systemAppDefinition, systemAppOfAcronym } from "@realentity/storm-shared";
 import { appAcronym, defaultTimeZone, type AppDefinition, type CompiledDefinition } from "@realentity/storm-shared";
 import {
   appDifferences,
@@ -37,7 +37,7 @@ config({ path: resolve(__dirname, "../../../.env"), quiet: true });
 export interface Case {
   name: string;
   description: string;
-  /** "apps/<id>.yaml": an App; "pipelines/<id>.yaml": a standalone pipeline; null: nothing may be proposed. */
+  /** "apps/<id>.yaml": an App; "pipelines/<id>.yaml": a standalone pipeline; "system/<folder>/<id>.yaml" (M77): one of Storm's own Apps; null: nothing may be proposed. */
   file: string | null;
   /** A pipeline-bound chat: this pipeline is the current version. */
   current?: string;
@@ -114,6 +114,10 @@ function exampleApp(file: string): AppWithPipelines {
 let zoneOfDefaults: string | null = null;
 
 function compiled(text: string, app?: ReturnType<typeof readAppSource>): CompiledDefinition {
+  // M77-T2: a pipeline of one of Storm's own Apps compiles against its definition.
+  const named = (parseYaml(text) as { app?: unknown } | null)?.app;
+  const system = !app && typeof named === "string" ? systemAppOfAcronym(named) : null;
+  if (system) app = systemAppDefinition(system);
   const result = compiler.compileText(text, app ? { app } : {});
   if (!result.ok) throw new Error(`An example doesn't compile: ${result.errors.map((e) => e.message).join("; ")}`);
   const trigger = (parseYaml(text) as { trigger?: unknown } | null)?.trigger;
@@ -125,7 +129,7 @@ function compiled(text: string, app?: ReturnType<typeof readAppSource>): Compile
   return definition;
 }
 
-const examplePipeline = (file: string) => compiled(exampleYaml(file.replace(/^pipelines\//, "")));
+const examplePipeline = (file: string) => compiled(exampleYaml(file.replace(/^(pipelines|system\/[^/]+)\//, "")));
 
 /** A pipeline's name without its App's ("Tasks · Due" → "Due"). */
 

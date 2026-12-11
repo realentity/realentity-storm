@@ -44,8 +44,14 @@ describe("topic upkeep", () => {
       .expect(201);
     expect((await status()).pipeline).toBeNull();
 
+    // M77-T2: only among the Topics App's: the same steps in no App aren't it.
+    await agent.post("/api/pipelines").send({ source: UPKEEP.replace("app: topics\n", "") }).expect(201);
+    expect((await status()).pipeline).toBeNull();
+
     const { pipelineId } = (await agent.post("/api/pipelines").send({ source: UPKEEP }).expect(201)).body as { pipelineId: string };
     expect(await status()).toMatchObject({ pipeline: { pipelineId, name: "Topic upkeep", enabled: false }, tried: false });
+    const topicsApp = await db.client.app.findFirstOrThrow({ where: { systemKey: "topics" } });
+    expect((await db.client.pipeline.findUniqueOrThrow({ where: { pipelineId } })).appId).toBe(topicsApp.appId);
 
     const topic = (await agent.post("/api/topics").send({ name: "Orion" }).expect(201)).body as TopicView;
     expect((await status()).topicsWithDirections).toBe(0);

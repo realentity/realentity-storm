@@ -1,5 +1,5 @@
 import { type CompiledDefinition, type TopicUpkeepView } from "@realentity/storm-shared";
-import { pipelines as pipelineResources, topics as topicResources } from "@realentity/storm-db";
+import { apps as appResources, pipelines as pipelineResources, topics as topicResources } from "@realentity/storm-db";
 import { Injectable } from "@nestjs/common";
 import { PrismaService } from "../database/prisma.service";
 import { ExamplesService } from "../examples/examples.service";
@@ -8,7 +8,7 @@ import { topicCounts } from "./topics.service";
 /** The pipelines the Topics page offers (docs/design.md §8.1). */
 export type TopicPipelineKind = "upkeep" | "replies" | "tidy";
 
-/** How each is recognized among the user's pipelines, whatever its name. */
+/** How each is recognized among the Topics App's pipelines (M77), whatever its name. */
 const IS: Record<TopicPipelineKind, (definition: CompiledDefinition) => boolean> = {
   // M42: it writes to the topics' memory.
   upkeep: (d) => d.steps.some((s) => s.type === "topic.extract"),
@@ -22,8 +22,9 @@ const IS: Record<TopicPipelineKind, (definition: CompiledDefinition) => boolean>
 
 /**
  * Topic upkeep (M42), Topic replies (M44) and Topic tidy-up (M44-T8), docs/design.md §8.1: whether a pipeline keeps the
- * topics' memory up to date, answers their email, or tidies their facts, and what is left before it does. Each is an ordinary pipeline of the user's, installed
- * from the Topics page: edited, copied or deleted like any other; deleted, the card offers it again.
+ * topics' memory up to date, answers their email, or tidies their facts, and what is left before it does. Each is a
+ * pipeline of the user's in the Topics App (M77: Storm's own), set up from the Topics page (examples/system/topics):
+ * edited, copied or deleted like any other; deleted, the card offers it again.
  */
 @Injectable()
 export class TopicUpkeepService {
@@ -33,11 +34,12 @@ export class TopicUpkeepService {
   ) {}
 
   async status(userId: string, kind: TopicPipelineKind = "upkeep"): Promise<TopicUpkeepView> {
+    const topicsApp = await appResources.system(this.prisma.client, { userId }, "topics");
     const [pipelines, setup, topicsWithDirections, topicsOverRoom] = await Promise.all([
       pipelineResources.list(
         this.prisma.client,
         { userId },
-        { where: { currentVersionId: { not: null } }, orderBy: { dateCreated: "desc" } },
+        { where: { appId: topicsApp.appId, currentVersionId: { not: null } }, orderBy: { dateCreated: "desc" } },
       ),
       this.examples.setup(userId),
       topicResources.count(this.prisma.client, { userId }, { status: "ACTIVE", directions: { some: {} } }),

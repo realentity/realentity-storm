@@ -6,6 +6,7 @@
 # are left alone. Topics whose facts all fit are not read, so most weeks cost nothing. The Topics page sets it up for
 # you (Tidy up topics' facts).
 title: Topic tidy-up
+app: topics
 description: Each week, a topic's overlapping facts merged and stale ones retired, as proposals you approve.
 trigger: { schedule: "0 7 * * 0" }
 steps:
