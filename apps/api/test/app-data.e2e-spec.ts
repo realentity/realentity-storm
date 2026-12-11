@@ -296,9 +296,9 @@ describe("an App saved, and its data with it", () => {
         throw new Error("The connection is gone");
       });
       await agent.post(`/api/apps/${appId}/uninstall`).expect(500);
-      expect([await db.client.app.count(), await db.client.pipeline.count(), await onDisk(), (await rows()).length]).toEqual([1, 1, [`${scan.id}.pdf`], 1]);
+      expect([await db.client.app.count({ where: { kind: "USER" } }), await db.client.pipeline.count(), await onDisk(), (await rows()).length]).toEqual([1, 1, [`${scan.id}.pdf`], 1]);
       await agent.post(`/api/apps/${appId}/uninstall`).expect(204);
-      expect([await db.client.app.count(), await db.client.pipeline.count(), await onDisk()]).toEqual([0, 0, []]);
+      expect([await db.client.app.count({ where: { kind: "USER" } }), await db.client.pipeline.count(), await onDisk()]).toEqual([0, 0, []]);
     });
   });
 });

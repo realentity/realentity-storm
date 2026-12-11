@@ -124,7 +124,7 @@ describe("examples", () => {
       ["Read feeds", "create"],
     ]);
     await agent.post("/api/bundles").send(again).expect(201);
-    expect(await db.client.app.count()).toBe(2);
+    expect(await db.client.app.count({ where: { kind: "USER" } })).toBe(2);
     expect(await db.client.pipeline.count()).toBe(2);
   });
 });

@@ -74,7 +74,7 @@ describe("titles and acronyms of Apps and pipelines (M74)", () => {
         .send({ source: JSON.stringify(app("Other", "reading_list")) })
         .expect(409);
       expect((refused.body as { message: string }).message).toContain('"reading_list" is taken');
-      expect(await db.client.app.count()).toBe(1);
+      expect(await db.client.app.count({ where: { kind: "USER" } })).toBe(1);
     });
 
     it("a save keeps its acronym: one left out is kept, another is refused (422) and nothing is saved", async () => {

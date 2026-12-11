@@ -854,6 +854,15 @@ model DataRecord {
   @@map("DataRecords")
 }
 
+/// M77: what an App is. More kinds may come.
+enum AppKind {
+  /// The user's own: made in the designer, by the builder or from an example.
+  USER
+  /// Storm's own (Topics, Site recipes, Daily digest): one per user, made with the user; a shell whose screens and steps
+  /// are Storm's code. Never deleted, renamed or edited; its pipelines are the user's.
+  SYSTEM
+}
+
 /// An App (M30): what belongs together (Job Search, Bills), with its data types. Its pipelines name it (`app:`).
 model App {
   appId            String    @id @default(uuid()) @db.Uuid
@@ -871,6 +880,10 @@ model App {
   /// M72-T7e: paused by the user, since then: no new run of its pipelines starts, and its data changes only by runs
   /// that started before it. Null: it runs.
   pausedAt         DateTime?
+  /// M77: the user's, or Storm's own.
+  kind             AppKind   @default(USER)
+  /// M77: which of Storm's own Apps it is (SYSTEM_APPS in storm-shared): set for SYSTEM, null for USER (a check).
+  systemKey        String?
   dateCreated      DateTime  @default(now())
   dateUpdated      DateTime  @updatedAt
 
@@ -893,6 +906,7 @@ model App {
   types        AppType[]
 
   @@unique([userId, acronym])
+  @@unique([userId, systemKey])
   @@map("Apps")
 }
 

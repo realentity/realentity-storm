@@ -7,6 +7,7 @@ import {
   pipelines as pipelineResources,
   Prisma,
   recipes as recipeResources,
+  StormSystemAppError,
   topics as topicResources,
   unfinishedRuns,
 } from "@realentity/storm-db";
@@ -480,8 +481,9 @@ export class AppsService {
     }
   }
 
+  /** The user's own Apps, by name. Storm's own (M77) aren't among them: they have no text to show. */
   async list(userId: string): Promise<AppSummaryView[]> {
-    const apps = await appResources.list(this.prisma.client, { userId }, { orderBy: { name: "asc" } });
+    const apps = await appResources.list(this.prisma.client, { userId }, { where: { kind: "USER" }, orderBy: { name: "asc" } });
     const pipelines = await pipelinesByApp(this.prisma.client, userId);
     const versions = await appResources.versions.list(this.prisma.client, { userId }, {
       where: { appVersionId: { in: apps.flatMap((a) => (a.currentVersionId ? [a.currentVersionId] : [])) } },
@@ -624,6 +626,8 @@ export class AppsService {
 
   private async saveNow(userId: string, appId: string, written: string, { savedWith = [], pipelines = {}, keep = false }: SavedApp): Promise<AppDetailView> {
     const { app, version: current } = (await appResources.tryCurrent(this.prisma.client, { userId }, { kind: "app", id: appId })) ?? {};
+    // M77: Storm's own have no text to save over.
+    if (app?.kind === "SYSTEM") throw new StormSystemAppError(app.name, "edited");
     if (!app || !current) throw new NotFoundException();
     // M74-T2c1: its acronym never changes: a text without one gets it, one with another is refused.
     const { definition, text: source } = withAcronym(keptAcronym(parseApp(written), app.acronym), written, app.acronym);

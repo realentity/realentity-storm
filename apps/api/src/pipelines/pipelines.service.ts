@@ -5,6 +5,7 @@ import {
   googleAccounts as googleAccountResources,
   pipelines as pipelineResources,
   Prisma,
+  StormSystemAppError,
   type PipelineVersion,
 } from "@realentity/storm-db";
 import { JobQueue } from "@realentity/storm-queue";
@@ -344,6 +345,8 @@ export class PipelinesService {
   private async uninstallNow(userId: string, appId: string): Promise<void> {
     const app = await appResources.tryGet(this.prisma.client, { userId }, { kind: "app", id: appId });
     if (!app) throw new NotFoundException();
+    // M77: before anything goes, not when the App would.
+    if (app.kind === "SYSTEM") throw new StormSystemAppError(app.name, "uninstalled");
     const pipelines = (await pipelinesByApp(this.prisma.client, userId)).get(app.appId) ?? [];
     const pipelineIds = pipelines.map((p) => p.pipelineId);
     const going = await this.prisma.client.run.findFirst({

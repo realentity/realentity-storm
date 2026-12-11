@@ -86,7 +86,7 @@ describe("the installer (M74-T3)", () => {
     expect(taken.items[0]).toMatchObject({ action: "create", id: null });
     expect(taken.items[0].errors.map((e) => [e.path, e.message.startsWith('"disks" is taken')])).toEqual([["acronym", true]]);
     await agent.post("/api/bundles").send({ text, mode: "copy", acronym: "disks" }).expect(400);
-    expect(await db.client.app.count()).toBe(2);
+    expect(await db.client.app.count({ where: { kind: "USER" } })).toBe(2);
 
     // Only a copy is given one; and it is an acronym.
     await agent.post("/api/bundles/check").send({ text, mode: "update", acronym: "other" }).expect(400);

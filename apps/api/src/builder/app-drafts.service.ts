@@ -1,4 +1,4 @@
-import { apps as appResources, pipelines as pipelineResources, Prisma, type AppDraft, type AppDraftVersion } from "@realentity/storm-db";
+import { apps as appResources, pipelines as pipelineResources, Prisma, StormSystemAppError, type AppDraft, type AppDraftVersion } from "@realentity/storm-db";
 import {
   checkAppSource,
   definitionToSource,
@@ -159,6 +159,7 @@ export class AppDraftsService {
     let draft = await this.draftOf(tx, userId, change.ids);
     if (!draft) {
       const app = change.ids.appId ? await appResources.tryGet(tx, { userId }, { kind: "app", id: change.ids.appId }) : null;
+      if (app?.kind === "SYSTEM") throw new StormSystemAppError(app.name, "edited");
       if (change.ids.appId && !app?.currentVersionId) throw new NotFoundException();
       const name = app?.name ?? readAppSource(change.appSource).title;
       draft = await tx.appDraft.create({ data: { userId, appId: app?.appId ?? null, name, baseVersionId: app?.currentVersionId ?? null } });
