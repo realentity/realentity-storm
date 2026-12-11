@@ -1,4 +1,4 @@
-import { exampleFiles, exampleYaml } from "@realentity/storm-shared/example-files";
+import { exampleFiles, exampleYaml, testFixture } from "@realentity/storm-shared/example-files";
 import { config } from "dotenv";
 import { readAppPackage, readAppSource, systemAppDefinition, systemAppOfAcronym } from "@realentity/storm-shared";
 import { appAcronym, defaultTimeZone, type AppDefinition, type CompiledDefinition } from "@realentity/storm-shared";
@@ -129,7 +129,7 @@ function compiled(text: string, app?: ReturnType<typeof readAppSource>): Compile
   return definition;
 }
 
-const examplePipeline = (file: string) => compiled(exampleYaml(file.replace(/^(pipelines|system\/[^/]+)\//, "")));
+const examplePipeline = (file: string) => compiled(exampleYaml(file.replace(/^system\/[^/]+\//, "")));
 
 /** A pipeline's name without its App's ("Tasks · Due" → "Due"). */
 
@@ -243,7 +243,8 @@ export function judge(c: Case, outcome: Outcome): string[] {
     if (!proposed) problems.push("no proposal");
     else problems.push(...pipelineDifferences(examplePipeline(c.file), proposed, catalog));
   } else if (c.current) {
-    const current = examplePipeline(c.current);
+    // M77-T5: a test fixture, no longer an example.
+    const current = compiled(testFixture(c.current));
     if (!proposed) problems.push("no proposal");
     else {
       const changes = diffDefinitions(current, keptAcronym(proposed, current)).changes;

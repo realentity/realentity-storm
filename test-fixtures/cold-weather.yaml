@@ -1,4 +1,4 @@
-# M29: every hour, the next 12 hours of Sofia's forecast from Open-Meteo (free, no key). An email once when it will
+# A test fixture (M77-T5: no longer an example), for data.alert's test. M29: every hour, the next 12 hours of Sofia's forecast from Open-Meteo (free, no key). An email once when it will
 # drop below 10°, and once more when it is back at 12° or over: data.alert remembers between runs, so a cold
 # evening is one email, not one an hour. Another place: its latitude and longitude in the url, and its name in
 # `place`. The email waits for your approval at its gate like every email Storm sends; set `to` to your address.

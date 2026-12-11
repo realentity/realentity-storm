@@ -273,7 +273,7 @@ something to say.
 
 ### Example: tell you only when something changed
 
-From [examples/pipelines/price-watch.yaml](../examples/pipelines/price-watch.yaml):
+For example, a price watch:
 
 ```yaml
 title: Price watch
@@ -340,7 +340,7 @@ steps:
 Mark it **Essential** on its page so it keeps running after the LLM budget is spent (it doesn't use the LLM).
 
 Other pipelines that use Telegram: [release-watch.yaml](../examples/apps/releases.yaml),
-[product-watch.yaml](../examples/pipelines/product-watch.yaml), [bills.yaml](../examples/apps/bills.yaml),
+[prices.yaml](../examples/apps/prices.yaml), [bills.yaml](../examples/apps/bills.yaml),
 [release-notes.yaml](../examples/apps/releases.yaml).
 
 ---
