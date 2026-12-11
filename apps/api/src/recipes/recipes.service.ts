@@ -1,7 +1,8 @@
-import { pipelines as pipelineResources, Prisma, recipes as recipeResources, type Recipe, type RecipeVersion } from "@realentity/storm-db";
+import { apps as appResources, pipelines as pipelineResources, Prisma, recipes as recipeResources, type Recipe, type RecipeVersion } from "@realentity/storm-db";
 import {
   acronymFromTitle,
   freeAcronym,
+  SYSTEM_APPS,
   titleFromAcronym,
   type ImportRecipeRequest,
   type RecipeDetailView,
@@ -150,6 +151,7 @@ export class RecipesService {
     // JSON is YAML: the compiler checks it like any pipeline (the url on the recipe's site is checked by the step).
     const source = JSON.stringify({
       title: pipelineName,
+      app: SYSTEM_APPS.site_recipes.acronym,
       description: `Teach mode for the recipe ${acronym}: you show the list in the live browser, then check what it reads.`,
       steps: [
         {
@@ -182,6 +184,7 @@ export class RecipesService {
     const pipelineName = `Try ${acronym}`;
     const source = JSON.stringify({
       title: pipelineName,
+      app: SYSTEM_APPS.site_recipes.acronym,
       description: `Tries the recipe ${acronym} from its page: a dry run that reads the list and changes nothing.`,
       steps: [
         { id: "read", type: "browser.extract", with: { recipes: [acronym], params: body.params, maxItems: body.maxItems } },
@@ -212,10 +215,12 @@ export class RecipesService {
 
   /**
    * The pipeline called `name` with `source` as its current version: created the first time, a new version after. It
-   * is in no App; the one with that title there (M74: never a pick among several).
+   * is in the Site recipes App (M77: Storm's own, which only Storm writes such pipelines into); the one with that title
+   * there (M74: never a pick among several).
    */
   private async pipelineFor(userId: string, name: string, source: string): Promise<string> {
-    const existing = await pipelineResources.tryFind(this.prisma.client, { userId }, { kind: "pipeline", title: name, scope: { userId, appId: null } });
+    const { appId } = await appResources.system(this.prisma.client, { userId }, "site_recipes");
+    const existing = await pipelineResources.tryFind(this.prisma.client, { userId }, { kind: "pipeline", title: name, scope: { appId } });
     if (!existing) return (await this.pipelines.create(userId, source)).pipelineId;
     await this.pipelines.addVersion(userId, existing.pipelineId, source).catch((error: unknown) => {
       // The same inputs as last time: run the current version again.

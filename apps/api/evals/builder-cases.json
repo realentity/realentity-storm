@@ -151,7 +151,7 @@
   },
   {
     "name": "Daily digest",
-    "file": "pipelines/daily-digest.yaml",
+    "file": "system/daily-digest/daily-digest.yaml",
     "description": "Every evening at 7, send me a Telegram digest of the last 24 hours: what ran, what waits for me and what failed."
   },
   {
@@ -191,19 +191,19 @@
   },
   {
     "name": "Topic replies",
-    "file": "pipelines/topic-replies.yaml",
+    "file": "system/topics/topic-replies.yaml",
     "description": "Every 15 minutes, fetch the new email from the last two days in all the mailboxes my topics read. Keep only mail from a person writing to me (or to a few of us) that expects a reply from me, not newsletters, receipts or mass mail. Sort it into my topics. For each email that belongs to a topic, draft a brief reply as me using what Storm knows about that topic and its documents: put a placeholder where they don't say, and agree to nothing new on my behalf. Send it to the sender, in the same thread, from the account it came to. Each reply waits for my approval, at most 20 a day. Leave email with no topic alone.",
     "notes": "Up to 50 messages per fetch. The draft uses the topic picked automatically (topic: auto). The Topics page can set this pipeline up itself (Answer your topics' email)."
   },
   {
     "name": "Topic tidy-up",
-    "file": "pipelines/topic-tidy.yaml",
+    "file": "system/topics/topic-tidy.yaml",
     "description": "Every Sunday at 7:00, tidy up what Storm knows about my topics. For any topic that has collected more facts than a reply draft has room for, propose merging facts that are parts of one thing and retiring facts that no longer hold, like a date that has passed or a status a later fact overtook. Show me the proposals for review so I can pick which ones to do, and only apply the ones I chose.",
     "notes": "Disputed facts are left alone, topics whose facts all fit aren't read, and proposals I leave out aren't proposed again. All of that is the step's own behaviour. The Topics page can set this up (Tidy up topics' facts)."
   },
   {
     "name": "Topic upkeep",
-    "file": "pipelines/topic-upkeep.yaml",
+    "file": "system/topics/topic-upkeep.yaml",
     "description": "Every 15 minutes, keep my topics' memory up to date. Fetch the new email from the last two days in all the mailboxes my topics read, set aside newsletters, notifications, receipts and other automated mail, and keep what people wrote to me. Also fetch what I sent in the last two days. Sort both into my topics and collect the attachments of the matched emails. Check each topic's GitHub repositories and Google Drive folders for changed files and index them for my drafts to quote. Then propose the facts worth remembering from the emails and changed files, let me pick which go in for review, and save only those to the topics' memory.",
     "notes": "The triage step is marked answerable: false (these are not reply candidates). The Topics page can set this up (Keep topics up to date)."
   }

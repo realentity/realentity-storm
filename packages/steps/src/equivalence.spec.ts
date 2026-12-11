@@ -1,4 +1,4 @@
-import { AppDefinitionSchema, readAppPackage, readAppSource, type CompiledDefinition } from "@realentity/storm-shared";
+import { AppDefinitionSchema, readAppPackage, readAppSource, systemAppDefinition, systemAppOfAcronym, type CompiledDefinition } from "@realentity/storm-shared";
 import { examplePipelineFiles, exampleFiles, exampleYaml } from "@realentity/storm-shared/example-files";
 import { defaultCatalog } from "./catalog";
 import { PipelineCompiler } from "./compiler";
@@ -20,7 +20,10 @@ function exampleApp(id: string): AppWithPipelines {
 }
 
 const standalone = (file: string): CompiledDefinition => {
-  const result = compiler.compileText(exampleYaml(file));
+  const text = exampleYaml(file);
+  // M77-T2: one of Storm's own Apps' compiles against its definition.
+  const system = systemAppOfAcronym(/^app: (.+)$/m.exec(text)?.[1]?.trim() ?? "");
+  const result = compiler.compileText(text, system ? { app: systemAppDefinition(system) } : {});
   if (!result.ok) throw new Error(file);
   return result.definition;
 };

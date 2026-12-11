@@ -38,6 +38,8 @@ import {
   isAcronym,
   readAppSource,
   setAppProperty,
+  systemAppDefinition,
+  systemAppOfAcronym,
   type AddFieldRequest,
   type AppCheckRequest,
   type AppCheckView,
@@ -217,9 +219,12 @@ export class AppsService {
 
   /**
    * M34, M74-T2c1: the App with that acronym, with its id and current version's definition (with its acronym, as the
-   * compiler matches it); null when there is none, or it isn't saved.
+   * compiler matches it); null when there is none, or it isn't saved. M77-T2: one of Storm's own, with the definition
+   * its pipelines compile against (no types), made if the user hasn't got it.
    */
   async byAcronym(userId: string, acronym: string): Promise<{ appId: string; definition: AppDefinition } | null> {
+    const system = systemAppOfAcronym(acronym);
+    if (system) return { appId: (await appResources.system(this.prisma.client, { userId }, system)).appId, definition: systemAppDefinition(system) };
     const found = isAcronym(acronym) ? await appResources.tryCurrent(this.prisma.client, { userId }, { kind: "app", acronym, scope: { userId } }) : null;
     return found?.version ? { appId: found.app.appId, definition: { ...readAppSource(found.version.source), acronym: found.app.acronym } } : null;
   }

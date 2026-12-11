@@ -1,5 +1,5 @@
 import { exampleApps, examplePipelineFiles, exampleYaml } from "@realentity/storm-shared/example-files";
-import { appAcronym, readAppSource, type CompileResult, type CompiledDefinition } from "@realentity/storm-shared";
+import { appAcronym, readAppSource, systemAppDefinition, systemAppOfAcronym, type CompileResult, type CompiledDefinition } from "@realentity/storm-shared";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { z } from "zod";
@@ -493,9 +493,16 @@ steps:
     // M4-T6: the hand-written pipelines in /examples stay valid.
     // M30: a pipeline of an App compiles against the App's definition in its file.
     const apps = exampleApps().map((source) => readAppSource(source));
+    it("has the examples of Storm's own Apps among them (M77-T2: examples/system)", () => {
+      expect(examplePipelineFiles()).toEqual(expect.arrayContaining(["daily-digest.yaml", "topic-replies.yaml", "topic-tidy.yaml", "topic-upkeep.yaml"]));
+    });
+
     it.each(examplePipelineFiles())("the example %s compiles", (file) => {
       const text = exampleYaml(file);
-      const app = apps.find((a) => /^app: (.+)$/m.exec(text)?.[1]?.trim() === appAcronym(a));
+      const named = /^app: (.+)$/m.exec(text)?.[1]?.trim() ?? "";
+      // M77-T2: one of Storm's own Apps' compiles against its definition (no types).
+      const system = systemAppOfAcronym(named);
+      const app = system ? systemAppDefinition(system) : apps.find((a) => named === appAcronym(a));
       const result = ok(compiler.compileText(text, app ? { app } : {}));
       // M44: both reply pipelines sort by topic first, and gate the send.
       if (file === "recruiter-replies.yaml" || file === "topic-replies.yaml") {
