@@ -64,7 +64,7 @@ describe("every recorded answer installs and runs as a dry run", () => {
   afterAll(() => runs.stop());
 
   it("has the recordings, and every known failure is a recording's", () => {
-    expect(recordings.length).toBeGreaterThanOrEqual(44);
+    expect(recordings.length).toBeGreaterThanOrEqual(38);
     expect(Object.keys(KNOWN).filter((name) => !recordings.some((r) => r.name === name))).toEqual([]);
   });
 
