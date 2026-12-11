@@ -150,7 +150,7 @@ reads them back and `{ on: entity.changed }` starts it when one changes. The com
 against the App, so `{{item.salery}}` is refused when the pipeline is saved, not found out on a page.
 
 An App may also keep nothing (M77): `title:` alone is a small App, the home of a pipeline that connects to nothing (a
-new pipeline's editor offers "in a new App of its own"). Storm's own Apps (Topics, Site recipes, Daily digest) are named
+new pipeline's editor offers "in a new App of its own", and the builder saves a new pipeline that names no App so). Storm's own Apps (Topics, Site recipes, Daily digest) are named
 the same way (`app: topics`) and keep their data in Storm's own tables.
 
 ```yaml

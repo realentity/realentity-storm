@@ -45,6 +45,7 @@ describe("builder chat", () => {
     await db.client.appDraft.deleteMany();
     await db.client.run.deleteMany();
     await db.client.pipeline.deleteMany();
+    await db.client.app.deleteMany({ where: { kind: "USER" } });
     await db.client.$executeRaw`DELETE FROM pgboss.job`;
   });
 
@@ -153,11 +154,15 @@ describe("builder chat", () => {
     const saved = (await agent.post(`/api/builder/chats/${chat.chatId}/messages/${proposal.messageId}/save`).expect(200))
       .body as BuilderChatView;
     expect(saved.pipelineId).not.toBeNull();
-    expect(saved.pipelineName).toBe("Recruiter replies");
+    expect(saved.pipelineName).toBe("Recruiter replies · Recruiter replies");
     expect(lastProposal(saved).proposal).toMatchObject({ status: "saved", savedVersion: 1 });
     const version = await db.client.pipelineVersion.findFirstOrThrow({ where: { pipelineId: saved.pipelineId! } });
     expect(version).toMatchObject({ version: 1, builderChatId: chat.chatId });
     expect((version.definition as { steps: { id: string }[] }).steps.map((s) => s.id)).toContain("sendGate");
+    // M77-T3b: it names no App: it is saved in a small App of its own, named after it.
+    expect(proposal.proposal!.definition.app).toBeUndefined();
+    const app = await db.client.app.findFirstOrThrow({ where: { kind: "USER" }, include: { pipelines: true } });
+    expect(app).toMatchObject({ acronym: "recruiter_replies", pipelines: [expect.objectContaining({ pipelineId: saved.pipelineId })] });
     await agent.post(`/api/builder/chats/${chat.chatId}/messages/${proposal.messageId}/save`).expect(409);
   });
 
@@ -477,9 +482,31 @@ describe("builder chat", () => {
       expect.objectContaining({ chatId: chat.chatId, title: "I have an idea." }),
     ]);
 
+    // M77-T3b: its first dry run makes its App, with the draft; the save, of a text that names none, stays in it.
+    const made = (await agent.get(`/api/pipelines/${dry.run.pipelineId}`).expect(200)).body as PipelineDetailView;
+    expect(made.app).toMatchObject({ acronym: "recruiter_replies" });
+
     await agent.post(`/api/builder/chats/${chat.chatId}/messages/${messageId}/save`).expect(200);
     const detail = (await agent.get(`/api/pipelines/${dry.run.pipelineId}`).expect(200)).body as PipelineDetailView;
-    expect(detail).toMatchObject({ currentVersion: 1, hasDraft: false });
+    expect(detail).toMatchObject({ currentVersion: 1, hasDraft: false, app: made.app });
+    expect(await db.client.app.count({ where: { kind: "USER" } })).toBe(1);
+  });
+
+  it("M77-T3b: a new pipeline that names its App is dry-run and saved in it; one that names another App than its own is asked", async () => {
+    await agent.post("/api/apps").send({ source: "title: Notes\n" }).expect(201);
+    llm.answer(propose({ ...replies(), app: "notes" }), say("Done."));
+    const chat = await send((await briefedChat()).chatId, "Draft replies, in Notes");
+    const messageId = lastProposal(chat).messageId;
+    const dry = (await agent.post(`/api/builder/chats/${chat.chatId}/messages/${messageId}/dry-run`).expect(202)).body as BuilderDryRunResponse;
+    const made = (await agent.get(`/api/pipelines/${dry.run.pipelineId}`).expect(200)).body as PipelineDetailView;
+    expect(made.app).toMatchObject({ acronym: "notes" });
+    expect(await db.client.app.count({ where: { kind: "USER" } })).toBe(1);
+
+    // In its chat, a proposal naming another App isn't kept in its own: the save asks which.
+    await agent.post("/api/apps").send({ source: "title: Evening\n" }).expect(201);
+    llm.answer(propose({ ...replies("Reply in one line."), app: "evening" }, "Shorter", "recruiter_replies"), say("Done."));
+    const moved = await send(chat.chatId, "Shorter replies, in Evening");
+    await agent.post(`/api/builder/chats/${chat.chatId}/messages/${lastProposal(moved).messageId}/save`).expect(409);
   });
 
   it("chats are the user's own only; one turn at a time per chat", async () => {
