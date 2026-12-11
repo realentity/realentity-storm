@@ -32,6 +32,10 @@ describe("the migration to data by type id (M74-T5b1)", () => {
     const url = new URL(process.env.DATABASE_URL!);
     url.pathname = `/${name}`;
     db = createPrismaConnection({ connectionString: url.toString() });
+    // The database is dropped WITH (FORCE) at the end: a connection still open then is ended by the server, which is
+    // expected here, not an error of the suite (it failed the run once, CI on #231). Queries still reject as before.
+    db.pool.on("error", () => undefined);
+    db.pool.on("connect", (client) => client.on("error", () => undefined));
     const before = readdirSync(MIGRATIONS, { withFileTypes: true })
       .filter((d) => d.isDirectory() && d.name < THIS)
       .map((d) => d.name)

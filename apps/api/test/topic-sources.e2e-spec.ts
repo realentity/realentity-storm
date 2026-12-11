@@ -172,8 +172,9 @@ describe("topic sources", () => {
     const { topicId } = (await agent.post("/api/topics").send({ name: "Acme" }).expect(201)).body as TopicView;
     const add = (body: Record<string, unknown>) =>
       agent.post(`/api/topics/${topicId}/sources`).send({ kind: "MAILBOX", location: "", ...body });
-    await add({}).expect(400);
-    await add({ emailAccountId: "6f1c2b3a-0d4e-4f5a-8b6c-7d8e9f0a1b2c" }).expect(400);
+    // None chosen is refused by the request's schema; one that isn't the user's, by the service.
+    expect((await add({}).expect(400)).body).toMatchObject({ message: "Validation failed" });
+    expect((await add({ emailAccountId: "6f1c2b3a-0d4e-4f5a-8b6c-7d8e9f0a1b2c" }).expect(400)).body).toMatchObject({ message: "No such email account" });
     const account = (
       await agent
         .post("/api/email-accounts")

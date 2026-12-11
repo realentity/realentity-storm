@@ -55,9 +55,10 @@ export class TopicSourcesService {
     if (clash) throw new ConflictException("The topic has this source already");
     // M50-T16: one of the user's email accounts.
     if (request.kind === "MAILBOX") {
-      const account = await emailAccountResources.tryGet(this.prisma.client, { userId }, request.emailAccountId ?? "", {
-        select: { emailAccountId: true },
-      });
+      // The schema asks for one; without it there is nothing to look up (never a query by an empty id).
+      const account = request.emailAccountId
+        ? await emailAccountResources.tryGet(this.prisma.client, { userId }, request.emailAccountId, { select: { emailAccountId: true } })
+        : null;
       if (!account) throw new BadRequestException("No such email account");
     }
     if (request.kind === "DRIVE") {

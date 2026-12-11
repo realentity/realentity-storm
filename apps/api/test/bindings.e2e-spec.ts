@@ -146,6 +146,15 @@ describe("bindings", () => {
     await agent.put(`/api/apps/${app.appId}/bindings`).send({ github: { credentialId: "1b671a64-40d5-491e-99b0-da01e8a64ba1" } }).expect(400);
   });
 
+  it("never offers or fills a slot with a site's browser session, Storm's own credential", async () => {
+    // As the worker's session store names it (session.<host>), for the host the slot is for.
+    await credential("session.status.example.org", "STORAGE_STATE", ["status.example.org"]);
+    await agent.post("/api/apps").send({ source: OPS("Ops five") }).expect(201);
+    const pipeline = (await agent.post("/api/pipelines").send({ source: ISSUE("Ops five") }).expect(201)).body as PipelineDetailView;
+    const views = (await agent.get(`/api/pipelines/${pipeline.pipelineId}/bindings`).expect(200)).body as BindingView[];
+    expect(views.find((v) => v.slot === "status")).toMatchObject({ credential: null, fits: [] });
+  });
+
   // M50-T6, T13, T14, T15
   describe("what keeps slots filled", () => {
     const serverOps = readExamples(exampleFiles()).find((e) => e.id === "server-ops")!;
