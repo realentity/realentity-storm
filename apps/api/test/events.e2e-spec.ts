@@ -1,4 +1,4 @@
-import { createPrismaConnection, type PrismaConnection } from "@realentity/storm-db";
+import { createPrismaConnection, database, type PrismaConnection } from "@realentity/storm-db";
 import { publishEvent } from "@realentity/storm-queue";
 import { EVENTS_PATH, type AppEvent } from "@realentity/storm-shared";
 import { TestEnvironment } from "@realentity/storm-testing";
@@ -85,7 +85,7 @@ describe("live events (WebSocket)", () => {
     const runEvent: AppEvent = { type: "run", runId: "r-1", pipelineId: "p-1", status: "RUNNING" };
 
     // As the worker does it: another process, the same channel.
-    const execute = (sql: TemplateStringsArray, ...values: unknown[]) => db.client.$executeRaw(sql, ...values);
+    const execute = (channel: string, payload: string) => database.notify(db.client, channel, payload);
     await publishEvent(execute, "00000000-0000-4000-8000-000000000000", { type: "killSwitch", engaged: true });
     await publishEvent(execute, userId, runEvent);
     await eventually(() => expect(events).toEqual([runEvent]));

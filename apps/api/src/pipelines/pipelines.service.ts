@@ -448,7 +448,7 @@ export class PipelinesService {
       current: current ? versionView(current) : null,
       draft: draft ? versionView(draft) : null,
       versions: pipeline.versions.filter((v) => v.savedAt).map(versionSummary),
-      cost: await pipelineCost(this.prisma, pipelineId, (current?.definition as CompiledDefinition | undefined) ?? null),
+      cost: await pipelineCost(this.prisma, userId, pipelineId, (current?.definition as CompiledDefinition | undefined) ?? null),
     };
   }
 

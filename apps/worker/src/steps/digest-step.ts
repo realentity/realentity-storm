@@ -1,5 +1,5 @@
 import { shownPipeline } from "@realentity/storm-shared";
-import { llmSpendSince, PIPELINE_SHOWN, recipes as recipeResources, type PrismaClient } from "@realentity/storm-db";
+import { PIPELINE_SHOWN, recipes as recipeResources, runs as runReports, type PrismaClient } from "@realentity/storm-db";
 import { type StepContext, type StepExecutor } from "../runner/step-executor";
 import { RunControls } from "../runner/run-controls";
 
@@ -119,7 +119,7 @@ export class DigestStep implements StepExecutor {
     if (broken.length > 0) lines.push(`Broken recipes: ${broken.join(", ")} (Recipes page)`);
 
     const [window, month] = await Promise.all([
-      llmSpendSince(this.prisma, userId, since),
+      runReports.spentSince(this.prisma, { userId }, since),
       new RunControls(this.prisma).monthlySpendUsd(userId, now),
     ]);
     lines.push(`LLM: $${window.toFixed(4)} (this month $${month.toFixed(2)})`);

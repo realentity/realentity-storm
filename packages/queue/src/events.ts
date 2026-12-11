@@ -10,16 +10,16 @@ export interface UserEvent {
   event: AppEvent;
 }
 
-/** Runs one SQL statement; Prisma's $executeRaw (tagged) fits. */
-export type SqlExecutor = (strings: TemplateStringsArray, ...values: unknown[]) => Promise<unknown>;
+/** Sends a notification on a channel (pg_notify); `database.notify` of @realentity/storm-db fits (M74-T9d). */
+export type Notifier = (channel: string, payload: string) => Promise<unknown>;
 
 /**
  * Publishes an event with pg_notify. Events are hints for the web app to refresh, so a failed publish is logged by
  * the caller and never fails the work that caused it.
  */
-export async function publishEvent(execute: SqlExecutor, userId: string, event: AppEvent): Promise<void> {
+export async function publishEvent(notify: Notifier, userId: string, event: AppEvent): Promise<void> {
   const payload = JSON.stringify({ userId, event } satisfies UserEvent);
-  await execute`SELECT pg_notify(${EVENTS_CHANNEL}, ${payload})`;
+  await notify(EVENTS_CHANNEL, payload);
 }
 
 export interface EventListenerOptions {

@@ -237,6 +237,14 @@ export const pipelines = {
     await db.pipeline.delete({ where: { pipelineId } });
   },
 
+  /**
+   * M74-T9d: in a transaction, the user's pipeline (by its id) locked until it ends, against another save of it (its
+   * row, FOR NO KEY UPDATE: what only refers to it doesn't wait). Another user's, or none, locks nothing.
+   */
+  async lock(db: Db, owner: UserOwner, pipelineId: string): Promise<void> {
+    await db.$queryRaw`SELECT 1 AS held FROM "Pipelines" WHERE "pipelineId" = ${pipelineId}::uuid AND "userId" = ${owner.userId}::uuid FOR NO KEY UPDATE`;
+  },
+
   versions: {
     /** A version of one of the owner's pipelines; or `StormNotFoundError`. */
     get: getVersion,

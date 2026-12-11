@@ -1,4 +1,4 @@
-import { llmCostSince, recipes as recipeResources, topicCostsSince, type PrismaClient } from "@realentity/storm-db";
+import { recipes as recipeResources, runs, type PrismaClient } from "@realentity/storm-db";
 import { defaultTimeZone, type TelegramMessage } from "@realentity/storm-shared";
 import { Logger } from "@nestjs/common";
 import { type RunControls } from "../runner/run-controls";
@@ -47,8 +47,8 @@ export class WeeklyReview {
     const [settings, month, costs, topics] = await Promise.all([
       this.prisma.userSetting.findUnique({ where: { userId } }),
       this.controls.monthlySpendUsd(userId, now),
-      llmCostSince(this.prisma, userId, since),
-      topicCostsSince(this.prisma, userId, since),
+      runs.spentBySourceSince(this.prisma, { userId }, since),
+      runs.topicCostsSince(this.prisma, { userId }, since),
     ]);
     const budget = this.controls.budgetOf(settings);
     if (budget !== undefined) {
