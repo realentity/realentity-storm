@@ -23,11 +23,13 @@ export function LauncherPage() {
           {pending === 1 ? "1 proposal waits" : `${pending} proposals wait`} for your decision in the Inbox
         </Link>
       )}
-      {apps.data.length === 0 ? (
+      {/* M77-T2b: Storm's own Apps are always there; the hint is about the user's. */}
+      {apps.data.every((app) => app.opens !== null) && (
         <Empty>
           No Apps yet. <Link to="/apps">Install one of the examples</Link> or make your own.
         </Empty>
-      ) : (
+      )}
+      {apps.data.length > 0 && (
         <div className="row row-cards" data-testid="launcher">
           {apps.data.map((app) => {
             const Icon = VIEW_ICON[app.icon] ?? VIEW_ICON.list;
@@ -61,7 +63,7 @@ export function LauncherPage() {
                       )}
                     </div>
                     <div className="text-secondary small">
-                      {app.pages.length === 0 ? "No pages" : app.pages.map((p) => p.label).join(" · ")}
+                      {app.opens ? app.description : app.pages.length === 0 ? "No pages" : app.pages.map((p) => p.label).join(" · ")}
                     </div>
                   </div>
                 </Link>

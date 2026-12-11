@@ -110,7 +110,8 @@ describe("app pages", () => {
   const keys = (view: AppListView) => view.rows.map((r) => r.key);
 
   it("puts each App on the launcher: its lists in the menu, those hidden from it left out, then the reports", async () => {
-    expect((await agent.get("/api/apps/menu").expect(200)).body as AppMenuItem[]).toEqual([
+    // M77-T2b: Storm's own are there too (system-apps.e2e-spec.ts); the user's open their first page.
+    expect(((await agent.get("/api/apps/menu").expect(200)).body as AppMenuItem[]).filter((app) => app.opens === null)).toEqual([
       {
         appId,
         name: "Bills",
@@ -123,12 +124,13 @@ describe("app pages", () => {
         nothingOn: false,
         pending: 0,
         pinned: false,
+        opens: null,
       },
     ]);
   });
 
   it("pins an App to the sidebar and takes it off; only an App of mine", async () => {
-    const pinned = async () => ((await agent.get("/api/apps/menu").expect(200)).body as AppMenuItem[])[0]?.pinned;
+    const pinned = async () => ((await agent.get("/api/apps/menu").expect(200)).body as AppMenuItem[]).find((app) => app.appId === appId)?.pinned;
     await agent.put(`/api/apps/${appId}/pinned`).send({ pinned: true }).expect(204);
     expect(await pinned()).toBe(true);
     await agent.put(`/api/apps/${appId}/pinned`).send({ pinned: false }).expect(204);

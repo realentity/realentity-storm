@@ -53,6 +53,8 @@ import {
   type ResolvedListPage,
   type ViewChart,
   type ViewRow,
+  SYSTEM_APP_KEYS,
+  SYSTEM_APPS,
 } from "@realentity/storm-shared";
 import { BadRequestException, Injectable, NotFoundException } from "@nestjs/common";
 import { PrismaService } from "../database/prisma.service";
@@ -74,7 +76,7 @@ export class AppPagesService {
   ) {}
 
   /**
-   * Every App for the launcher, by name: its lists that go in the menu (its types in the order they are written), then
+   * Every App for the launcher, by name (M77-T2b: Storm's own among them, each opening its own page): its lists that go in the menu (its types in the order they are written), then
    * its reports, whether anything of it runs by itself, and how many of its pipelines' proposals wait for a decision.
    */
   async menu(userId: string): Promise<AppMenuItem[]> {
@@ -84,10 +86,21 @@ export class AppPagesService {
       where: { userId, status: "PENDING_REVIEW" },
       select: { run: { select: { pipelineVersion: { select: { pipelineId: true } } } } },
     });
-    return saved.flatMap(({ app, version }) => {
+    const pendingOf = (own: readonly { pipelineId: string }[]) => {
+      const ids = new Set(own.map((p) => p.pipelineId));
+      return waiting.filter((w) => ids.has(w.run.pipelineVersion.pipelineId)).length;
+    };
+    // M77-T2b: Storm's own, opening their own pages.
+    const system: AppMenuItem[] = [];
+    for (const key of SYSTEM_APP_KEYS) {
+      const app = await appResources.system(this.prisma.client, { userId }, key);
+      const own = pipelines.get(app.appId) ?? [];
+      const { title, description, icon, page } = SYSTEM_APPS[key];
+      system.push({ appId: app.appId, name: title, icon, description, pages: [], nothingOn: nothingOn(own), pending: pendingOf(own), pinned: app.pinned, opens: page });
+    }
+    const users = saved.flatMap(({ app, version }) => {
       const definition = readAppSource(version.source);
       const own = pipelines.get(app.appId) ?? [];
-      const ids = new Set(own.map((p) => p.pipelineId));
       const page = (kind: AppMenuPage["kind"], p: { type: string; label: string; icon: AppMenuPage["icon"] }): AppMenuPage => ({
         kind,
         type: p.type,
@@ -108,11 +121,13 @@ export class AppPagesService {
             ...reportPagesOf(definition).map((p) => page("report", p)),
           ],
           nothingOn: nothingOn(own),
-          pending: waiting.filter((w) => ids.has(w.run.pipelineVersion.pipelineId)).length,
+          pending: pendingOf(own),
           pinned: app.pinned,
+          opens: null,
         },
       ];
     });
+    return [...users, ...system].sort((a, b) => a.name.localeCompare(b.name));
   }
 
   /** Pins an App to the sidebar, or takes it off. */

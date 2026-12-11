@@ -28,7 +28,7 @@ import { ThemeSwitch } from "../components/ThemeSwitch";
 import { useSession } from "../context/use-session";
 import { api } from "../lib/endpoints";
 import { useConnectionState } from "../lib/events";
-import { type LayoutContext } from "../lib/app-menu";
+import { systemAppAt, type LayoutContext } from "../lib/app-menu";
 import { failuresSeenAt, markFailuresSeen } from "../lib/failures-seen";
 import { useLoad } from "../lib/use-load";
 
@@ -71,7 +71,7 @@ export function AppLayout() {
     [pathname],
     (signal) => signal.type === "proposal",
   );
-  const openAppId = APP_PATH.exec(pathname)?.[1];
+  const openAppId = APP_PATH.exec(pathname)?.[1] ?? systemAppAt(apps.data ?? [], pathname)?.appId;
   // The Start menu: every App over the page that is open; Ctrl+K (⌘K) opens and closes it anywhere.
   const [startOpen, setStartOpen] = useState(false);
   useEffect(() => {

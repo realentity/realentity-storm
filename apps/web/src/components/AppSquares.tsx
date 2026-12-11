@@ -7,11 +7,15 @@ import { VIEW_ICON } from "../lib/view";
 /** While there are no more than this many Apps, all of them are squares; past it, only the pinned ones. */
 export const SQUARES_UNPINNED = 8;
 
-/** The Apps in the sidebar: the pinned ones, or every App while there are few and none is pinned. */
+/**
+ * The Apps in the sidebar: the pinned ones, or every App of the user's while there are few and none is pinned (M77-T2b:
+ * Storm's own only when pinned; the sidebar's Settings has their pages).
+ */
 export function squaresOf(apps: readonly AppMenuItem[]): AppMenuItem[] {
   const pinned = apps.filter((a) => a.pinned);
   if (pinned.length > 0) return pinned;
-  return apps.length <= SQUARES_UNPINNED ? [...apps] : [];
+  const users = apps.filter((a) => a.opens === null);
+  return users.length <= SQUARES_UNPINNED ? users : [];
 }
 
 /**

@@ -38,8 +38,12 @@ import {
   isAcronym,
   readAppSource,
   setAppProperty,
+  isSystemAppKey,
+  SYSTEM_APPS,
   systemAppDefinition,
   systemAppOfAcronym,
+  type SystemAppKey,
+  type SystemAppView,
   type AddFieldRequest,
   type AppCheckRequest,
   type AppCheckView,
@@ -486,9 +490,9 @@ export class AppsService {
     }
   }
 
-  /** The user's own Apps, by name. Storm's own (M77) aren't among them: they have no text to show. */
+  /** The user's Apps, by name, Storm's own (M77-T2b) among them: no text, no version, no types; theirs is their page. */
   async list(userId: string): Promise<AppSummaryView[]> {
-    const apps = await appResources.list(this.prisma.client, { userId }, { where: { kind: "USER" }, orderBy: { name: "asc" } });
+    const apps = await appResources.list(this.prisma.client, { userId }, { orderBy: { name: "asc" } });
     const pipelines = await pipelinesByApp(this.prisma.client, userId);
     const versions = await appResources.versions.list(this.prisma.client, { userId }, {
       where: { appVersionId: { in: apps.flatMap((a) => (a.currentVersionId ? [a.currentVersionId] : [])) } },
@@ -497,11 +501,12 @@ export class AppsService {
     return apps.map((app) => {
       const version = versions.find((v) => v.appVersionId === app.currentVersionId);
       const definition = version ? readAppSource(version.source) : undefined;
+      const system = app.systemKey && isSystemAppKey(app.systemKey) ? app.systemKey : null;
       return {
         appId: app.appId,
         name: app.name,
         acronym: app.acronym,
-        icon: definition?.icon ?? "list",
+        icon: system ? SYSTEM_APPS[system].icon : (definition?.icon ?? "list"),
         version: version?.version ?? null,
         types: Object.keys(definition?.types ?? {}).map((name) => ({
           name,
@@ -509,8 +514,16 @@ export class AppsService {
         })),
         pipelines: pipelines.get(app.appId) ?? [],
         example: (app.example as { id?: string } | null)?.id ?? null,
+        system,
       };
     });
+  }
+
+  /** M77-T2b: one of Storm's own Apps, for its page, with its pipelines; made if the user hasn't got it. */
+  async system(userId: string, key: SystemAppKey): Promise<SystemAppView> {
+    const app = await appResources.system(this.prisma.client, { userId }, key);
+    const { title, description, icon } = SYSTEM_APPS[key];
+    return { appId: app.appId, key, title, description, icon, pipelines: (await pipelinesByApp(this.prisma.client, userId)).get(app.appId) ?? [] };
   }
 
   async get(userId: string, appId: string): Promise<AppDetailView> {

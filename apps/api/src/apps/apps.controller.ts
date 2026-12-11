@@ -28,8 +28,10 @@ import {
   type RunDataActionRequest,
   type DataActionPreview,
   type SaveAppRequest,
+  isSystemAppKey,
+  type SystemAppView,
 } from "@realentity/storm-shared";
-import { Body, Controller, Delete, Get, HttpCode, Param, ParseUUIDPipe, Post, Put, Query } from "@nestjs/common";
+import { Body, Controller, Delete, Get, HttpCode, NotFoundException, Param, ParseUUIDPipe, Post, Put, Query } from "@nestjs/common";
 import { CurrentUser, type AuthenticatedUser } from "../auth/public.decorator";
 import { ZodBodyPipe } from "../common/zod-body.pipe";
 import { AppDataActionsService } from "./app-data-actions.service";
@@ -111,6 +113,13 @@ export class AppsController {
   @Post("draft-type/sample")
   draftTypeFromSample(@Body(new ZodBodyPipe(DraftTypeSampleRequestSchema)) body: DraftTypeSampleRequest): DraftTypeView {
     return this.apps.draftTypeFromSample(body.sample);
+  }
+
+  /** M77-T2b: one of Storm's own Apps (`topics`, `site_recipes`, `daily_digest`), for its page. */
+  @Get("system/:key")
+  system(@CurrentUser() user: AuthenticatedUser, @Param("key") key: string): Promise<SystemAppView> {
+    if (!isSystemAppKey(key)) throw new NotFoundException(`Storm has no App "${key}" of its own`);
+    return this.apps.system(user.userId, key);
   }
 
   /** M37-T4: how the App and its pipelines connect. */
