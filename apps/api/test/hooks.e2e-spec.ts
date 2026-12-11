@@ -13,6 +13,7 @@ import { TELEGRAM_FETCH } from "../src/telegram/telegram-notices";
 import { propose, say, ScriptedChat, statePlan } from "./support/scripted-chat";
 import { freeName } from "./support/names";
 import { createTestApp, withTelegram, type TestApp } from "./support/test-app";
+import { inApp, inItsApp } from "./support/in-app";
 
 const TEST_STEPS: StepDefinition[] = [
   {
@@ -95,6 +96,8 @@ describe("M12: the Storm bot and webhooks", () => {
     await db.client.builderChat.deleteMany();
     await db.client.run.deleteMany();
     await db.client.pipeline.deleteMany();
+    // M77-T3c1: the small Apps its pipelines were saved in.
+    await db.client.app.deleteMany({ where: { kind: "USER" } });
     await db.client.userSetting.deleteMany();
     await db.client.$executeRaw`DELETE FROM pgboss.job`;
   });
@@ -135,7 +138,7 @@ describe("M12: the Storm bot and webhooks", () => {
     const pipeline = (
       await agent
         .post("/api/pipelines")
-        .send({ source: await freeName(db, source) })
+        .send(inApp(await freeName(db, source)))
         .expect(201)
     ).body as PipelineDetailView;
     if (enabled) await agent.patch(`/api/pipelines/${pipeline.pipelineId}`).send({ enabled: true }).expect(200);
@@ -820,12 +823,12 @@ steps:
       const third = await createPipeline(THING("third", "Third thing"), true);
       await agent
         .post(`/api/pipelines/${third.pipelineId}/versions`)
-        .send({ source: THING("thing", "Third thing") })
+        .send(inItsApp(third, THING("thing", "Third thing")))
         .expect(409);
 
       const own = await agent
         .post("/api/pipelines")
-        .send({ source: THING("inbox", "Inbox thing") })
+        .send(inApp(THING("inbox", "Inbox thing")))
         .expect(400);
       expect(JSON.stringify(own.body)).toContain("that is one of the Storm bot's own commands");
     });

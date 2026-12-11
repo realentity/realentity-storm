@@ -8,6 +8,7 @@ import { type SavePointPipeline } from "../src/apps/save-points";
 import { PrismaService } from "../src/database/prisma.service";
 import { holding, waiting } from "./support/holding";
 import { createTestApp, type TestApp } from "./support/test-app";
+import { inApp } from "./support/in-app";
 
 const YEAR = "      year: { type: number }\n";
 const MORE = `${YEAR}      author: { type: text }\n`;
@@ -61,7 +62,7 @@ describe("save points", () => {
   const sent = (call: request.Test): Promise<request.Response> => call.then((response) => response);
   const newApp = async (name: string) => ((await agent.post("/api/apps").send({ source: appSource(name) }).expect(201)).body as AppDetailView).appId;
   const newPipeline = async (name: string, app: string | null) =>
-    ((await agent.post("/api/pipelines").send({ source: pipelineSource(name, app) }).expect(201)).body as PipelineDetailView).pipelineId;
+    ((await agent.post("/api/pipelines").send(inApp(pipelineSource(name, app))).expect(201)).body as PipelineDetailView).pipelineId;
   /** `app`: its App as chosen, by id (M72-T10: moved only when the user says so). */
   const addVersion = (pipelineId: string, source: string, app?: string | null) =>
     agent.post(`/api/pipelines/${pipelineId}/versions`).send({ source, ...(app !== undefined ? { bindings: { app } } : {}) });
@@ -115,7 +116,7 @@ describe("save points", () => {
     // Deleted with its versions, and still named.
     expect(await points()).toEqual(["1", "1, Feed deleted", "1, Feed deleted", "2, Feed deleted", "2, News deleted", "3, News deleted"]);
     await agent.delete(`/api/apps/${appId}`).expect(204);
-    expect(await db.client.appSavePoint.count()).toBe(0);
+    expect(await db.client.appSavePoint.count({ where: { appId } })).toBe(0);
   });
 
   it("the draft that was dry-run is in it once it is saved, not before", async () => {
@@ -177,36 +178,37 @@ describe("save points", () => {
     expect(await points()).toEqual(["2, Feed 3, Same 1", "2, Feed 3, New 1, Same 1"]);
   });
 
-  it("a pipeline that moves to another App, or out of any, adds one to each App", async () => {
+  it("a pipeline that moves to another App adds one to each App; out of any, it is refused (M77)", async () => {
     const films = await newApp("Films");
     const feed = await newPipeline("Feed", "Books");
     await addVersion(feed, pipelineSource("Feed", "Films"), films).expect(201);
     expect(await points()).toEqual(["1", "1, Feed 1", "1"]);
     expect(await points(films)).toEqual(["1", "1, Feed 2"]);
-    await addVersion(feed, pipelineSource("Feed", null), null).expect(201);
-    expect(await points()).toHaveLength(3);
-    expect(await points(films)).toEqual(["1", "1, Feed 2", "1"]);
+    await addVersion(feed, pipelineSource("Feed", null), null).expect(400);
+    expect(await points()).toEqual(["1", "1, Feed 1", "1"]);
+    expect(await points(films)).toEqual(["1", "1, Feed 2"]);
 
     // Both as they were before the move, for Apps saved before there were any.
     await addVersion(feed, pipelineSource("Feed", "Books"), appId).expect(201);
     await asBefore();
     await addVersion(feed, pipelineSource("Feed", "Films"), films).expect(201);
-    expect(await points()).toEqual(["1, Feed 4", "1"]);
-    expect(await points(films)).toEqual(["1", "1, Feed 5"]);
+    expect(await points()).toEqual(["1, Feed 3", "1"]);
+    expect(await points(films)).toEqual(["1", "1, Feed 4"]);
   });
 
-  it("two pipelines of an App saved at once are both in the last one; one outside it doesn't wait", async () => {
+  it("two pipelines of an App saved at once are both in the last one; one of another App doesn't wait", async () => {
+    await newApp("Films");
     const feed = await newPipeline("Feed", "Books");
     const news = await newPipeline("News", "Books");
-    const alone = await newPipeline("Alone", null);
+    const alone = await newPipeline("Alone", "Films");
     const save = await holding(db.client, (tx) => lockAppAlone(tx, appId, 5_000));
     const saves = [
       sent(addVersion(feed, pipelineSource("Feed", "Books", "Second"))),
       sent(addVersion(news, pipelineSource("News", "Books", "Second"))),
-      sent(agent.post("/api/pipelines").send({ source: pipelineSource("New", "Books") })),
+      sent(agent.post("/api/pipelines").send(inApp(pipelineSource("New", "Books")))),
     ];
     await waiting(db.client, 3);
-    await addVersion(alone, pipelineSource("Alone", null, "Second")).expect(201);
+    await addVersion(alone, pipelineSource("Alone", "Films", "Second")).expect(201);
     await save.letGo();
     expect((await Promise.all(saves)).map((r) => r.status)).toEqual([201, 201, 201]);
     const all = await points();
@@ -224,7 +226,7 @@ describe("save points", () => {
     });
     const saves = [
       sent(addVersion(feed, pipelineSource("Feed", "Books", "Second"))),
-      sent(agent.post("/api/pipelines").send({ source: pipelineSource("New", "Books") })),
+      sent(agent.post("/api/pipelines").send(inApp(pipelineSource("New", "Books")))),
     ];
     await waiting(db.client, 2);
     await save.letGo();
@@ -235,8 +237,9 @@ describe("save points", () => {
     expect(await db.client.pipelineVersion.count()).toBe(1);
   });
 
-  it("of two saves of a pipeline at once, in an App or not, the second is refused", async () => {
-    for (const [name, app] of [["Feed", "Books"], ["Alone", null]] as const) {
+  it("of two saves of a pipeline at once, in this App or another, the second is refused", async () => {
+    await newApp("Films");
+    for (const [name, app] of [["Feed", "Books"], ["Alone", "Films"]] as const) {
       const pipelineId = await newPipeline(name, app);
       const save = await holding(db.client, (tx) => lockPipeline(tx, userId, pipelineId, 5_000));
       const saves = ["Second", "Third"].map((text) => sent(addVersion(pipelineId, pipelineSource(name, app, text))));

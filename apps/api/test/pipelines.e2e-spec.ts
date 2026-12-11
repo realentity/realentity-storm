@@ -4,6 +4,7 @@ import { randomUUID } from "node:crypto";
 import type request from "supertest";
 import { createTestApp, type TestApp } from "./support/test-app";
 import { saveRow } from "./support/type-ids";
+import { inApp, inItsApp } from "./support/in-app";
 
 const V1 = `
 title: Morning digest
@@ -33,6 +34,8 @@ describe("pipelines", () => {
   afterAll(async () => {
     await db.client.run.deleteMany();
     await db.client.pipeline.deleteMany();
+    // M77-T3c1: the small Apps its pipelines were saved in.
+    await db.client.app.deleteMany({ where: { kind: "USER" } });
     await db.client.$executeRaw`DELETE FROM pgboss.job`;
     await db.close();
     await api.close();
@@ -55,13 +58,13 @@ describe("pipelines", () => {
   });
 
   it("refuses to save a source that doesn't compile", async () => {
-    const response = await agent.post("/api/pipelines").send({ source: "title: x\nsteps: []" }).expect(400);
+    const response = await agent.post("/api/pipelines").send(inApp("title: x\nsteps: []")).expect(400);
     expect(response.body).toMatchObject({ message: "The pipeline doesn't compile" });
   });
 
   // M3-E4 (api part)
   it("saves v1, then v2 with a change summary and a diff in preview", async () => {
-    const created = (await agent.post("/api/pipelines").send({ source: V1 }).expect(201)).body as PipelineDetailView;
+    const created = (await agent.post("/api/pipelines").send(inApp(V1)).expect(201)).body as PipelineDetailView;
     expect(created).toMatchObject({
       name: "Morning digest",
       enabled: false,
@@ -69,7 +72,7 @@ describe("pipelines", () => {
       versions: [{ version: 1, changeSummary: null }],
     });
 
-    const preview = (await agent.post("/api/pipelines/compile").send({ source: V2, pipelineId: created.pipelineId }).expect(200))
+    const preview = (await agent.post("/api/pipelines/compile").send(inItsApp(created, V2, { pipelineId: created.pipelineId })).expect(200))
       .body as CompilePipelineResponse;
     expect(preview.diff?.changes).toEqual([
       expect.objectContaining({
@@ -80,7 +83,7 @@ describe("pipelines", () => {
       }),
     ]);
 
-    const updated = (await agent.post(`/api/pipelines/${created.pipelineId}/versions`).send({ source: V2 }).expect(201))
+    const updated = (await agent.post(`/api/pipelines/${created.pipelineId}/versions`).send(inItsApp(created, V2)).expect(201))
       .body as PipelineDetailView;
     expect(updated.currentVersion).toBe(2);
     expect(updated.versions.map((v) => v.version)).toEqual([2, 1]);
@@ -89,7 +92,7 @@ describe("pipelines", () => {
     const v1 = (await agent.get(`/api/pipelines/${created.pipelineId}/versions/1`).expect(200)).body as PipelineVersionView;
     expect(v1.definition.steps[0]?.with).toEqual({ instruction: "Summarize my day" });
 
-    await agent.post(`/api/pipelines/${created.pipelineId}/versions`).send({ source: V2 }).expect(422);
+    await agent.post(`/api/pipelines/${created.pipelineId}/versions`).send(inItsApp(created, V2)).expect(422);
     const list = (await agent.get("/api/pipelines").expect(200)).body as { name: string; currentVersion: number }[];
     expect(list).toEqual([expect.objectContaining({ name: "Morning digest", currentVersion: 2 })]);
   });
@@ -98,7 +101,7 @@ describe("pipelines", () => {
     const created = (
       await agent
         .post("/api/pipelines")
-        .send({ source: V1.replace("Morning digest", "Stored") })
+        .send(inApp(V1.replace("Morning digest", "Stored")))
         .expect(201)
     ).body as PipelineDetailView;
     const row = await db.client.pipelineVersion.findFirstOrThrow({ where: { pipelineId: created.pipelineId } });
@@ -134,11 +137,17 @@ describe("pipelines", () => {
     afterEach(async () => {
       await db.client.run.deleteMany();
       await db.client.pipeline.deleteMany();
+      // M77-T3c1: the small Apps its pipelines were saved in.
+      await db.client.app.deleteMany({ where: { kind: "USER" } });
       await db.client.userSetting.deleteMany();
     });
 
-    const dryRun = async (source: string, pipelineId?: string) =>
-      (await agent.post("/api/pipelines/dry-run").send({ source, pipelineId }).expect(202)).body as DryRunPipelineResponse;
+    // M77-T3c1: a new one in a new App of its own; one there, in the App it is in.
+    const dryRun = async (source: string, pipelineId?: string) => {
+      const held = pipelineId ? ((await agent.get(`/api/pipelines/${pipelineId}`).expect(200)).body as PipelineDetailView) : null;
+      const body = held ? inItsApp(held, source, { pipelineId }) : inApp(source);
+      return (await agent.post("/api/pipelines/dry-run").send(body).expect(202)).body as DryRunPipelineResponse;
+    };
     const runsOf = async (pipelineId: string) =>
       ((await agent.get(`/api/runs?pipelineId=${pipelineId}`).expect(200)).body as RunSummaryView[]).map((r) => [r.version, r.dryRun]);
 
@@ -187,7 +196,7 @@ steps:
         expect(await triggerOf(run.runId)).toMatchObject({ app: "Trips", type: "trip", key: "Lisbon", item: { destination: "Lisbon", notes: "window seat" }, by: "me" });
 
         // Its last real run's event comes first.
-        const saved = (await agent.post("/api/pipelines").send({ source: changed.replace("On a trip", "On a trip, saved") }).expect(201)).body as PipelineDetailView;
+        const saved = (await agent.post("/api/pipelines").send(inApp(changed.replace("On a trip", "On a trip, saved"))).expect(201)).body as PipelineDetailView;
         const event = { app: "Trips", type: "trip", key: "Porto", item: { name: "Porto", destination: "Porto" }, before: null, changed: ["destination"], by: "pipeline", stage: null };
         const { userId } = await db.client.pipeline.findUniqueOrThrow({ where: { pipelineId: saved.pipelineId } });
         await db.client.run.create({ data: { userId, pipelineVersionId: saved.current!.pipelineVersionId, trigger: "event", status: "DONE", triggerData: event } });
@@ -196,7 +205,7 @@ steps:
 
         // flow.later: the data a start was scheduled with.
         const later = ["title: Trip briefing", "trigger: { on: flow.later }", "steps:", '  - { id: tell, type: notify.telegram, with: { text: "{{trigger.data}}" } }'].join("\n");
-        const briefing = (await agent.post("/api/pipelines").send({ source: later }).expect(201)).body as PipelineDetailView;
+        const briefing = (await agent.post("/api/pipelines").send(inApp(later)).expect(201)).body as PipelineDetailView;
         await db.client.scheduledStart.create({ data: { userId, pipelineId: briefing.pipelineId, key: "Lisbon", data: { trip: { destination: "Lisbon" } }, fireAt: new Date("2026-12-01T09:00:00Z") } });
         const brief = (await agent.post(`/api/pipelines/${briefing.pipelineId}/runs`).send({ dryRun: true }).expect(202)).body as { runId: string };
         expect(await triggerOf(brief.runId)).toEqual({ data: { trip: { destination: "Lisbon" } }, key: "Lisbon", scheduledAt: "2026-12-01T09:00:00.000Z", scheduledByRunId: null });
@@ -217,7 +226,7 @@ steps:
       await agent.post(`/api/pipelines/${pipeline.pipelineId}/runs`).send({}).expect(404);
       await agent.get(`/api/pipelines/${pipeline.pipelineId}/versions/1`).expect(404);
 
-      const saved = (await agent.post(`/api/pipelines/${pipeline.pipelineId}/versions`).send({ source: V1 }).expect(201))
+      const saved = (await agent.post(`/api/pipelines/${pipeline.pipelineId}/versions`).send(inItsApp(pipeline, V1)).expect(201))
         .body as PipelineDetailView;
       expect(saved).toMatchObject({ currentVersion: 1, hasDraft: false, draft: null, versions: [{ version: 1 }] });
       expect(saved.current?.pipelineVersionId).toBe(pipeline.draft?.pipelineVersionId);
@@ -227,7 +236,7 @@ steps:
     });
 
     it("an edit: a new dry run replaces the draft and its runs; saving another source drops the draft", async () => {
-      const created = (await agent.post("/api/pipelines").send({ source: V1 }).expect(201)).body as PipelineDetailView;
+      const created = (await agent.post("/api/pipelines").send(inApp(V1)).expect(201)).body as PipelineDetailView;
       const first = await dryRun(V2, created.pipelineId);
       expect(first.pipeline).toMatchObject({ currentVersion: 1, hasDraft: true, draft: { version: 2 } });
       expect(first.pipeline.draft?.changeSummary).toMatch(/^step summary: with\.instruction/);
@@ -238,7 +247,7 @@ steps:
       expect(await db.client.run.count({ where: { runId: first.run.runId } })).toBe(0);
 
       // Saving V2 (not the V3 draft): the draft and its dry run go; V2 is saved as v2.
-      const saved = (await agent.post(`/api/pipelines/${created.pipelineId}/versions`).send({ source: V2 }).expect(201))
+      const saved = (await agent.post(`/api/pipelines/${created.pipelineId}/versions`).send(inItsApp(created, V2)).expect(201))
         .body as PipelineDetailView;
       expect(saved).toMatchObject({ currentVersion: 2, draft: null });
       expect(saved.current?.definition.steps[0]?.with).toEqual({ instruction: "Summarize my day in 3 bullets" });
@@ -252,7 +261,7 @@ steps:
       await agent.delete(`/api/pipelines/${fresh.pipeline.pipelineId}/draft`).expect(204);
       await agent.get(`/api/pipelines/${fresh.pipeline.pipelineId}`).expect(404);
 
-      const created = (await agent.post("/api/pipelines").send({ source: V1 }).expect(201)).body as PipelineDetailView;
+      const created = (await agent.post("/api/pipelines").send(inApp(V1)).expect(201)).body as PipelineDetailView;
       await dryRun(V2, created.pipelineId);
       await agent.delete(`/api/pipelines/${created.pipelineId}/draft`).expect(204);
       const kept = (await agent.get(`/api/pipelines/${created.pipelineId}`).expect(200)).body as PipelineDetailView;
@@ -262,17 +271,17 @@ steps:
 
     it("refuses a dry run while the kill switch is on, or of a source that doesn't compile", async () => {
       await agent.put("/api/kill-switch").send({ engaged: true }).expect(200);
-      await agent.post("/api/pipelines/dry-run").send({ source: V1 }).expect(409);
+      await agent.post("/api/pipelines/dry-run").send(inApp(V1)).expect(409);
       await agent.put("/api/kill-switch").send({ engaged: false }).expect(200);
-      await agent.post("/api/pipelines/dry-run").send({ source: "title: x\nsteps: []" }).expect(400);
+      await agent.post("/api/pipelines/dry-run").send(inApp("title: x\nsteps: []")).expect(400);
       expect(await db.client.pipeline.count()).toBe(0);
     });
 
     // M37-T3: try up to a step: a dry run that names one of its steps
     it("a dry run tried up to a step keeps the step; a step it doesn't have is refused", async () => {
-      await agent.post("/api/pipelines/dry-run").send({ source: V1, stopAfter: "nowhere" }).expect(400);
+      await agent.post("/api/pipelines/dry-run").send(inApp(V1, { stopAfter: "nowhere" })).expect(400);
       expect(await db.client.pipeline.count()).toBe(0);
-      const first = (await agent.post("/api/pipelines/dry-run").send({ source: V1, stopAfter: "summary" }).expect(202))
+      const first = (await agent.post("/api/pipelines/dry-run").send(inApp(V1, { stopAfter: "summary" })).expect(202))
         .body as DryRunPipelineResponse;
       expect(first.run).toMatchObject({ dryRun: true, stopAfter: "summary" });
       const whole = await dryRun(V1, first.pipeline.pipelineId);
@@ -284,8 +293,9 @@ steps:
     const other = await db.client.user.create({ data: { email: `other-${randomUUID()}@storm.test` } });
     const theirs = await db.client.pipeline.create({ data: { userId: other.userId, name: "Theirs", acronym: acronymFromTitle("Theirs")! } });
     await agent.get(`/api/pipelines/${theirs.pipelineId}`).expect(404);
-    await agent.post(`/api/pipelines/${theirs.pipelineId}/versions`).send({ source: V1 }).expect(404);
-    await agent.post("/api/pipelines/dry-run").send({ source: V1, pipelineId: theirs.pipelineId }).expect(404);
+    // M77-T3c1: a text that holds (it names an App of the user's): refused as not theirs.
+    await agent.post(`/api/pipelines/${theirs.pipelineId}/versions`).send({ source: `app: daily_digest\n${V1}` }).expect(404);
+    await agent.post("/api/pipelines/dry-run").send({ source: `app: daily_digest\n${V1}`, pipelineId: theirs.pipelineId }).expect(404);
     await agent.delete(`/api/pipelines/${theirs.pipelineId}/draft`).expect(404);
     await agent.post("/api/pipelines/compile").send({ source: V1, pipelineId: theirs.pipelineId }).expect(200);
     const list = (await agent.get("/api/pipelines").expect(200)).body as { name: string }[];
@@ -298,7 +308,7 @@ steps:
     const created = (
       await agent
         .post("/api/pipelines")
-        .send({ source: V1.replace("Morning digest", "Auto digest") })
+        .send(inApp(V1.replace("Morning digest", "Auto digest")))
         .expect(201)
     ).body as PipelineDetailView;
     expect(created.autoApprove).toBe(false);
@@ -312,7 +322,7 @@ steps:
     const v2 = (
       await agent
         .post(`/api/pipelines/${created.pipelineId}/versions`)
-        .send({ source: V2.replace("Morning digest", "Auto digest") })
+        .send(inItsApp(created, V2.replace("Morning digest", "Auto digest")))
         .expect(201)
     ).body as PipelineDetailView;
     expect(v2.autoApprove).toBe(false);

@@ -4,6 +4,7 @@ import { type AppDetailView, type AppEntityView, type CompiledDefinition, type P
 import type request from "supertest";
 import { createTestApp, type TestApp } from "./support/test-app";
 import { createRow, fieldIdOf, itemKey, readRow, stateIdOf, typeIdOf, updateRow } from "./support/type-ids";
+import { inApp, inItsApp } from "./support/in-app";
 
 const APP = `
 title: Job Search
@@ -158,8 +159,8 @@ describe("entity actions", () => {
   });
 
   it("an entity's button starts its pipeline with the entity, only while `when` holds; a list's starts a manual run", async () => {
-    const submit = (await agent.post("/api/pipelines").send({ source: SUBMIT }).expect(201)).body as PipelineDetailView;
-    const plain = (await agent.post("/api/pipelines").send({ source: PLAIN }).expect(201)).body as PipelineDetailView;
+    const submit = (await agent.post("/api/pipelines").send(inApp(SUBMIT)).expect(201)).body as PipelineDetailView;
+    const plain = (await agent.post("/api/pipelines").send(inApp(PLAIN)).expect(201)).body as PipelineDetailView;
     // M72-T10: saved after the App, they are chosen for its buttons.
     const pipelines = { job_submit: submit.pipelineId, plain: plain.pipelineId };
     await agent.put(`/api/apps/${appId}`).send({ source: APP, bindings: { pipelines } }).expect(200);
@@ -191,8 +192,8 @@ describe("entity actions", () => {
   // M74-T5c: a pipeline's version holds the App's types it names by id, with all their fields' and states' ids; a
   // button starts it only while they are still those.
   it("a version holds its types by id; a button refuses one with a field removed and made again since", async () => {
-    const submit = (await agent.post("/api/pipelines").send({ source: SUBMIT }).expect(201)).body as PipelineDetailView;
-    const plain = (await agent.post("/api/pipelines").send({ source: PLAIN }).expect(201)).body as PipelineDetailView;
+    const submit = (await agent.post("/api/pipelines").send(inApp(SUBMIT)).expect(201)).body as PipelineDetailView;
+    const plain = (await agent.post("/api/pipelines").send(inApp(PLAIN)).expect(201)).body as PipelineDetailView;
     const bindings = { pipelines: { job_submit: submit.pipelineId, plain: plain.pipelineId } };
     await agent.put(`/api/apps/${appId}`).send({ source: APP, bindings }).expect(200);
     const held = async (pipelineId = submit.pipelineId) => {
@@ -225,7 +226,7 @@ describe("entity actions", () => {
     expect(await db.client.run.count()).toBe(0);
 
     // Saved again, it holds the ones there are now, and starts.
-    await agent.post(`/api/pipelines/${submit.pipelineId}/versions`).send({ source: SUBMIT.replace("Apply to", "Apply now to") }).expect(201);
+    await agent.post(`/api/pipelines/${submit.pipelineId}/versions`).send(inItsApp(submit, SUBMIT.replace("Apply to", "Apply now to"))).expect(201);
     expect(await held()).toEqual(await ids());
     await agent.post(`/api/apps/${appId}/actions/job/0`).send({ key: url }).expect(202);
   });

@@ -2,6 +2,7 @@ import { createPrismaConnection, type PrismaConnection } from "@realentity/storm
 import { type AppDetailView, type CompilePipelineResponse, type PipelineDetailView } from "@realentity/storm-shared";
 import type request from "supertest";
 import { createTestApp, type TestApp } from "./support/test-app";
+import { inApp, inItsApp } from "./support/in-app";
 
 const app = (title: string, acronym?: string) => ({
   title,
@@ -52,7 +53,7 @@ describe("titles and acronyms of Apps and pipelines (M74)", () => {
     (
       await agent
         .post("/api/pipelines")
-        .send({ source: JSON.stringify(definition) })
+        .send(inApp(JSON.stringify(definition)))
         .expect(201)
     ).body as PipelineDetailView;
 
@@ -127,7 +128,7 @@ describe("titles and acronyms of Apps and pipelines (M74)", () => {
       await newPipeline(feed("Book feed"));
       const refused = await agent
         .post("/api/pipelines")
-        .send({ source: JSON.stringify(feed("Other", { acronym: "book_feed" })) })
+        .send(inApp(JSON.stringify(feed("Other", { acronym: "book_feed" }))))
         .expect(409);
       expect((refused.body as { message: string }).message).toContain('"book_feed" is taken');
       expect(await db.client.pipeline.count()).toBe(1);
@@ -138,13 +139,13 @@ describe("titles and acronyms of Apps and pipelines (M74)", () => {
       const kept = (
         await agent
           .post(`/api/pipelines/${made.pipelineId}/versions`)
-          .send({ source: JSON.stringify(feed("Books, new")) })
+          .send(inItsApp(made, JSON.stringify(feed("Books, new"))))
           .expect(201)
       ).body as PipelineDetailView;
       expect(kept.current!.definition).toMatchObject({ title: "Books, new", acronym: "book_feed" });
       await agent
         .post(`/api/pipelines/${made.pipelineId}/versions`)
-        .send({ source: JSON.stringify(feed("Books, newer", { acronym: "other" })) })
+        .send(inItsApp(made, JSON.stringify(feed("Books, newer", { acronym: "other" }))))
         .expect(422);
       const row = await db.client.pipeline.findUniqueOrThrow({ where: { pipelineId: made.pipelineId } });
       expect(row).toMatchObject({ name: "Books, new", acronym: "book_feed" });

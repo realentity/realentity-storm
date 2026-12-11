@@ -126,7 +126,14 @@ export function StepCards({
           title={HELP.pipelineApp}
           data-testid="pipeline-app"
         >
-          {isNew ? <option value={NEW_APP}>in a new App of its own</option> : <option value="">in no App</option>}
+          {/* M77-T3c1: every pipeline is in an App: none is no choice (one from before shows so, to choose one). */}
+          {isNew ? (
+            <option value={NEW_APP}>in a new App of its own</option>
+          ) : (
+            <option value="" disabled>
+              in no App: choose one
+            </option>
+          )}
           {pipeline.app && appId === null && <option value={NOT_AN_APP}>in {pipeline.app}, which isn&apos;t an App of yours</option>}
           {apps.map((a) => (
             <option key={a.id} value={a.id}>

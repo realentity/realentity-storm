@@ -745,8 +745,10 @@ export class Builder {
       if (typeof joins === "string") return { ok: false, message: joins };
       const target = joins !== null ? pipelineInApp(changes, given.pipeline, joins.app, joins.base) : pipelineHere(changes, request, workspace);
       if (typeof target === "string") return { ok: false, message: target };
-      const written = keepingAcronym(given.pipeline, target.keeps);
-      if (typeof written === "string") return { ok: false, message: written };
+      const kept = keepingAcronym(given.pipeline, target.keeps);
+      if (typeof kept === "string") return { ok: false, message: kept };
+      // M77-T3c1: a pipeline written again that leaves its App out stays in it, as it keeps its acronym.
+      const written = "app" in target && target.app !== undefined && kept.app === undefined ? { ...kept, app: target.app } : kept;
       if (joins !== null) {
         const joined = app({ summary: given.summary, app: joins.source, pipelines: [written] }, joins.base);
         if (joined.ok) workspace.changed.add(partKey("pipeline", writtenAcronym(written)));
@@ -1461,7 +1463,7 @@ function pipelineInApp(changes: string | null, written: Record<string, unknown>,
  * pipeline (the one it is about, or proposed in it), changed by its acronym (M74-T7b); a new one is made in a chat of its
  * own. Else the acronym it keeps (null: a new one).
  */
-function pipelineHere(changes: string | null, request: TurnRequest, workspace: Workspace): { keeps: string | null } | string {
+function pipelineHere(changes: string | null, request: TurnRequest, workspace: Workspace): { keeps: string | null; app?: string } | string {
   const editor = request.editor ? editorPart(request.editor) : null;
   const named = (p: CompiledDefinition) => ({ acronym: pipelineAcronym(p), title: p.title, app: p.app });
   const here = [
@@ -1477,7 +1479,8 @@ function pipelineHere(changes: string | null, request: TurnRequest, workspace: W
   }
   const wanted = targetOf(changes);
   const found = here.find((p) => p.acronym === wanted.acronym && (wanted.app === undefined || p.app === wanted.app));
-  if (found) return { keeps: found.acronym };
+  // M77-T3c1: written again, it keeps its App too.
+  if (found) return { keeps: found.acronym, ...(found.app ? { app: found.app } : {}) };
   return first === undefined
     ? `No pipeline "${changes.trim()}" here. null makes a new one.`
     : `No pipeline "${changes.trim()}" here: this chat is about "${first.acronym}" ("${first.title}").`;

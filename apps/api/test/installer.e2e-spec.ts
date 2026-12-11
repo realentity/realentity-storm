@@ -110,8 +110,9 @@ describe("the installer (M74-T3)", () => {
     from: { app: bills, type: nothing }
     fields: [amount]
 `;
-    // One of no App naming the file's App's pipeline by its path: in the file, though the App is new.
+    // One of another App (the user's) naming the file's App's pipeline by its path: in the file, though the App is new.
     const elsewhere = `title: Elsewhere
+app: bills
 trigger: { on: run.finished, pipeline: disks/disk_prices }
 steps:
   - id: later

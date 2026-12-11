@@ -4,6 +4,7 @@ import type request from "supertest";
 import { parse } from "yaml";
 import { callTools, planFor, say, ScriptedChat, statePlan, toolResults } from "./support/scripted-chat";
 import { createTestApp, type TestApp } from "./support/test-app";
+import { inApp, inItsApp } from "./support/in-app";
 
 // M72-T4: the builder works on parts: create_part writes one whole, edit_part changes one at named places (nothing else
 // in it changes), read_part shows one as it is now, remove_part takes out one added in the chat. Each change is a
@@ -185,7 +186,7 @@ describe("the builder's part tools", () => {
 
   it("a saved App and its pipeline, changed in its chat at named places", async () => {
     const app = (await agent.post("/api/apps").send({ source: READING }).expect(201)).body as { appId: string };
-    await agent.post("/api/pipelines").send({ source: JSON.stringify(COLLECT) }).expect(201);
+    await agent.post("/api/pipelines").send(inApp(JSON.stringify(COLLECT))).expect(201);
     const chat = await newChat({ appId: app.appId });
     llm.answer(
       edit("reading_list", [{ op: "add", at: "types.book.fields.author", value: { type: "text" } }]),
@@ -207,7 +208,7 @@ describe("the builder's part tools", () => {
   });
 
   it("a pipeline's chat: an edit builds on the chat's open proposal; the editor's unsaved draft comes before both", async () => {
-    const pipeline = (await agent.post("/api/pipelines").send({ source: JSON.stringify(FEED) }).expect(201)).body as PipelineDetailView;
+    const pipeline = (await agent.post("/api/pipelines").send(inApp(JSON.stringify(FEED))).expect(201)).body as PipelineDetailView;
     const chat = await newChat({ pipelineId: pipeline.pipelineId });
     llm.answer(edit("release_feed", [{ op: "add", at: "description", value: "New releases" }]), say("Described."));
     const first = await send(chat.chatId, "Describe it.");
@@ -225,7 +226,7 @@ describe("the builder's part tools", () => {
   });
 
   it("two edits in one message with the editor open: the second builds on the first, the unsaved changes kept", async () => {
-    const pipeline = (await agent.post("/api/pipelines").send({ source: JSON.stringify(FEED) }).expect(201)).body as PipelineDetailView;
+    const pipeline = (await agent.post("/api/pipelines").send(inApp(JSON.stringify(FEED))).expect(201)).body as PipelineDetailView;
     const chat = await newChat({ pipelineId: pipeline.pipelineId });
     const unsaved = JSON.stringify({ ...FEED, description: "Mine, not saved" });
     llm.answer(
@@ -245,7 +246,7 @@ describe("the builder's part tools", () => {
 
   it("a pipeline joining its App's draft keeps the App's unsaved changes in the editor", async () => {
     const app = (await agent.post("/api/apps").send({ source: READING }).expect(201)).body as { appId: string };
-    await agent.post("/api/pipelines").send({ source: JSON.stringify(COLLECT) }).expect(201);
+    await agent.post("/api/pipelines").send(inApp(JSON.stringify(COLLECT))).expect(201);
     const chat = await newChat({ appId: app.appId });
     const unsaved = `${READING}      isbn: { type: text }\n`;
     llm.answer(edit("book_feed", [{ op: "set", at: "steps.feed.with.url", value: "https://books.example.org/all.atom" }]), say("The whole feed."));
@@ -283,11 +284,11 @@ describe("the builder's part tools", () => {
   });
 
   it("a version saved since the chat's proposal: the next edit starts from what was saved, not from the older proposal", async () => {
-    const pipeline = (await agent.post("/api/pipelines").send({ source: JSON.stringify(FEED) }).expect(201)).body as PipelineDetailView;
+    const pipeline = (await agent.post("/api/pipelines").send(inApp(JSON.stringify(FEED))).expect(201)).body as PipelineDetailView;
     const chat = await newChat({ pipelineId: pipeline.pipelineId });
     llm.answer(edit("release_feed", [{ op: "add", at: "description", value: "From the chat" }]), say("Described."));
     await send(chat.chatId, "Describe it.");
-    await agent.post(`/api/pipelines/${pipeline.pipelineId}/versions`).send({ source: JSON.stringify({ ...FEED, description: "By hand" }) }).expect(201);
+    await agent.post(`/api/pipelines/${pipeline.pipelineId}/versions`).send(inItsApp(pipeline, JSON.stringify({ ...FEED, description: "By hand" }))).expect(201);
 
     llm.answer(edit("release_feed", [{ op: "add", at: "policy.allowedDomains", value: "cdn.example.org" }]), say("The CDN too."));
     const edited = await send(chat.chatId, "Allow the CDN too.");

@@ -3,6 +3,7 @@ import { createPrismaConnection, type PrismaConnection } from "@realentity/storm
 import { type TopicUpkeepView, type TopicView } from "@realentity/storm-shared";
 import type request from "supertest";
 import { createTestApp, type TestApp } from "./support/test-app";
+import { inApp } from "./support/in-app";
 
 const UPKEEP = exampleYaml("topic-upkeep.yaml");
 const TOPIC_REPLIES = exampleYaml("topic-replies.yaml");
@@ -24,6 +25,8 @@ describe("topic upkeep", () => {
   afterEach(async () => {
     await db.client.run.deleteMany();
     await db.client.pipeline.deleteMany();
+    // M77-T3c1: the small Apps its pipelines were saved in.
+    await db.client.app.deleteMany({ where: { kind: "USER" } });
     await db.client.topic.deleteMany();
   });
 
@@ -40,15 +43,15 @@ describe("topic upkeep", () => {
     // Another pipeline isn't one.
     await agent
       .post("/api/pipelines")
-      .send({ source: "title: Other\nsteps:\n  - id: t\n    type: notify.telegram\n    with: { text: hi }\n" })
+      .send(inApp("title: Other\nsteps:\n  - id: t\n    type: notify.telegram\n    with: { text: hi }\n"))
       .expect(201);
     expect((await status()).pipeline).toBeNull();
 
     // M77-T2: only among the Topics App's: the same steps in no App aren't it.
-    await agent.post("/api/pipelines").send({ source: UPKEEP.replace("app: topics\n", "") }).expect(201);
+    await agent.post("/api/pipelines").send(inApp(UPKEEP.replace("app: topics\n", ""))).expect(201);
     expect((await status()).pipeline).toBeNull();
 
-    const { pipelineId } = (await agent.post("/api/pipelines").send({ source: UPKEEP }).expect(201)).body as { pipelineId: string };
+    const { pipelineId } = (await agent.post("/api/pipelines").send(inApp(UPKEEP)).expect(201)).body as { pipelineId: string };
     expect(await status()).toMatchObject({ pipeline: { pipelineId, name: "Topic upkeep", enabled: false }, tried: false });
     const topicsApp = await db.client.app.findFirstOrThrow({ where: { systemKey: "topics" } });
     expect((await db.client.pipeline.findUniqueOrThrow({ where: { pipelineId } })).appId).toBe(topicsApp.appId);
@@ -63,12 +66,12 @@ describe("topic upkeep", () => {
   it("Topic replies: recognized by what it drafts (the emails a topic took); upkeep and Recruiter replies aren't it", async () => {
     const replies = async () => (await agent.get("/api/topics/replies").expect(200)).body as TopicUpkeepView;
     expect((await replies()).pipeline).toBeNull();
-    await agent.post("/api/pipelines").send({ source: UPKEEP }).expect(201);
+    await agent.post("/api/pipelines").send(inApp(UPKEEP)).expect(201);
     // It drafts for the emails no topic took.
-    await agent.post("/api/pipelines").send({ source: RECRUITER_REPLIES }).expect(201);
+    await agent.post("/api/pipelines").send(inApp(RECRUITER_REPLIES)).expect(201);
     expect((await replies()).pipeline).toBeNull();
 
-    const { pipelineId } = (await agent.post("/api/pipelines").send({ source: TOPIC_REPLIES }).expect(201)).body as { pipelineId: string };
+    const { pipelineId } = (await agent.post("/api/pipelines").send(inApp(TOPIC_REPLIES)).expect(201)).body as { pipelineId: string };
     expect(await replies()).toMatchObject({ pipeline: { pipelineId, name: "Topic replies", enabled: false }, tried: false });
     expect((await status()).pipeline?.name).toBe("Topic upkeep");
   });
@@ -77,9 +80,9 @@ describe("topic upkeep", () => {
   it("Topic tidy-up: recognized by topic.tidy; the topics with more facts than a draft has room for counted, on the list too", async () => {
     const tidy = async () => (await agent.get("/api/topics/tidy").expect(200)).body as TopicUpkeepView;
     expect(await tidy()).toMatchObject({ pipeline: null, topicsOverRoom: 0 });
-    await agent.post("/api/pipelines").send({ source: UPKEEP }).expect(201);
+    await agent.post("/api/pipelines").send(inApp(UPKEEP)).expect(201);
     expect((await tidy()).pipeline).toBeNull();
-    const { pipelineId } = (await agent.post("/api/pipelines").send({ source: TIDY }).expect(201)).body as { pipelineId: string };
+    const { pipelineId } = (await agent.post("/api/pipelines").send(inApp(TIDY)).expect(201)).body as { pipelineId: string };
     expect((await tidy()).pipeline).toMatchObject({ pipelineId, name: "Topic tidy-up", enabled: false });
 
     const topic = (await agent.post("/api/topics").send({ name: "Orion" }).expect(201)).body as TopicView;

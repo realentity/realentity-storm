@@ -12,6 +12,7 @@ import { join } from "node:path";
 import type request from "supertest";
 import { TestEnvironment } from "@realentity/storm-testing";
 import { createTestApp, type TestApp } from "./support/test-app";
+import { inApp } from "./support/in-app";
 
 const EXAMPLES = readExamples(exampleFiles());
 
@@ -103,7 +104,7 @@ describe("examples", () => {
     ).body as { appId: string };
     expect((await agent.get(`/api/examples/apps/${other.appId}/checklist`).expect(200)).body).toEqual({ example: null, items: [], done: true });
     const news = ["title: Plain · News", "app: plain", "trigger: manual", "steps:", "  - { id: tell, type: notify.telegram, with: { text: Hi } }"].join("\n");
-    const created = (await agent.post("/api/pipelines").send({ source: news }).expect(201)).body as { pipelineId: string };
+    const created = (await agent.post("/api/pipelines").send(inApp(news)).expect(201)).body as { pipelineId: string };
     expect(((await agent.get(`/api/examples/apps/${other.appId}/checklist`).expect(200)).body as ChecklistView).items).toEqual([
       { label: 'Telegram, for "News"', done: setup.telegram, link: null, note: "Set on the server (.env)" },
       { label: 'Try "Plain · News": a dry run, which sends and saves nothing', done: false, link: `/pipelines/${created.pipelineId}` },
@@ -161,7 +162,7 @@ describe("examples: a refused mail password", () => {
 
     const { userId } = await db.client.user.findUniqueOrThrow({ where: { email: TestEnvironment.ADMIN_EMAIL } });
     const source = ["title: Mail", "steps:", "  - { id: tell, type: notify.telegram, with: { text: hi } }"].join("\n");
-    const pipeline = (await agent.post("/api/pipelines").send({ source }).expect(201)).body as { current: { pipelineVersionId: string } };
+    const pipeline = (await agent.post("/api/pipelines").send(inApp(source)).expect(201)).body as { current: { pipelineVersionId: string } };
     const read = async (status: "DONE" | "FAILED", at: string) => {
       const run = await db.client.run.create({
         data: { userId, pipelineVersionId: pipeline.current.pipelineVersionId, status, trigger: "schedule" },

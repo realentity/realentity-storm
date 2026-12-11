@@ -87,7 +87,7 @@ async function workspaceOf(c: Case, agent: Agent): Promise<{ chat: { pipelineId?
   }
   let pipelineId: string | undefined;
   if (c.current) {
-    pipelineId = ((await agent.post("/api/pipelines").send({ source: testFixture(c.current) }).expect(201)).body as { pipelineId: string }).pipelineId;
+    pipelineId = ((await agent.post("/api/pipelines").send({ source: testFixture(c.current), newApp: true }).expect(201)).body as { pipelineId: string }).pipelineId;
   }
   return { chat: { ...(pipelineId ? { pipelineId } : {}), ...(c.about && appId ? { appId } : {}) }, editor: installed?.open?.source ?? null };
 }

@@ -2,6 +2,7 @@ import { createPrismaConnection, type PrismaConnection } from "@realentity/storm
 import { definitionToSource, type PipelineDetailView } from "@realentity/storm-shared";
 import type request from "supertest";
 import { createTestApp, type TestApp } from "./support/test-app";
+import { inApp, inItsApp } from "./support/in-app";
 
 const APP = (name = "Shelf") => `title: ${name}
 types:
@@ -54,7 +55,7 @@ describe("references", () => {
     await api.close();
   });
 
-  const create = async (source: string) => (await agent.post("/api/pipelines").send({ source }).expect(201)).body as PipelineDetailView;
+  const create = async (source: string) => (await agent.post("/api/pipelines").send(inApp(source)).expect(201)).body as PipelineDetailView;
 
   // M39-I3, M74-T2c1: a title may repeat now; its acronym is the pipeline's own.
   it("a saved pipeline's title may repeat: each has its own acronym", async () => {
@@ -62,7 +63,7 @@ describe("references", () => {
     const second = await create(PLAIN("Morning"));
     expect([first.current!.definition.acronym, second.current!.definition.acronym]).toEqual(["morning", "morning_2"]);
     const other = await create(PLAIN("Evening"));
-    await agent.post(`/api/pipelines/${other.pipelineId}/versions`).send({ source: PLAIN("Morning") }).expect(201);
+    await agent.post(`/api/pipelines/${other.pipelineId}/versions`).send(inItsApp(other, PLAIN("Morning"))).expect(201);
     expect((await db.client.pipeline.findUniqueOrThrow({ where: { pipelineId: other.pipelineId } })).acronym).toBe("evening");
   });
 
@@ -71,7 +72,7 @@ describe("references", () => {
     const app = (await agent.post("/api/apps").send({ source: APP() }).expect(201)).body as { appId: string };
     const saver = await create(SAVER());
     const later = await create(
-      `title: Later\ntrigger: { on: flow.later }\nsteps:\n  - id: note\n    type: llm.generate\n    with: { instruction: "Say hi" }\n`,
+      `title: Later\napp: shelf\ntrigger: { on: flow.later }\nsteps:\n  - id: note\n    type: llm.generate\n    with: { instruction: "Say hi" }\n`,
     );
     const after = await create(`title: After
 app: shelf
@@ -152,7 +153,7 @@ steps:
     await agent.put(`/api/apps/${app.appId}`).send({ source: withButton }).expect(200);
     await agent
       .post(`/api/pipelines/${saver.pipelineId}/versions`)
-      .send({ source: SAVER("Books fetched") })
+      .send(inItsApp(saver, SAVER("Books fetched")))
       .expect(201);
     const run = (await agent.post(`/api/apps/${app.appId}/actions/book/0`).send({}).expect(202)).body as { pipelineId: string };
     expect(run.pipelineId).toBe(saver.pipelineId);
@@ -177,7 +178,7 @@ steps:
       .expect(200);
     await agent
       .post(`/api/pipelines/${saver.pipelineId}/versions`)
-      .send({ source: SAVER("Books fetched") })
+      .send(inItsApp(saver, SAVER("Books fetched")))
       .expect(201);
 
     const shown = (await agent.get(`/api/pipelines/${after.pipelineId}`).expect(200)).body as PipelineDetailView;
@@ -190,7 +191,7 @@ steps:
 
     // What the editor shows saves as it is, still bound to the same one.
     const source = definitionToSource(shown.current!.definition).replace("Say hi", "Say hello");
-    await agent.post(`/api/pipelines/${after.pipelineId}/versions`).send({ source }).expect(201);
+    await agent.post(`/api/pipelines/${after.pipelineId}/versions`).send(inItsApp(after, source)).expect(201);
     const p = await db.client.pipeline.findUniqueOrThrow({ where: { pipelineId: after.pipelineId } });
     const version = await db.client.pipelineVersion.findUniqueOrThrow({ where: { pipelineVersionId: p.currentVersionId! } });
     expect((version.definition as { refs: { pipelines: unknown } }).refs.pipelines).toEqual({ books_in: saver.pipelineId });

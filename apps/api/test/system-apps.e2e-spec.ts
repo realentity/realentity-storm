@@ -29,6 +29,9 @@ describe("Storm's own Apps (M77)", () => {
     agent = await api.signedIn();
     db = createPrismaConnection();
     userId = (await db.client.user.findUniqueOrThrow({ where: { email: TestEnvironment.ADMIN_EMAIL } })).userId;
+    // It lists all the user's Apps: none left by a spec before it (M77-T3c1: small Apps come with many pipelines).
+    await db.client.pipeline.deleteMany();
+    await db.client.app.deleteMany({ where: { kind: "USER" } });
   });
 
   beforeEach(async () => {

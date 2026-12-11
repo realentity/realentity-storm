@@ -3,6 +3,7 @@ import { type CompiledDefinition, type CompilePipelineResponse, type PipelineDet
 import { TestEnvironment } from "@realentity/storm-testing";
 import type request from "supertest";
 import { createTestApp, type TestApp } from "./support/test-app";
+import { inApp } from "./support/in-app";
 
 const READ = (document: string, agentDocuments: string) => `title: Read CV
 trigger: manual
@@ -33,6 +34,8 @@ describe("documents by acronym in pipelines", () => {
 
   afterEach(async () => {
     await db.client.pipeline.deleteMany();
+    // M77-T3c1: the small Apps its pipelines were saved in.
+    await db.client.app.deleteMany({ where: { kind: "USER" } });
     await db.client.document.deleteMany();
   });
 
@@ -50,7 +53,7 @@ describe("documents by acronym in pipelines", () => {
   it("a saved version holds the documents it names by id", async () => {
     const cv = await db.client.document.create({ data: { userId, acronym: "cv_main", title: "CV" } });
     const letter = await db.client.document.create({ data: { userId, acronym: "letter", title: "Letter" } });
-    const saved = (await agent.post("/api/pipelines").send({ source: READ("cv_main", "cv_main, letter") }).expect(201)).body as PipelineDetailView;
+    const saved = (await agent.post("/api/pipelines").send(inApp(READ("cv_main", "cv_main, letter"))).expect(201)).body as PipelineDetailView;
     expect(await held(saved.pipelineId)).toEqual({ cv_main: cv.documentId, letter: letter.documentId });
   });
 
@@ -66,7 +69,7 @@ describe("documents by acronym in pipelines", () => {
         { path: "steps[0].with.document", message: 'You have no document "profile" yet: upload it before a run uses it' },
         { path: "steps[1].with.documents[1]", message: 'You have no document "nope" yet: upload it before a run uses it' },
       ]);
-      const saved = (await agent.post("/api/pipelines").send({ source: READ("profile", "cv_main, nope") }).expect(201)).body as PipelineDetailView;
+      const saved = (await agent.post("/api/pipelines").send(inApp(READ("profile", "cv_main, nope"))).expect(201)).body as PipelineDetailView;
       expect(await held(saved.pipelineId)).toEqual({ cv_main: cv.documentId });
     } finally {
       await db.client.user.delete({ where: { userId: other.userId } });

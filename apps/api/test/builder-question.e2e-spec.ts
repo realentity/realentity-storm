@@ -3,6 +3,7 @@ import { type BuilderChatView, type PipelineDetailView } from "@realentity/storm
 import type request from "supertest";
 import { callTools, planFor, say, ScriptedChat, toolResults, userText } from "./support/scripted-chat";
 import { createTestApp, type TestApp } from "./support/test-app";
+import { inApp } from "./support/in-app";
 
 // M72-T9: a chat started as a question about a pipeline's runs only reads: what would change something (a plan, a
 // build, a part) is refused in code, whatever the model is asked; it is said to be a question, once while it is shown.
@@ -25,6 +26,8 @@ describe("a question about runs", () => {
     llm.reset();
     await db.client.builderChat.deleteMany();
     await db.client.pipeline.deleteMany();
+    // M77-T3c1: the small Apps its pipelines were saved in.
+    await db.client.app.deleteMany({ where: { kind: "USER" } });
   });
 
   afterAll(async () => {
@@ -33,7 +36,7 @@ describe("a question about runs", () => {
   });
 
   const createPipeline = async () =>
-    ((await agent.post("/api/pipelines").send({ source: JSON.stringify(NEWS) }).expect(201)).body as PipelineDetailView).pipelineId;
+    ((await agent.post("/api/pipelines").send(inApp(JSON.stringify(NEWS))).expect(201)).body as PipelineDetailView).pipelineId;
   const send = async (chatId: string, text: string) =>
     (await agent.post(`/api/builder/chats/${chatId}/messages`).send({ text }).expect(200)).body as BuilderChatView;
 
