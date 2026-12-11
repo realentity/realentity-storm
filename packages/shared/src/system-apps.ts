@@ -1,5 +1,5 @@
-import { type AppDefinition } from "./app";
-import { type ViewIcon } from "./view";
+import type { AppDefinition, AppPipelineView } from "./app";
+import type { ViewIcon } from "./view";
 
 /**
  * M77: Storm's own Apps (system Apps). Each user has one of each, made with the user. A system App is a shell: its
@@ -45,6 +45,16 @@ export const SYSTEM_APPS = {
     folder: "daily-digest",
   },
 } as const satisfies Readonly<Record<string, SystemApp>>;
+
+/** M77-T2b: one of Storm's own Apps, for its page: what it is and its pipelines. */
+export interface SystemAppView {
+  appId: string;
+  key: SystemAppKey;
+  title: string;
+  description: string;
+  icon: ViewIcon;
+  pipelines: AppPipelineView[];
+}
 
 /** Which system App: `topics`, `site_recipes`, `daily_digest`. */
 export type SystemAppKey = keyof typeof SYSTEM_APPS;

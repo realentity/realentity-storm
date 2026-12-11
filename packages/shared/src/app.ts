@@ -6,6 +6,7 @@ import { CONDITION_OPS } from "./conditions";
 import { holdsSealed, isSealed } from "./sealed";
 import { safeLink, VIEW_ICONS } from "./view";
 import { ACRONYM, ACRONYM_MAX, acronymFromTitle, keyAcronym } from "./storm-signature";
+import type { SystemAppKey } from "./system-apps";
 
 /**
  * An App (M30): what belongs together (Job Search, Bills), with its data types. Its pipelines say `app: <name>` and
@@ -1617,6 +1618,8 @@ export interface AppSummaryView {
   pipelines: AppPipelineView[];
   /** M40: the example it was installed from, if any: the gallery says it is installed. */
   example: string | null;
+  /** M77-T2b: which of Storm's own Apps it is (it opens its own page, has no text and no version); null: the user's. */
+  system: SystemAppKey | null;
 }
 
 export interface AppVersionSummaryView {

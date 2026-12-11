@@ -41,6 +41,8 @@ import {
   type AppListView,
   type AppMenuItem,
   type AppSummaryView,
+  type SystemAppKey,
+  type SystemAppView,
   type AppCheckView,
   type ChecklistView,
   type ExampleNeed,
@@ -295,6 +297,8 @@ export const api = {
   apps: {
     list: () => request<AppSummaryView[]>("GET", "/apps"),
     get: (appId: string) => request<AppDetailView>("GET", `/apps/${appId}`),
+    /** M77-T2b: one of Storm's own Apps, for its page. */
+    system: (key: SystemAppKey) => request<SystemAppView>("GET", `/apps/system/${key}`),
     /** M72-T10: `pipelines`, those its buttons run as chosen in the selectors a save asked (409), by id. */
     create: (source: string, pipelines?: ReferenceBindings["pipelines"]) =>
       request<AppDetailView>("POST", "/apps", { source, ...(pipelines ? { bindings: { pipelines } } : {}) }),
