@@ -295,7 +295,7 @@ describe("save points", () => {
       failing.mockRestore();
     }
     expect(await points()).toEqual(before);
-    expect([await db.client.app.count(), await db.client.appVersion.count(), await db.client.pipelineVersion.count()]).toEqual([1, 1, 1]);
+    expect([await db.client.app.count({ where: { kind: "USER" } }), await db.client.appVersion.count(), await db.client.pipelineVersion.count()]).toEqual([1, 1, 1]);
   });
 
   it("several Apps are taken in one order; of two that still wait for each other, one is told to try again and keeps nothing", async () => {

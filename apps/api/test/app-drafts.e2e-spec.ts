@@ -445,7 +445,7 @@ describe("App drafts (M72-T2)", () => {
       ["Book feed", "Reading list", 1],
     ]);
     expect(pipelines[0].pipelineId).toBe(theirs.pipelineId);
-    expect(await db.client.app.count()).toBe(2);
+    expect(await db.client.app.count({ where: { kind: "USER" } })).toBe(2);
   });
 
   it("a pipeline of the App outside the draft that it would break: refused, nothing saved", async () => {

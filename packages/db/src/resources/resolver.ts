@@ -96,6 +96,14 @@ export class StormAcronymTakenError extends Error {
   }
 }
 
+/** M77: what Storm's own Apps refuse (deleted, renamed, edited): theirs are Storm's code, not an App text. */
+export class StormSystemAppError extends Error {
+  constructor(title: string, refused: string) {
+    super(`"${title}" is one of Storm's own Apps: it can't be ${refused}`);
+    this.name = "StormSystemAppError";
+  }
+}
+
 /** The acronym a new resource gets: the one its text asks for, if free (else `StormAcronymTakenError`), or one made free from its title. */
 export function chosenAcronym(wanted: string | undefined, title: string, fallback: string, taken: ReadonlySet<string>): string {
   if (wanted === undefined) return freeAcronym(acronymFromTitle(title) ?? fallback, taken);

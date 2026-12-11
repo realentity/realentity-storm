@@ -72,7 +72,7 @@ describe("bundles", () => {
       ["pipeline", "Disk prices", "create"],
       ["pipeline", "Cheapest disks", "create"],
     ]);
-    expect(await db.client.app.count()).toBe(0);
+    expect(await db.client.app.count({ where: { kind: "USER" } })).toBe(0);
 
     const saved = (await agent.post("/api/bundles").send({ text }).expect(201)).body as BundleCheckView;
     const appId = saved.items[0].id!;
@@ -136,7 +136,7 @@ describe("bundles", () => {
     expect(save.errors[0].line).toBe(APP.split("\n").length + 1);
     const refused = await agent.post("/api/bundles").send({ text: broken }).expect(400);
     expect((refused.body as BundleCheckView).items).toHaveLength(3);
-    expect(await db.client.app.count()).toBe(0);
+    expect(await db.client.app.count({ where: { kind: "USER" } })).toBe(0);
     expect(await db.client.pipeline.count()).toBe(0);
 
     // An App with a problem: on its line in the file; its pipelines say so.
@@ -232,7 +232,7 @@ steps:
 
     await agent.post("/api/bundles").send({ text: changed, mode: "update" }).expect(201);
     expect(await db.client.pipelineVersion.count()).toBe(2);
-    expect(await db.client.app.count()).toBe(1);
+    expect(await db.client.app.count({ where: { kind: "USER" } })).toBe(1);
 
     const preview = (await agent.post("/api/bundles/check").send({ text: changed, mode: "copy" }).expect(201)).body as BundleCheckView;
     expect(preview.items.map((i) => [i.name, i.action])).toEqual([
@@ -393,7 +393,7 @@ pipelines:
     } finally {
       failing.mockRestore();
     }
-    expect(await db.client.app.count()).toBe(0);
+    expect(await db.client.app.count({ where: { kind: "USER" } })).toBe(0);
     expect(await db.client.pipeline.count()).toBe(0);
   });
 });

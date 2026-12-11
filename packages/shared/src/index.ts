@@ -38,6 +38,7 @@ export * from "./pipeline-api";
 export * from "./pipeline-designer";
 export * from "./pipeline-source";
 export * from "./storm-signature";
+export * from "./system-apps";
 
 export * from "./runs-api";
 export * from "./telegram";
