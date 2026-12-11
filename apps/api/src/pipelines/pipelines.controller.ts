@@ -41,6 +41,8 @@ export class PipelinesController {
     @CurrentUser() user: AuthenticatedUser,
     @Body(new ZodBodyPipe(DryRunPipelineSchema)) body: DryRunPipelineRequest,
   ): Promise<DryRunPipelineResponse> {
+    // M77-T3a: a new pipeline's first dry run, in a new App of its own.
+    if (body.newApp && !body.pipelineId) return this.pipelines.dryRunInNewApp(user.userId, body.source, body.stopAfter, body.bindings);
     return this.pipelines.dryRun(user.userId, body.source, body.pipelineId, body.stopAfter, body.bindings);
   }
 

@@ -37,6 +37,8 @@ export type CompilePipelineRequest = z.infer<typeof CompilePipelineSchema>;
 export const DryRunPipelineSchema = CompilePipelineSchema.extend({
   /** M37-T3: try up to this step: the run stops after it. */
   stopAfter: z.string().min(1).max(64).optional(),
+  /** M77-T3a: a new pipeline's (no pipelineId): in a new App of its own, made with its draft. */
+  newApp: z.boolean().optional(),
 });
 export type DryRunPipelineRequest = z.infer<typeof DryRunPipelineSchema>;
 

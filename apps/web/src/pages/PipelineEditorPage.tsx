@@ -1,6 +1,7 @@
 import {
   setPipelineProperty,
   type CompilePipelineResponse,
+  type DryRunPipelineResponse,
   type PipelineDetailView,
   type ReferenceBindings,
   type ReferenceConflictView,
@@ -153,13 +154,24 @@ export function PipelineEditorPage() {
     if (response) setChecked({ source: text, response });
   };
 
+  /** M77-T3a: a new pipeline that names no App: its first dry run makes a new App of its own, then the text names it. */
+  const newApp = !pipelineId && !appName;
+  const inItsApp = (response: DryRunPipelineResponse) => {
+    const draft = response.pipeline.draft?.definition;
+    if (!newApp || !draft?.app || !draft.refs?.appId) return;
+    const made = { text: draft.app, id: draft.refs.appId };
+    edit((s) => setPipelineProperty(s, "app", made.text));
+    setPicked((p) => ({ ...p, app: made }));
+  };
+
   const dryRun = async (chosen = bindings) => {
     setAsked(null);
     const response = await action.run(
-      () => api.pipelines.dryRun(text, pipelineId, undefined, chosen),
+      () => api.pipelines.dryRun(text, pipelineId, undefined, chosen, newApp),
       asking("Dry run", (b) => void dryRun(b)),
     );
     if (!response) return;
+    inItsApp(response);
     setPipelineId(response.pipeline.pipelineId);
     setPipeline(response.pipeline);
     setDryRunId(response.run.runId);
@@ -168,10 +180,11 @@ export function PipelineEditorPage() {
   const tryUpTo = async (stopAfter: string, chosen = bindings) => {
     setAsked(null);
     const response = await action.run(
-      () => api.pipelines.dryRun(text, pipelineId, stopAfter, chosen),
+      () => api.pipelines.dryRun(text, pipelineId, stopAfter, chosen, newApp),
       asking("Try", (b) => void tryUpTo(stopAfter, b)),
     );
     if (!response) return;
+    inItsApp(response);
     setPipelineId(response.pipeline.pipelineId);
     setPipeline(response.pipeline);
     setDryRunId(response.run.runId);
@@ -183,7 +196,7 @@ export function PipelineEditorPage() {
     const saved = await action.run(
       async () => {
         // M77-T3a: a new one that names no App goes into a new App of its own, made with it.
-        const pipeline = pipelineId ? await api.pipelines.addVersion(pipelineId, text, chosen) : await api.pipelines.create(text, chosen, !appName);
+        const pipeline = pipelineId ? await api.pipelines.addVersion(pipelineId, text, chosen) : await api.pipelines.create(text, chosen, newApp);
         await fillChosen(pipeline.pipelineId);
         return pipeline;
       },

@@ -96,4 +96,46 @@ describe("small Apps (M77-T3a)", () => {
     expect((await userApps()).map((a) => a.name)).toEqual(["Notes"]);
     expect(await db.client.pipeline.count()).toBe(0);
   });
+  it("a new pipeline's first dry run in a new App of its own: made with its draft; the save then goes to it", async () => {
+    const dry = (
+      await agent
+        .post("/api/pipelines/dry-run")
+        .send({ source: PIPELINE("Tide times"), newApp: true })
+        .expect(202)
+    ).body as {
+      pipeline: PipelineDetailView;
+    };
+    const [app] = await userApps();
+    expect([app.name, dry.pipeline.draft?.definition.app, dry.pipeline.draft?.definition.refs?.appId]).toEqual([
+      "Tide times",
+      "tide_times",
+      app.appId,
+    ]);
+    // The editor writes it in: the save is the pipeline's next version, in that App, and makes no other.
+    await agent
+      .post(`/api/pipelines/${dry.pipeline.pipelineId}/versions`)
+      .send({ source: PIPELINE("Tide times", "app: tide_times\n") })
+      .expect(201);
+    expect((await db.client.pipeline.findUniqueOrThrow({ where: { pipelineId: dry.pipeline.pipelineId } })).appId).toBe(app.appId);
+    // Once it has a pipeline, newApp asks nothing more of it.
+    await agent
+      .post("/api/pipelines/dry-run")
+      .send({ source: PIPELINE("Tide times", "app: tide_times\n"), pipelineId: dry.pipeline.pipelineId, newApp: true })
+      .expect(202);
+    expect((await userApps()).map((a) => a.name)).toEqual(["Tide times"]);
+  });
+
+  it("a dry run in a new App of a text that doesn't compile, or names its App, makes none", async () => {
+    await agent
+      .post("/api/pipelines/dry-run")
+      .send({ source: PIPELINE("Broken").replace("notify.telegram", "no.such.step"), newApp: true })
+      .expect(400);
+    await agent.post("/api/apps").send({ source: "title: Notes\n" }).expect(201);
+    await agent
+      .post("/api/pipelines/dry-run")
+      .send({ source: PIPELINE("Named", "app: notes\n"), newApp: true })
+      .expect(400);
+    expect((await userApps()).map((a) => a.name)).toEqual(["Notes"]);
+    expect(await db.client.pipeline.count()).toBe(0);
+  });
 });

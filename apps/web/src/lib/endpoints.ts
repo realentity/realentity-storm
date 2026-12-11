@@ -146,12 +146,14 @@ export const api = {
     /** M72-T10: `bindings`, what was chosen in the selectors a save asked (409), by id. */
     compile: (source: string, pipelineId?: string, bindings?: ReferenceBindings) =>
       request<CompilePipelineResponse>("POST", "/pipelines/compile", { source, pipelineId, ...(bindings ? { bindings } : {}) }),
-    dryRun: (source: string, pipelineId?: string, stopAfter?: string, bindings?: ReferenceBindings) =>
+    /** M77-T3a: `newApp`: a new pipeline's first, in a new App of its own made with its draft. */
+    dryRun: (source: string, pipelineId?: string, stopAfter?: string, bindings?: ReferenceBindings, newApp = false) =>
       request<DryRunPipelineResponse>("POST", "/pipelines/dry-run", {
         source,
         pipelineId,
         ...(stopAfter ? { stopAfter } : {}),
         ...(bindings ? { bindings } : {}),
+        ...(newApp ? { newApp } : {}),
       }),
     /** M77-T3a: `newApp`: in a new App of its own, made with it (its text names none). */
     create: (source: string, bindings?: ReferenceBindings, newApp = false) =>
