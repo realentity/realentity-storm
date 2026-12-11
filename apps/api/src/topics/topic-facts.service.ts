@@ -30,8 +30,8 @@ export class TopicFactsService {
   /** A topic's facts, the wrong ones left out: current and in dispute first, by what they are about; then the history. */
   async ofTopic(userId: string, topicId: string): Promise<TopicFactView[]> {
     await this.ownTopic(userId, topicId);
-    const facts = await this.prisma.client.topicFact.findMany({
-      where: { userId, topicId, status: { not: "WRONG" } },
+    const facts = await topicResources.facts.list(this.prisma.client, { userId }, {
+      where: { topicId, status: { not: "WRONG" } },
       orderBy: [{ about: "asc" }, { sourceDate: "desc" }],
     });
     const rank = (f: TopicFact) => (f.status === "SUPERSEDED" ? 1 : 0);

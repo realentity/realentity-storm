@@ -48,8 +48,8 @@ export class TopicTidyStep extends LlmStep {
     const today = new Date().toISOString().slice(0, 10);
 
     for (const topic of topics) {
-      const facts = await this.prisma.topicFact.findMany({
-        where: { userId, topicId: topic.topicId, status: "CURRENT" },
+      const facts = await topicResources.facts.list(this.prisma, { userId }, {
+        where: { topicId: topic.topicId, status: "CURRENT" },
         orderBy: [{ about: "asc" }, { sourceDate: "desc" }],
       });
       const fit = factsThatFit(topic.description, facts);

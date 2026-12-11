@@ -107,11 +107,11 @@ export async function topicCounts(
 ): Promise<Map<string, TopicCounts>> {
   const topicId = { in: topics.map((t) => t.topicId) };
   const [facts, disputed, sources, emails] = await Promise.all([
-    prisma.client.topicFact.findMany({
-      where: { userId, topicId, status: "CURRENT" },
+    topicResources.facts.list(prisma.client, { userId }, {
+      where: { topicId, status: "CURRENT" },
       select: { topicId: true, about: true, statement: true, source: true, sourceLabel: true, sourceDate: true },
     }),
-    prisma.client.topicFact.groupBy({ by: ["topicId"], where: { userId, topicId, status: "DISPUTED" }, _count: { _all: true } }),
+    topicResources.facts.countsByTopic(prisma.client, { userId }, topicId.in, { status: "DISPUTED" }),
     topicResources.sources.countsByTopic(prisma.client, { userId }, topicId.in),
     prisma.client.topicLink.groupBy({
       by: ["topicId"],

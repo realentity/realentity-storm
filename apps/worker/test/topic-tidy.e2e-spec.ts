@@ -170,6 +170,9 @@ describe("topic.tidy", () => {
     await fact("Launch date", "March");
     await fact("Launch", "In March 2027");
     await fact("Database", "MySQL", { status: "DISPUTED" });
+    // M74-T9e: another user's fact in the topic (never so) isn't read.
+    const other = await db.client.user.create({ data: { email: `other-${Date.now()}@storm.test` } });
+    await fact("Region", "EU", { userId: other.userId });
     const llm = new TidyLlm(() => ({ merges: [], retire: [] }));
     const step = new TopicTidyStep(llm, router, undefined, db.client);
     const context = {
@@ -193,7 +196,9 @@ describe("topic.tidy", () => {
     });
     expect(llm.requests[0]?.prompt).toContain("Launch: In March 2027");
     expect(llm.requests[0]?.prompt).not.toContain("MySQL");
+    expect(llm.requests[0]?.prompt).not.toContain("Region");
     expect(await db.client.topicCost.count()).toBe(0);
+    await db.client.user.delete({ where: { userId: other.userId } });
   });
 
   // M74-T6a2: a step names a topic by its acronym, which its saved version holds by id.

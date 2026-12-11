@@ -382,6 +382,16 @@ describe("learning from the user's decisions (M6)", () => {
             sourceDate: new Date("2026-09-01"),
           },
         });
+        // M74-T9e: the prompt and the suggestions weigh the user's current facts only, newest first; history isn't
+        // current, and another user's fact in the topic (never so) is none.
+        const other = await db.client.user.create({ data: { email: `other-${Date.now()}@storm.test` } });
+        const more = (about: string, statement: string, sourceDate: string, extra: { userId?: string; status?: "SUPERSEDED" } = {}) =>
+          db.client.topicFact.create({
+            data: { userId, topicId: orion.topicId, about, statement, source: "EMAIL", sourceLabel: "ivan", sourceDate: new Date(sourceDate), ...extra },
+          });
+        await more("Launch", "March", "2026-10-01");
+        await more("Hosting", "on-prem", "2026-09-15", { status: "SUPERSEDED" });
+        await more("Region", "EU", "2026-10-05", { userId: other.userId });
         const { proposalId } = await decided("EDITED", {
           message,
           draft: "Hi Maria, we use [database].",
@@ -391,7 +401,7 @@ describe("learning from the user's decisions (M6)", () => {
         const id = (await reflector().submit(userId))!;
         const prompt = batches.submitted[0].request.prompt;
         expect(prompt).toContain('<decision index="0" kind="EDITED"');
-        expect(prompt).toContain('<topics>\n<topic name="Orion">\n- Database: MySQL\n</topic>\n</topics>');
+        expect(prompt).toContain('<topics>\n<topic name="Orion">\n- Launch: March\n- Database: MySQL\n</topic>\n</topics>');
         expect(batches.submitted[0].request.system).toContain("that is a fact for the topic, not a rule");
 
         batches.done = true;
@@ -409,19 +419,25 @@ describe("learning from the user's decisions (M6)", () => {
             { decision: 0, topic: "Billing", about: "Rate", statement: "100 EUR", quote: "x" },
             { decision: 5, topic: "Orion", about: "Launch", statement: "March", quote: "x" },
             { decision: 0, topic: "Orion", about: "Staging", statement: "password: hunter2", quote: "x" },
+            { decision: 0, topic: "Orion", about: "Region", statement: "EU", quote: "x" },
+            { decision: 0, topic: "Orion", about: "Hosting", statement: "on-prem", quote: "x" },
           ],
         });
         await reflector().check(id);
         expect(await db.client.rule.count()).toBe(0);
         const suggestions = await db.client.topicSuggestion.findMany({ where: { topicId: orion.topicId } });
-        expect(suggestions.map((sg) => [sg.kind, sg.reason, (sg.payload as { title: string }).title])).toEqual([
+        expect(suggestions.map((sg) => [sg.kind, sg.reason, (sg.payload as { title: string }).title]).sort()).toEqual([
           ["FACT", 'you wrote it in your reply "Which database?"', "Orion: Database: MySQL → PostgreSQL, per ADR-0012 (your edit)"],
+          ["FACT", 'you wrote it in your reply "Which database?"', "Orion: Hosting: on-prem (your edit)"],
+          ["FACT", 'you wrote it in your reply "Which database?"', "Orion: Region: EU (your edit)"],
         ]);
-        expect(suggestions[0]?.key).toBe(`FACT:edit:${proposalId}:${orion.topicId}:database`);
+        const database = suggestions.find((sg) => sg.key.endsWith(":database"))!;
+        expect(database.key).toBe(`FACT:edit:${proposalId}:${orion.topicId}:database`);
+        await db.client.user.delete({ where: { userId: other.userId } });
 
         // Accepted (the Topics page): the user's own fact, pinned, the old one its history.
-        await applyProposal(db.client, userId, TopicProposalSchema.parse(suggestions[0].payload), null);
-        const facts = await db.client.topicFact.findMany({ where: { topicId: orion.topicId }, orderBy: { sourceDate: "desc" } });
+        await applyProposal(db.client, userId, TopicProposalSchema.parse(database.payload), null);
+        const facts = await db.client.topicFact.findMany({ where: { topicId: orion.topicId, about: "Database" }, orderBy: { sourceDate: "desc" } });
         expect(facts.map((f) => [f.statement, f.status, f.source, f.pinned])).toEqual([
           ["PostgreSQL, per ADR-0012", "CURRENT", "USER", true],
           ["MySQL", "SUPERSEDED", "EMAIL", false],

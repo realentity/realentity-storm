@@ -307,7 +307,7 @@ export class Reflector {
     if (!message?.messageId) return null;
     const topics = await linkedTopics(this.prisma, proposal.userId, message);
     if (topics.length === 0) return null;
-    const facts = await this.prisma.topicFact.findMany({
+    const facts = await topicResources.facts.list(this.prisma, { userId: proposal.userId }, {
       where: { topicId: { in: topics.map((t) => t.topicId) }, status: "CURRENT" },
       orderBy: { sourceDate: "desc" },
     });
@@ -339,8 +339,8 @@ export class Reflector {
       const about = fact.about.trim().replace(/\s+/g, " ");
       const statement = fact.statement.trim();
       if (!shown || !topic || !about || !statement || looksSecret(`${about} ${statement} ${fact.quote}`)) continue;
-      const current = await this.prisma.topicFact.findMany({
-        where: { userId, topicId: topic.topicId, status: { in: ["CURRENT", "DISPUTED"] } },
+      const current = await topicResources.facts.list(this.prisma, { userId }, {
+        where: { topicId: topic.topicId, status: { in: ["CURRENT", "DISPUTED"] } },
       });
       const target = current.find((f) => sameAbout(f.about, about));
       if (target && target.statement.trim() === statement) continue;

@@ -142,9 +142,24 @@ describe("topic sources", () => {
       ["acme/orion", "a1b2c3d", 1],
       ["acme/orion-private", null, 0],
     ]);
+    // M74-T9e: another user's passage under it (never so) is not the user's to delete.
+    const other = await db.client.user.create({ data: { email: `other-${Date.now()}@storm.test` } });
+    await db.client.topicPassage.create({
+      data: {
+        userId: other.userId,
+        topicId,
+        topicSourceId: source.topicSourceId,
+        path: "docs/adr/0002.md",
+        ref: "a1b2c3d4e5",
+        refDate: new Date(),
+        ordinal: 0,
+        text: "Theirs.",
+      },
+    });
     const rebuilt = (await agent.post(`/api/topic-sources/${source.topicSourceId}/rebuild`).expect(200)).body as TopicSourceView;
     expect(rebuilt).toMatchObject({ cursor: null, readAt: null, passages: 0 });
-    expect(await db.client.topicPassage.count()).toBe(0);
+    expect((await db.client.topicPassage.findMany()).map((p) => p.text)).toEqual(["Theirs."]);
+    await db.client.user.delete({ where: { userId: other.userId } });
 
     await agent.delete(`/api/topic-sources/${source.topicSourceId}`).expect(204);
     expect(((await agent.get(`/api/topics/${topicId}/sources`).expect(200)).body as TopicSourceView[]).map((s) => s.location)).toEqual([

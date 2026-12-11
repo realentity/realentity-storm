@@ -9,7 +9,7 @@ import {
   type TopicLinkVia,
   type TopicStatus,
 } from "./generated/prisma/client";
-import { topics } from "./resources/topics";
+import { topics, type TopicFactData } from "./resources/topics";
 
 /**
  * A topic's facts and their changes (M42-T1, docs/design.md §8.1). Every change, the user's or an approved proposal's,
@@ -75,13 +75,13 @@ class Recorder {
   ) {}
 
   async create(data: Omit<Prisma.TopicFactUncheckedCreateInput, "topicFactId">): Promise<TopicFact> {
-    const fact = await this.tx.topicFact.create({ data });
+    const fact = await topics.facts.create(this.tx, { userId: this.userId }, data);
     this.facts.push({ topicFactId: fact.topicFactId, before: null, after: snapshot(fact) });
     return fact;
   }
 
-  async update(fact: TopicFact, data: Prisma.TopicFactUncheckedUpdateInput): Promise<TopicFact> {
-    const updated = await this.tx.topicFact.update({ where: { topicFactId: fact.topicFactId }, data });
+  async update(fact: TopicFact, data: TopicFactData): Promise<TopicFact> {
+    const updated = await topics.facts.update(this.tx, { userId: this.userId }, fact.topicFactId, data);
     this.facts.push({ topicFactId: fact.topicFactId, before: snapshot(fact), after: snapshot(updated) });
     return updated;
   }
@@ -174,7 +174,7 @@ async function ownTopic(tx: Tx | PrismaClient, userId: string, topicId: string):
 }
 
 async function ownFact(prisma: PrismaClient, userId: string, topicFactId: string): Promise<TopicFact> {
-  const fact = await prisma.topicFact.findFirst({ where: { topicFactId, userId, status: { not: "WRONG" } } });
+  const fact = await topics.facts.first(prisma, { userId }, { where: { topicFactId, status: { not: "WRONG" } } });
   if (!fact) throw new TopicMemoryError("not_found", "No such fact");
   return fact;
 }
@@ -248,7 +248,7 @@ export async function noLongerTrue(prisma: PrismaClient, userId: string, topicFa
 export async function markWrong(prisma: PrismaClient, userId: string, topicFactId: string): Promise<void> {
   const fact = await ownFact(prisma, userId, topicFactId);
   await change(prisma, { userId, topicId: fact.topicId, kind: "WRONG", summary: `Wrong: "${factLine(fact)}"` }, async (r) => {
-    const older = await r.tx.topicFact.findMany({ where: { supersededById: topicFactId, status: "SUPERSEDED" } });
+    const older = await topics.facts.list(r.tx, { userId }, { where: { supersededById: topicFactId, status: "SUPERSEDED" } });
     await r.update(fact, { status: "WRONG", supersededById: null });
     for (const old of older) {
       if (fact.status === "CURRENT") await r.update(old, { status: "CURRENT", supersededById: null });
@@ -259,7 +259,7 @@ export async function markWrong(prisma: PrismaClient, userId: string, topicFactI
 /** This one holds: current and pinned; the others in dispute about the same thing are superseded by it. */
 export async function settleFact(prisma: PrismaClient, userId: string, topicFactId: string): Promise<TopicFact> {
   const fact = await ownFact(prisma, userId, topicFactId);
-  const disputed = await prisma.topicFact.findMany({
+  const disputed = await topics.facts.list(prisma, { userId }, {
     where: { topicId: fact.topicId, status: "DISPUTED", topicFactId: { not: topicFactId } },
   });
   const others = disputed.filter((d) => sameAbout(d.about, fact.about));
@@ -342,7 +342,7 @@ export async function undoChange(prisma: PrismaClient, userId: string, topicChan
     const first = new Map<string, FactEntry>();
     for (const entry of [...facts].reverse()) first.set(entry.topicFactId, entry);
     for (const [topicFactId, entry] of last) {
-      const now = await tx.topicFact.findUnique({ where: { topicFactId } });
+      const now = await topics.facts.tryGet(tx, { userId }, topicFactId);
       if (!same(now ? snapshot(now) : null, entry.after)) {
         throw new TopicMemoryError("conflict", "A fact it touched changed since: undo the later change first");
       }
@@ -353,7 +353,9 @@ export async function undoChange(prisma: PrismaClient, userId: string, topicChan
         throw new TopicMemoryError("conflict", "A topic it touched was deleted");
       }
       // A fact the change made goes again: not while a later fact points at it.
-      const pointing = before ? [] : await tx.topicFact.findMany({ where: { supersededById: topicFactId }, select: { topicFactId: true } });
+      const pointing = before
+        ? []
+        : await topics.facts.list(tx, { userId }, { where: { supersededById: topicFactId }, select: { topicFactId: true } });
       if (pointing.some((p) => !last.has(p.topicFactId))) {
         throw new TopicMemoryError("conflict", "A later change builds on it: undo that first");
       }
@@ -365,13 +367,8 @@ export async function undoChange(prisma: PrismaClient, userId: string, topicChan
       if (restored.has(entry.topicFactId)) continue;
       restored.add(entry.topicFactId);
       const before = first.get(entry.topicFactId)!.before;
-      if (!before) await tx.topicFact.delete({ where: { topicFactId: entry.topicFactId } });
-      else
-        await tx.topicFact.upsert({
-          where: { topicFactId: entry.topicFactId },
-          create: { topicFactId: entry.topicFactId, userId, ...fromSnapshot(before) },
-          update: fromSnapshot(before),
-        });
+      if (!before) await topics.facts.delete(tx, { userId }, entry.topicFactId);
+      else await topics.facts.restore(tx, { userId }, entry.topicFactId, fromSnapshot(before));
     }
     for (const link of [...links].reverse()) {
       const exists = await tx.topicLink.findUnique({ where: { topicLinkId: link.topicLinkId } });
@@ -399,7 +396,7 @@ async function moveRow(tx: Tx, userId: string, table: "direction" | "source" | "
   else if (table === "link") await tx.topicLink.update({ where: { topicLinkId: id }, data: { topicId } });
   else {
     await topics.sources.update(tx, { userId }, id, { topicId });
-    await tx.topicPassage.updateMany({ where: { topicSourceId: id }, data: { topicId } });
+    await topics.passages.moveWithSource(tx, { userId }, id, topicId);
   }
 }
 
@@ -438,7 +435,7 @@ export async function splitTopic(
   return change(prisma, meta, async (r) => {
     const made = await topics.create(r.tx, { userId }, { name: request.name, description: request.description }, undefined, request.acronym);
     meta.otherTopicId = made.topicId;
-    const facts = await r.tx.topicFact.findMany({ where: { topicFactId: { in: request.facts }, topicId, status: { not: "WRONG" } } });
+    const facts = await topics.facts.list(r.tx, { userId }, { where: { topicFactId: { in: request.facts }, topicId, status: { not: "WRONG" } } });
     for (const fact of facts) await r.update(fact, { topicId: made.topicId });
     for (const d of await r.tx.topicDirection.findMany({ where: { topicDirectionId: { in: request.directions }, topicId } })) {
       await r.move("direction", d.topicDirectionId, topicId, made.topicId);
@@ -468,9 +465,11 @@ export async function mergeTopics(prisma: PrismaClient, userId: string, fromId: 
   const meta: ChangeMeta = { userId, topicId: intoId, otherTopicId: fromId, kind: "MERGE", summary: "" };
   return change(prisma, meta, async (r) => {
     const live = { in: ["CURRENT", "DISPUTED"] as TopicFactStatus[] };
-    const theirs = new Map((await r.tx.topicFact.findMany({ where: { topicId: intoId, status: live } })).map((f) => [f.topicFactId, f]));
+    const theirs = new Map(
+      (await topics.facts.list(r.tx, { userId }, { where: { topicId: intoId, status: live } })).map((f) => [f.topicFactId, f]),
+    );
     let disputed = 0;
-    for (const fact of await r.tx.topicFact.findMany({ where: { topicId: fromId, status: { not: "WRONG" } } })) {
+    for (const fact of await topics.facts.list(r.tx, { userId }, { where: { topicId: fromId, status: { not: "WRONG" } } })) {
       const other = fact.status === "SUPERSEDED" ? undefined : [...theirs.values()].find((t) => sameAbout(t.about, fact.about));
       if (!other) {
         await r.update(fact, { topicId: intoId });
@@ -543,7 +542,7 @@ export async function applyProposal(
   const topic = await topics.tryGet(prisma, { userId }, proposal.topicId);
   if (!topic) return { applied: false, reason: "the topic is gone" };
   if (proposal.kind === "merge" || proposal.kind === "retire") return applyTidy(prisma, userId, proposal, runId);
-  const fromSource = await prisma.topicFact.findMany({ where: { userId, topicId: proposal.topicId, sourceId: proposal.source.messageId } });
+  const fromSource = await topics.facts.list(prisma, { userId }, { where: { topicId: proposal.topicId, sourceId: proposal.source.messageId } });
   const same = fromSource.filter((f) => sameAbout(f.about, proposal.about));
   if (same.some((f) => f.status === "WRONG")) return { applied: false, reason: "you said this source was wrong about it" };
   if (same.some((f) => f.statement.trim() === proposal.statement.trim())) return { applied: false, reason: "already known" };
@@ -607,8 +606,8 @@ async function applyTidy(prisma: PrismaClient, userId: string, proposal: FactPro
   const named = proposal.kind === "merge" ? (proposal.merges ?? []) : proposal.replaces ? [proposal.replaces] : [];
   const ids = [...new Set(named.map((f) => f.topicFactId))];
   if (proposal.kind === "merge" ? ids.length < 2 : ids.length !== 1) return { applied: false, reason: "it names no facts to tidy" };
-  const facts = await prisma.topicFact.findMany({
-    where: { userId, topicId: proposal.topicId, topicFactId: { in: ids } },
+  const facts = await topics.facts.list(prisma, { userId }, {
+    where: { topicId: proposal.topicId, topicFactId: { in: ids } },
     orderBy: [{ sourceDate: "asc" }, { about: "asc" }],
   });
   const unchanged = named.every((n) => {
@@ -657,14 +656,14 @@ async function applyTidy(prisma: PrismaClient, userId: string, proposal: FactPro
  */
 async function head(prisma: PrismaClient, userId: string, proposal: FactProposal): Promise<TopicFact | null> {
   let fact = proposal.replaces
-    ? await prisma.topicFact.findFirst({ where: { topicFactId: proposal.replaces.topicFactId, userId, topicId: proposal.topicId } })
+    ? await topics.facts.first(prisma, { userId }, { where: { topicFactId: proposal.replaces.topicFactId, topicId: proposal.topicId } })
     : null;
   for (let hops = 0; fact?.status === "SUPERSEDED" && fact.supersededById && hops < 20; hops++) {
-    fact = await prisma.topicFact.findUnique({ where: { topicFactId: fact.supersededById } });
+    fact = await topics.facts.tryGet(prisma, { userId }, fact.supersededById);
   }
   if (fact && (fact.status === "CURRENT" || fact.status === "DISPUTED")) return fact;
-  const current = await prisma.topicFact.findMany({
-    where: { userId, topicId: proposal.topicId, status: { in: ["CURRENT", "DISPUTED"] } },
+  const current = await topics.facts.list(prisma, { userId }, {
+    where: { topicId: proposal.topicId, status: { in: ["CURRENT", "DISPUTED"] } },
   });
   return current.find((f) => sameAbout(f.about, proposal.about)) ?? null;
 }

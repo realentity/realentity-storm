@@ -109,7 +109,7 @@ export class TopicSourcesService {
   async rebuild(userId: string, topicSourceId: string): Promise<TopicSourceView> {
     await this.own(userId, topicSourceId);
     const [, source] = await this.prisma.client.$transaction([
-      this.prisma.client.topicPassage.deleteMany({ where: { topicSourceId } }),
+      topicResources.passages.removeOfSource(this.prisma.client, { userId }, topicSourceId),
       topicResources.sources.update(
         this.prisma.client,
         { userId },

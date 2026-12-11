@@ -229,7 +229,7 @@ export class DriveChangesStep implements StepExecutor {
         // What the index has: each file's version.
         const indexed = new Map(
           (
-            await this.prisma.topicPassage.findMany({
+            await topicResources.passages.list(this.prisma, { userId }, {
               where: { topicSourceId: source.topicSourceId, documentId: { not: null } },
               select: { documentId: true, ref: true, path: true },
               distinct: ["documentId"],
@@ -318,7 +318,7 @@ export class TopicIndexStep implements StepExecutor {
       const drive = source.kind === "DRIVE";
       try {
         if (change.status === "removed") {
-          if (!context.dryRun) removed += await this.forget(source.topicSourceId, change.path, drive ? change.fileId : undefined);
+          if (!context.dryRun) removed += await this.forget(userId, source.topicSourceId, change.path, drive ? change.fileId : undefined);
           files.push({ ...change, text: "", firstRead: firstRead(change.sourceId) });
           continue;
         }
@@ -366,7 +366,7 @@ export class TopicIndexStep implements StepExecutor {
             source.kind === "DRIVE"
               ? { documentId: { notIn: present.flatMap((c) => c.fileId ?? []) } }
               : { path: { notIn: present.map((c) => c.path) } };
-          removed += (await this.prisma.topicPassage.deleteMany({ where: { topicSourceId: read.sourceId, ...gone } })).count;
+          removed += (await topicResources.passages.removeOfSource(this.prisma, { userId }, read.sourceId, gone)).count;
         }
         await topicResources.sources.update(this.prisma, { userId }, read.sourceId, {
           cursor: read.to,
@@ -378,8 +378,8 @@ export class TopicIndexStep implements StepExecutor {
     return { files, passages, removed, problems };
   }
 
-  private async forget(topicSourceId: string, path: string, documentId?: string): Promise<number> {
-    return (await this.prisma.topicPassage.deleteMany({ where: { topicSourceId, ...(documentId ? { documentId } : { path }) } })).count;
+  private async forget(userId: string, topicSourceId: string, path: string, documentId?: string): Promise<number> {
+    return (await topicResources.passages.removeOfSource(this.prisma, { userId }, topicSourceId, documentId ? { documentId } : { path })).count;
   }
 
   private async driveText(who: GoogleWho, change: SourceChange): Promise<string | null> {
@@ -423,9 +423,12 @@ export async function indexPassages(
     }
   }
   await prisma.$transaction([
-    prisma.topicPassage.deleteMany({
-      where: { topicSourceId: source.topicSourceId, ...(documentId ? { OR: [{ documentId }, { path }] } : { path }) },
-    }),
+    topicResources.passages.removeOfSource(
+      prisma,
+      { userId: source.userId },
+      source.topicSourceId,
+      documentId ? { OR: [{ documentId }, { path }] } : { path },
+    ),
     ...pieces.map((p, ordinal) => {
       const vector = vectors[ordinal];
       return topicResources.passages.add(prisma, { userId: source.userId }, source.topicSourceId, {

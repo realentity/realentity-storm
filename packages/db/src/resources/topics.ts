@@ -1,4 +1,4 @@
-import { Prisma, type Topic } from "../generated/prisma/client";
+import { Prisma, type Topic, type TopicFact } from "../generated/prisma/client";
 import {
   chosenAcronym,
   orNull,
@@ -21,6 +21,12 @@ export type TopicListArgs = Pick<Prisma.TopicFindManyArgs, "where" | "select" | 
 export type TopicSourceShape = { select?: Prisma.TopicSourceSelect | null; include?: Prisma.TopicSourceInclude | null };
 export type TopicSourceListArgs = Pick<Prisma.TopicSourceFindManyArgs, "where" | "select" | "include" | "orderBy" | "take" | "skip">;
 
+export type TopicFactListArgs = Pick<Prisma.TopicFactFindManyArgs, "where" | "select" | "include" | "orderBy" | "take" | "skip">;
+export type TopicPassageListArgs = Pick<
+  Prisma.TopicPassageFindManyArgs,
+  "where" | "select" | "include" | "orderBy" | "take" | "skip" | "distinct"
+>;
+
 /** What a write may set: never the id, the owner or (M74-T6a2) the acronym. */
 export type TopicData = Omit<Prisma.TopicUncheckedUpdateInput, "topicId" | "userId" | "acronym">;
 export type TopicSourceData = Omit<Prisma.TopicSourceUncheckedUpdateInput, "topicSourceId" | "userId">;
@@ -28,6 +34,10 @@ const FIXED = ["topicId", "userId", "acronym"] as const;
 /** M74-T6a2: what a draft's `topic:` says for no one topic. */
 const RESERVED = ["auto", "none"];
 const SOURCE_FIXED = ["topicSourceId", "userId"] as const;
+/** A fact as a write sets it: never its id or owner. */
+export type TopicFactData = Omit<Prisma.TopicFactUncheckedUpdateInput, "topicFactId" | "userId">;
+export type NewTopicFact = Omit<Prisma.TopicFactUncheckedCreateInput, "topicFactId" | "userId">;
+const FACT_FIXED = ["topicFactId", "userId"] as const;
 
 async function get<A extends TopicShape = NoArgs>(
   db: Db,
@@ -71,6 +81,26 @@ async function listSources<A extends TopicSourceListArgs = NoArgs>(
   return rows as unknown as Prisma.TopicSourceGetPayload<A>[];
 }
 
+async function listFacts<A extends TopicFactListArgs = NoArgs>(
+  db: Db,
+  owner: Owner,
+  args?: Prisma.SelectSubset<A, TopicFactListArgs>,
+): Promise<Prisma.TopicFactGetPayload<A>[]> {
+  const asked = (args ?? {}) as TopicFactListArgs;
+  const rows = await db.topicFact.findMany({ ...asked, where: { AND: [asked.where ?? {}, ownerWhere(owner)] } });
+  return rows as unknown as Prisma.TopicFactGetPayload<A>[];
+}
+
+async function listPassages<A extends TopicPassageListArgs = NoArgs>(
+  db: Db,
+  owner: Owner,
+  args?: Prisma.SelectSubset<A, TopicPassageListArgs>,
+): Promise<Prisma.TopicPassageGetPayload<A>[]> {
+  const asked = (args ?? {}) as TopicPassageListArgs;
+  const rows = await db.topicPassage.findMany({ ...asked, where: { AND: [asked.where ?? {}, ownerWhere(owner)] } });
+  return rows as unknown as Prisma.TopicPassageGetPayload<A>[];
+}
+
 /** A passage of a topic's source as a draft gets it (M43-T4): where it is, and its text. */
 export interface FoundPassageRow {
   topicId: string;
@@ -104,7 +134,7 @@ const PASSAGES_FROM = Prisma.sql`"TopicPassages" p JOIN "TopicSources" s ON s."t
 /**
  * M74-T6a1, one way in for topics (docs/design.md §8.1) and their sources: the only code that queries them (the tables
  * Topics and TopicSources). Every call says whose they are about; one is reached by its id, or listed within the
- * owner's; writes by id.
+ * owner's; writes by id. M74-T9e: their facts and their sources' passages too (TopicFacts, TopicPassages).
  */
 export const topics = {
   /** The owner's topic by its id; or `StormNotFoundError`. */
@@ -218,8 +248,59 @@ export const topics = {
     },
   },
 
-  /** M74-T9d: the vectors of the topics' facts (M44-T9), made when a draft first needs them. */
+  /**
+   * M74-T9e: the topics' facts (M42-T1, docs/design.md §8.1), within the owner's; written by their id, never their id or
+   * owner. The changes to them are recorded by topic-memory, which writes them through here, in its transactions. M74-T9d:
+   * their vectors (M44-T9), made when a draft first needs them.
+   */
   facts: {
+    /** The owner's fact by its id; or null. */
+    tryGet: (db: Db, owner: Owner, topicFactId: string): Promise<TopicFact | null> =>
+      db.topicFact.findFirst({ where: { topicFactId, ...ownerWhere(owner) } }),
+
+    /** The owner's facts, with filters. */
+    list: listFacts,
+    /** The first of the owner's facts that the filters answer, in the order asked; or null. */
+    async first<A extends TopicFactListArgs = NoArgs>(
+      db: Db,
+      owner: Owner,
+      args?: Prisma.SelectSubset<A, TopicFactListArgs>,
+    ): Promise<Prisma.TopicFactGetPayload<A> | null> {
+      const [row] = await listFacts(db, owner, { ...(args as TopicFactListArgs), take: 1 });
+      return (row ?? null) as Prisma.TopicFactGetPayload<A> | null;
+    },
+
+    /** How many of the owner's facts each of these topics has that the filters answer (a topic without any is left out). */
+    countsByTopic: (db: Db, owner: Owner, topicIds: readonly string[], where: Prisma.TopicFactWhereInput = {}) =>
+      db.topicFact.groupBy({
+        by: ["topicId"],
+        where: { AND: [where, { topicId: { in: [...topicIds] } }, ownerWhere(owner)] },
+        _count: { _all: true },
+      }),
+
+    /** A new fact of the user's. */
+    create: (db: Db, owner: UserOwner, data: NewTopicFact): Promise<TopicFact> =>
+      db.topicFact.create({ data: { ...without(data, FACT_FIXED), userId: owner.userId } }),
+
+    /** Changes the owner's fact (by its id). */
+    update: (db: Db, owner: Owner, topicFactId: string, data: TopicFactData): Promise<TopicFact> =>
+      db.topicFact.update({ where: { topicFactId, ...ownerWhere(owner) }, data: without(data, FACT_FIXED) }),
+
+    /** Deletes the owner's fact (by its id). */
+    async delete(db: Db, owner: Owner, topicFactId: string): Promise<void> {
+      await db.topicFact.delete({ where: { topicFactId, ...ownerWhere(owner) } });
+    },
+
+    /** The user's fact (by its id) as it was, made again under that id if it is gone (an undo). Another user's is left as it is. */
+    async restore(db: Db, owner: UserOwner, topicFactId: string, data: NewTopicFact): Promise<void> {
+      const kept = without(data, FACT_FIXED);
+      await db.topicFact.upsert({
+        where: { topicFactId, userId: owner.userId },
+        create: { ...kept, topicFactId, userId: owner.userId },
+        update: kept,
+      });
+    },
+
     /**
      * The owner's fact (by its id) embedded: its vector, the model that made it and the text it is of (`about: statement`).
      * How many it changed (0 or 1). Not awaited here: it can go in a batch transaction.
@@ -249,8 +330,33 @@ export const topics = {
         WHERE "topicFactId" = ANY(${[...topicFactIds]}::uuid[]) AND "embeddingModel" = ${model} ${ownerAnd(owner)}`,
   },
 
-  /** M74-T9d: the passages of the topics' sources (M43-T3, M43-T4), found by their vectors or their words. */
+  /**
+   * M74-T9d: the passages of the topics' sources (M43-T3, M43-T4), found by their vectors or their words. M74-T9e: listed
+   * and counted within the owner's, and removed or moved with their source.
+   */
   passages: {
+    /** The owner's passages, with filters. */
+    list: listPassages,
+    count: (db: Db, owner: Owner, where: Prisma.TopicPassageWhereInput = {}) =>
+      db.topicPassage.count({ where: { AND: [where, ownerWhere(owner)] } }),
+
+    /**
+     * Removes the owner's passages of a source (by its id) that the filters answer. Not awaited here: it can go in a batch
+     * transaction with the passages that replace them.
+     */
+    removeOfSource: (
+      db: Db,
+      owner: Owner,
+      topicSourceId: string,
+      where: Prisma.TopicPassageWhereInput = {},
+    ): Prisma.PrismaPromise<Prisma.BatchPayload> =>
+      db.topicPassage.deleteMany({ where: { AND: [where, { topicSourceId }, ownerWhere(owner)] } }),
+
+    /** The owner's passages of a source (by its id) go with it to another topic. */
+    async moveWithSource(db: Db, owner: Owner, topicSourceId: string, topicId: string): Promise<void> {
+      await db.topicPassage.updateMany({ where: { topicSourceId, ...ownerWhere(owner) }, data: { topicId } });
+    },
+
     /** The user's passages of these topics with a vector of this model closest to a vector (cosine), the closest first, at most `limit`. */
     closest: (
       db: Db,
