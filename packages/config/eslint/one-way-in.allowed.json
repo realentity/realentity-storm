@@ -1,12 +1,1 @@
-{
-  "raw": [
-    "apps/api/src/events/events.service.ts",
-    "apps/api/src/health/health.controller.ts",
-    "apps/api/src/runs/last-runs.ts",
-    "apps/api/src/runs/run-costs.ts",
-    "apps/worker/src/jobs/jobs.module.ts",
-    "packages/db/src/app-lock.ts",
-    "packages/db/src/spend.ts",
-    "packages/db/src/topic-costs.ts"
-  ]
-}
+{}

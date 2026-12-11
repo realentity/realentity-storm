@@ -134,6 +134,7 @@ export class RunsService {
     });
     const costs = await runCosts(
       this.prisma,
+      userId,
       runs.map((r) => r.runId),
     );
     return runs.map((run) => runSummary(run, costs.get(run.runId) ?? 0));

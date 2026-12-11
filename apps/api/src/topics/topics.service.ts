@@ -1,4 +1,4 @@
-import { topicCostsSince, topics as topicResources, type Topic, type TopicDirection } from "@realentity/storm-db";
+import { runs, topics as topicResources, type Topic, type TopicDirection } from "@realentity/storm-db";
 import { factsThatFit, type TopicCounts, type TopicDirectionView, type TopicView } from "@realentity/storm-shared";
 import { ConflictException, Injectable, NotFoundException } from "@nestjs/common";
 import { PrismaService } from "../database/prisma.service";
@@ -20,7 +20,7 @@ export class TopicsService {
       { include: { directions: { orderBy: { dateCreated: "asc" } } }, orderBy: [{ status: "asc" }, { name: "asc" }] },
     );
     const [costs, counts] = await Promise.all([
-      topicCostsSince(this.prisma.client, userId, new Date(Date.now() - COST_DAYS * DAY_MS)),
+      runs.topicCostsSince(this.prisma.client, { userId }, new Date(Date.now() - COST_DAYS * DAY_MS)),
       topicCounts(this.prisma, userId, topics),
     ]);
     return topics.map((t) => topicView(t, costs.find((c) => c.topicId === t.topicId)?.costUsd ?? 0, counts.get(t.topicId)));
@@ -29,7 +29,7 @@ export class TopicsService {
   async get(userId: string, topicId: string): Promise<TopicView> {
     const topic = await this.own(userId, topicId);
     const [costs, counts] = await Promise.all([
-      topicCostsSince(this.prisma.client, userId, new Date(Date.now() - COST_DAYS * DAY_MS)),
+      runs.topicCostsSince(this.prisma.client, { userId }, new Date(Date.now() - COST_DAYS * DAY_MS)),
       topicCounts(this.prisma, userId, [topic]),
     ]);
     return topicView(topic, costs.find((c) => c.topicId === topicId)?.costUsd ?? 0, counts.get(topicId));

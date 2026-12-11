@@ -1,7 +1,7 @@
 import { googleAccounts, Integrations } from "@realentity/storm-db";
 import { embeddingsFrom, llmOver, ModelRouter, type LlmBatches, type LlmChat, type LlmClient } from "@realentity/storm-llm";
 import { TopicBackfills } from "../sources/backfill";
-import { JobQueue, publishEvent } from "@realentity/storm-queue";
+import { JobQueue } from "@realentity/storm-queue";
 import { KeyRing } from "@realentity/storm-crypto";
 import { sendTelegramMessage, type ServerEnv, type TelegramMessage } from "@realentity/storm-shared";
 import { defaultCatalog, StepCatalog } from "@realentity/storm-steps";
@@ -13,6 +13,7 @@ import { BrowserPool } from "../browser/browser-pool";
 import { DocumentStore } from "../browser/document-store";
 import { SessionStore } from "../browser/session-store";
 import { PipelineRunner, type EventSink } from "../runner/pipeline-runner";
+import { eventSink } from "./event-sink";
 import { TakeoverDesk } from "../runner/takeovers";
 import { LaterStarts } from "../runner/later";
 import { Asker } from "../learning/asker";
@@ -211,13 +212,7 @@ class JobsLifecycle implements OnApplicationBootstrap, OnModuleDestroy {
     {
       provide: EVENT_SINK,
       inject: [PrismaService],
-      useFactory: (db: PrismaService): EventSink => {
-        const logger = new Logger("Events");
-        return (userId, event) =>
-          publishEvent((sql, ...values) => db.client.$executeRaw(sql, ...values), userId, event).catch((error: Error) =>
-            logger.warn(`Event not published: ${error.message}`),
-          );
-      },
+      useFactory: (db: PrismaService) => eventSink(db.client),
     },
     {
       provide: RunControls,

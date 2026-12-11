@@ -34,6 +34,7 @@ describe("weekly review", () => {
     await db.client.run.deleteMany();
     await db.client.pipeline.deleteMany();
     await db.client.recipe.deleteMany();
+    await db.client.topic.deleteMany();
     await db.client.userSetting.deleteMany();
   });
 
@@ -86,6 +87,11 @@ describe("weekly review", () => {
     await recipe("dev_bg_search", 1, { quietToldAt: ago(20), lastItemsAt: ago(30) });
     await recipe("dev_bg_search", 2, { lastItemsAt: ago(1) }); // the new version finds items
 
+    // M44-T5: the week's topics' upkeep only (M74-T9d: through runs.topicCostsSince).
+    const { topicId } = await db.client.topic.create({ data: { userId, name: "Upkeep", acronym: "upkeep" } });
+    await db.client.topicCost.create({ data: { userId, topicId, day: ago(2), source: "topic.match", costUsd: 0.3 } });
+    await db.client.topicCost.create({ data: { userId, topicId, day: ago(10), source: "topic.match", costUsd: 5 } });
+
     const review = new WeeklyReview(db.client, new RunControls(db.client), () => Promise.resolve());
     const text = await review.compose(userId, now);
     const lines = text.split("\n");
@@ -98,6 +104,7 @@ describe("weekly review", () => {
       "Most of it: browser.agent (claude-sonnet-5-5) $1.50; email.draftReply (claude-haiku-5-5 + claude-sonnet-5-5) $0.75; llm.score (claude-haiku-5-5) $0.70",
     );
     expect(lines).toContain("Quiet recipes: jobs_bg_search (nothing since 2026-10-22) (Recipes page)");
+    expect(lines).toContain("Topics: Upkeep $0.30");
   });
 
   it("goes to whoever hasn't turned it off; a quiet week says so", async () => {

@@ -1,4 +1,4 @@
-import { createPrismaConnection, llmSpendSince, type PrismaConnection } from "@realentity/storm-db";
+import { createPrismaConnection, runs, type PrismaConnection } from "@realentity/storm-db";
 import { ModelRouter, type BatchItemResult, type BatchRequest, type LlmBatches, type LlmUsage } from "@realentity/storm-llm";
 import { type EmailMessage, type TopicProposal } from "@realentity/storm-steps";
 import { TestEnvironment } from "@realentity/storm-testing";
@@ -206,7 +206,7 @@ describe("a topic's backfill", () => {
       "Orion: Database: PostgreSQL (me@storm.test, 2026-10-04)",
     ]);
     // Its cost is part of the month's spend (the budget, the Costs page).
-    expect(await llmSpendSince(db.client, userId, new Date(0))).toBeCloseTo(0.007, 5);
+    expect(await runs.spentSince(db.client, { userId }, new Date(0))).toBeCloseTo(0.007, 5);
     // Nothing written before the user picks.
     expect(await db.client.topicFact.count({ where: { topicId: orion } })).toBe(0);
   });

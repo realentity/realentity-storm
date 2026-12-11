@@ -16,6 +16,7 @@ import { TestEnvironment } from "@realentity/storm-testing";
 import request from "supertest";
 import { z } from "zod";
 import { freeName } from "./support/names";
+import { ControlsService } from "../src/controls/controls.service";
 import { createTestApp, withClaude, type TestApp } from "./support/test-app";
 
 /** Stand-ins for later milestones' steps. */
@@ -392,6 +393,17 @@ describe("runs, proposals and controls", () => {
         failedItems: 1,
         startedAt: "2026-11-10T03:00:00.000Z",
       });
+
+      // M74-T9d: failed items are only of a run that finished; a failed run's failed step isn't one.
+      const later = await run("FAILED", "2026-11-10T05:00:00Z");
+      await db.client.step.create({ data: { runId: later.runId, stepKey: "reply", itemIndex: 0, type: "test.send", status: "FAILED", error: "refused" } });
+      const relisted = (await agent.get("/api/pipelines").expect(200)).body as PipelineDetailView[];
+      expect(relisted.find((p) => p.pipelineId === pipeline.pipelineId)?.lastRun).toEqual({
+        runId: later.runId,
+        status: "FAILED",
+        failedItems: 0,
+        startedAt: "2026-11-10T05:00:00.000Z",
+      });
     });
 
     // M3-T6
@@ -668,6 +680,20 @@ describe("runs, proposals and controls", () => {
       expect(((await agent.get("/api/settings").expect(200)).body as SettingsView).weeklyReview).toBe(true);
       expect(((await agent.put("/api/settings").send({ weeklyReview: false }).expect(200)).body as SettingsView).weeklyReview).toBe(false);
       await agent.put("/api/settings").send({ weeklyReview: true, monthlyBudgetUsd: null }).expect(200);
+    });
+
+    // M74-T9d: this month's spend is from the 1st, the rows the last 30 days (runs.spentSince, runs.spentBySourceSince).
+    it("Settings: this month from its 1st, the rows of the last 30 days", async () => {
+      const pipeline = await createPipeline();
+      const runId = await finished(pipeline, "DONE", [["search", "test.search", "DONE", 0]]);
+      const at = (iso: string, costUsd: number, itemIndex: number) =>
+        db.client.step.create({ data: { runId, stepKey: "score", itemIndex, type: "llm.score", status: "DONE", startedAt: new Date(iso), llmUsage: usage(costUsd) } });
+      await at("2099-01-05T12:00:00Z", 1, 1);
+      await at("2098-12-25T12:00:00Z", 2, 2);
+      const spending = await api.app.get(ControlsService).spending(userId, new Date("2099-01-10T12:00:00Z"));
+      expect(spending.monthSpentUsd).toBe(1);
+      expect(spending.totalUsd).toBe(3);
+      expect(spending.since).toBe("2098-12-11T12:00:00.000Z");
     });
 
     // M28-I1

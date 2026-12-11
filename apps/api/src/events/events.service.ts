@@ -1,3 +1,4 @@
+import { database } from "@realentity/storm-db";
 import { EventListener, publishEvent, type UserEvent } from "@realentity/storm-queue";
 import { EVENTS_PATH, SESSION_COOKIE, type AppEvent, type ServerEnv } from "@realentity/storm-shared";
 import { Inject, Injectable, Logger, type OnApplicationBootstrap, type OnApplicationShutdown } from "@nestjs/common";
@@ -68,7 +69,7 @@ export class EventsService implements OnApplicationBootstrap, OnApplicationShutd
 
   /** Publishes from the api (decisions, kill switch, manual runs). Never throws: an event is only a refresh hint. */
   async publish(userId: string, event: AppEvent): Promise<void> {
-    await publishEvent((sql, ...values) => this.prisma.client.$executeRaw(sql, ...values), userId, event).catch((error: Error) =>
+    await publishEvent((channel, payload) => database.notify(this.prisma.client, channel, payload), userId, event).catch((error: Error) =>
       this.logger.warn(`Event not published: ${error.message}`),
     );
   }
