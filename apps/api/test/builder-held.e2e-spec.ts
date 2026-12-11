@@ -269,7 +269,8 @@ describe("the builder held to its plan", () => {
 
     it("a type, a pipeline or an App it doesn't name is said; a failed attempt leaves the plan to build", async () => {
       const chatId = await planned();
-      llm.answer(create("app", "title: Reading list"), say("I couldn't."));
+      // A failed attempt: an App that doesn't hold (M77-T3a: a title alone is one now, a small App).
+      llm.answer(create("app", "title: Reading list\ntypes: { book: { fields: {} } }\n"), say("I couldn't."));
       await send(chatId, "Agreed.");
       const more = READING.replace("pages:\n", "  author:\n    key: name\n    fields: { name: { type: text } }\npages:\n");
       llm.answer(create("app", more), create("pipeline", { ...COLLECT, title: "Second feed" }), say("Built."), say("Built."));

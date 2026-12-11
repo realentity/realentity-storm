@@ -338,7 +338,7 @@ describe("apps", () => {
     expect(sample.list.rows[0].value.currency).toBe("EUR");
 
     await agent.post("/api/apps/preview").send({ source: draft, type: "nope" }).expect(404);
-    await agent.post("/api/apps/preview").send({ source: "title: x\n", type: "job" }).expect(400);
+    await agent.post("/api/apps/preview").send({ source: "title: x\ntypes: { book: { fields: {} } }\n", type: "job" }).expect(400);
     await agent.post("/api/apps/preview").send({ source: draft, type: "job", appId: "00000000-0000-4000-8000-000000000000" }).expect(404);
     expect(await db.client.appVersion.count({ where: { appId: app.appId } })).toBe(1);
   });

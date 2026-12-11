@@ -20,6 +20,10 @@ export type ReferenceBindings = z.infer<typeof ReferenceBindingsSchema>;
 export const PipelineSourceSchema = z.object({ source: z.string().min(1).max(200_000), bindings: ReferenceBindingsSchema.optional() });
 export type PipelineSourceRequest = z.infer<typeof PipelineSourceSchema>;
 
+/** M77-T3a: a new pipeline; `newApp`: in a new App of its own, made with it and titled as it (its text names none). */
+export const CreatePipelineSchema = PipelineSourceSchema.extend({ newApp: z.boolean().optional() });
+export type CreatePipelineRequest = z.infer<typeof CreatePipelineSchema>;
+
 export const CompilePipelineSchema = PipelineSourceSchema.extend({
   /** When set, the response includes the diff against this pipeline's current version. */
   pipelineId: z.uuid().optional(),
@@ -33,6 +37,8 @@ export type CompilePipelineRequest = z.infer<typeof CompilePipelineSchema>;
 export const DryRunPipelineSchema = CompilePipelineSchema.extend({
   /** M37-T3: try up to this step: the run stops after it. */
   stopAfter: z.string().min(1).max(64).optional(),
+  /** M77-T3a: a new pipeline's (no pipelineId): in a new App of its own, made with its draft. */
+  newApp: z.boolean().optional(),
 });
 export type DryRunPipelineRequest = z.infer<typeof DryRunPipelineSchema>;
 

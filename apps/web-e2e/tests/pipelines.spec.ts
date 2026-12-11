@@ -8,6 +8,10 @@ test.describe("pipelines", () => {
     await page.goto("/pipelines/new");
     await page.getByTestId("pipeline-tab-yaml").click();
     await page.getByTestId("pipeline-source").fill(REPLIES(name, '{ schedule: "0 8 * * 1-5", tz: Europe/Sofia }'));
+    // M77-T3a: a new one that names no App goes into a new App of its own, titled as it, made with its first dry run.
+    await page.getByTestId("pipeline-tab-cards").click();
+    await expect(page.getByTestId("pipeline-app").locator("option:checked")).toHaveText("in a new App of its own");
+    await page.getByTestId("pipeline-tab-yaml").click();
 
     await page.getByTestId("check").click();
     await expect(page.getByTestId("policy-summary")).toContainText(
@@ -27,6 +31,9 @@ test.describe("pipelines", () => {
     await expect(page).toHaveURL(/\/pipelines\/[0-9a-f-]{36}$/);
     await expect(page.getByRole("heading", { name })).toBeVisible();
     await expect(page.getByTestId("versions")).toContainText("v1");
+    const apps = (await (await page.request.get("/api/apps")).json()) as { name: string; pipelines: { name: string }[] }[];
+    // One App: the dry run made it, the save went to it.
+    expect(apps.filter((a) => a.name === name).map((a) => a.pipelines.map((p) => p.name))).toEqual([[name]]);
     // The dry run previewed the draft that became v1, so it stays with v1.
     await expect(page.getByTestId("runs")).toContainText("dry-run");
 

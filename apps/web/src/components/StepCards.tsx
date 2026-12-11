@@ -44,6 +44,8 @@ import { Modal } from "./ui";
  */
 /** The App select's value while the text names an App that isn't one of the user's. */
 const NOT_AN_APP = "?";
+/** M77-T3a: a new pipeline that names no App goes into a new App of its own, made with it. */
+const NEW_APP = "+";
 
 export function StepCards({
   source,
@@ -61,6 +63,7 @@ export function StepCards({
   picker,
   tryHere,
   marked,
+  isNew = false,
 }: Readonly<{
   source: string;
   onEdit: (edit: DesignerEdit) => void;
@@ -74,6 +77,8 @@ export function StepCards({
   appId: string | null;
   /** An App picked (null: none): its name written in the text, and bound by id. */
   onApp: (app: { id: string; name: string; acronym: string } | null) => void;
+  /** M77-T3a: a new pipeline: a new App of its own is offered (instead of none), chosen while its text names no App. */
+  isNew?: boolean;
   /** The App's types, for the trigger and data steps. */
   types: TriggerTypes;
   /** M72-T10: the pipelines a trigger or a flow.later may name, picked by id. */
@@ -113,7 +118,7 @@ export function StepCards({
         />
         <select
           className="form-select w-auto"
-          value={appId ?? (pipeline.app ? NOT_AN_APP : "")}
+          value={appId ?? (pipeline.app ? NOT_AN_APP : isNew ? NEW_APP : "")}
           disabled={!editable}
           // The App it names that isn't one is listed only while it is the one chosen: it is never picked.
           onChange={(e) => onApp(apps.find((a) => a.id === e.target.value) ?? null)}
@@ -121,7 +126,7 @@ export function StepCards({
           title={HELP.pipelineApp}
           data-testid="pipeline-app"
         >
-          <option value="">in no App</option>
+          {isNew ? <option value={NEW_APP}>in a new App of its own</option> : <option value="">in no App</option>}
           {pipeline.app && appId === null && <option value={NOT_AN_APP}>in {pipeline.app}, which isn&apos;t an App of yours</option>}
           {apps.map((a) => (
             <option key={a.id} value={a.id}>
