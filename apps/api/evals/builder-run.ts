@@ -1,5 +1,5 @@
 import { defaultTimeZone, type AppSummaryView, type BuilderChatView, type BuilderMessageView, type PipelineSummaryView } from "@realentity/storm-shared";
-import { exampleFiles, exampleYaml } from "@realentity/storm-shared/example-files";
+import { exampleFiles, testFixture } from "@realentity/storm-shared/example-files";
 import type request from "supertest";
 import { installedOf, rejudge, simulatedUser, type Case, type SavedRun, type SavedTurn } from "./builder.eval";
 
@@ -87,7 +87,7 @@ async function workspaceOf(c: Case, agent: Agent): Promise<{ chat: { pipelineId?
   }
   let pipelineId: string | undefined;
   if (c.current) {
-    pipelineId = ((await agent.post("/api/pipelines").send({ source: exampleYaml(c.current) }).expect(201)).body as { pipelineId: string }).pipelineId;
+    pipelineId = ((await agent.post("/api/pipelines").send({ source: testFixture(c.current) }).expect(201)).body as { pipelineId: string }).pipelineId;
   }
   return { chat: { ...(pipelineId ? { pipelineId } : {}), ...(c.about && appId ? { appId } : {}) }, editor: installed?.open?.source ?? null };
 }
