@@ -6,6 +6,7 @@ import { callTools, createAppWith, planFor, say, ScriptedChat, statePlan, toolRe
 import { AppDraftsService } from "../src/builder/app-drafts.service";
 import { PrismaService } from "../src/database/prisma.service";
 import { createTestApp, type TestApp } from "./support/test-app";
+import { inApp, inItsApp } from "./support/in-app";
 
 const READING = {
   title: "Reading list",
@@ -64,7 +65,7 @@ describe("the builder's Apps and pipelines, by id (M72-T10)", () => {
     agent.post(`/api/builder/chats/${chat.chatId}/messages/${chat.messages.at(-1)!.messageId}/save-app`).send(answers);
   const newApp = async (definition: object) => (await agent.post("/api/apps").send({ source: JSON.stringify(definition) }).expect(201)).body as AppDetailView;
   const newPipeline = async (definition: object) =>
-    (await agent.post("/api/pipelines").send({ source: JSON.stringify(definition) }).expect(201)).body as PipelineDetailView;
+    (await agent.post("/api/pipelines").send(inApp(JSON.stringify(definition))).expect(201)).body as PipelineDetailView;
   const aboutApp = async (appId: string) => (await agent.post("/api/builder/chats").send({ appId }).expect(201)).body as BuilderChatView;
   /** A new chat whose plan of a new App was stated: the next message may build it. */
   const plannedChat = async () => {
@@ -460,7 +461,7 @@ describe("the builder's Apps and pipelines, by id (M72-T10)", () => {
       const { app, feed } = await savedWithFeed();
       const first = await definitionOf(feed.pipelineId);
       const draftId = await record({ appId: app.appId, pipelines: { book_feed: feed.pipelineId } }, [first.definition]);
-      await agent.post(`/api/pipelines/${feed.pipelineId}/versions`).send({ source: JSON.stringify({ ...FEED, description: "Saved meanwhile" }) }).expect(201);
+      await agent.post(`/api/pipelines/${feed.pipelineId}/versions`).send(inItsApp(feed, JSON.stringify({ ...FEED, description: "Saved meanwhile" }))).expect(201);
       await record({ appId: app.appId, pipelines: { book_feed: feed.pipelineId } }, [first.definition]);
       const latest = await db.client.appDraftVersion.findFirstOrThrow({ where: { appDraftId: draftId }, orderBy: { version: "desc" } });
       const stored = latest.pipelines as unknown as { pipelineId?: string; baseVersionId: string }[];

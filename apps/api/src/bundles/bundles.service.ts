@@ -28,7 +28,7 @@ import { parse as parseYaml } from "yaml";
 import { AppsService } from "../apps/apps.service";
 import { PrismaService } from "../database/prisma.service";
 import { SAVE_MS } from "../apps/app-lock";
-import { PipelinesService } from "../pipelines/pipelines.service";
+import { NO_APP, PipelinesService } from "../pipelines/pipelines.service";
 
 /**
  * M35-T5: Apps and pipelines in and out as YAML files: an App with its pipelines in one structured file (app-package.ts),
@@ -223,6 +223,8 @@ export class BundlesService {
       const issues = result.ok ? [] : result.errors.map((e) => ({ path: e.path, message: e.message, line: document.line }));
       if (appDocument && !app && named === fileApp)
         issues.push({ path: "app", message: "Its App in this file has problems", line: document.line });
+      // M77-T3c1: every pipeline is in an App: this file's, or one of the user's.
+      if (result.ok && !result.definition.app) issues.push({ ...NO_APP, line: document.line });
       // The one it replaces: of that acronym, which `freePipelineAcronyms` kept only for the same App's (or one of no
       // App's): one in another App is never replaced, the file's has a free acronym instead. No two of a file share one.
       const existing = userPipelines.find((p) => p.acronym === acronym);

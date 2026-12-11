@@ -31,6 +31,8 @@ describe("recipes", () => {
     await db.client.recipe.deleteMany();
     await db.client.run.deleteMany();
     await db.client.pipeline.deleteMany();
+    // M77-T3c1: the small Apps its pipelines were saved in.
+    await db.client.app.deleteMany({ where: { kind: "USER" } });
   });
 
   afterAll(async () => {

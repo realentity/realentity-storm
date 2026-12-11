@@ -5,6 +5,7 @@ import type request from "supertest";
 import { MAX_CALLS_PER_TURN } from "../src/builder/builder";
 import { PLAN, callTools, propose, say, ScriptedChat, statePlan, toolResults, userText } from "./support/scripted-chat";
 import { createTestApp, type TestApp } from "./support/test-app";
+import { inApp } from "./support/in-app";
 
 /** The M4 pipeline, as the builder would propose it: no gate before email.send (the compiler adds it). */
 const replies = (instruction = "Reply briefly and warmly as me.", mailbox = "INBOX") => ({
@@ -71,7 +72,7 @@ describe("builder chat", () => {
     (
       await agent
         .post("/api/pipelines")
-        .send({ source: JSON.stringify(definition) })
+        .send(inApp(JSON.stringify(definition)))
         .expect(201)
     ).body as PipelineDetailView;
 
@@ -154,7 +155,7 @@ describe("builder chat", () => {
     const saved = (await agent.post(`/api/builder/chats/${chat.chatId}/messages/${proposal.messageId}/save`).expect(200))
       .body as BuilderChatView;
     expect(saved.pipelineId).not.toBeNull();
-    expect(saved.pipelineName).toBe("Recruiter replies · Recruiter replies");
+    expect(saved.pipelineName).toBe("Recruiter replies");
     expect(lastProposal(saved).proposal).toMatchObject({ status: "saved", savedVersion: 1 });
     const version = await db.client.pipelineVersion.findFirstOrThrow({ where: { pipelineId: saved.pipelineId! } });
     expect(version).toMatchObject({ version: 1, builderChatId: chat.chatId });

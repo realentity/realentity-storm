@@ -29,6 +29,8 @@ describe("rules, suggestions and reflection", () => {
     await db.client.reflection.deleteMany();
     await db.client.example.deleteMany();
     await db.client.pipeline.deleteMany();
+    // M77-T3c1: the small Apps its pipelines were saved in.
+    await db.client.app.deleteMany({ where: { kind: "USER" } });
     await db.client.$executeRaw`DELETE FROM pgboss.job`;
   });
 

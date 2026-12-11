@@ -513,6 +513,8 @@ export class PipelinesService {
       } satisfies ReferenceConflictView);
     }
     if (!result.ok) throw new BadRequestException({ message: "The pipeline doesn't compile", errors: result.errors });
+    // M77-T3c1: every pipeline is in an App: a text that names none, with none chosen, isn't saved or run.
+    if (!result.definition.app) throw new BadRequestException({ message: "The pipeline names no App", errors: [NO_APP] });
     return Object.assign(result, { kept });
   }
 
@@ -770,6 +772,9 @@ function appNamed(source: string): string | undefined {
  * M77-T3a: the text of the new App of its own a new pipeline asks for: titled as it (an App's title is at most 60
  * characters). Refused: one that names its App already, or has no title.
  */
+/** M77-T3c1: why a text that names no App is refused. */
+export const NO_APP: CompileIssue = { path: "app", message: "say which App it is in (app: <its acronym>), or save it in a new App of its own" };
+
 function newAppText(source: string): string {
   const parsed: unknown = (() => {
     try {

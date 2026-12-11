@@ -14,6 +14,7 @@ import type request from "supertest";
 import { collectionOf } from "./support/collections";
 import { createTestApp, type TestApp } from "./support/test-app";
 import { saveItem } from "./support/type-ids";
+import { inApp, inItsApp } from "./support/in-app";
 
 const TABLES_APP = exampleYaml("apps/tables.yaml");
 const RELEASES_APP = exampleYaml("apps/releases.yaml");
@@ -70,12 +71,12 @@ describe("collections by acronym", () => {
     const counts = await collectionOf(db.client, userId, "counts");
     const compiled = (await agent.post("/api/pipelines/compile").send({ source: WATCH("follow_ups") }).expect(200)).body as CompilePipelineResponse;
     expect(compiled.result.ok && compiled.result.warnings).toEqual([]);
-    const saved = (await agent.post("/api/pipelines").send({ source: WATCH("follow_ups") }).expect(201)).body as PipelineDetailView;
+    const saved = (await agent.post("/api/pipelines").send(inApp(WATCH("follow_ups"))).expect(201)).body as PipelineDetailView;
     expect(await held(saved.pipelineId)).toEqual({ counts });
     expect((await db.client.collection.findMany({ where: { userId } })).map((c) => c.acronym)).toEqual(["counts"]);
     // Made since: the next save holds it too.
     const followUps = await collectionOf(db.client, userId, "follow_ups");
-    await agent.post(`/api/pipelines/${saved.pipelineId}/versions`).send({ source: `${WATCH("follow_ups")}description: Saved again\n` }).expect(201);
+    await agent.post(`/api/pipelines/${saved.pipelineId}/versions`).send(inItsApp(saved, `${WATCH("follow_ups")}description: Saved again\n`)).expect(201);
     expect(await held(saved.pipelineId)).toEqual({ counts, follow_ups: followUps });
   });
 

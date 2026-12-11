@@ -151,7 +151,8 @@ against the App, so `{{item.salery}}` is refused when the pipeline is saved, not
 
 An App may also keep nothing (M77): `title:` alone is a small App, the home of a pipeline that connects to nothing (a
 new pipeline's editor offers "in a new App of its own", and the builder saves a new pipeline that names no App so). Storm's own Apps (Topics, Site recipes, Daily digest) are named
-the same way (`app: topics`) and keep their data in Storm's own tables.
+the same way (`app: topics`) and keep their data in Storm's own tables. Every pipeline is in an App: a text that names
+none is refused ("say which App it is in"), unless it is saved into a new App of its own.
 
 ```yaml
 title: Job Search

@@ -1,7 +1,7 @@
 import { exampleFiles, exampleYaml, testFixture } from "@realentity/storm-shared/example-files";
 import { config } from "dotenv";
 import { readAppPackage, readAppSource, systemAppDefinition, systemAppOfAcronym } from "@realentity/storm-shared";
-import { appAcronym, defaultTimeZone, type AppDefinition, type CompiledDefinition } from "@realentity/storm-shared";
+import { acronymFromTitle, appAcronym, defaultTimeZone, type AppDefinition, type CompiledDefinition } from "@realentity/storm-shared";
 import {
   appDifferences,
   capabilities,
@@ -118,6 +118,8 @@ function compiled(text: string, app?: ReturnType<typeof readAppSource>): Compile
   const named = (parseYaml(text) as { app?: unknown } | null)?.app;
   const system = !app && typeof named === "string" ? systemAppOfAcronym(named) : null;
   if (system) app = systemAppDefinition(system);
+  // M77-T3c1: one written again in its chat keeps its App: one of the user's that keeps nothing (a small App of its own).
+  else if (!app && typeof named === "string") app = readAppSource(`title: ${named}\nacronym: ${named}\n`);
   const result = compiler.compileText(text, app ? { app } : {});
   if (!result.ok) throw new Error(`An example doesn't compile: ${result.errors.map((e) => e.message).join("; ")}`);
   const trigger = (parseYaml(text) as { trigger?: unknown } | null)?.trigger;
@@ -244,9 +246,12 @@ export function judge(c: Case, outcome: Outcome): string[] {
     else problems.push(...pipelineDifferences(examplePipeline(c.file), proposed, catalog));
   } else if (c.current) {
     // M77-T5: a test fixture, no longer an example.
-    const current = compiled(testFixture(c.current));
+    const fixture = compiled(testFixture(c.current));
     if (!proposed) problems.push("no proposal");
     else {
+      // M77-T3c1: it was saved in a small App of its own; a proposal that leaves its App out stays in it.
+      const own = acronymFromTitle(fixture.title) ?? undefined;
+      const current = { ...fixture, app: proposed.app === undefined ? undefined : own };
       const changes = diffDefinitions(current, keptAcronym(proposed, current)).changes;
       const expected = [{ kind: "pipeline", field: "trigger", before: current.trigger, after: { schedule: "*/30 * * * *", tz: "Europe/Sofia" } }];
       if (JSON.stringify(changes) !== JSON.stringify(expected)) problems.push(`changes: ${JSON.stringify(changes)}`);

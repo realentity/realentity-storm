@@ -7,6 +7,7 @@ import request from "supertest";
 import type TestAgent from "supertest/lib/agent";
 import { GOOGLE_FETCH } from "../src/google/google.service";
 import { createTestApp, withGoogleClient, type TestApp } from "./support/test-app";
+import { inApp } from "./support/in-app";
 
 const ENV = { APP_ORIGIN: "https://storm.test" };
 /** M63: Google's OAuth client as Settings → Google saves it (made-up values). */
@@ -58,6 +59,8 @@ describe("Google Calendar connection", () => {
     await db.client.googleAccount.deleteMany();
     await db.client.run.deleteMany();
     await db.client.pipeline.deleteMany();
+    // M77-T3c1: the small Apps its pipelines were saved in.
+    await db.client.app.deleteMany({ where: { kind: "USER" } });
   });
 
   afterAll(async () => {
@@ -187,7 +190,7 @@ describe("Google Calendar connection", () => {
 
     // A pipeline's google slot (a calendar step's account): offered the accounts allowing the calendar, chosen by id.
     const source = "title: Work calendar\nsteps:\n  - id: today\n    type: calendar.find\n    with: { account: work }\n";
-    const pipeline = (await agent.post("/api/pipelines").send({ source }).expect(201)).body as { pipelineId: string };
+    const pipeline = (await agent.post("/api/pipelines").send(inApp(source)).expect(201)).body as { pipelineId: string };
     const bindings = `/api/pipelines/${pipeline.pipelineId}/bindings`;
     const [slot] = (await agent.get(bindings).expect(200)).body as BindingView[];
     expect(slot).toMatchObject({ slot: "work", need: { kind: "google", uses: ["calendar"] }, account: null });

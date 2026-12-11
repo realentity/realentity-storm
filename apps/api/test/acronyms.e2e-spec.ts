@@ -2,6 +2,7 @@ import { apps as appResources, createPrismaConnection, pipelines as pipelineReso
 import { acronymFromTitle, StormLookupError, type AppDetailView, type PipelineDetailView } from "@realentity/storm-shared";
 import type request from "supertest";
 import { createTestApp, type TestApp } from "./support/test-app";
+import { inApp, inItsApp } from "./support/in-app";
 
 const app = (name: string) => ({
   title: name,
@@ -49,7 +50,7 @@ describe("acronyms of Apps and pipelines, and their resolvers (M74)", () => {
     return row;
   };
   const newPipeline = async (definition: object) => {
-    const made = (await agent.post("/api/pipelines").send({ source: JSON.stringify(definition) }).expect(201)).body as PipelineDetailView;
+    const made = (await agent.post("/api/pipelines").send(inApp(JSON.stringify(definition))).expect(201)).body as PipelineDetailView;
     return db.client.pipeline.findUniqueOrThrow({ where: { pipelineId: made.pipelineId } });
   };
 
@@ -69,26 +70,29 @@ describe("acronyms of Apps and pipelines, and their resolvers (M74)", () => {
     const alone = await newPipeline(feed("book-feed"));
     const bills = await newPipeline(feed("Сметки за ток"));
     expect(inApp).toMatchObject({ acronym: "book_feed", appId: reading.appId });
-    expect(alone).toMatchObject({ acronym: "book_feed_2", appId: null });
+    // M77-T3c1: in a small App of its own.
+    expect(alone.acronym).toBe("book_feed_2");
+    expect(alone.appId).not.toBeNull();
+    expect(alone.appId).not.toBe(reading.appId);
     expect(bills.acronym).toBe("smetki_za_tok");
 
     // Saved into another App (asked first, M72-T10): it holds that one now; renamed, its acronym stays.
     const moved = { ...feed("Film feed", "Films"), steps: [{ id: "feed", type: "http.fetch", with: { url: "https://books.example.org/new.atom" } }] };
     await agent
       .post(`/api/pipelines/${inApp.pipelineId}/versions`)
-      .send({ source: JSON.stringify(moved), bindings: { app: films.appId } })
+      .send(inItsApp(inApp, JSON.stringify(moved), { bindings: { app: films.appId } }))
       .expect(201);
     expect(await db.client.pipeline.findUniqueOrThrow({ where: { pipelineId: inApp.pipelineId } })).toMatchObject({
       name: "Film feed",
       acronym: "book_feed",
       appId: films.appId,
     });
-    // Out of any App.
+    // M77-T3c1: out of any App, refused: it stays where it is.
     await agent
       .post(`/api/pipelines/${inApp.pipelineId}/versions`)
-      .send({ source: JSON.stringify({ ...moved, app: undefined }), bindings: { app: null } })
-      .expect(201);
-    expect(await db.client.pipeline.findUniqueOrThrow({ where: { pipelineId: inApp.pipelineId } })).toMatchObject({ appId: null });
+      .send(inItsApp(inApp, JSON.stringify({ ...moved, app: undefined }), { bindings: { app: null } }))
+      .expect(400);
+    expect(await db.client.pipeline.findUniqueOrThrow({ where: { pipelineId: inApp.pipelineId } })).toMatchObject({ appId: films.appId });
   });
 
   it("an App deleted: its pipelines' App is none, in the database too", async () => {
@@ -132,7 +136,8 @@ describe("acronyms of Apps and pipelines, and their resolvers (M74)", () => {
       const reading = await newApp("Reading list");
       const owner = { userId };
       const inApp = await newPipeline(feed("Book feed", "Reading list"));
-      const alone = await newPipeline(feed("Releases"));
+      // M77-T3c1: none is saved so any more; one left from before is still in its scope.
+      const alone = await db.client.pipeline.create({ data: { userId, name: "Releases", acronym: "releases" } });
       expect(await pipelineResources.get(db.client, owner, { kind: "pipeline", acronym: inApp.acronym, scope: { appId: reading.appId } })).toMatchObject({ id: inApp.pipelineId });
       expect(await pipelineResources.get(db.client, owner, { kind: "pipeline", acronym: alone.acronym, scope: { userId, appId: null } })).toMatchObject({ id: alone.pipelineId });
       // The other scope's: none.

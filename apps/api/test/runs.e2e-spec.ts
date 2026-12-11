@@ -18,6 +18,7 @@ import { z } from "zod";
 import { freeName } from "./support/names";
 import { ControlsService } from "../src/controls/controls.service";
 import { createTestApp, withClaude, type TestApp } from "./support/test-app";
+import { inApp, inItsApp } from "./support/in-app";
 
 /** Stand-ins for later milestones' steps. */
 const TEST_STEPS: StepDefinition[] = [
@@ -81,6 +82,8 @@ describe("runs, proposals and controls", () => {
   afterEach(async () => {
     await db.client.run.deleteMany();
     await db.client.pipeline.deleteMany();
+    // M77-T3c1: the small Apps its pipelines were saved in.
+    await db.client.app.deleteMany({ where: { kind: "USER" } });
     await db.client.userSetting.deleteMany();
     await db.client.modelSetting.deleteMany();
     await db.client.$executeRaw`DELETE FROM pgboss.job`;
@@ -95,7 +98,7 @@ describe("runs, proposals and controls", () => {
     db.client.$queryRaw<QueuedJob[]>`SELECT name, data FROM pgboss.job WHERE state = 'created' ORDER BY created_on`;
 
   async function createPipeline(source = REPLY): Promise<PipelineDetailView> {
-    return (await agent.post("/api/pipelines").send({ source: await freeName(db, source) }).expect(201)).body as PipelineDetailView;
+    return (await agent.post("/api/pipelines").send(inApp(await freeName(db, source))).expect(201)).body as PipelineDetailView;
   }
 
   /** What the worker leaves behind at a gate: a waiting run, the gate step, and its proposal. */
@@ -332,7 +335,7 @@ describe("runs, proposals and controls", () => {
       const replies = await db.client.pipeline.findFirstOrThrow({ where: { name: "Replies" } });
       await agent
         .post(`/api/pipelines/${replies.pipelineId}/versions`)
-        .send({ source: REPLY.replace("dotnet", "golang") })
+        .send(inItsApp(replies, REPLY.replace("dotnet", "golang")))
         .expect(201);
       const v2 = (await agent.post(`/api/pipelines/${replies.pipelineId}/runs`).send({}).expect(202)).body as RunDetailView;
       const old = await db.client.run.create({

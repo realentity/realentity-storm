@@ -6,6 +6,7 @@ import { MAX_CALLS_PER_TURN } from "../src/builder/builder";
 import { callTools, planFor, say, ScriptedChat, statePlan, toolResults, userText } from "./support/scripted-chat";
 import { createTestApp, type TestApp } from "./support/test-app";
 import { saveRow } from "./support/type-ids";
+import { inApp } from "./support/in-app";
 
 // M72-T4: what the builder changed is checked with what it affects, as Save checks it: when the message ends, and with
 // its check tool. Errors go back to it once; warnings are the user's. Nothing is written or run.
@@ -89,7 +90,7 @@ describe("the builder's check", () => {
   };
   const install = async (source: string) => ((await agent.post("/api/apps").send({ source }).expect(201)).body as { appId: string }).appId;
   const pipeline = async (definition: object) =>
-    (await agent.post("/api/pipelines").send({ source: JSON.stringify(definition) }).expect(201)).body as PipelineDetailView;
+    (await agent.post("/api/pipelines").send(inApp(JSON.stringify(definition))).expect(201)).body as PipelineDetailView;
   /** Another App has a pipeline with the acronym the builder's will ask for. */
   const takeName = async () => {
     await install(READING.replace("Reading list", "Other list"));

@@ -2,6 +2,7 @@ import { createPrismaConnection, type PrismaConnection } from "@realentity/storm
 import { type CompiledDefinition, type PipelineDetailView, type TopicView } from "@realentity/storm-shared";
 import type request from "supertest";
 import { createTestApp, type TestApp } from "./support/test-app";
+import { inApp } from "./support/in-app";
 
 const TIDY = (topics: string) => `title: Tidy
 trigger: manual
@@ -25,6 +26,8 @@ describe("topics by acronym", () => {
 
   afterEach(async () => {
     await db.client.pipeline.deleteMany();
+    // M77-T3c1: the small Apps its pipelines were saved in.
+    await db.client.app.deleteMany({ where: { kind: "USER" } });
     await db.client.topic.deleteMany();
   });
 
@@ -53,9 +56,9 @@ describe("topics by acronym", () => {
 
   it("a saved version holds the topics it names by id; one the user hasn't got refuses the save", async () => {
     const acme = ((await create({ name: "Acme deal" }).expect(201)).body as TopicView).topicId;
-    const refused = await agent.post("/api/pipelines").send({ source: TIDY("acme_deal, nope") }).expect(400);
+    const refused = await agent.post("/api/pipelines").send(inApp(TIDY("acme_deal, nope"))).expect(400);
     expect((refused.body as { errors: unknown[] }).errors).toEqual([{ path: "steps[0].with.topics[1]", message: 'You have no topic "nope"' }]);
-    const saved = (await agent.post("/api/pipelines").send({ source: TIDY("acme_deal") }).expect(201)).body as PipelineDetailView;
+    const saved = (await agent.post("/api/pipelines").send(inApp(TIDY("acme_deal"))).expect(201)).body as PipelineDetailView;
     const { currentVersionId } = await db.client.pipeline.findUniqueOrThrow({ where: { pipelineId: saved.pipelineId } });
     const version = await db.client.pipelineVersion.findUniqueOrThrow({ where: { pipelineVersionId: currentVersionId! } });
     expect((version.definition as unknown as CompiledDefinition).refs?.topics).toEqual({ acme_deal: acme });

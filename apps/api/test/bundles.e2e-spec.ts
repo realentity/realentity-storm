@@ -144,6 +144,15 @@ describe("bundles", () => {
     expect(badApp.items[0].errors).toEqual([expect.objectContaining({ path: "types.disk.fields.price.currency", line: 10 })]);
     expect(badApp.items[1].errors.map((e) => e.message)).toContain("Its App in this file has problems");
 
+    // M77-T3c1: a pipeline of no App, on its line; nothing saved.
+    const loose = "title: Loose\nsteps:\n  - id: tell\n    type: notify.telegram\n    with: { text: Hi }\n";
+    const noApp = await check(file(APP, loose));
+    expect(noApp.ok).toBe(false);
+    expect(noApp.items[1].errors).toEqual([expect.objectContaining({ path: "app", line: APP.split("\n").length + 1 })]);
+    expect(noApp.items[1].errors[0].message).toContain("say which App it is in");
+    await agent.post("/api/bundles").send({ text: file(APP, loose) }).expect(400);
+    expect(await db.client.pipeline.count()).toBe(0);
+
     // Neither an App nor a pipeline; two Apps.
     expect((await check("just: a map\n")).errors[0].message).toContain("neither");
     expect((await check(file(APP, APP))).errors[0].message).toContain("One App a file");

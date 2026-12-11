@@ -42,6 +42,8 @@ describe("live view and takeover", () => {
 
   afterAll(async () => {
     await db.client.pipeline.deleteMany();
+    // M77-T3c1: the small Apps its pipelines were saved in.
+    await db.client.app.deleteMany({ where: { kind: "USER" } });
     await db.close();
     await api.close();
     for (const key of ["ARTIFACTS_DIR", "VNC_PASSWORD", "VNC_VIEW_PASSWORD"]) delete process.env[key];

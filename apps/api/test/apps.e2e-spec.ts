@@ -13,6 +13,7 @@ import { TestEnvironment } from "@realentity/storm-testing";
 import type request from "supertest";
 import { createTestApp, type TestApp } from "./support/test-app";
 import { createRows, saveRow, typeIdOf } from "./support/type-ids";
+import { inApp } from "./support/in-app";
 
 const APP = `
 title: Job Search
@@ -84,7 +85,7 @@ describe("apps", () => {
     // M74-T2c1: with the acronym it was given, written in after its title.
     expect(app.source).toBe(APP.replace("title: Job Search\n", "title: Job Search\nacronym: job_search\n"));
 
-    await agent.post("/api/pipelines").send({ source: DISCOVERY }).expect(201);
+    await agent.post("/api/pipelines").send(inApp(DISCOVERY)).expect(201);
     const next = (
       await agent
         .put(`/api/apps/${app.appId}`)
@@ -165,28 +166,28 @@ describe("apps", () => {
       errors: [{ path: "job.company", message: "can't be removed: 1 item has a value" }],
     });
 
-    await agent.post("/api/pipelines").send({ source: DISCOVERY }).expect(201);
+    await agent.post("/api/pipelines").send(inApp(DISCOVERY)).expect(201);
     const breaking = await save(APP.replaceAll("job:", "offer:").replaceAll("type: job", "type: offer"));
     expect(breaking.pipelines?.map((p) => p.name)).toEqual(["Job discovery"]);
     expect(await db.client.appVersion.count({ where: { appId: app.appId } })).toBe(1);
   });
 
   it("compiles pipelines against their App: an unknown App, type or field is refused", async () => {
-    await agent.post("/api/pipelines").send({ source: DISCOVERY }).expect(400);
+    await agent.post("/api/pipelines").send(inApp(DISCOVERY)).expect(400);
     await createApp();
     const wrong = await agent
       .post("/api/pipelines")
-      .send({ source: DISCOVERY.replace("{{item.salary}}", "{{item.salery}}") })
+      .send(inApp(DISCOVERY.replace("{{item.salary}}", "{{item.salery}}")))
       .expect(400);
     expect((wrong.body as { errors: { message: string }[] }).errors[0]?.message).toContain('the item has no field "salery"');
-    const created = (await agent.post("/api/pipelines").send({ source: DISCOVERY }).expect(201)).body as PipelineDetailView;
+    const created = (await agent.post("/api/pipelines").send(inApp(DISCOVERY)).expect(201)).body as PipelineDetailView;
     expect(created.current?.definition.app).toBe("job_search");
   });
 
   // M30-I2
   it("refuses a version that would break one of its pipelines, naming it", async () => {
     const app = await createApp();
-    const pipeline = (await agent.post("/api/pipelines").send({ source: DISCOVERY }).expect(201)).body as PipelineDetailView;
+    const pipeline = (await agent.post("/api/pipelines").send(inApp(DISCOVERY)).expect(201)).body as PipelineDetailView;
 
     const refused = await agent
       .put(`/api/apps/${app.appId}`)
@@ -225,20 +226,20 @@ describe("apps", () => {
       name: "Jobs",
       acronym: "job_search",
     });
-    // One in no App: none.
+    // M77-T3c1: one in a small App of its own: that App, titled as it.
     const alone = (
       await agent
         .post("/api/pipelines")
-        .send({ source: "title: Alone\nsteps:\n  - id: tell\n    type: notify.telegram\n    with: { text: Hi }\n" })
+        .send(inApp("title: Alone\nsteps:\n  - id: tell\n    type: notify.telegram\n    with: { text: Hi }\n"))
         .expect(201)
     ).body as PipelineDetailView;
-    expect(alone.app).toBeNull();
+    expect(alone.app).toMatchObject({ name: "Alone", acronym: "alone" });
   });
 
   // M35-I1: a draft checked while it is edited, nothing saved
   it("checks a draft: its problems at their lines, the pipelines it would break, what it changes", async () => {
     const app = await createApp();
-    const pipeline = (await agent.post("/api/pipelines").send({ source: DISCOVERY }).expect(201)).body as PipelineDetailView;
+    const pipeline = (await agent.post("/api/pipelines").send(inApp(DISCOVERY)).expect(201)).body as PipelineDetailView;
     const check = async (source: string, appId?: string) =>
       (
         await agent
@@ -395,7 +396,7 @@ describe("apps", () => {
     const pipeline = (
       await agent
         .post("/api/pipelines")
-        .send({ source: "title: Feed\nsteps:\n  - { id: tell, type: notify.telegram, with: { text: hi } }" })
+        .send(inApp("title: Feed\nsteps:\n  - { id: tell, type: notify.telegram, with: { text: hi } }"))
         .expect(201)
     ).body as PipelineDetailView;
     const run = await db.client.run.create({
