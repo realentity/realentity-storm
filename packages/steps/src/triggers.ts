@@ -87,7 +87,7 @@ export function triggerTargetIssue(trigger: Trigger, source: string): string | n
     if (trigger.on === "flow.later") return `{{${source}}} can't be a target: a flow.later's data is written by a pipeline, maybe from LLM text`;
     if (trigger.on === "telegram.command") return `{{${source}}} can't be a target: a message's text is data, not an address`;
     if (trigger.on === "entity.changed" || trigger.on === "entity.action") {
-      return `{{${source}}} can't be a target: an entity holds what a pipeline read from pages, feeds or emails (only a type of mine can be)`;
+      return `{{${source}}} can't be a target: a data item holds what a pipeline read from pages, feeds or emails (only a type of mine can be)`;
     }
     return `{{${source}}} can't be a target: only an email's own addresses (email.classified) can`;
   }
@@ -161,7 +161,7 @@ function madeUpTriggerData(trigger: Trigger): Record<string, unknown> | null {
     case "recipe.broken":
       return {
         site: trigger.site ?? "example.com",
-        recipe: `${trigger.site ?? "example.com"}/search`,
+        recipe: "example_search",
         version: 1,
         reason: "An example: the list wasn't found (dry run)",
         fixProposed: false,

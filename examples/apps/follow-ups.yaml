@@ -3,7 +3,7 @@
 # on Telegram). One you untick is snoozed for two weeks; Snooze a row yourself, or Drop it for good. At most two
 # nudges a thread; an answer ends it.
 app:
-  name: Follow-ups
+  title: Follow-ups
   description: Emails waiting on an answer, a nudge for each, approved together
   icon: bell
   summary: >-
@@ -13,11 +13,11 @@ app:
     - { kind: email, label: "An email account, to find the unanswered emails and send the nudges" }
     - { kind: llm, label: "The LLM, to write the nudges" }
 types:
-  # A thread whose last message is yours: written by follow-ups, moved by you (Snooze, Drop) or by it (nudged; snoozed
+  # A thread whose last message is yours: written by follow_ups, moved by you (Snooze, Drop) or by it (nudged; snoozed
   # when you untick its nudge; waiting again after two weeks).
-  FollowUp:
-    key: threadId
-    title: subject
+  follow_up:
+    key: thread_id
+    titleField: subject
     stages:
       field: status
       initial: waiting
@@ -31,37 +31,37 @@ types:
         - { from: waiting, to: [nudged], by: [pipeline] }
         - { from: nudged, to: [waiting], by: [me] }
     fields:
-      threadId: { type: text, required: true }
+      thread_id: { type: text, required: true }
       subject: { type: text }
       to: { type: text, label: To }
-      sentAt: { type: datetime, label: Sent }
-      daysWaiting: { type: number, label: Days waiting }
-      followUps: { type: number, label: Nudges }
-      nudgedAt: { type: datetime, label: Last nudge }
+      sent_at: { type: datetime, label: Sent }
+      days_waiting: { type: number, label: Days waiting }
+      follow_ups: { type: number, label: Nudges }
+      nudged_at: { type: datetime, label: Last nudge }
       notes: { type: longtext, mine: true }
 pages:
-  - list: FollowUp
+  - list: follow_up
     menu: { label: Waiting, icon: bell }
-    columns: [subject, to, sentAt, daysWaiting, followUps, nudgedAt, status]
+    columns: [subject, to, sent_at, days_waiting, follow_ups, nudged_at, status]
     filters: [status]
     search: [subject, to]
-    sort: -sentAt
+    sort: -sent_at
     group: { by: status }
     moves: true
     actions:
-      - { label: Nudge now, run: follow-ups, confirm: "Draft a nudge for each waiting email now? You approve them before any is sent." }
-  - view: FollowUp
-    fields: [to, sentAt, daysWaiting, followUps, nudgedAt, notes]
-  - form: FollowUp
+      - { label: Nudge now, run: follow_ups, confirm: "Draft a nudge for each waiting email now? You approve them before any is sent." }
+  - view: follow_up
+    fields: [to, sent_at, days_waiting, follow_ups, nudged_at, notes]
+  - form: follow_up
     fields: [notes]
 
 pipelines:
-  follow-ups:
+  follow_ups:
     # Every Monday at 09:00, the Follow-ups App's unanswered emails (older than 5 days, at most two nudges each): kept on
     # its list, and a nudge drafted for each one you haven't snoozed or dropped, in its thread and language. They wait at
     # the gate together; each one you approve is sent from the account the email went from, and its row is nudged; one
     # you untick is snoozed. email.awaiting remembers nothing: the rows do.
-    name: Follow-ups
+    title: Follow-ups
     description: Every Monday, a nudge for each email still waiting on an answer, approved together.
     trigger: { schedule: "0 9 * * 1" }
     limits:
@@ -72,29 +72,29 @@ pipelines:
         with: { afterDays: 5, lookbackDays: 45, maxFollowUps: 2, limit: 20 }
       - id: held
         type: data.read
-        with: { type: FollowUp, where: [{ field: status, op: in, value: [snoozed, dropped] }], limit: 1000 }
+        with: { type: follow_up, where: [{ field: status, op: in, value: [snoozed, dropped] }], limit: 1000 }
       # The threads not snoozed or dropped.
       - id: due
         type: data.map
         with:
           from: { threads: "{{waiting.threads}}", held: "{{held.items}}" }
-          expression: '[threads[$not(threadId in $$.held.threadId)]]'
+          expression: '[threads[$not(threadId in $$.held.thread_id)]]'
       - id: rows
         type: data.map
         with:
           from: "{{due.items}}"
           expression: |-
             [$.{
-              "threadId": threadId,
+              "thread_id": threadId,
               "subject": subject,
               "to": to,
-              "sentAt": sentAt,
-              "daysWaiting": daysWaiting,
-              "followUps": followUps
+              "sent_at": sentAt,
+              "days_waiting": daysWaiting,
+              "follow_ups": followUps
             }]
       - id: listed
         type: data.save
-        with: { items: "{{rows.items}}", type: FollowUp }
+        with: { items: "{{rows.items}}", type: follow_up }
       - id: draft
         type: email.draftFollowUp
         forEach: "{{due.items}}"
@@ -120,11 +120,11 @@ pipelines:
           expression: |-
             (
               $at := $now();
-              [$filter(rows, function($r, $i) { $exists(sent[$i].messageId) }).$merge([$, { "nudgedAt": $at, "followUps": followUps + 1 }])]
+              [$filter(rows, function($r, $i) { $exists(sent[$i].messageId) }).$merge([$, { "nudged_at": $at, "follow_ups": follow_ups + 1 }])]
             )
       - id: nudged
         type: data.save
-        with: { items: "{{sent.items}}", type: FollowUp, stage: nudged }
+        with: { items: "{{sent.items}}", type: follow_up, stage: nudged }
       - id: unticked
         type: data.map
         with:
@@ -132,14 +132,14 @@ pipelines:
           expression: '[$filter(rows, function($r, $i) { $not($exists(sent[$i].messageId)) })]'
       - id: snoozed
         type: data.save
-        with: { items: "{{unticked.items}}", type: FollowUp, stage: snoozed }
+        with: { items: "{{unticked.items}}", type: follow_up, stage: snoozed }
 
   snooze:
     # When a row of the Follow-ups App is snoozed (by you, or its nudge unticked): it waits again in two weeks, by wake.
     # Snoozed again, the two weeks start over. Save wake first: this one names it.
-    name: Snooze
+    title: Snooze
     description: A snoozed email waits again in two weeks.
-    trigger: { on: entity.changed, type: FollowUp, stage: snoozed }
+    trigger: { on: entity.changed, type: follow_up, stage: snoozed }
     steps:
       - id: later
         type: flow.later
@@ -147,20 +147,20 @@ pipelines:
           pipeline: wake
           after: 14d
           key: "snooze:{{trigger.key}}"
-          data: { threadId: "{{trigger.key}}" }
+          data: { thread_id: "{{trigger.key}}" }
 
   wake:
     # Two weeks after Snooze: the Follow-ups row waits again, unless you moved it in the meantime.
-    name: Wake
+    title: Wake
     description: A snoozed email waits again.
     trigger: { on: flow.later }
     steps:
       - id: row
         type: data.read
         with:
-          type: FollowUp
+          type: follow_up
           where:
-            - { field: threadId, op: eq, value: "{{trigger.data.threadId}}" }
+            - { field: thread_id, op: eq, value: "{{trigger.data.thread_id}}" }
             - { field: status, op: eq, value: snoozed }
           limit: 1
       - id: awake
@@ -170,4 +170,4 @@ pipelines:
           expression: '[$.$sift($, function($v, $k) { $not($k in ["status", "notes"]) })]'
       - id: save
         type: data.save
-        with: { items: "{{awake.items}}", type: FollowUp, stage: waiting }
+        with: { items: "{{awake.items}}", type: follow_up, stage: waiting }

@@ -1,5 +1,5 @@
 import { createPrismaConnection, lockAppAlone, lockPipeline, type Prisma, type PrismaConnection } from "@realentity/storm-db";
-import { type AppDetailView, type CompilePipelineResponse, type PipelineDetailView } from "@realentity/storm-shared";
+import { acronymFromTitle, type AppDetailView, type CompilePipelineResponse, type PipelineDetailView } from "@realentity/storm-shared";
 import { TestEnvironment } from "@realentity/storm-testing";
 import { ConflictException } from "@nestjs/common";
 import type request from "supertest";
@@ -11,15 +11,15 @@ import { createTestApp, type TestApp } from "./support/test-app";
 
 const YEAR = "      year: { type: number }\n";
 const MORE = `${YEAR}      author: { type: text }\n`;
-const appSource = (name: string, fields = YEAR) => `name: ${name}
+const appSource = (name: string, fields = YEAR) => `title: ${name}
 types:
-  Book:
+  book:
     key: title
     fields:
       title: { type: text, required: true }
 ${fields}`;
-const pipelineSource = (name: string, app: string | null, text = "First", type = "Book") => `name: ${name}
-${app ? `app: ${app}\n` : ""}steps:
+const pipelineSource = (name: string, app: string | null, text = "First", type = "book") => `title: ${name}
+${app ? `app: ${acronymFromTitle(app)}\n` : ""}steps:
 ${app ? `  - id: read\n    type: data.read\n    with: { type: ${type} }\n` : ""}  - id: tell
     type: notify.telegram
     with: { text: "${text}" }
@@ -105,7 +105,8 @@ describe("save points", () => {
     const all = ["1", "1, Feed 1", "1, Feed 2", "2, Feed 2", "2, News 3", "3, News 3"];
     expect(await points()).toEqual(all);
 
-    await dryRun(pipelineSource("News", "Library", "Third"), feed).expect(202);
+    // M74-T2c1: the App renamed "Library" keeps its acronym, books.
+    await dryRun(pipelineSource("News", "Books", "Third"), feed).expect(202);
     await agent.delete(`/api/pipelines/${feed}/draft`).expect(204);
     await agent.patch(`/api/pipelines/${feed}`).send({ essential: true }).expect(200);
     await saveApp(appSource("Library", MORE)).expect(422);
@@ -217,7 +218,7 @@ describe("save points", () => {
     const feed = await newPipeline("Feed", "Books");
     const save = await holding(db.client, async (tx) => {
       await lockAppAlone(tx, appId, 5_000);
-      const source = appSource("Books").replace("  Book:", "  Film:");
+      const source = appSource("Books").replace("  book:", "  film:");
       const version = await tx.appVersion.create({ data: { appId, version: 2, definition: {}, source } });
       await tx.app.update({ where: { appId }, data: { currentVersionId: version.appVersionId } });
     });
@@ -229,7 +230,7 @@ describe("save points", () => {
     await save.letGo();
     for (const { status, text } of await Promise.all(saves)) {
       expect(status).toBe(400);
-      expect(text).toContain('has no type \\"Book\\"');
+      expect(text).toContain('has no type \\"book\\"');
     }
     expect(await db.client.pipelineVersion.count()).toBe(1);
   });

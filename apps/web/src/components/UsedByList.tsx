@@ -7,7 +7,7 @@ export function UsedByList({ usedBy }: Readonly<{ usedBy: AppUsedByView[] }>) {
     <ul className="small mb-0 ps-3" data-testid="used-by-list">
       {usedBy.map((u) => (
         <li key={`${u.appId}:${u.use}`}>
-          <Link to={`/apps/${u.appId}`}>{u.app}</Link> reads its {u.type} ({u.fields.join(", ")}): {u.problems?.join("; ")}
+          <Link to={`/apps/${u.appId}`}>{u.app}</Link> reads its {u.typeTitle} ({u.fields.join(", ")}): {u.problems?.join("; ")}
         </li>
       ))}
     </ul>

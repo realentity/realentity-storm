@@ -1,24 +1,24 @@
-# M30–M33: the Job Search App. A job-board pipeline (job-board: browser.extract with a recipe like
+# M30–M33: the Job Search App. A job_board pipeline (job_board: browser.extract with a recipe like
 # recipes/example-jobs.yaml) keeps the jobs it finds as Jobs, scored with what came of your earlier applications;
-# application-replies moves a Job on from the employer's emails. You move a Job to prepared and applied on its page.
+# application_replies moves a Job on from the employer's emails. You move a Job to prepared and applied on its page.
 # M71: generic steps only: data.read gives the Jobs and when each reached its stages, llm.score and llm.extract read
 # them, data.save moves a Job as its stages allow.
 app:
-  name: Job Search
+  title: Job Search
   description: Jobs you find, and where you are with each
   icon: briefcase
   summary: >-
     New postings from a job board you choose, agencies set aside and the rest scored against what you
     look for, the best told to you; where you are with each, moved on by the employers' emails.
   setup:
-    - { kind: recipe, name: jobs.example.com/search, label: "A job board's recipe, jobs.example.com/search (Recipes: import or teach)" }
+    - { kind: recipe, name: jobs_search, label: "A job board's recipe, jobs_search (Recipes: import or teach)" }
     - { kind: llm, label: "The LLM, to score postings and read replies" }
     - { kind: telegram, label: "Telegram, for the best postings and the replies" }
     - { kind: email, label: "An email account, to read the employers' replies" }
 types:
-  Job:
+  job:
     key: url                     # one Job per posting's address
-    title: title
+    titleField: title
     stages:                      # where you are with each job; pipelines move it forward only, you move it as you like
       field: status
       initial: new
@@ -41,25 +41,25 @@ types:
       posted: { type: text }       # sites show "3 November" or "2 days ago": text until a recipe gives a date
       description: { type: longtext }
       score: { type: number }
-      scoreReason: { type: longtext, label: Why }
+      score_reason: { type: longtext, label: Why }
       source: { type: text }
-      externalId: { type: text }
+      external_id: { type: text }
       comments: { type: longtext, mine: true }    # mine: set on its page, never by a pipeline
 pages:
-  - list: Job
+  - list: job
     menu: { label: Job Search }
     columns: [title, company, location, score, status, "@firstSeen"]
     filters: [status]
     sort: -score
     group: { by: status }
     moves: true
-  - view: Job
+  - view: job
     sections:
       - { title: Job, fields: [title, company, location, posted, url, source] }
-      - { title: Score, fields: [score, scoreReason] }
+      - { title: Score, fields: [score, score_reason] }
       - { title: Description, fields: [description] }
   # The jobs found in a period and what came of them; by score band: do better scores get more replies and interviews?
-  - report: Job
+  - report: job
     menu: { label: Job report, icon: chart }
     periods: [90, 30, 365]
     tiles:
@@ -76,14 +76,14 @@ pages:
       - { by: source, columns: [Found, Applied, Replied, Interviews] }
 
 pipelines:
-  job-board:
+  job_board:
     # Jobs from a job board, in the Job Search App: every weekday morning,
-    # the board's categories read with a recipe (recipes/example-jobs.yaml: import it on the Recipes page as
-    # "jobs.example.com/search", and set the site and the categories here), only the postings not kept before, the agencies
+    # the board's categories read with a recipe (recipes/example-jobs.yaml: import it on the Recipes page with the acronym
+    # "jobs_search", and set the site and the categories here), only the postings not kept before, the agencies
     # set aside as skipped, the rest scored against what you look for (edit `against`; `examples` are your last
     # applications and what came of them: an interview, a rejection, an answer, or none in three weeks) and kept as
     # Jobs. You're told about the ones scored 70 or more. Nothing is sent.
-    name: Job board
+    title: Job board
     description: New postings from a job board, scored and kept as Jobs; the best told on Telegram.
     trigger: { schedule: "0 8 * * 1-5" }
     policy:
@@ -92,12 +92,12 @@ pipelines:
       - id: search
         type: browser.extract
         with:
-          recipes: [jobs.example.com/search]
+          recipes: [jobs_search]
           params: { category: [back-end, full-stack] }
           maxItems: 300
       - id: fresh
         type: data.dedupe
-        with: { from: "{{search.items}}", key: url, againstType: Job }
+        with: { from: "{{search.items}}", key: url, againstType: job }
       - id: agencies
         type: llm.classify
         when: "{{fresh.items}}"
@@ -110,7 +110,7 @@ pipelines:
         type: data.read
         when: "{{agencies.kept}}"
         with:
-          type: Job
+          type: job
           where: [{ field: status, op: in, value: [applied, responded, interview, offer, rejected] }]
           sort: -@stages.applied
           limit: 100
@@ -144,32 +144,38 @@ pipelines:
             Senior or lead software engineer: back-end or full-stack, TypeScript or Node.js, remote or hybrid, a product
             company. Not: on-call heavy roles, short contracts.
           examples: "{{outcomes.items}}"
+      - id: scored
+        type: data.map
+        with:
+          from: "{{score.scored}}"
+          # llm.score gives each its scoreReason; a Job keeps it as score_reason (data.save matches keys exactly).
+          expression: '$map($, function($j) { $merge([$sift($j, function($v, $k) { $k != "scoreReason" }), { "score_reason": $j.scoreReason }]) })'
       - id: save
         type: data.save
-        with: { items: "{{score.scored}}", type: Job }
+        with: { items: "{{scored.items}}", type: job }
       - id: skipped
         type: data.save
-        with: { items: "{{agencies.dropped}}", type: Job, stage: skipped }
+        with: { items: "{{agencies.dropped}}", type: job, stage: skipped }
       - id: best
         type: data.filter
         with: { items: "{{save.added}}", where: [{ field: score, op: gte, value: 70 }] }
       - id: tell
         type: notify.telegram
         forEach: "{{best.items}}"
-        with: { text: "{{item.score}}: {{item.title}} at {{item.company}}, {{item.location}}.\n{{item.scoreReason}}\n{{item.url}}" }
+        with: { text: "{{item.score}}: {{item.title}} at {{item.company}}, {{item.location}}.\n{{item.score_reason}}\n{{item.url}}" }
 
-  application-replies:
+  application_replies:
     # M16; M71 on generic steps: every 15 minutes, emails about your open applications move their Jobs on (responded,
     # interview, rejected), and a message tells you. Only forward, as the Job's stages allow: what you set by hand
     # stays unless an email moves it further. No open application, no email read.
-    name: Application replies
+    title: Application replies
     description: Replies about your applications move their Jobs on, and tell you.
     trigger: { schedule: "*/15 * * * *" }
     steps:
       - id: open
         type: data.read
         with:
-          type: Job
+          type: job
           where: [{ field: status, op: in, value: [applied, responded, interview] }]
           sort: -@stages.applied
           limit: 30
@@ -228,7 +234,7 @@ pipelines:
             )
       - id: save
         type: data.save
-        with: { items: "{{moves.items}}", type: Job }
+        with: { items: "{{moves.items}}", type: job }
       - id: news
         type: data.map
         with:

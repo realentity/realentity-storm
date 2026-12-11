@@ -1,8 +1,9 @@
 import { defaultTimeZone, isTimeZone } from "./time-zone";
 import { z } from "zod";
-import { APP_NAME, ENTITY_FIELD, TYPE_NAME } from "./app";
+import { AcronymSchema, ENTITY_FIELD, ENTITY_FIELD_HINT, PipelineRefSchema, titleSchema, TYPE_NAME, TYPE_NAME_HINT } from "./app";
 import { HOST_PATTERN } from "./credentials";
 import { NeedsSchema } from "./needs";
+import { acronymFromTitle } from "./storm-signature";
 
 /**
  * Pipeline definition (docs/design.md §2.2): what a pipeline is authored as (YAML or JSON) before compilation.
@@ -99,7 +100,7 @@ export const EventTriggerSchema = z.discriminatedUnion("on", [
   z
     .object({
       on: z.literal("run.finished"),
-      pipeline: z.string().trim().min(1).max(100).describe("the pipeline whose runs start this one, by name"),
+      pipeline: PipelineRefSchema.describe("the pipeline whose runs start this one, by acronym (another App's: app/pipeline)"),
       status: list(z.enum(["DONE", "FAILED"])).describe("default: only runs that finished DONE"),
     })
     .strict()
@@ -121,20 +122,20 @@ export const EventTriggerSchema = z.discriminatedUnion("on", [
   z
     .object({
       on: z.literal("entity.changed"),
-      type: z.string().regex(TYPE_NAME),
-      field: z.string().regex(ENTITY_FIELD).optional().describe("only changes of this field"),
+      type: z.string().regex(TYPE_NAME, TYPE_NAME_HINT),
+      field: z.string().regex(ENTITY_FIELD, ENTITY_FIELD_HINT).optional().describe("only changes of this field"),
       stage: z.string().trim().min(1).max(40).optional().describe("only a move into this stage"),
     })
     .strict()
     .describe(
-      "an entity of the pipeline's App was added or changed, by a pipeline's data.save or by the user. {{trigger.*}}: " +
+      "a data item of the pipeline's App was added or changed, by a pipeline's data.save or by the user. {{trigger.*}}: " +
         "type, key, item, before (null when added), changed (field names), by, stage (from, to)",
     ),
   // M32
   z
-    .object({ on: z.literal("entity.action"), type: z.string().regex(TYPE_NAME).optional() })
+    .object({ on: z.literal("entity.action"), type: z.string().regex(TYPE_NAME, TYPE_NAME_HINT).optional() })
     .strict()
-    .describe("an entity's button on its page. {{trigger.*}}: type, key, item, action"),
+    .describe("a data item's button on its page. {{trigger.*}}: type, key, item, action"),
   /** M49: only from the user's own chat, and only while the pipeline is on; one pipeline per command. */
   z
     .object({
@@ -238,12 +239,13 @@ export const PipelinePolicySchema = z
   .strict();
 export type PipelinePolicy = z.infer<typeof PipelinePolicySchema>;
 
-export const PipelineDefinitionSchema = z
+const PipelineObjectSchema = z
   .object({
-    name: z.string().trim().min(1).max(100),
+    title: titleSchema(100).describe("what people read; changed freely"),
+    acronym: AcronymSchema.optional().describe("its key: how other pipelines and buttons name it; never changed; proposed from the title when left out"),
     description: z.string().max(2000).optional().describe("one sentence"),
-    // M30
-    app: z.string().trim().regex(APP_NAME).optional().describe("the App it belongs to, by name: its steps write, read and watch that App's types"),
+    // M30, M74-T2c1: by the App's acronym.
+    app: AcronymSchema.optional().describe("the App it belongs to, by its acronym: its steps write, read and watch that App's types"),
     trigger: TriggerSchema.default("manual"),
     steps: z.array(PipelineStepSchema).min(1).max(50).describe("in order"),
     limits: z
@@ -255,7 +257,17 @@ export const PipelineDefinitionSchema = z
     needs: NeedsSchema.optional().describe("the credentials and settings it needs, by slot ({{cred:github}}, {{setting.repository}}); the user chooses which fill them"),
   })
   .strict();
-export type PipelineDefinition = z.infer<typeof PipelineDefinitionSchema>;
+// M74-T2d: `title:`, as a pipeline is written (`name:` was read as it until then).
+export const PipelineDefinitionSchema = PipelineObjectSchema;
+export type PipelineDefinition = z.infer<typeof PipelineObjectSchema>;
+
+/**
+ * M74-T7b: a pipeline's acronym: as its text has it (a saved one's always does: Storm writes it in), else the one its
+ * title proposes, as a new pipeline gets.
+ */
+export function pipelineAcronym(pipeline: Pick<PipelineDefinition, "title" | "acronym">): string {
+  return pipeline.acronym ?? acronymFromTitle(pipeline.title) ?? "pipeline";
+}
 
 /** A step after compilation: defaults applied, and marked when the compiler inserted it (gates). */
 export interface CompiledStep extends PipelineStep {
@@ -276,6 +288,130 @@ export interface DefinitionRefs {
   appId?: string;
   /** A pipeline's name as written → its id. A name with no pipeline yet isn't in it: looked up by name when it runs. */
   pipelines: Record<string, string>;
+  /**
+   * M74-T5c: the App's types it names (`namedTypes`), by acronym, each with its id and all its fields' and states' ids,
+   * as the App kept them when it was saved: a run stops at one removed and made again since. Absent before M74-T5c.
+   */
+  types?: Record<string, HeldTypeIds>;
+  /** M74-T6a2: the topics it names (`namedTopics`), acronym → id, as they were when it was saved. Absent before. */
+  topics?: Record<string, string>;
+  /** M74-T6b2: the documents it names (`namedDocuments`), acronym → id, as they were when it was saved. Absent before. */
+  documents?: Record<string, string>;
+  /** M74-T6c2: the site recipes it names (`namedRecipes`), acronym → id, as they were when it was saved. Absent before. */
+  recipes?: Record<string, string>;
+  /**
+   * M74-T6d2: the collections it names (`namedCollections`) that were there when it was saved, acronym → id. One made
+   * later (by its first run) isn't in it. Absent before.
+   */
+  collections?: Record<string, string>;
+}
+
+/** M74-T6a2: the steps that name topics: a list of them (`topics:`), or the one a draft uses (`topic:`). */
+const TOPIC_LISTS = ["topic.match", "topic.extract", "topic.tidy", "git.changes", "drive.changes"];
+const TOPIC_ONE = ["email.draftReply", "email.draftFollowUp"];
+
+/** M74-T6a2: the topics a definition names, by acronym, each with where (a draft's "auto" and "none" name none). */
+export function namedTopics(definition: Pick<PipelineDefinition, "steps">): { acronym: string; path: string }[] {
+  const named: { acronym: string; path: string }[] = [];
+  definition.steps.forEach((step, i) => {
+    const topics: unknown = step.with?.topics;
+    if (TOPIC_LISTS.includes(step.type) && Array.isArray(topics)) {
+      topics.forEach((acronym, j) => {
+        if (typeof acronym === "string") named.push({ acronym, path: `steps[${i}].with.topics[${j}]` });
+      });
+    }
+    const topic: unknown = step.with?.topic;
+    if (TOPIC_ONE.includes(step.type) && typeof topic === "string" && topic !== "auto" && topic !== "none") {
+      named.push({ acronym: topic, path: `steps[${i}].with.topic` });
+    }
+  });
+  return named;
+}
+
+/** M74-T6b2: the steps that name stored documents, and in which of their inputs (one, or a list of them). */
+const DOCUMENT_ONE: Record<string, string[]> = { "browser.mapForm": ["document", "cv"], "file.read": ["document"] };
+const DOCUMENT_LISTS: Record<string, string[]> = { "browser.agent": ["documents"] };
+
+/** M74-T6b2: the stored documents a definition names, by acronym, each with where (a template names none yet). */
+export function namedDocuments(definition: Pick<PipelineDefinition, "steps">): { acronym: string; path: string }[] {
+  const named: { acronym: string; path: string }[] = [];
+  const add = (value: unknown, path: string) => {
+    if (typeof value === "string" && !value.includes("{{")) named.push({ acronym: value, path });
+  };
+  definition.steps.forEach((step, i) => {
+    for (const key of DOCUMENT_ONE[step.type] ?? []) add(step.with?.[key], `steps[${i}].with.${key}`);
+    for (const key of DOCUMENT_LISTS[step.type] ?? []) {
+      const list: unknown = step.with?.[key];
+      if (Array.isArray(list)) list.forEach((value, j) => add(value, `steps[${i}].with.${key}[${j}]`));
+    }
+  });
+  return named;
+}
+
+/**
+ * M74-T6c2: the steps that read with site recipes, and in which of their inputs (one, or a list of them). browser.teach
+ * isn't one: it makes the recipe it names (or its next version), so it names one by acronym when it runs.
+ */
+const RECIPE_ONE: Record<string, string[]> = { "browser.details": ["recipe"] };
+const RECIPE_LISTS: Record<string, string[]> = { "browser.extract": ["recipes"] };
+
+/** M74-T6c2: the site recipes a definition reads with, by acronym, each with where (a template names none yet). */
+export function namedRecipes(definition: Pick<PipelineDefinition, "steps">): { acronym: string; path: string }[] {
+  const named: { acronym: string; path: string }[] = [];
+  const add = (value: unknown, path: string) => {
+    if (typeof value === "string" && !value.includes("{{")) named.push({ acronym: value, path });
+  };
+  definition.steps.forEach((step, i) => {
+    for (const key of RECIPE_ONE[step.type] ?? []) add(step.with?.[key], `steps[${i}].with.${key}`);
+    for (const key of RECIPE_LISTS[step.type] ?? []) {
+      const list: unknown = step.with?.[key];
+      if (Array.isArray(list)) list.forEach((value, j) => add(value, `steps[${i}].with.${key}[${j}]`));
+    }
+  });
+  return named;
+}
+
+/** M74-T6d2: the steps that name a collection of the user's (data.save, data.history, data.dedupe), and in which input. */
+const COLLECTION_ONE: Record<string, string[]> = {
+  "data.save": ["collection"],
+  "data.history": ["collection"],
+  "data.dedupe": ["againstCollection"],
+};
+
+/** M74-T6d2: the collections a definition names, by acronym, each with where (a template names none yet). */
+export function namedCollections(definition: Pick<PipelineDefinition, "steps">): { acronym: string; path: string }[] {
+  const named: { acronym: string; path: string }[] = [];
+  definition.steps.forEach((step, i) => {
+    for (const key of COLLECTION_ONE[step.type] ?? []) {
+      const value: unknown = step.with?.[key];
+      if (typeof value === "string" && !value.includes("{{")) named.push({ acronym: value, path: `steps[${i}].with.${key}` });
+    }
+  });
+  return named;
+}
+
+/** M74-T5c: a type's id and its fields' and states' ids (by acronym), as a pipeline's version holds them. */
+export interface HeldTypeIds {
+  id: string;
+  fields: Record<string, string>;
+  states: Record<string, string>;
+}
+
+/**
+ * M74-T5c: the types a definition names: its entity trigger's, and data.save's, data.read's, data.dedupe's
+ * (`againstType`) and file.keep's `type`, as written. An App's own or a use of another's: the caller tells them apart.
+ */
+export function namedTypes(definition: Pick<PipelineDefinition, "trigger" | "steps">): string[] {
+  const names = new Set<string>();
+  const trigger = definition.trigger;
+  if (typeof trigger === "object" && "on" in trigger && (trigger.on === "entity.changed" || trigger.on === "entity.action") && trigger.type) {
+    names.add(trigger.type);
+  }
+  for (const step of definition.steps) {
+    const named = step.type === "data.dedupe" ? step.with?.againstType : ["data.save", "data.read", "file.keep"].includes(step.type) ? step.with?.type : undefined;
+    if (typeof named === "string" && !named.includes("{{")) names.add(named);
+  }
+  return [...names];
 }
 
 /** M39-T2: the pipelines a definition names: run.finished's trigger, flow.later's steps (a written name, not a template). */
@@ -327,3 +463,11 @@ export interface CompileIssue {
 
 export type CompileResult =
   { ok: true; definition: CompiledDefinition; policy: CompiledPolicy; warnings: CompileIssue[] } | { ok: false; errors: CompileIssue[] };
+
+/**
+ * M74-T2d: a pipeline as people see it outside its App: under its App's title, then its own ("Tables · Growth"); one of
+ * no App by its own. Its title alone may repeat (in two Apps): shown so, it doesn't.
+ */
+export function shownPipeline(pipeline: { name: string; app?: { name: string } | null }): string {
+  return pipeline.app ? `${pipeline.app.name} · ${pipeline.name}` : pipeline.name;
+}

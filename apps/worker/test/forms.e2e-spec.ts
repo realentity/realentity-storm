@@ -18,6 +18,7 @@ import { ExecutorRegistry } from "../src/runner/step-executor";
 import { TakeoverDesk } from "../src/runner/takeovers";
 import { CredentialVault } from "../src/secrets/credential-vault";
 import { FillAndSubmitStep, MapFormStep } from "../src/steps/form-steps";
+import { storeDocument } from "./support/documents";
 import { startFixtureSites, type FixtureSites } from "./support/fixture-sites";
 import { createVersion } from "./support/test-steps";
 
@@ -86,7 +87,7 @@ describe("application forms", () => {
 
   beforeEach(async () => {
     await db.client.userSetting.upsert({ where: { userId }, create: { userId, profile: PROFILE }, update: { profile: PROFILE } });
-    await document("cv-main", "Ana Petrova CV.pdf", CV);
+    await document("cv_main", "Ana Petrova CV.pdf", CV);
   });
 
   afterEach(async () => {
@@ -107,25 +108,18 @@ describe("application forms", () => {
   });
 
   /** As the api stores an upload: the file under DOCUMENTS_DIR, its row with the SHA-256; an older one replaced. */
-  async function document(name: string, filename: string, content: Buffer) {
-    await db.client.document.updateMany({ where: { userId, name, replacedAt: null }, data: { replacedAt: new Date() } });
-    const row = await db.client.document.create({
-      data: { userId, name, filename, mime: "application/pdf", size: content.length, sha256: sha(content), path: `pending-${Date.now()}` },
-    });
-    await writeFile(join(documentsDir, `${row.documentId}.pdf`), content);
-    return db.client.document.update({ where: { documentId: row.documentId }, data: { path: `${row.documentId}.pdf` } });
-  }
+  const document = (acronym: string, filename: string, content: Buffer) => storeDocument(db.client, userId, documentsDir, acronym, filename, content);
   const sha = (content: Buffer) => createHash("sha256").update(content).digest("hex");
 
   const postingUrl = () => sites.url("ats", "/jobs/7");
-  const APPLY = (extra = "", policy = "ats.localhost") => `name: Apply
+  const APPLY = (extra = "", policy = "ats.localhost") => `title: Apply
 policy: { allowedDomains: [${policy}] }
 steps:
   - id: map
     type: browser.mapForm
     with:
       url: "${postingUrl()}"
-      cv: cv-main
+      cv: cv_main
       about: { url: "${postingUrl()}", title: Senior .NET Developer, company: Acme }
   - id: apply
     type: browser.fillAndSubmit
@@ -173,8 +167,8 @@ ${extra}`;
     expect(byKey['[name="consent"]']).toMatchObject({ type: "checkbox", required: true, value: true });
     expect(byKey['[name="newsletter"]']).toMatchObject({ value: false });
     expect(byKey["#cv"]).toMatchObject({ type: "file", required: true, value: null });
-    const cv = await db.client.document.findFirstOrThrow({ where: { name: "cv-main" } });
-    expect(payload.files).toEqual([{ key: "#cv", document: "cv-main", documentId: cv.documentId, sha256: sha(CV), filename: "Ana Petrova CV.pdf" }]);
+    const cv = await db.client.documentFile.findFirstOrThrow({ where: { replacedAt: null, document: { acronym: "cv_main" } } });
+    expect(payload.files).toEqual([{ key: "#cv", document: "cv_main", documentFileId: cv.documentFileId, sha256: sha(CV), filename: "Ana Petrova CV.pdf" }]);
     expect((await db.client.step.findFirstOrThrow({ where: { runId, stepKey: "map" } })).output).toMatchObject({ submit: "Send application" });
 
     // The model saw the profile and the form's labels, as data.
@@ -188,14 +182,14 @@ ${extra}`;
 
   // M59-T2: a form for anything else (a tender, a grant call): what it applies for is `about`, its file a `document`
   it("M59-T2: a form for a call, not a job: `about` for the answers, `document` attached", async () => {
-    const source = `name: Apply for a call
+    const source = `title: Apply for a call
 policy: { allowedDomains: [ats.localhost] }
 steps:
   - id: map
     type: browser.mapForm
     with:
       url: "${postingUrl()}"
-      document: cv-main
+      document: cv_main
       about: { title: City portal rebuild, buyer: City of Example }
   - id: apply
     type: browser.fillAndSubmit
@@ -206,7 +200,7 @@ steps:
 `;
     const { proposal } = await toGate(source);
     const payload = proposal.originalPayload as { files: FormFile[] };
-    expect(payload.files).toEqual([expect.objectContaining({ key: "#cv", document: "cv-main" })]);
+    expect(payload.files).toEqual([expect.objectContaining({ key: "#cv", document: "cv_main" })]);
     expect(llm.prompts[0]).toContain('"title":"City portal rebuild"');
     expect(llm.prompts[0]).toContain("why I fit this");
     expect(posted()).toEqual([]);
@@ -225,7 +219,7 @@ steps:
       ["101-41=", null, true],
       ["Съгласен съм с политиката за поверителност", true, false],
     ]);
-    expect(payload.files).toEqual([expect.objectContaining({ key: "#files-8", document: "cv-main" })]);
+    expect(payload.files).toEqual([expect.objectContaining({ key: "#files-8", document: "cv_main" })]);
     // The model never saw the person check (nor the honeypot).
     expect(llm.prompts[0]).not.toContain("101-41");
     expect(llm.prompts[0]).not.toContain("leave this field empty");
@@ -252,7 +246,7 @@ steps:
     const source = APPLY().replace(`url: "${postingUrl()}"\n      cv`, `url: "${sites.url("ats", "/quick-apply")}"\n      cv`);
     const { proposal } = await toGate(source);
     const payload = proposal.originalPayload as { files: FormFile[] };
-    expect(payload.files).toEqual([expect.objectContaining({ key: "#resume", document: "cv-main" })]);
+    expect(payload.files).toEqual([expect.objectContaining({ key: "#resume", document: "cv_main" })]);
     expect(posted()).toEqual([]);
     expect(sites.hits.filter((h) => h.startsWith("ats.localhost /uploads"))).toEqual([]);
   });
@@ -330,13 +324,13 @@ steps:
   it("a CV replaced after approval is not the one the user approved: nothing is sent", async () => {
     const { runId, proposal } = await toGate(APPLY());
     await approve(proposal);
-    await document("cv-main", "Ana Petrova CV v2.pdf", Buffer.from("%PDF-1.4\n% newer\n%%EOF\n"));
+    await document("cv_main", "Ana Petrova CV v2.pdf", Buffer.from("%PDF-1.4\n% newer\n%%EOF\n"));
     // The approved row is still there (replaced, not deleted): its file changed on disk.
     const approved = (proposal.originalPayload as { files: FormFile[] }).files[0];
-    const old = await db.client.document.findUniqueOrThrow({ where: { documentId: approved.documentId } });
+    const old = await db.client.documentFile.findUniqueOrThrow({ where: { documentFileId: approved.documentFileId } });
     await writeFile(join(documentsDir, old.path), "tampered");
     expect(await runner.advance(runId)).toBe("FAILED");
-    expect((await applyStep(runId)).error).toBe('The file of "cv-main" changed on disk since you approved it');
+    expect((await applyStep(runId)).error).toBe('The file of "cv_main" changed on disk since you approved it');
     expect(posted()).toEqual([]);
   });
 });

@@ -1,8 +1,8 @@
 # M48: the Tasks App: what you have to do, added on its list, each open until you mark it done (a Done button on its
-# row); the ones due today or overdue told every morning (tasks-due). A task's key is made by Storm, so its title
+# row); the ones due today or overdue told every morning (tasks_due). A task's key is made by Storm, so its title
 # can change. No LLM.
 app:
-  name: Tasks
+  title: Tasks
   description: What you have to do, by due date, open until done
   icon: list
   summary: >-
@@ -11,9 +11,9 @@ app:
   setup:
     - { kind: telegram, label: "Telegram, for /task and the morning list" }
 types:
-  Task:
+  task:
     key: id
-    title: title
+    titleField: title
     stages:
       field: state
       initial: open
@@ -30,15 +30,15 @@ types:
       # value, reads as a one-item list.
       tag: { type: list, of: text }
 pages:
-  - list: Task
+  - list: task
     menu: { label: Tasks, icon: list }
     add: true
     columns: [title, { field: due, due: { days: 1, unless: { state: done } } }, { field: tag, control: chips }, state]
     filters: [state]
     # The tags in use, and the days tasks are due on, for the calendar beside the list.
     sources:
-      tags: { from: Task, distinct: tag }
-      dueDays: { from: Task, distinct: due, by: day }
+      tags: { from: task, distinct: tag }
+      dueDays: { from: task, distinct: due, by: day }
     controls:
       - { control: chips, source: tags, filters: tag, multiple: true }
       - { control: calendar, source: dueDays, filters: due }
@@ -47,23 +47,23 @@ pages:
     search: [title, notes, tag]
     sort: due
     moves: true
-  - view: Task
+  - view: task
     fields: [title, notes, due, tag]
-  - form: Task
+  - form: task
     fields: [title, notes, due, tag]
 
 pipelines:
-  tasks-due:
+  tasks_due:
     # Every morning, the open tasks of the Tasks App due today or overdue, in
     # one Telegram message; nothing when there are none. No LLM.
-    name: Due
+    title: Due
     description: Every morning, the tasks due today or overdue, on Telegram.
     trigger: { schedule: "0 7 * * *" }
     steps:
       - id: open
         type: data.read
         with:
-          type: Task
+          type: task
           where: [{ field: state, op: eq, value: open }]
       - id: due
         type: data.map
@@ -84,10 +84,10 @@ pipelines:
         when: "{{due.items}}"
         with: { text: "{{due.value.text}}" }
 
-  task-from-telegram:
+  task_from_telegram:
     # /task Renew the passport on the Storm bot adds a task to the Tasks App,
     # and says so. Switch it on to have /task in the bot's menu. No LLM.
-    name: From Telegram
+    title: From Telegram
     description: /task Buy milk #errands on Telegram adds a task, tagged.
     trigger: { on: telegram.command, command: task, description: "Add a task: /task Buy milk #errands" }
     steps:
@@ -110,7 +110,7 @@ pipelines:
             )
       - id: save
         type: data.save
-        with: { type: Task, items: "{{task.items}}" }
+        with: { type: task, items: "{{task.items}}" }
       - id: added
         type: notify.telegram
         when: "{{save.added}}"

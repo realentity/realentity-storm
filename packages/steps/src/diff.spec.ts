@@ -2,7 +2,7 @@ import { type CompiledDefinition } from "@realentity/storm-shared";
 import { diffDefinitions } from "./diff";
 
 const base: CompiledDefinition = {
-  name: "Jobs",
+  title: "Jobs",
   trigger: { schedule: "0 8 * * 1-5", tz: "Europe/Sofia" },
   limits: { "llm.score": "100/day" },
   policy: { allowedDomains: ["jobs.bg"], allowedRecipients: [] },

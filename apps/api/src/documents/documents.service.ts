@@ -1,5 +1,5 @@
-import { Integrations, type Document } from "@realentity/storm-db";
-import { DOCUMENT_NAME_PATTERN, type DocumentView, type ServerEnv } from "@realentity/storm-shared";
+import { documents as documentResources, Integrations, type Document, type DocumentFile } from "@realentity/storm-db";
+import { acronymProblem, type DocumentView, type ServerEnv } from "@realentity/storm-shared";
 import { BadRequestException, Inject, Injectable, NotFoundException, PayloadTooLargeException } from "@nestjs/common";
 import { createHash, randomUUID } from "node:crypto";
 import { createReadStream, type ReadStream } from "node:fs";
@@ -25,10 +25,17 @@ export interface UploadedFile {
   size: number;
 }
 
+/** M74-T6b2: what an upload says besides its file: a new document's title, and its acronym (one of the user's: a new file for it). */
+export interface UploadRequest {
+  title: string;
+  acronym: string;
+}
+
 /**
  * The user's documents (M10): their CV and the cover letters they attach to applications, under DOCUMENTS_DIR. The api writes
- * them; the worker only reads them and attaches one only as approved (by id and SHA-256). Uploading under a name in
- * use replaces it: the older row and file stay, so a payload approved before still names the exact file it had.
+ * them; the worker only reads them and attaches one only as approved (by its file's id and SHA-256). M74-T6b2: a
+ * document is its identity (acronym, title); uploading under its acronym gives it a new current file: the older row
+ * and file stay, so a payload approved before still names the exact file it had.
  */
 @Injectable()
 export class DocumentsService {
@@ -38,13 +45,23 @@ export class DocumentsService {
     private readonly integrations: Integrations,
   ) {}
 
+  /** The user's documents that have a current file, by title. */
   async list(userId: string): Promise<DocumentView[]> {
-    const rows = await this.prisma.client.document.findMany({ where: { userId, replacedAt: null }, orderBy: { name: "asc" } });
-    return rows.map(documentView);
+    const rows = await documentResources.list(this.prisma.client, { userId });
+    return rows.filter((row) => row.file).map((row) => documentView(row, row.file));
   }
 
-  async upload(userId: string, name: string, file: UploadedFile | undefined): Promise<DocumentView> {
-    if (!DOCUMENT_NAME_PATTERN.test(name)) throw new BadRequestException('A document name is lowercase letters, digits, ".", "_" or "-", e.g. "cv-main"');
+  /**
+   * M74-T6b2: a new file for the user's document of `acronym` (its title changed when given), or a new document: its
+   * title, its acronym as asked or made from the title.
+   */
+  async upload(userId: string, request: UploadRequest, file: UploadedFile | undefined): Promise<DocumentView> {
+    const problem = request.acronym ? acronymProblem(request.acronym) : null;
+    if (problem) throw new BadRequestException(`"${request.acronym}" isn't an acronym: ${problem}`);
+    const owner = { userId };
+    const existing = request.acronym ? await documentResources.byAcronym(this.prisma.client, owner, request.acronym) : null;
+    if (!existing && !request.title) throw new BadRequestException("A new document needs a title");
+    if (request.title.length > 200) throw new BadRequestException("A title has at most 200 characters");
     if (!file || file.size === 0) throw new BadRequestException("No file, or an empty one");
     const { downloadMaxMb } = await this.integrations.runLimits(userId);
     if (file.size > downloadMaxMb * 1_048_576) throw new PayloadTooLargeException(`Larger than ${downloadMaxMb} MB`);
@@ -54,48 +71,60 @@ export class DocumentsService {
     if (!type) throw new BadRequestException("Only PDF, DOCX or ODT documents");
     if (!type.matches(file.buffer.subarray(0, 8))) throw new BadRequestException(`Its content isn't a ${extension} file`);
 
-    const documentId = randomUUID();
-    const path = `${documentId}${extension}`;
+    const documentFileId = randomUUID();
+    const path = `${documentFileId}${extension}`;
     const root = resolve(this.env.DOCUMENTS_DIR);
     await mkdir(root, { recursive: true });
     await writeFile(resolve(root, path), file.buffer, { mode: 0o640 });
     const sha256 = createHash("sha256").update(file.buffer).digest("hex");
-    const [, created] = await this.prisma.client.$transaction([
-      this.prisma.client.document.updateMany({ where: { userId, name, replacedAt: null }, data: { replacedAt: new Date() } }),
-      this.prisma.client.document.create({ data: { documentId, userId, name, filename, mime: type.mime, size: file.size, sha256, path } }),
-    ]);
-    return documentView(created);
+    const data = { filename, mime: type.mime, size: file.size, sha256, path };
+    return this.prisma.client.$transaction(async (tx) => {
+      let document: Document;
+      if (!existing) {
+        document = await documentResources.create(tx, owner, { title: request.title }, request.acronym || undefined);
+      } else {
+        document = request.title ? await documentResources.update(tx, owner, existing.documentId, { title: request.title }) : existing;
+        await documentResources.files.replace(tx, owner, document.documentId);
+      }
+      const { files } = await documentResources.files.create(tx, owner, document.documentId, documentFileId, data);
+      return documentView(document, files[0]);
+    });
   }
 
-  /** No longer offered to forms; the file stays for proposals approved with it. */
-  async remove(userId: string, name: string): Promise<void> {
-    const updated = await this.prisma.client.document.updateMany({ where: { userId, name, replacedAt: null }, data: { replacedAt: new Date() } });
-    if (updated.count === 0) throw new NotFoundException();
+  /** M74-T6b2: its current file is no longer offered to forms; the document, its acronym and the files stay. */
+  async remove(userId: string, acronym: string): Promise<void> {
+    const document = await documentResources.byAcronym(this.prisma.client, { userId }, acronym);
+    const updated = document ? await documentResources.files.replace(this.prisma.client, { userId }, document.documentId) : null;
+    if (!updated?.count) throw new NotFoundException();
   }
 
-  /** Any version the user owns: an approved payload may name one that was replaced since. */
-  async file(userId: string, documentId: string): Promise<{ stream: ReadStream; mime: string; name: string; size: number }> {
-    const document = await this.prisma.client.document.findFirst({ where: { documentId, userId } });
-    if (!document) throw new NotFoundException();
+  /** Any file of the user's documents: an approved payload may name one that was replaced since. */
+  async file(userId: string, documentFileId: string): Promise<{ stream: ReadStream; mime: string; name: string; size: number }> {
+    const file = await documentResources.files.tryGet(this.prisma.client, { userId }, documentFileId);
+    if (!file) throw new NotFoundException();
     const root = resolve(this.env.DOCUMENTS_DIR);
-    const path = resolve(root, document.path);
+    const path = resolve(root, file.path);
     const inside = relative(root, path);
     if (inside.startsWith("..") || isAbsolute(inside)) throw new NotFoundException();
     const info = await stat(path).catch(() => null);
     if (!info?.isFile()) throw new NotFoundException("The file is gone");
-    return { stream: createReadStream(path), mime: document.mime, name: document.filename, size: info.size };
+    return { stream: createReadStream(path), mime: file.mime, name: file.filename, size: info.size };
   }
 }
 
-function documentView(row: Document): DocumentView {
+function documentView(document: Document, file: DocumentFile | null): DocumentView {
   return {
-    documentId: row.documentId,
-    name: row.name,
-    filename: row.filename,
-    mime: row.mime,
-    size: row.size,
-    sha256: row.sha256,
-    dateCreated: row.dateCreated.toISOString(),
+    documentId: document.documentId,
+    acronym: document.acronym,
+    title: document.title,
+    file: file && {
+      documentFileId: file.documentFileId,
+      filename: file.filename,
+      mime: file.mime,
+      size: file.size,
+      sha256: file.sha256,
+      dateCreated: file.dateCreated.toISOString(),
+    },
   };
 }
 

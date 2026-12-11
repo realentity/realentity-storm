@@ -28,6 +28,7 @@ import { RunsModule } from "./runs/runs.module";
 import { AppsModule } from "./apps/apps.module";
 import { StepsModule } from "./steps/steps.module";
 import { MaskSealedInterceptor } from "./mask-sealed.interceptor";
+import { StormLookupsInterceptor } from "./storm-lookups.interceptor";
 import { IntegrationsModule } from "./integrations/integrations.module";
 import { Integrations } from "@realentity/storm-db";
 
@@ -72,6 +73,8 @@ export class CoreModule {}
     { provide: APP_GUARD, useClass: ThrottlerGuard },
     // M52: no answer carries an encrypted field's sealed value, whichever endpoint reads it.
     { provide: APP_INTERCEPTOR, useClass: MaskSealedInterceptor },
+    // M74-T2b: a resource a resolver doesn't find is a 404; a title more than one has, a 409.
+    { provide: APP_INTERCEPTOR, useClass: StormLookupsInterceptor },
   ],
 })
 export class AppModule {}

@@ -4,7 +4,7 @@ import type request from "supertest";
 import { createTestApp, type TestApp } from "./support/test-app";
 
 const READER = `
-name: Work mail
+title: Work mail
 steps:
   - id: fetch
     type: email.fetch
@@ -12,7 +12,7 @@ steps:
 `;
 
 const SENDER = `
-name: Work replies
+title: Work replies
 steps:
   - id: send
     type: email.send

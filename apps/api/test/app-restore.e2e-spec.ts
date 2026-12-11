@@ -1,5 +1,6 @@
 import { createPrismaConnection, lockAppAlone, type PrismaConnection } from "@realentity/storm-db";
 import {
+  acronymFromTitle,
   type AppDetailView,
   type AppDraftConflictView,
   type AppDraftView,
@@ -13,18 +14,19 @@ import type request from "supertest";
 import { holding, waiting } from "./support/holding";
 import { say, ScriptedChat } from "./support/scripted-chat";
 import { createTestApp, type TestApp } from "./support/test-app";
+import { readItem, saveRow, updateItem } from "./support/type-ids";
 
 const YEAR = "      year: { type: number }\n";
 const AUTHOR = "      author: { type: text }\n";
-const appSource = (name: string, fields = "", run = "") => `name: ${name}
+const appSource = (name: string, fields = "", run = "") => `title: ${name}
 types:
-  Book:
+  book:
     key: title
     fields:
       title: { type: text, required: true }
-${fields}${run ? `pages:\n  - list: Book\n    actions:\n      - { label: Start, run: ${run} }\n` : ""}`;
-const pipelineSource = (name: string, app: string | null, text = "First", more = "") => `name: ${name}
-${app ? `app: ${app}\n` : ""}${more}steps:
+${fields}${run ? `pages:\n  - list: book\n    actions:\n      - { label: Start, run: ${run} }\n` : ""}`;
+const pipelineSource = (name: string, app: string | null, text = "First", more = "") => `title: ${name}
+${app ? `app: ${acronymFromTitle(app)}\n` : ""}${more}steps:
   - id: tell
     type: notify.telegram
     with: { text: "${text}" }
@@ -93,7 +95,7 @@ describe("Restore", () => {
     const before = await db.client.appSavePoint.count();
 
     const shown = await preview(await point(3));
-    expect(shown).toMatchObject({ version: 1, app: ["Book.year removed"], deleted: [], moved: [], newer: [], others: [], openDraftId: null });
+    expect(shown).toMatchObject({ version: 1, app: ["book.year removed"], deleted: [], moved: [], newer: [], others: [], openDraftId: null });
     expect(shown.pipelines).toEqual([{ name: "Feed", changes: [expect.any(String)] }]);
     expect(await db.client.appDraft.count()).toBe(0);
 
@@ -105,19 +107,19 @@ describe("Restore", () => {
 
     await saveAll(draft.draftId).expect(201);
     const app = (await agent.get(`/api/apps/${appId}`).expect(200)).body as AppDetailView;
-    expect([app.version, Object.keys(app.definition.types.Book.fields)]).toEqual([3, ["title"]]);
+    expect([app.version, Object.keys(app.definition.types.book.fields)]).toEqual([3, ["title"]]);
     expect([(await pipeline(feed)).currentVersion, await textOf(feed), (await pipeline(feed)).essential]).toEqual([3, "First", true]);
     expect((await pipeline(same)).currentVersion).toBe(1);
     expect(await db.client.appSavePoint.count()).toBe(before + 1);
     // It can be gone back on too.
-    expect((await preview(await point(before))).app).toEqual([expect.stringMatching(/^Book\.year added/)]);
+    expect((await preview(await point(before))).app).toEqual([expect.stringMatching(/^book\.year added/)]);
   });
 
   // M72-T7e
   it("what the saved data doesn't allow: the preview says it, and Save all refuses it, with no data changed", async () => {
     await saveApp(appSource("Books", YEAR));
-    const saved = await db.client.dataEntity.create({ data: { appId, type: "Book", key: "One", value: { title: "One", year: 1999 } } });
-    const issue = { path: "Book.year", message: "can't be removed: 1 item has a value" };
+    const saved = await saveRow(db.client, appId, "book", { key: "One", value: { title: "One", year: 1999 } });
+    const issue = { path: "book.year", message: "can't be removed: 1 item has a value" };
     expect((await preview(await point(1))).data).toEqual([issue]);
     expect((await preview(await point(2))).data).toEqual([]);
 
@@ -127,32 +129,33 @@ describe("Restore", () => {
     expect(await db.client.appVersion.count({ where: { appId } })).toBe(2);
 
     // Deleted since, it isn't in the way; restored again, the field comes back without it.
-    await db.client.dataEntity.update({ where: { dataEntityId: saved.dataEntityId }, data: { value: { title: "One" } } });
+    await updateItem(db.client, appId, "book", "One", { value: { title: "One" } });
     await saveAll(draft.draftId).expect(201);
     const again = await restore(await point(2));
     expect(again.restored).toContain("Data deleted since doesn't come back.");
     await saveAll(again.draftId).expect(201);
-    expect((await db.client.dataEntity.findFirstOrThrow({ where: { appId } })).value).toEqual({ title: "One" });
+    expect((await readItem(db.client, appId, "book", "One")).value).toEqual({ title: "One" });
   });
 
-  it("keeps the names things have now, in the App's buttons and in what starts a pipeline too", async () => {
+  // M74-T2c2: what refers to a pipeline names it by its acronym, which a new title doesn't change
+  it("keeps the titles things have now; the App's buttons and what starts a pipeline name them by acronym", async () => {
     const feed = await newPipeline(pipelineSource("Feed", "Books"));
-    const after = await newPipeline(pipelineSource("After", "Books", "First", "trigger: { on: run.finished, pipeline: Feed }\n"));
-    await saveApp(appSource("Books", "", "Feed"));
+    const after = await newPipeline(pipelineSource("After", "Books", "First", "trigger: { on: run.finished, pipeline: feed }\n"));
+    await saveApp(appSource("Books", "", "feed"));
     const then = await point(4);
     await addVersion(feed, pipelineSource("News", "Books", "Second"));
-    await addVersion(after, pipelineSource("Later", "Books", "Second", "trigger: { on: run.finished, pipeline: News }\n"));
-    await saveApp(appSource("Library", YEAR, "News"));
+    await addVersion(after, pipelineSource("Later", "Books", "Second", "trigger: { on: run.finished, pipeline: feed }\n"));
+    await saveApp(appSource("Library", YEAR, "feed"));
 
     const shown = await preview(then);
-    expect(shown.app).toEqual(["Book.year removed"]);
+    expect(shown.app).toEqual(["book.year removed"]);
     expect(shown.pipelines.map((p) => p.name)).toEqual(["News", "Later"].sort());
     const draft = await restore(then);
     expect([draft.name, [...draft.pipelines].sort()]).toEqual(["Library", ["Later", "News"]]);
-    expect(draft.source).toContain("run: News");
+    expect(draft.source).toContain("run: feed");
     await saveAll(draft.draftId).expect(201);
     expect([(await pipeline(feed)).name, await textOf(feed)]).toEqual(["News", "First"]);
-    expect((await pipeline(after)).current!.definition).toMatchObject({ name: "Later", app: "Library", trigger: { pipeline: "News" }, refs: { pipelines: { News: feed } } });
+    expect((await pipeline(after)).current!.definition).toMatchObject({ title: "Later", app: "books", trigger: { pipeline: "feed" }, refs: { pipelines: { feed } } });
     expect(await db.client.pipeline.count()).toBe(2);
   });
 
@@ -181,7 +184,7 @@ describe("Restore", () => {
     await saveApp(appSource("Books", YEAR));
 
     expect(await preview(then)).toMatchObject({
-      app: ["Book.year removed"],
+      app: ["book.year removed"],
       pipelines: [],
       deleted: ["Gone"],
       moved: [{ name: "Moved away", app: "Films" }, { name: "Out", app: null }],
@@ -196,8 +199,8 @@ describe("Restore", () => {
   });
 
   it("Save all refuses it when a newer pipeline would break, and nothing is saved", async () => {
-    await saveApp(`${appSource("Books")}  Film:\n    key: title\n    fields:\n      title: { type: text, required: true }\n`);
-    const reads = "steps:\n  - id: read\n    type: data.read\n    with: { type: Film }\n";
+    await saveApp(`${appSource("Books")}  film:\n    key: title\n    fields:\n      title: { type: text, required: true }\n`);
+    const reads = "steps:\n  - id: read\n    type: data.read\n    with: { type: film }\n";
     await newPipeline(pipelineSource("Newer", "Books").replace("steps:\n", reads));
     const draft = await restore(await point(1));
     const refused = await saveAll(draft.draftId).expect(409);
@@ -206,19 +209,19 @@ describe("Restore", () => {
     expect(((await agent.get(`/api/app-drafts/${draft.draftId}`)).body as AppDraftView).status).toBe("open");
   });
 
-  it("says when what it starts was deleted and another pipeline has that name now", async () => {
+  it("says when what it starts was deleted and another pipeline has that acronym now", async () => {
     const feed = await newPipeline(pipelineSource("Feed", "Books"));
-    const after = await newPipeline(pipelineSource("After", "Books", "First", "trigger: { on: run.finished, pipeline: Feed }\n"));
-    await saveApp(appSource("Books", "", "Feed"));
+    const after = await newPipeline(pipelineSource("After", "Books", "First", "trigger: { on: run.finished, pipeline: feed }\n"));
+    await saveApp(appSource("Books", "", "feed"));
     const then = await point(4);
     await addVersion(after, pipelineSource("After", "Books", "Second"));
-    await saveApp(appSource("Books", "", "After"));
+    await saveApp(appSource("Books", "", "after"));
     await agent.delete(`/api/pipelines/${feed}`).expect(204);
     expect((await preview(then)).others).toEqual([]);
     await newPipeline(pipelineSource("Feed", null));
 
     const others = ["A button of the App", '"After"'].map(
-      (who) => `${who} refers to "Feed", which was deleted: another pipeline has that name now, and would be used instead`,
+      (who) => `${who} refers to "feed", which was deleted: another pipeline has that acronym now, and would be used instead`,
     );
     expect((await preview(then)).others).toEqual(others);
     expect((await restore(then)).restored).toContain(others[1]);
@@ -235,11 +238,11 @@ describe("Restore", () => {
     expect(total).toBe(4);
     expect(points.map((p) => [p.savePointId !== null, p.version, p.changes])).toEqual([
       [true, 3, ["Feed v2"]],
-      [true, 3, ["App v3", expect.stringMatching(/^Book\.author added/)]],
+      [true, 3, ["App v3", expect.stringMatching(/^book\.author added/)]],
       [true, 2, ["App v2", "Feed v1"]],
       [false, 1, ["App v1"]],
     ]);
-    expect(await preview({ version: 1 })).toMatchObject({ savePointId: null, pipelines: [], newer: [], app: ["Book.year removed", "Book.author removed"] });
+    expect(await preview({ version: 1 })).toMatchObject({ savePointId: null, pipelines: [], newer: [], app: ["book.year removed", "book.author removed"] });
     const draft = await restore({ version: 1 });
     expect([draft.pipelines, draft.restored]).toEqual([[], expect.stringContaining("Restored from version 1 of the App, without its pipelines.")]);
     // One that has a save point is restored with its pipelines, by it.

@@ -5,12 +5,12 @@ import { matches, matchesAll } from "./conditions";
 // M65-T1: a list of text (tags): cleaned on save, matched without case unless caseSensitive.
 const memos = (tags: Record<string, unknown> = { type: "list", of: "text" }): AppDefinition =>
   AppDefinitionSchema.parse({
-    name: "Memos",
+    title: "Memos",
     icon: "bookmark",
     types: {
-      Memo: {
+      memo: {
         key: "id",
-        title: "title",
+        titleField: "title",
         mine: true,
         fields: { id: { type: "text", auto: true }, title: { type: "text", required: true }, tags },
       },
@@ -19,20 +19,20 @@ const memos = (tags: Record<string, unknown> = { type: "list", of: "text" }): Ap
 
 describe("list of text (M65)", () => {
   it("is a list's option; unique and caseSensitive only on a list of text", () => {
-    expect(memos().types.Memo.fields.tags).toMatchObject({ type: "list", of: "text" });
-    expect(memos({ type: "list", of: "text", unique: false, caseSensitive: true }).types.Memo.fields.tags).toMatchObject({ unique: false, caseSensitive: true });
+    expect(memos().types.memo.fields.tags).toMatchObject({ type: "list", of: "text" });
+    expect(memos({ type: "list", of: "text", unique: false, caseSensitive: true }).types.memo.fields.tags).toMatchObject({ unique: false, caseSensitive: true });
     const wrong = (field: Record<string, unknown>) => {
-      const result = AppDefinitionSchema.safeParse({ name: "X", icon: "bookmark", types: { T: { key: "a", fields: { a: { type: "text" }, f: field } } } });
+      const result = AppDefinitionSchema.safeParse({ title: "X", icon: "bookmark", types: { t: { key: "a", fields: { a: { type: "text" }, f: field } } } });
       return result.success ? [] : result.error.issues.map((i) => i.message);
     };
     expect(wrong({ type: "text", unique: true })).toEqual(["only a list of text has unique: type: list, of: text"]);
     expect(wrong({ type: "list", caseSensitive: true })).toEqual(["only a list of text has caseSensitive: type: list, of: text"]);
     expect(wrong({ type: "text", of: "text" })).toEqual(["only a list holds text values: type: list, of: text"]);
-    expect(wrong({ type: "list", of: "text", to: "T" })).toEqual(["only a ref (or a list of: ref) points at a type"]);
+    expect(wrong({ type: "list", of: "text", to: "t" })).toEqual(["only a ref (or a list of: ref) points at a type"]);
   });
 
   it("cleans rather than refuses: trimmed, empty ones dropped, each once with its first spelling", () => {
-    const field = memos().types.Memo.fields.tags;
+    const field = memos().types.memo.fields.tags;
     expect(fieldValue(field, ["  Home ", "", "work", "home", "WORK", "  ", 2026])).toEqual({ ok: true, value: ["Home", "work", "2026"] });
     expect(cleanTextList({ caseSensitive: true }, ["Home", "home", "Home"])).toEqual(["Home", "home"]);
     expect(cleanTextList({ unique: false }, ["a", "a"])).toEqual(["a", "a"]);
@@ -44,28 +44,28 @@ describe("list of text (M65)", () => {
   });
 
   it("on a form: one per line, blank lines cleared, a required one refused when left empty", () => {
-    const type = memos().types.Memo;
+    const type = memos().types.memo;
     expect(checkFormValues(type, ["tags"], { tags: "home\n\n Work \nhome\n" })).toEqual({ values: { tags: ["home", "Work"] }, problems: [] });
     expect(checkFormValues(type, ["tags"], { tags: "\n  \n" })).toEqual({ values: { tags: null }, problems: [] });
-    const required = memos({ type: "list", of: "text", required: true }).types.Memo;
+    const required = memos({ type: "list", of: "text", required: true }).types.memo;
     expect(checkFormValues(required, ["tags"], { tags: "\n" }).problems).toEqual([{ field: "tags", message: "is required" }]);
   });
 
   it("a pipeline's item is cleaned the same way", () => {
-    const type = memos().types.Memo;
+    const type = memos().types.memo;
     expect(checkEntity(type, { title: "Buy milk", tags: ["Shop", "shop", " errand "] }).value).toMatchObject({ tags: ["Shop", "errand"] });
   });
 
   it("an entity saved with one value reads as a one-item list", () => {
-    const type = memos().types.Memo;
+    const type = memos().types.memo;
     expect(withTextLists(type, { title: "a", tags: "home" })).toEqual({ title: "a", tags: ["home"] });
     expect(withTextLists(type, { title: "a", tags: ["x"] })).toEqual({ title: "a", tags: ["x"] });
     expect(withTextLists(type, { title: "a" })).toEqual({ title: "a" });
   });
 
   it("contains matches a tag without case, unless the list is caseSensitive", () => {
-    expect(caselessFields(memos().types.Memo)).toEqual(new Set(["tags"]));
-    expect(caselessFields(memos({ type: "list", of: "text", caseSensitive: true }).types.Memo)).toEqual(new Set());
+    expect(caselessFields(memos().types.memo)).toEqual(new Set(["tags"]));
+    expect(caselessFields(memos({ type: "list", of: "text", caseSensitive: true }).types.memo)).toEqual(new Set());
     const item = { tags: ["Home", "work"] };
     const where = [{ field: "tags", op: "contains" as const, value: "home" }];
     expect(matchesAll(item, where, { caseless: new Set(["tags"]) })).toBe(true);
@@ -77,6 +77,6 @@ describe("list of text (M65)", () => {
   });
 
   it("a list page searches its lists of text by default", () => {
-    expect(listPageOf(memos(), "Memo").search).toEqual(["id", "title", "tags"]);
+    expect(listPageOf(memos(), "memo").search).toEqual(["id", "title", "tags"]);
   });
 });

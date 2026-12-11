@@ -1,6 +1,6 @@
 import { createPrismaConnection, type PrismaConnection } from "@realentity/storm-db";
 import { JobQueue, QUEUES, type EventJob } from "@realentity/storm-queue";
-import { AppDefinitionSchema, type AppDefinition } from "@realentity/storm-shared";
+import { appAcronym, AppDefinitionSchema, type AppDefinition } from "@realentity/storm-shared";
 import { TestEnvironment } from "@realentity/storm-testing";
 import { KeyRing } from "@realentity/storm-crypto";
 import { PipelineRunner } from "../src/runner/pipeline-runner";
@@ -9,13 +9,14 @@ import { Triggers } from "../src/runner/triggers";
 import { SaveStep } from "../src/steps/data-steps";
 import { ReadStep } from "../src/steps/entity-steps";
 import { catalog, Counting, createVersion } from "./support/test-steps";
+import { itemKey, keepTypes, readRow, updateRow, updateRows } from "./support/type-ids";
 
 const JOB_SEARCH: AppDefinition = AppDefinitionSchema.parse({
-  name: "Job Search",
+  title: "job Search",
   types: {
-    Job: {
+    job: {
       key: "url",
-      title: "position",
+      titleField: "position",
       fields: {
         url: { type: "url", required: true },
         position: { type: "text", required: true },
@@ -59,11 +60,12 @@ describe("M30: entities", () => {
 
   beforeEach(async () => {
     emitted = [];
-    const app = await db.client.app.create({ data: { userId, name: JOB_SEARCH.name } });
+    const app = await db.client.app.create({ data: { userId, name: JOB_SEARCH.title, acronym: appAcronym(JOB_SEARCH) } });
     const version = await db.client.appVersion.create({
       data: { appId: app.appId, version: 1, definition: JOB_SEARCH as never, source: JSON.stringify(JOB_SEARCH) },
     });
     await db.client.app.update({ where: { appId: app.appId }, data: { currentVersionId: version.appVersionId } });
+    await keepTypes(db.client, app.appId);
     appId = app.appId;
   });
 
@@ -85,7 +87,7 @@ describe("M30: entities", () => {
     stepKey: "k",
     itemIndex: null,
     dryRun,
-    app: "Job Search",
+    app: "job_search",
     recordUsage: () => undefined,
     attention: NO_ATTENTION,
     emit: (event, data) => {
@@ -96,11 +98,11 @@ describe("M30: entities", () => {
 
   const save = (items: Record<string, unknown>[], extra: Record<string, unknown> = {}, dryRun = false) =>
     new SaveStep(db.client).execute(
-      catalog.get("data.save")!.input.parse({ items, type: "Job", ...extra }),
+      catalog.get("data.save")!.input.parse({ items, type: "job", ...extra }),
       context(dryRun),
     ) as Promise<Saved>;
   const read = (input: Record<string, unknown>) =>
-    new ReadStep(db.client).execute(catalog.get("data.read")!.input.parse({ type: "Job", ...input }), context()) as Promise<{
+    new ReadStep(db.client).execute(catalog.get("data.read")!.input.parse({ type: "job", ...input }), context()) as Promise<{
       items: Record<string, unknown>[];
       count: number;
     }>;
@@ -126,9 +128,9 @@ describe("M30: entities", () => {
       {
         event: "entity.changed",
         data: {
-          app: "Job Search",
+          app: "job Search",
           appId: expect.any(String) as unknown,
-          type: "Job",
+          type: "job",
           key: "https://jobs.test/1",
           item: job(1, { salary: 5000 }),
           before: job(1),
@@ -148,12 +150,12 @@ describe("M30: entities", () => {
 
   it("keeps the user's fields through every write, and never takes one from a pipeline", async () => {
     await save([job(1)]);
-    await db.client.dataEntity.updateMany({ data: { mine: { favorite: true } } });
+    await updateRows(db.client, { data: { mine: { favorite: true } } });
     const result = await save([job(1, { salary: 6000, favorite: false })]);
     expect(result.invalid).toEqual([{ key: "https://jobs.test/1", saved: true, problems: ["favorite is mine: a pipeline can't set it"] }]);
     await save([job(3)], { complete: true });
     await save([job(1, { salary: 6000 })]);
-    const saved = await db.client.dataEntity.findFirstOrThrow({ where: { key: "https://jobs.test/1" } });
+    const saved = await readRow(db.client, { where: { key: "https://jobs.test/1" } });
     expect([saved.value, saved.mine, saved.removedAt]).toEqual([job(1, { salary: 6000 }), { favorite: true }, null]);
     expect((await read({ where: [{ field: "favorite", op: "eq", value: true }] })).items).toEqual([
       { ...job(1, { salary: 6000 }), favorite: true },
@@ -193,8 +195,8 @@ describe("M30: entities", () => {
     const saved = await save([job(1, { tags: [" Remote ", "remote", "Go"] }), job(2, { tags: ["Onsite"] })]);
     expect(saved.added.map((i) => i.tags)).toEqual([["Remote", "Go"], ["Onsite"]]);
     // A row from before the field was a list (as Tasks' tag was an enum).
-    await db.client.dataEntity.update({
-      where: { appId_type_key: { appId, type: "Job", key: "https://jobs.test/2" } },
+    await updateRow(db.client, {
+      where: await itemKey(db.client, appId, "job", "https://jobs.test/2"),
       data: { value: { ...job(2), tags: "remote" } },
     });
     const remote = await read({ where: [{ field: "tags", op: "contains", value: "REMOTE" }], sort: "position" });
@@ -225,32 +227,36 @@ describe("M30: entities", () => {
     });
 
     const watcher = (name: string, app: string, field?: string) => `
-name: ${name}
+title: ${name}
 app: ${app}
-trigger: { on: entity.changed, type: Job${field ? `, field: ${field}` : ""} }
+trigger: { on: entity.changed, type: job${field ? `, field: ${field}` : ""} }
 steps:
   - id: note
     type: test.note
     with: { text: "{{trigger.item.position}}: {{trigger.before.salary}} → {{trigger.item.salary}}" }
 `;
 
-    async function enabled(source: string, app: AppDefinition): Promise<string> {
+    async function enabled(source: string, app: AppDefinition, inApp: string): Promise<string> {
       const versionId = await createVersion(db.client, userId, source, undefined, { app });
-      const { pipelineId } = await db.client.pipelineVersion.findUniqueOrThrow({ where: { pipelineVersionId: versionId } });
+      const { pipelineId, definition } = await db.client.pipelineVersion.findUniqueOrThrow({ where: { pipelineVersionId: versionId } });
+      await db.client.pipelineVersion.update({
+        where: { pipelineVersionId: versionId },
+        data: { definition: { ...(definition as object), refs: { appId: inApp, pipelines: {} } } },
+      });
       await db.client.pipeline.update({ where: { pipelineId }, data: { enabled: true } });
       return pipelineId;
     }
 
     it("starts the App's pipelines watching the type (and the field), never the writer itself or another App's", async () => {
-      const salary = await enabled(watcher("Salary watch", "Job Search", "salary"), JOB_SEARCH);
-      await enabled(watcher("Any change", "Job Search"), JOB_SEARCH);
-      const other = AppDefinitionSchema.parse({ ...JOB_SEARCH, name: "Other" });
-      await enabled(watcher("Other app", "Other"), other);
+      const salary = await enabled(watcher("Salary watch", "job_search", "salary"), JOB_SEARCH, appId);
+      await enabled(watcher("Any change", "job_search"), JOB_SEARCH, appId);
+      const other = AppDefinitionSchema.parse({ ...JOB_SEARCH, title: "Other" });
+      await enabled(watcher("Other app", "other"), other, "00000000-0000-4000-8000-0000000000aa");
 
       const event = (changed: string[], pipelineId = "00000000-0000-4000-8000-000000000002"): EventJob => ({
         userId,
         event: "entity.changed",
-        data: { app: "Job Search", type: "Job", key: "https://jobs.test/1", item: job(1), before: job(1), changed, by: "pipeline" },
+        data: { app: "job Search", appId, type: "job", key: "https://jobs.test/1", item: job(1), before: job(1), changed, by: "pipeline" },
         source: { runId: "00000000-0000-4000-8000-000000000001", pipelineId, depth: 0 },
       });
       const started = async (e: EventJob) => {

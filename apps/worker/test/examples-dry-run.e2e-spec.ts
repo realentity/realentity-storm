@@ -46,7 +46,7 @@ describe("every example runs as a dry run", () => {
   });
 
   it("the pipelines Try can't run with an example event are still there", () => {
-    const names = installed.flatMap((i) => i.pipelines.map((p) => p.name));
-    expect(names).toEqual(expect.arrayContaining(Object.keys(EMPTY_EVENT)));
+    const acronyms = installed.flatMap((i) => i.pipelines.map((p) => p.definition.acronym));
+    expect(acronyms).toEqual(expect.arrayContaining(Object.keys(EMPTY_EVENT)));
   });
 });

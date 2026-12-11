@@ -17,7 +17,8 @@ holds, and says when a topic's facts no longer all fit in a draft. A topic's nam
 directions, facts, sources and emails on tabs.
 
 1. **Make a topic and say which email belongs to it.** Give it a name and a line about what it is ("Orion: the
-   customer portal rebuild for Client Ltd"). Then add **directions**:
+   customer portal rebuild for Client Ltd"). Its **acronym** (`orion`), what a pipeline names it by, is made from the
+   name unless you choose one, and never changes. Then add **directions**:
 
    | Direction      | Matches                                                                       | Checked by     |
    | -------------- | ----------------------------------------------------------------------------- | -------------- |
@@ -137,8 +138,8 @@ and the topic's documents for facts:
 ## How a draft uses a topic
 
 - **Which topics:** with `topic: auto`, the email's linked or confirmed topics; for your own email, as in a follow-up,
-  its thread's. A suggestion still waiting for you doesn't count. `topic: none` uses no topic, and `topic: Orion` uses
-  that one whatever the email.
+  its thread's. A suggestion still waiting for you doesn't count. `topic: none` uses no topic, and `topic: orion` (a topic's
+  acronym) uses that one whatever the email.
 - **What it gets:** the topic's line about what it is, its current facts, and up to four passages of its documents,
   the closest to the email. It must never contradict a fact, and what none of them says stays a placeholder.
 - **When there are too many facts:** a draft has room for about 6,000 characters of them. While they fit, all go in.

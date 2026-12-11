@@ -6,7 +6,7 @@
 # gate what goes into memory. Nothing is written without you, and every change can be undone on the Topics page. Your
 # drafts (email.draftReply, email.draftFollowUp: topic auto) then use what the memory says is true now, and the passages
 # closest to the email. The Topics page sets it up for you (Keep topics up to date).
-name: Topic upkeep
+title: Topic upkeep
 description: New email and changed documents sorted into your topics, and what they state proposed for their memory.
 trigger: { schedule: "*/15 * * * *" }
 steps:

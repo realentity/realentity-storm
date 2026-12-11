@@ -1,5 +1,6 @@
+import { shownPipeline } from "@realentity/storm-shared";
 import { SealKeys, seal } from "@realentity/storm-crypto";
-import { Prisma } from "@realentity/storm-db";
+import { emailAccounts as emailAccountResources, PIPELINE_SHOWN, Prisma, topics as topicResources } from "@realentity/storm-db";
 import type { EmailAccountRequestSchema, EmailAccountUpdate, EmailAccountView } from "@realentity/storm-shared";
 import { ConflictException, Injectable, NotFoundException } from "@nestjs/common";
 import { randomUUID } from "node:crypto";
@@ -34,14 +35,17 @@ export class EmailAccountsService {
   ) {}
 
   async list(userId: string): Promise<EmailAccountView[]> {
-    const rows = await this.prisma.client.emailAccount.findMany({
-      where: { userId },
-      select: viewSelect,
-      orderBy: [{ isDefault: "desc" }, { address: "asc" }],
-    });
+    const rows = await emailAccountResources.list(
+      this.prisma.client,
+      { userId },
+      {
+        select: viewSelect,
+        orderBy: [{ isDefault: "desc" }, { address: "asc" }],
+      },
+    );
     const bindings = await this.prisma.client.binding.findMany({
       where: { emailAccountId: { in: rows.map((r) => r.emailAccountId) } },
-      include: { pipeline: { select: { name: true } }, app: { select: { name: true } } },
+      include: { pipeline: { select: PIPELINE_SHOWN }, app: { select: { name: true } } },
       orderBy: { slot: "asc" },
     });
     return rows.map((row) =>
@@ -51,7 +55,7 @@ export class EmailAccountsService {
           .filter((b) => b.emailAccountId === row.emailAccountId)
           .map((b) =>
             b.pipelineId
-              ? { owner: "pipeline" as const, id: b.pipelineId, name: b.pipeline?.name ?? "", slot: b.slot }
+              ? { owner: "pipeline" as const, id: b.pipelineId, name: b.pipeline ? shownPipeline(b.pipeline) : "", slot: b.slot }
               : { owner: "app" as const, id: b.appId ?? "", name: b.app?.name ?? "", slot: b.slot },
           ),
       ),
@@ -63,20 +67,16 @@ export class EmailAccountsService {
     const { password, isDefault, ...fields } = request;
     try {
       const row = await this.prisma.client.$transaction(async (tx) => {
-        const first = (await tx.emailAccount.count({ where: { userId } })) === 0;
+        const first = (await emailAccountResources.count(tx, { userId })) === 0;
         const makeDefault = first || isDefault === true;
-        if (makeDefault) await tx.emailAccount.updateMany({ where: { userId }, data: { isDefault: false } });
-        return tx.emailAccount.create({
-          data: {
-            emailAccountId,
-            userId,
-            ...fields,
-            label: fields.label || null,
-            isDefault: makeDefault,
-            ...seal(this.keys, emailAccountId, password),
-          },
-          select: viewSelect,
-        });
+        if (makeDefault) await emailAccountResources.clearDefault(tx, { userId });
+        return emailAccountResources.create(
+          tx,
+          { userId },
+          emailAccountId,
+          { ...fields, label: fields.label || null, isDefault: makeDefault, ...seal(this.keys, emailAccountId, password) },
+          { select: viewSelect },
+        );
       });
       return EmailAccountsService.toView(row);
     } catch (error) {
@@ -90,16 +90,18 @@ export class EmailAccountsService {
   async update(userId: string, emailAccountId: string, update: EmailAccountUpdate): Promise<EmailAccountView> {
     await this.requireOwned(userId, emailAccountId);
     const row = await this.prisma.client.$transaction(async (tx) => {
-      if (update.isDefault) await tx.emailAccount.updateMany({ where: { userId }, data: { isDefault: false } });
-      return tx.emailAccount.update({
-        where: { emailAccountId },
-        data: {
+      if (update.isDefault) await emailAccountResources.clearDefault(tx, { userId });
+      return emailAccountResources.update(
+        tx,
+        { userId },
+        emailAccountId,
+        {
           ...(update.label !== undefined && { label: update.label || null }),
           ...(update.isDefault && { isDefault: true }),
           ...(update.password && seal(this.keys, emailAccountId, update.password)),
         },
-        select: viewSelect,
-      });
+        { select: viewSelect },
+      );
     });
     return EmailAccountsService.toView(row);
   }
@@ -108,21 +110,21 @@ export class EmailAccountsService {
   async remove(userId: string, emailAccountId: string): Promise<void> {
     await this.prisma.client.$transaction(async (tx) => {
       // M50-T16: the topics that read it read the default account again (an attachment keeps what was indexed).
-      await tx.topicSource.deleteMany({ where: { userId, kind: "MAILBOX", emailAccountId } });
-      const { count } = await tx.emailAccount.deleteMany({ where: { emailAccountId, userId } });
+      await topicResources.sources.removeMailboxesOf(tx, { userId }, emailAccountId);
+      const { count } = await emailAccountResources.delete(tx, { userId }, emailAccountId);
       if (count === 0) throw new NotFoundException();
-      if ((await tx.emailAccount.count({ where: { userId, isDefault: true } })) > 0) return;
-      const next = await tx.emailAccount.findFirst({
-        where: { userId },
-        orderBy: { dateCreated: "asc" },
-        select: { emailAccountId: true },
-      });
-      if (next) await tx.emailAccount.update({ where: { emailAccountId: next.emailAccountId }, data: { isDefault: true } });
+      if ((await emailAccountResources.count(tx, { userId }, { isDefault: true })) > 0) return;
+      const [next] = await emailAccountResources.list(
+        tx,
+        { userId },
+        { orderBy: { dateCreated: "asc" }, take: 1, select: { emailAccountId: true } },
+      );
+      if (next) await emailAccountResources.update(tx, { userId }, next.emailAccountId, { isDefault: true });
     });
   }
 
   private async requireOwned(userId: string, emailAccountId: string): Promise<void> {
-    const found = await this.prisma.client.emailAccount.count({ where: { emailAccountId, userId } });
+    const found = await emailAccountResources.count(this.prisma.client, { userId }, { emailAccountId });
     if (found === 0) throw new NotFoundException();
   }
 

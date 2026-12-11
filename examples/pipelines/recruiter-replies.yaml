@@ -2,7 +2,7 @@
 # and draft a reply to each. Every reply waits in the inbox until you press Act (the compiler adds the gate).
 # Paste it on the Pipelines page, check, dry run, save, enable. Needs an email account (Settings).
 # An email of one of your topics is left to Topic replies (M44), so it isn't drafted twice; without topics, none is.
-name: Recruiter and client replies
+title: Recruiter and client replies
 description: Drafts replies to recruiters and clients; you review, edit and Act on each.
 trigger: { schedule: "*/15 * * * *" }
 steps:

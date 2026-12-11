@@ -3,17 +3,18 @@ import { type AppDetailView, type AppDriftView, type BuilderChatView, type Check
 import { TestEnvironment } from "@realentity/storm-testing";
 import type request from "supertest";
 import { MAX_CALLS_PER_TURN } from "../src/builder/builder";
-import { callTools, planFor, say, ScriptedChat, statePlan, toolResults, userText } from "./support/scripted-chat";
+import { callTools, createAppWith, planFor, propose, say, ScriptedChat, statePlan, toolResults, userText } from "./support/scripted-chat";
 import { createTestApp, type TestApp } from "./support/test-app";
+import { createRows, typeIdOf } from "./support/type-ids";
 
 /** A reading list, as the builder would propose it: the App, and the pipeline that fills it. */
 const READING = {
-  name: "Reading list",
+  title: "Reading list",
   icon: "book",
   types: {
-    Book: {
+    book: {
       key: "url",
-      title: "title",
+      titleField: "title",
       stages: {
         field: "status",
         initial: "new",
@@ -33,16 +34,16 @@ const READING = {
   },
 };
 const COLLECT = {
-  name: "Book feed",
-  app: "Reading list",
+  title: "Book feed",
+  app: "reading_list",
   policy: { allowedDomains: ["books.example.org"] },
   steps: [
     { id: "feed", type: "http.fetch", with: { url: "https://books.example.org/new.atom" } },
-    { id: "save", type: "data.save", with: { items: "{{feed.items}}", type: "Book" } },
+    { id: "save", type: "data.save", with: { items: "{{feed.items}}", type: "book" } },
   ],
 };
-const proposeApp = (app: unknown, pipelines: unknown[], summary = "A reading list", changes: string | null = null) =>
-  callTools({ name: "propose_app", input: { summary, changes, app, pipelines } });
+/** M74-T7a: the App and its new pipelines, written with the part tools in one call. */
+const proposeApp = (app: unknown, pipelines: unknown[], summary = "A reading list", changes: string | null = null) => createAppWith(app, pipelines, summary, changes);
 
 // M34-T1, T2, T3: the builder proposes an App with its pipelines, saved together; changes one from a sentence
 describe("the builder and Apps", () => {
@@ -88,15 +89,17 @@ describe("the builder and Apps", () => {
   it("T1: an App and its pipeline proposed as one change, its mistakes sent back, then saved together", async () => {
     const wrong = {
       ...COLLECT,
-      steps: [COLLECT.steps[0], { id: "save", type: "data.save", with: { items: "{{feed.items}}", type: "Books" } }],
+      steps: [COLLECT.steps[0], { id: "save", type: "data.save", with: { items: "{{feed.items}}", type: "books" } }],
     };
-    llm.answer(proposeApp(READING, [wrong]), proposeApp(READING, [COLLECT]), say("A reading list, filled from the feed."));
+    // The App holds and is kept; the pipeline that doesn't is sent back, and written again.
+    llm.answer(proposeApp(READING, [wrong]), propose(COLLECT, "A reading list"), say("A reading list, filled from the feed."));
     const chat = await briefedChat();
     const answered = await send(chat.chatId, "Keep the books from this feed, and where I am with each.");
 
-    expect(toolResults(llm.requests[1])[0]).toMatchObject({
+    expect(toolResults(llm.requests[1])[0].is_error).toBeFalsy();
+    expect(toolResults(llm.requests[1])[1]).toMatchObject({
       is_error: true,
-      content: expect.stringContaining('pipelines[0].steps[1].with.type: "Reading list" has no type "Books"') as unknown,
+      content: expect.stringContaining('- steps[1].with.type: "Reading list" has no type "books"') as unknown,
     });
     // Shown once, with the chat's first message (the brief's turn).
     expect(JSON.stringify(llm.requests[0].messages)).toContain(String.raw`<apps>\nnone yet\n</apps>`);
@@ -107,7 +110,7 @@ describe("the builder and Apps", () => {
       app: { name: "Reading list", isNew: true },
       pipelines: [{ name: "Book feed", isNew: true }],
     });
-    expect(proposal.app.source).toContain("Book:");
+    expect(proposal.app.source).toContain("book:");
 
     const saved = (await agent.post(`/api/builder/chats/${chat.chatId}/messages/${answered.messages[3].messageId}/save-app`).expect(201))
       .body as BuilderChatView;
@@ -146,23 +149,24 @@ describe("the builder and Apps", () => {
         .send({ source: JSON.stringify(COLLECT) })
         .expect(201)
     ).body as PipelineDetailView;
-    const renamed = { ...READING, types: { Novel: READING.types.Book } };
+    const renamed = { ...READING, types: { novel: READING.types.book } };
     const withPublisher = {
       ...READING,
-      types: { Book: { ...READING.types.Book, fields: { ...READING.types.Book.fields, publisher: { type: "text" } } } },
+      types: { book: { ...READING.types.book, fields: { ...READING.types.book.fields, publisher: { type: "text" } } } },
     };
-    llm.answer(proposeApp(renamed, [], undefined, "Reading list"), proposeApp(withPublisher, [], "Books get their publisher", "Reading list"), say("Added the publisher."));
+    llm.answer(proposeApp(renamed, [], undefined, "reading_list"), proposeApp(withPublisher, [], "Books get their publisher", "reading_list"), say("Added the publisher."));
     const chat = await newChat({ appId: app.appId });
     const answered = await send(chat.chatId, "Add the publisher to books.");
 
     const seen = userText(llm.requests[0]);
-    expect(seen).toContain('<current_app name="Reading list">');
-    expect(seen).toContain("<app_pipeline>\nname: Book feed");
+    // M74-T7b: by its acronym, with its title.
+    expect(seen).toContain('<current_app acronym="reading_list" title="Reading list">');
+    expect(seen).toContain("<app_pipeline>\ntitle: Book feed");
     expect(toolResults(llm.requests[1])[0].content).toContain(
-      '"Book feed" (as it is).steps[1].with.type: "Reading list" has no type "Book"',
+      '"book_feed" (as it is).steps[1].with.type: "Reading list" has no type "book"',
     );
     const proposal = answered.messages[1].appProposal!;
-    expect(proposal.app).toMatchObject({ isNew: false, changes: ["Book.publisher added (text)"] });
+    expect(proposal.app).toMatchObject({ isNew: false, changes: ["book.publisher added (text)"] });
 
     await agent.post(`/api/builder/chats/${chat.chatId}/messages/${answered.messages[1].messageId}/save-app`).expect(201);
     expect(((await agent.get(`/api/apps/${app.appId}`).expect(200)).body as AppDetailView).version).toBe(2);
@@ -177,48 +181,48 @@ describe("the builder and Apps", () => {
     expect(first).toMatchObject({ status: "open", changedSince: null, pipelines: [] });
 
     // A pipeline of the proposed App: it joins the proposal, which replaces the first one.
-    llm.answer(callTools({ name: "propose_pipeline", input: { summary: "The feed", changes: null, pipeline: COLLECT } }), say("Now the feed."));
+    llm.answer(propose(COLLECT, "The feed"), say("Now the feed."));
     const joined = await send(chat.chatId, "Now fill it from the feed.");
     const second = joined.messages.at(-1)!;
     expect(second.proposal).toBeNull();
-    expect(second.appProposal).toMatchObject({ app: { name: "Reading list" }, pipelines: [{ name: COLLECT.name }], changedSince: [`pipeline "${COLLECT.name}" added`] });
+    expect(second.appProposal).toMatchObject({ app: { name: "Reading list" }, pipelines: [{ name: COLLECT.title }], changedSince: [`pipeline "${COLLECT.title}" added`] });
     expect(joined.messages.filter((m) => m.appProposal).map((m) => m.appProposal!.status)).toEqual(["superseded", "open"]);
 
     // The App changed, its pipeline left out: it stays, checked against the App as it is now.
-    const withIsbn = { ...READING, types: { Book: { ...READING.types.Book, fields: { ...READING.types.Book.fields, isbn: { type: "text" } } } } };
-    llm.answer(proposeApp(withIsbn, [], "An ISBN too", "Reading list"), say("Added."));
+    const withIsbn = { ...READING, types: { book: { ...READING.types.book, fields: { ...READING.types.book.fields, isbn: { type: "text" } } } } };
+    llm.answer(proposeApp(withIsbn, [], "An ISBN too", "reading_list"), say("Added."));
     const third = (await send(chat.chatId, "Keep the ISBN too.")).messages.at(-1)!.appProposal!;
-    expect(third.pipelines.map((p) => p.name)).toEqual([COLLECT.name]);
+    expect(third.pipelines.map((p) => p.name)).toEqual([COLLECT.title]);
     expect(third.changedSince).toEqual([expect.stringMatching(/isbn/)]);
     expect(toolResults(llm.last)[0].content).toContain("Changed since the draft's last version:");
 
     // A change that breaks the pipeline proposed before is sent back, naming it.
-    const noBook = { ...READING, types: { Novel: READING.types.Book } };
-    llm.answer(proposeApp(noBook, [], undefined, "Reading list"), say("Hmm."));
+    const noBook = { ...READING, types: { novel: READING.types.book } };
+    llm.answer(proposeApp(noBook, [], undefined, "reading_list"), say("Hmm."));
     await send(chat.chatId, "Call them novels.");
-    expect(toolResults(llm.requests.at(-1)!)[0]).toMatchObject({ is_error: true, content: expect.stringContaining(`"${COLLECT.name}" (proposed before)`) as unknown });
+    expect(toolResults(llm.requests.at(-1)!)[0]).toMatchObject({ is_error: true, content: expect.stringContaining(`"book_feed" (proposed before)`) as unknown });
 
     // Saved: the App and the pipeline it kept, together.
     const open = (await agent.get(`/api/builder/chats/${chat.chatId}`).expect(200)).body as BuilderChatView;
     const latest = open.messages.filter((m) => m.appProposal?.status === "open").at(-1)!;
     const saved = (await agent.post(`/api/builder/chats/${chat.chatId}/messages/${latest.messageId}/save-app`).expect(201)).body as BuilderChatView;
     expect(saved.appId).not.toBeNull();
-    expect(await db.client.pipeline.count({ where: { userId, name: COLLECT.name } })).toBe(1);
+    expect(await db.client.pipeline.count({ where: { userId, name: COLLECT.title } })).toBe(1);
   });
 
   // M70-T4 (found by the eval: Hiring lost its pipeline): two proposals in one turn, the second builds on the first
   it("in one turn: the App with its pipeline, then the App alone, then a pipeline: the pipelines proposed earlier in the turn stay", async () => {
     const chat = await briefedChat();
-    const withIsbn = { ...READING, types: { Book: { ...READING.types.Book, fields: { ...READING.types.Book.fields, isbn: { type: "text" } } } } };
-    const second = { ...COLLECT, name: "Second feed" };
+    const withIsbn = { ...READING, types: { book: { ...READING.types.book, fields: { ...READING.types.book.fields, isbn: { type: "text" } } } } };
+    const second = { ...COLLECT, title: "Second feed" };
     llm.answer(
       proposeApp(READING, [COLLECT]),
-      proposeApp(withIsbn, [], "An ISBN too", "Reading list"),
-      callTools({ name: "propose_pipeline", input: { summary: "Another feed", changes: null, pipeline: second } }),
+      proposeApp(withIsbn, [], "An ISBN too", "reading_list"),
+      propose(second, "Another feed"),
       say("All three."),
     );
     const proposal = (await send(chat.chatId, "Agreed.")).messages.at(-1)!.appProposal!;
-    expect(proposal.pipelines.map((p) => p.name).sort()).toEqual([COLLECT.name, second.name]);
+    expect(proposal.pipelines.map((p) => p.name).sort()).toEqual([COLLECT.title, second.title]);
     expect(proposal.app.source).toContain("isbn");
     // Nothing was proposed before this turn, so there is nothing to have changed since.
     expect(proposal.changedSince).toBeNull();
@@ -233,9 +237,9 @@ describe("the builder and Apps", () => {
     expect(stopped.text).toContain("Say go on");
     expect(stopped.appProposal).toMatchObject({ status: "open", app: { name: "Reading list" }, pipelines: [] });
 
-    llm.answer(callTools({ name: "propose_pipeline", input: { summary: "The feed", changes: null, pipeline: COLLECT } }), say("Now the feed."));
+    llm.answer(propose(COLLECT, "The feed"), say("Now the feed."));
     const next = (await send(chat.chatId, "Go on.")).messages.at(-1)!;
-    expect(next.appProposal).toMatchObject({ pipelines: [{ name: COLLECT.name }], changedSince: [`pipeline "${COLLECT.name}" added`] });
+    expect(next.appProposal).toMatchObject({ pipelines: [{ name: COLLECT.title }], changedSince: [`pipeline "${COLLECT.title}" added`] });
   });
 
   // M70-T3: the builder looks up the examples and the user's Apps, whole, instead of guessing or making a second one
@@ -247,8 +251,8 @@ describe("the builder and Apps", () => {
         { name: "list_examples", input: {} },
         { name: "read_example", input: { id: "bills" } },
         { name: "read_example", input: { id: "nothing" } },
-        { name: "read_app", input: { name: "Reading list" } },
-        { name: "read_app", input: { name: "Nope" } },
+        { name: "read_app", input: { app: "reading_list" } },
+        { name: "read_app", input: { app: "Reading list" } },
       ),
       say("Bills is close; you have a Reading list already."),
     );
@@ -258,8 +262,9 @@ describe("the builder and Apps", () => {
     expect(example.content).toContain("\npipelines:\n");
     expect(missing).toMatchObject({ is_error: true, content: "No such example: list_examples gives their ids." });
     expect(app.content).toContain("\"rating\":{\"type\":\"number\",\"mine\":true}");
-    expect(app.content).toContain(`\n---\nname: ${COLLECT.name}`);
-    expect(none).toMatchObject({ is_error: true, content: "The user has no App of that name: <apps> lists theirs." });
+    expect(app.content).toContain(`\n---\ntitle: ${COLLECT.title}`);
+    // M74-T7b: by its acronym only: a title is none.
+    expect(none).toMatchObject({ is_error: true, content: 'The user has no App of the acronym "Reading list": <apps> lists theirs, each with its acronym (app: …).' });
   });
 
   it("T3: draft_type shows the builder what a run's step really gave", async () => {
@@ -294,9 +299,10 @@ describe("the builder and Apps", () => {
       .post("/api/apps")
       .send({ source: JSON.stringify(READING) })
       .expect(201);
-    llm.answer(callTools({ name: "propose_pipeline", input: { summary: "The feed", changes: null, pipeline: COLLECT } }), say("Done."));
+    llm.answer(propose(COLLECT, "The feed"), say("Done."));
     const answered = await send((await briefedChat()).chatId, "Fill my reading list from the feed.");
-    expect(answered.messages[3].proposal?.definition.app).toBe("Reading list");
+    // M74-T2c1: by its acronym.
+    expect(answered.messages[3].proposal?.definition.app).toBe("reading_list");
   });
 
   // M34-T4
@@ -307,24 +313,25 @@ describe("the builder and Apps", () => {
         .send({ source: JSON.stringify(READING) })
         .expect(201)
     ).body as AppDetailView;
-    await db.client.dataEntity.createMany({
+    const typeId = await typeIdOf(db.client, app.appId, "book");
+    await createRows(db.client, {
       data: [1, 2, 3].map((n) => ({
         appId: app.appId,
-        type: "Book",
+        typeId,
         key: `https://books.example.org/${n}`,
         value: { url: `https://books.example.org/${n}`, title: `Book ${n}`, pages: 100 * n, isbn: `97800000000${n}` },
       })),
     });
     const drift = (await agent.get(`/api/apps/${app.appId}/drift`).expect(200)).body as AppDriftView[];
     expect(drift.map((d) => [d.type, d.field, d.count, d.suggested.type])).toEqual([
-      ["Book", "isbn", 3, "number"],
-      ["Book", "pages", 3, "number"],
+      ["book", "isbn", 3, "number"],
+      ["book", "pages", 3, "number"],
     ]);
-    const added = (await agent.post(`/api/apps/${app.appId}/drift`).send({ type: "Book", field: "pages" }).expect(201))
+    const added = (await agent.post(`/api/apps/${app.appId}/drift`).send({ type: "book", field: "pages" }).expect(201))
       .body as AppDetailView;
     expect(added).toMatchObject({
       version: 2,
-      versions: [expect.objectContaining({ changeSummary: "Book.pages added (number)" }), expect.anything()],
+      versions: [expect.objectContaining({ changeSummary: "book.pages added (number)" }), expect.anything()],
     });
     expect(added.source).toContain("pages: { type: number }");
     expect(((await agent.get(`/api/apps/${app.appId}/drift`).expect(200)).body as AppDriftView[]).map((d) => d.field)).toEqual(["isbn"]);

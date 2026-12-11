@@ -30,7 +30,8 @@ function tasksApp(...edits: [string, string][]) {
   return readAppSource(source);
 }
 function pipeline(short: string, edit?: [string, string]): CompiledDefinition {
-  const doc = tasks.find((d) => d.source.includes(`name: Tasks · ${short}`))!;
+  // M74-T2c3: an App file's pipeline is saved under its own title.
+  const doc = tasks.find((d) => d.source.includes(`title: ${short}\n`))!;
   const result = compiler.compileText(edit ? doc.source.replace(...edit) : doc.source, { app: readAppSource(tasks[0].source) });
   if (!result.ok) throw new Error(result.errors.map((e) => e.message).join("; "));
   return result.definition;
@@ -45,7 +46,10 @@ describe("the builder's conversation cases (M67-T2)", () => {
       expect([c.name, /\{\{|\bforEach\b|propose_|<[a-z_]+>/.test(c.description)]).toEqual([c.name, false]);
       // The installed App, its pipelines left out and the designer's change: each found (installedOf throws if not).
       const installed = installedOf(c);
-      if (c.installed) expect(installed!.pipelines.length).toBe(tasks.length - 1 - (c.installed.without?.length ?? 0));
+      if (c.installed) {
+        const documents = readAppPackage(exampleFiles()[c.installed.file.replace(/^apps\/|\.yaml$/g, "")]).documents;
+        expect(installed!.pipelines).toHaveLength(documents.length - 1 - (c.installed.without?.length ?? 0));
+      }
       expect([c.name, !!c.changes || !!c.pipeline || !c.installed]).toEqual([c.name, true]);
     }
   });
@@ -54,7 +58,7 @@ describe("the builder's conversation cases (M67-T2)", () => {
     const field = named("one field more");
     expect(judge(field, outcome({ app: { app: tasksApp(PRIORITY), pipelines: [] } }))).toEqual([]);
     // On the form too: fine. Anything else changed, or the field left out: not.
-    const onForm = tasksApp(PRIORITY, ["form: Task\n    fields: [ title, notes, due, tag ]", "form: Task\n    fields: [ title, notes, due, priority, tag ]"]);
+    const onForm = tasksApp(PRIORITY, ["form: task\n    fields: [ title, notes, due, tag ]", "form: task\n    fields: [ title, notes, due, priority, tag ]"]);
     expect(judge(field, outcome({ app: { app: onForm, pipelines: [] } }))).toEqual([]);
     const more = tasksApp(PRIORITY, ["description: What you have to do, by due date, open until done", "description: To-dos"]);
     expect(judge(field, outcome({ app: { app: more, pipelines: [] } }))).toEqual([expect.stringMatching(/^the App changed beyond what was asked: description/)]);
@@ -85,9 +89,30 @@ describe("the builder's conversation cases (M67-T2)", () => {
     const telegram = pipeline("From Telegram");
     expect(judge(c, outcome({ proposed: telegram }))).toEqual([]);
     expect(judge(c, outcome({ app: { app: tasksApp(), pipelines: [telegram] } }))).toEqual([]);
-    const second = readAppSource(tasks[0].source.replace("name: Tasks", "name: My tasks"));
+    const second = readAppSource(tasks[0].source.replace("title: Tasks", "title: My tasks"));
     expect(judge(c, outcome({ app: { app: second, pipelines: [] } }))).toEqual([expect.stringMatching(/^made another App \("My tasks"\)/)]);
     expect(judge(c, outcome({ proposed: pipeline("Due") }))).toEqual(["expected one pipeline added, got 0"]);
+  });
+
+  // M74-T7d: a field a pipeline uses replaced in three changes; judged by where it ends: the new one in, the old one out
+  it("a field replaced: the new one added, the pipelines moved to it, the old one removed", () => {
+    const c = named("field a pipeline uses replaced");
+    const car = readAppPackage(exampleFiles().car).documents;
+    const moved = (text: string) => text.replace(/\bexpires\b/g, "valid_until");
+    const app = (source: string) => readAppSource(source);
+    const compiledIn = (source: string, appSource: string) => {
+      const result = compiler.compileText(source, { app: app(appSource) });
+      if (!result.ok) throw new Error(result.errors.map((e) => e.message).join("; "));
+      return result.definition;
+    };
+    const after = moved(car[0].source);
+    const pipelines = car.slice(1).map((d) => compiledIn(moved(d.source), after));
+    expect(judge(c, outcome({ app: { app: app(after), pipelines } }))).toEqual([]);
+    // The old field kept beside the new one: not done.
+    const both = car[0].source.replace("      expires: { type: date, label: Until }", "      expires: { type: date, label: Until }\n      valid_until: { type: date, label: Until }");
+    expect(judge(c, outcome({ app: { app: app(both), pipelines: [] } }))).toEqual(
+      expect.arrayContaining([expect.stringMatching(/^the App lacks the change asked: \^paper\\\.expires removed/), '"Paper in calendar" wasn\'t changed']),
+    );
   });
 
   it("a new idea: asked or said back first, a brief before the App", () => {

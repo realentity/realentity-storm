@@ -1,6 +1,6 @@
 import { payloadHash } from "@realentity/storm-crypto";
 import { createPrismaConnection, type Prisma, type PrismaConnection } from "@realentity/storm-db";
-import { entityItem, readAppSource } from "@realentity/storm-shared";
+import { acronymFromTitle, entityItem, readAppSource } from "@realentity/storm-shared";
 import { exampleYaml } from "@realentity/storm-shared/example-files";
 import { defaultCatalog, PipelineCompiler } from "@realentity/storm-steps";
 import { TestEnvironment } from "@realentity/storm-testing";
@@ -10,6 +10,7 @@ import { DedupeStep, FilterStep, SaveStep } from "../src/steps/data-steps";
 import { ReadStep } from "../src/steps/entity-steps";
 import { MapStep } from "../src/steps/map-alert-steps";
 import { Counting, createVersion } from "./support/test-steps";
+import { createRow, keepTypes, readItems, typeIdOf } from "./support/type-ids";
 
 jest.setTimeout(60_000);
 
@@ -36,17 +37,18 @@ describe("examples/apps/tenders.yaml", () => {
   });
 
   beforeEach(async () => {
-    const app = await db.client.app.create({ data: { userId, name: "Tenders" } });
+    const app = await db.client.app.create({ data: { userId, name: "Tenders", acronym: acronymFromTitle("Tenders")! } });
     const version = await db.client.appVersion.create({ data: { appId: app.appId, version: 1, definition: {}, source: appSource } });
     await db.client.app.update({ where: { appId: app.appId }, data: { currentVersionId: version.appVersionId } });
+    await keepTypes(db.client, app.appId);
     appId = app.appId;
-    await db.client.dataEntity.create({
-      data: { appId, type: "Profile", key: "Acme Studio", value: { name: "Acme Studio" }, mine: { about: "Web software for public bodies.", avoid: "Hardware." } },
+    await createRow(db.client, {
+      data: { appId, typeId: await typeIdOf(db.client, appId, "profile"), key: "Acme Studio", value: { name: "Acme Studio" }, mine: { about: "Web software for public bodies.", avoid: "Hardware." } },
     });
     const portal = new Counting("browser.extract", () => ({
       items: [
-        { url: "https://tenders.example/t/1", title: "City portal rebuild", buyer: "City of Example", deadline: "15 Dec 2026", budget: "€ 120 000", summary: "A new web portal.", source: "tenders.example/search" },
-        { url: "https://tenders.example/t/2", title: "Office printers", buyer: "Ministry", summary: "500 printers.", source: "tenders.example/search" },
+        { url: "https://tenders.example/t/1", title: "City portal rebuild", buyer: "City of Example", deadline: "15 Dec 2026", budget: "€ 120 000", summary: "A new web portal.", source: "tenders_search" },
+        { url: "https://tenders.example/t/2", title: "Office printers", buyer: "Ministry", summary: "500 printers.", source: "tenders_search" },
       ],
       pages: 1,
     }));
@@ -81,7 +83,7 @@ describe("examples/apps/tenders.yaml", () => {
       return {
         formUrl: `${input.url as string}/apply`,
         fields: [{ key: "#company", label: "Company", type: "text", required: true, value: "Acme Studio", source: "profile" }],
-        files: [{ key: "#profile", document: "company-profile", documentId: "6f1d9a52-7a3c-4a5e-9f0e-2b8c1d4e5f60", sha256: SHA, filename: "profile.pdf" }],
+        files: [{ key: "#profile", document: "company_profile", documentFileId: "6f1d9a52-7a3c-4a5e-9f0e-2b8c1d4e5f60", sha256: SHA, filename: "profile.pdf" }],
         submit: "Submit application",
         notes: "",
       };
@@ -106,7 +108,7 @@ describe("examples/apps/tenders.yaml", () => {
 
   const tenders = async () =>
     Object.fromEntries(
-      (await db.client.dataEntity.findMany({ where: { appId, type: "Tender" }, orderBy: { key: "asc" } })).map((r) => [r.key, { stage: r.stage, ...entityItem(r.value, r.mine) }]),
+      (await readItems(db.client, appId, "tender")).map((r) => [r.key, { stage: r.stage, ...entityItem(r.value, r.mine) }]),
     );
   const run = async () =>
     runner.start(await createVersion(db.client, userId, exampleYaml("tenders.yaml"), compiler, { app: definition }), { trigger: "schedule", triggerData: {} });
@@ -145,10 +147,10 @@ describe("examples/apps/tenders.yaml", () => {
 
     await decide(runId, ["https://tenders.example/t/1"]);
     expect(mapForm.calls).toHaveLength(1);
-    expect(mapForm.calls[0]).toMatchObject({ url: "https://tenders.example/t/1", document: "company-profile", about: { call: { title: "City portal rebuild" }, us: about } });
+    expect(mapForm.calls[0]).toMatchObject({ url: "https://tenders.example/t/1", document: "company_profile", about: { call: { title: "City portal rebuild" }, us: about } });
     expect(mapForm.calls[0].job).toBeUndefined();
     expect(fill.calls).toHaveLength(1);
-    expect(fill.calls[0]).toMatchObject({ url: "https://tenders.example/t/1/apply", stopBeforeSubmit: true, fields: [{ key: "#company", value: "Acme Studio" }], files: [{ document: "company-profile" }] });
+    expect(fill.calls[0]).toMatchObject({ url: "https://tenders.example/t/1/apply", stopBeforeSubmit: true, fields: [{ key: "#company", value: "Acme Studio" }], files: [{ document: "company_profile" }] });
     const after = await tenders();
     expect(after["https://tenders.example/t/1"]).toMatchObject({ stage: "prepared", score: 88 });
     expect(after["https://grants.example/c/9"]).toMatchObject({ stage: "new" });
@@ -172,7 +174,7 @@ describe("examples/apps/tenders.yaml", () => {
   });
 
   it("no profile: nothing is scored, nor kept (scored once there is one)", async () => {
-    await db.client.dataEntity.deleteMany({ where: { appId, type: "Profile" } });
+    await db.client.dataEntity.deleteMany({ where: { appId, type: { acronym: "profile" } } });
     await decide(await run(), []);
     expect(extract.calls).toEqual([]);
     expect(score.calls).toEqual([]);

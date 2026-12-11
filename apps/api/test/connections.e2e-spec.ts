@@ -221,7 +221,7 @@ describe("connections in Settings", () => {
     it("the download limit applies to uploads from the next one on", async () => {
       await agent.put("/api/settings").send({ downloadMaxMb: 1 }).expect(200);
       const big = Buffer.alloc(1_048_576 + 10, 0x41);
-      await agent.post("/api/documents").field("name", "cv-big").attach("file", big, { filename: "cv.pdf", contentType: "application/pdf" }).expect(413);
+      await agent.post("/api/documents").field("title", "CV big").attach("file", big, { filename: "cv.pdf", contentType: "application/pdf" }).expect(413);
       await agent.put("/api/settings").send({ downloadMaxMb: null }).expect(200);
     });
   });

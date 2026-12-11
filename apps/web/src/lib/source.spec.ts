@@ -6,7 +6,7 @@ import { definitionToSource } from "./source";
 describe("definitionToSource", () => {
   it("gives the steps as authored: no compiler-inserted gates, no empty defaults", () => {
     const definition: CompiledDefinition = {
-      name: "Replies",
+      title: "Replies",
       trigger: "manual",
       limits: {},
       policy: { allowedDomains: [], allowedRecipients: ["me@example.org"] },
@@ -17,7 +17,7 @@ describe("definitionToSource", () => {
       ],
     };
     expect(parse(definitionToSource(definition))).toEqual({
-      name: "Replies",
+      title: "Replies",
       policy: { allowedRecipients: ["me@example.org"] },
       steps: [
         { id: "search", type: "test.search", retries: 2, with: { query: "dotnet" } },
@@ -28,7 +28,7 @@ describe("definitionToSource", () => {
 
   it("keeps a schedule and limits", () => {
     const source = definitionToSource({
-      name: "Digest",
+      title: "Digest",
       trigger: { schedule: "0 8 * * 1-5", tz: "Europe/Sofia" },
       limits: { "email.send": "10/day" },
       policy: { allowedDomains: [], allowedRecipients: [] },
@@ -44,7 +44,7 @@ describe("definitionToSource", () => {
       work: { kind: "google" as const, uses: ["calendar" as const], label: "The work calendar" },
     };
     const source = definitionToSource({
-      name: "Issues",
+      title: "Issues",
       trigger: "manual",
       limits: {},
       policy: { allowedDomains: [], allowedRecipients: [] },

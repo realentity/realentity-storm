@@ -1,6 +1,6 @@
 import { KeyRing, open } from "@realentity/storm-crypto";
 import { createPrismaConnection, type PrismaConnection } from "@realentity/storm-db";
-import { GOOGLE_AUTH_URL, GOOGLE_TOKEN_URL, type BindingView, type GoogleStatusView } from "@realentity/storm-shared";
+import { acronymFromTitle, GOOGLE_AUTH_URL, GOOGLE_TOKEN_URL, type BindingView, type GoogleStatusView } from "@realentity/storm-shared";
 import { TestEnvironment } from "@realentity/storm-testing";
 import { createHash } from "node:crypto";
 import request from "supertest";
@@ -104,7 +104,7 @@ describe("Google Calendar connection", () => {
 
   it("the code becomes a sealed refresh token; waiting runs go on; the user comes back where they started", async () => {
     // A run waiting for the reconnect (what the worker's calendar step opens).
-    const pipeline = await db.client.pipeline.create({ data: { userId, name: "Interview invites" } });
+    const pipeline = await db.client.pipeline.create({ data: { userId, name: "Interview invites", acronym: acronymFromTitle("Interview invites")! } });
     const version = await db.client.pipelineVersion.create({
       data: { pipelineId: pipeline.pipelineId, version: 1, definition: {}, policy: {} },
     });
@@ -186,7 +186,7 @@ describe("Google Calendar connection", () => {
     ]);
 
     // A pipeline's google slot (a calendar step's account): offered the accounts allowing the calendar, chosen by id.
-    const source = "name: Work calendar\nsteps:\n  - id: today\n    type: calendar.find\n    with: { account: work }\n";
+    const source = "title: Work calendar\nsteps:\n  - id: today\n    type: calendar.find\n    with: { account: work }\n";
     const pipeline = (await agent.post("/api/pipelines").send({ source }).expect(201)).body as { pipelineId: string };
     const bindings = `/api/pipelines/${pipeline.pipelineId}/bindings`;
     const [slot] = (await agent.get(bindings).expect(200)).body as BindingView[];
@@ -215,7 +215,7 @@ describe("Google Calendar connection", () => {
   });
 
   it("the review screen warns about calendar steps until Google Calendar is connected", async () => {
-    const source = "name: Today\nsteps:\n  - id: today\n    type: calendar.find\n    with: { durationMinutes: 60 }\n";
+    const source = "title: Today\nsteps:\n  - id: today\n    type: calendar.find\n    with: { durationMinutes: 60 }\n";
     const compiled = (await agent.post("/api/pipelines/compile").send({ source }).expect(200)).body as {
       result: { ok: boolean; warnings: { message: string }[] };
     };
@@ -229,7 +229,7 @@ describe("Google Calendar connection", () => {
   });
 
   it("lists a pipeline's scheduled starts and cancels a pending one (M14-T3)", async () => {
-    const pipeline = await db.client.pipeline.create({ data: { userId, name: "Follow-up reminder" } });
+    const pipeline = await db.client.pipeline.create({ data: { userId, name: "Follow-up reminder", acronym: acronymFromTitle("Follow-up reminder")! } });
     const at = new Date(Date.now() + 86_400_000);
     const pending = await db.client.scheduledStart.create({
       data: { userId, pipelineId: pipeline.pipelineId, key: "follow-up:1", data: { job: "x" }, fireAt: at },

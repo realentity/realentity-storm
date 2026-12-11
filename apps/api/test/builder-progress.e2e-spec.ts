@@ -9,22 +9,22 @@ import { createTestApp, type TestApp } from "./support/test-app";
 // calls and cost so far, what it is doing, the parts built; none once it is over. It is kept in memory, beside what says
 // the chat is being answered: a turn the api stopped in the middle of is gone with it.
 
-const READING = `name: Reading list
+const READING = `title: Reading list
 types:
-  Book:
+  book:
     key: url
-    title: title
+    titleField: title
     fields:
       url: { type: url, required: true }
       title: { type: text, required: true }
 `;
 const NEW_BOOKS = {
-  name: "New books",
-  app: "Reading list",
+  title: "New books",
+  app: "reading_list",
   policy: { allowedDomains: ["books.example.org"] },
   steps: [
     { id: "feed", type: "http.fetch", with: { url: "https://books.example.org/new.atom" } },
-    { id: "save", type: "data.save", with: { items: "{{feed.items}}", type: "Book" } },
+    { id: "save", type: "data.save", with: { items: "{{feed.items}}", type: "book" } },
   ],
 };
 
@@ -76,8 +76,8 @@ describe("a turn as it goes", () => {
       input: {
         summary: "The reading list",
         parts: [
-          { kind: "app", name: "Reading list", needs: "Books by their page." },
-          { kind: "pipeline", name: "New books", app: "Reading list", needs: "The feed." },
+          { kind: "app", acronym: "reading_list", needs: "Books by their page." },
+          { kind: "pipeline", acronym: "new_books", app: "reading_list", needs: "The feed." },
         ],
       },
     });
@@ -89,10 +89,11 @@ describe("a turn as it goes", () => {
     const startedAt = seen[0]?.startedAt;
     expect(seen.map((turn) => turn && { ...turn, startedAt: turn.startedAt === startedAt })).toEqual([
       { startedAt: true, calls: 0, costUsd: 0, tokens: 0, doing: null, built: [] },
-      { startedAt: true, calls: 1, costUsd: 0.01, tokens: 1100, doing: 'building the App "Reading list"', built: [] },
-      { startedAt: true, calls: 2, costUsd: 0.02, tokens: 2200, doing: 'building the App "Reading list"', built: [] },
-      { startedAt: true, calls: 3, costUsd: 0.03, tokens: 3300, doing: 'building the pipeline "New books"', built: ["Reading list"] },
-      { startedAt: true, calls: 4, costUsd: 0.04, tokens: 4400, doing: 'building the pipeline "New books"', built: ["Reading list"] },
+      // M74-T7b: a part not made yet by its acronym; once made, by its title.
+      { startedAt: true, calls: 1, costUsd: 0.01, tokens: 1100, doing: 'building the App "reading_list"', built: [] },
+      { startedAt: true, calls: 2, costUsd: 0.02, tokens: 2200, doing: 'building the App "reading_list"', built: [] },
+      { startedAt: true, calls: 3, costUsd: 0.03, tokens: 3300, doing: 'building the pipeline "new_books"', built: ["Reading list"] },
+      { startedAt: true, calls: 4, costUsd: 0.04, tokens: 4400, doing: 'building the pipeline "new_books"', built: ["Reading list"] },
       { startedAt: true, calls: 5, costUsd: 0.05, tokens: 5500, doing: null, built: ["Reading list", "New books"] },
     ]);
     // Over: not in the answer, nor in the chat.

@@ -1,4 +1,4 @@
-import { sameAbout, type Prisma, type PrismaClient } from "@realentity/storm-db";
+import { pipelines as pipelineResources, sameAbout, topics as topicResources, type Prisma, type PrismaClient } from "@realentity/storm-db";
 import { emptyUsage, type LlmBatches, type ModelRouter } from "@realentity/storm-llm";
 import { AUTO_APPROVED, isFreeMailDomain, looksSecret, maskSealed, normalizeDirection, RULE_STEP_TYPES } from "@realentity/storm-shared";
 import { type EmailMessage, type StepCatalog, type TopicProposal } from "@realentity/storm-steps";
@@ -157,7 +157,7 @@ export class Reflector {
     // M44-T2: the triaged emails no topic took, the last 30 days; new ones since the last reflection are a reason too.
     const [unlinked, topicsNow] = await Promise.all([
       this.unlinked(userId, now),
-      this.prisma.topic.findMany({ where: { userId }, select: { name: true } }),
+      topicResources.list(this.prisma, { userId }, { select: { name: true } }),
     ]);
     const newUnlinked = unlinked.filter((u) => u.dateCreated >= since).length;
     // Approvals without an edit say little about what to change; they are counted, not shown.
@@ -248,7 +248,7 @@ export class Reflector {
   async save(userId: string, reflectionId: string, answer: ReflectionAnswer): Promise<{ rules: number; suggestions: number }> {
     const checked = ReflectionAnswerSchema.parse(answer);
     const pipelines = new Set(
-      (await this.prisma.pipeline.findMany({ where: { userId }, select: { pipelineId: true } })).map((p) => p.pipelineId),
+      (await pipelineResources.list(this.prisma, { userId }, { select: { pipelineId: true } })).map((p) => p.pipelineId),
     );
     const existing = new Set(
       (await this.prisma.rule.findMany({ where: { userId }, select: { text: true } })).map((r) => normalized(r.text)),
@@ -307,7 +307,7 @@ export class Reflector {
     if (!message?.messageId) return null;
     const topics = await linkedTopics(this.prisma, proposal.userId, message);
     if (topics.length === 0) return null;
-    const facts = await this.prisma.topicFact.findMany({
+    const facts = await topicResources.facts.list(this.prisma, { userId: proposal.userId }, {
       where: { topicId: { in: topics.map((t) => t.topicId) }, status: "CURRENT" },
       orderBy: { sourceDate: "desc" },
     });
@@ -339,8 +339,8 @@ export class Reflector {
       const about = fact.about.trim().replace(/\s+/g, " ");
       const statement = fact.statement.trim();
       if (!shown || !topic || !about || !statement || looksSecret(`${about} ${statement} ${fact.quote}`)) continue;
-      const current = await this.prisma.topicFact.findMany({
-        where: { userId, topicId: topic.topicId, status: { in: ["CURRENT", "DISPUTED"] } },
+      const current = await topicResources.facts.list(this.prisma, { userId }, {
+        where: { topicId: topic.topicId, status: { in: ["CURRENT", "DISPUTED"] } },
       });
       const target = current.find((f) => sameAbout(f.about, about));
       if (target && target.statement.trim() === statement) continue;
@@ -394,7 +394,7 @@ export class Reflector {
     const reflection = await this.prisma.reflection.findUniqueOrThrow({ where: { reflectionId } });
     const shown = reflection.unlinked as unknown as { messageId: string; from: string; subject: string; date: string }[];
     const taken = new Set(
-      (await this.prisma.topic.findMany({ where: { userId }, select: { name: true } })).map((t) => t.name.toLowerCase()),
+      (await topicResources.list(this.prisma, { userId }, { select: { name: true } })).map((t) => t.name.toLowerCase()),
     );
     const data: Prisma.TopicSuggestionCreateManyInput[] = [];
     for (const topic of answer.topics) {

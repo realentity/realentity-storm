@@ -5,15 +5,16 @@ import { AppDraftsService } from "../src/builder/app-drafts.service";
 import { MAX_CALLS_PER_TURN } from "../src/builder/builder";
 import { callTools, planFor, say, ScriptedChat, statePlan, toolResults, userText } from "./support/scripted-chat";
 import { createTestApp, type TestApp } from "./support/test-app";
+import { saveRow } from "./support/type-ids";
 
 // M72-T4: what the builder changed is checked with what it affects, as Save checks it: when the message ends, and with
 // its check tool. Errors go back to it once; warnings are the user's. Nothing is written or run.
 
-const READING = `name: Reading list
+const READING = `title: Reading list
 types:
-  Book:
+  book:
     key: url
-    title: title
+    titleField: title
     fields:
       url: { type: url, required: true }
       title: { type: text, required: true }
@@ -21,31 +22,34 @@ types:
 `;
 const WITHOUT_AUTHOR = READING.replace("      author: { type: text }\n", "");
 const COLLECT = {
-  name: "Book feed",
-  app: "Reading list",
+  title: "Book feed",
+  app: "reading_list",
   policy: { allowedDomains: ["books.example.org"] },
   steps: [
     { id: "feed", type: "http.fetch", with: { url: "https://books.example.org/new.atom" } },
-    { id: "save", type: "data.save", with: { items: "{{feed.items}}", type: "Book" } },
+    { id: "save", type: "data.save", with: { items: "{{feed.items}}", type: "book" } },
   ],
 };
-const BY_AUTHOR = { name: "By author", app: "Reading list", steps: [{ id: "books", type: "data.read", with: { type: "Book", sort: "author" } }] };
+const BY_AUTHOR = { title: "By author", app: "reading_list", steps: [{ id: "books", type: "data.read", with: { type: "book", sort: "author" } }] };
 /** Another App that reads the books, with their author. */
-const REPORT = `name: Report
+const REPORT = `title: Report
 types:
-  Note:
+  note:
     key: id
     fields: { id: { type: text } }
 uses:
-  Book:
-    from: { app: Reading list, type: Book }
+  book:
+    from: { app: reading_list, type: book }
     fields: [title, author]
 `;
-const TAKEN = '"Book feed" is another pipeline, in "Other list": give this App\'s another name';
+// M74-T2c1: titles may repeat; what Save refuses is an acronym another has.
+const TAKEN = '"book_feed" is the acronym of another pipeline of yours ("Book feed"): give this one another, or leave it out';
+/** The feed, asking for the acronym another App's pipeline has (`takeName`). */
+const TAKEN_FEED = { ...COLLECT, acronym: "book_feed" };
 
 const create = (kind: "app" | "pipeline", part: unknown, changes: string | null = null) => callTools({ name: "create_part", input: { summary: "A part", kind, changes, part } });
 const edit = (part: string, edits: unknown[]) => callTools({ name: "edit_part", input: { summary: "A change", part, edits } });
-const removeAuthor = () => edit("Reading list", [{ op: "remove", at: "types.Book.fields.author" }]);
+const removeAuthor = () => edit("reading_list", [{ op: "remove", at: "types.book.fields.author" }]);
 const check = () => callTools({ name: "check", input: {} });
 
 describe("the builder's check", () => {
@@ -86,10 +90,10 @@ describe("the builder's check", () => {
   const install = async (source: string) => ((await agent.post("/api/apps").send({ source }).expect(201)).body as { appId: string }).appId;
   const pipeline = async (definition: object) =>
     (await agent.post("/api/pipelines").send({ source: JSON.stringify(definition) }).expect(201)).body as PipelineDetailView;
-  /** Another App has a pipeline of the name the builder will use. */
+  /** Another App has a pipeline with the acronym the builder's will ask for. */
   const takeName = async () => {
     await install(READING.replace("Reading list", "Other list"));
-    await pipeline({ ...COLLECT, app: "Other list" });
+    await pipeline({ ...COLLECT, app: "other_list" });
   };
   const answer = (chat: BuilderChatView) => chat.messages.at(-1)!;
   const saveApp = (chat: BuilderChatView, body: object = {}) =>
@@ -102,9 +106,32 @@ describe("the builder's check", () => {
     runs: await db.client.run.count(),
   });
 
+  // M74-T2c2: a pipeline's acronym is free among all the user's pipelines; one its text leaves out is made free, as an
+  // install's are, and what names it follows: nothing is left bound to none.
+  it("a pipeline whose title makes an acronym another App's pipeline has is saved under a free one, what names it bound to it", async () => {
+    await takeName();
+    const chat = await plannedChat();
+    const withButton = `${READING}pages:\n  - list: book\n    actions:\n      - { label: Fetch, run: book_feed }\n`;
+    const after = { title: "By author", app: "reading_list", trigger: { on: "run.finished", pipeline: "book_feed" }, steps: [{ id: "read", type: "data.read", with: { type: "book" } }] };
+    llm.answer(create("app", withButton), create("pipeline", COLLECT), create("pipeline", after), say("The App, its feed and what follows it."));
+    const built = await send(chat.chatId, "Agreed.");
+    expect(answer(built).appProposal?.check).toEqual({ errors: [], warnings: [] });
+    await saveApp(built).expect(201);
+
+    const app = await db.client.app.findFirstOrThrow({ where: { acronym: "reading_list" } });
+    const feed = await db.client.pipeline.findFirstOrThrow({ where: { appId: app.appId, name: "Book feed" } });
+    expect(feed.acronym).toBe("book_feed_2");
+    const version = await db.client.appVersion.findUniqueOrThrow({ where: { appVersionId: app.currentVersionId! } });
+    expect(version.source).toContain("run: book_feed_2");
+    expect(version.refs).toEqual({ pipelines: { book_feed_2: feed.pipelineId } });
+    const follower = await db.client.pipeline.findFirstOrThrow({ where: { appId: app.appId, name: "By author" } });
+    const followed = await db.client.pipelineVersion.findUniqueOrThrow({ where: { pipelineVersionId: follower.currentVersionId! } });
+    expect(followed.definition).toMatchObject({ trigger: { pipeline: "book_feed_2" }, refs: { pipelines: { book_feed_2: feed.pipelineId } } });
+  });
+
   it("what it made fits together: said on its card, no call more", async () => {
     const chat = await plannedChat();
-    llm.answer(create("app", READING), create("pipeline", COLLECT), say("The App and its feed."));
+    llm.answer(create("app", READING), create("pipeline", TAKEN_FEED), say("The App and its feed."));
     const built = await send(chat.chatId, "Agreed.");
     expect(answer(built).appProposal?.check).toEqual({ errors: [], warnings: [] });
     expect(llm.requests).toHaveLength(3);
@@ -116,9 +143,9 @@ describe("the builder's check", () => {
     const chat = await plannedChat();
     llm.answer(
       create("app", READING),
-      create("pipeline", COLLECT),
+      create("pipeline", TAKEN_FEED),
       say("The App and its feed."),
-      callTools({ name: "remove_part", input: { summary: "Taken", part: "Book feed" } }, { name: "create_part", input: { summary: "The feed", kind: "pipeline", changes: null, part: { ...COLLECT, name: "Reading feed" } } }),
+      callTools({ name: "remove_part", input: { summary: "Taken", part: "book_feed" } }, { name: "create_part", input: { summary: "The feed", kind: "pipeline", changes: null, part: { ...COLLECT, title: "Reading feed" } } }),
       say("The App and its Reading feed."),
     );
     const built = await send(chat.chatId, "Agreed.");
@@ -138,7 +165,7 @@ describe("the builder's check", () => {
   it("only once: what is still wrong is shown, and Save all refuses it for the same reason", async () => {
     await takeName();
     const chat = await plannedChat();
-    llm.answer(create("app", READING), create("pipeline", COLLECT), say("Built."), say("The name is taken."), say("Never asked."));
+    llm.answer(create("app", READING), create("pipeline", TAKEN_FEED), say("Built."), say("The name is taken."), say("Never asked."));
     const built = await send(chat.chatId, "Agreed.");
     expect(llm.requests).toHaveLength(4);
     expect(answer(built)).toMatchObject({ text: "The name is taken.", appProposal: { check: { errors: [{ path: "", message: TAKEN }], warnings: [] } } });
@@ -149,7 +176,7 @@ describe("the builder's check", () => {
   it("a fix that fails (the model can't be reached, out of calls) keeps what it had made and answered", async () => {
     await takeName();
     const chat = await plannedChat();
-    llm.answer(create("app", READING), create("pipeline", COLLECT), say("Built."), () => {
+    llm.answer(create("app", READING), create("pipeline", TAKEN_FEED), say("Built."), () => {
       throw new Error("overloaded");
     });
     const built = await send(chat.chatId, "Agreed.");
@@ -158,7 +185,7 @@ describe("the builder's check", () => {
     expect(await db.client.appDraftVersion.count()).toBe(1);
 
     const other = await plannedChat();
-    llm.answer(create("app", READING), create("pipeline", COLLECT), say("Built."), ...Array.from({ length: MAX_CALLS_PER_TURN - 3 }, () => callTools({ name: "read_part", input: { part: "Book feed" } })));
+    llm.answer(create("app", READING), create("pipeline", TAKEN_FEED), say("Built."), ...Array.from({ length: MAX_CALLS_PER_TURN - 3 }, () => callTools({ name: "read_part", input: { part: "book_feed" } })));
     expect(answer(await send(other.chatId, "Agreed."))).toMatchObject(kept);
     expect(llm.requests).toHaveLength(MAX_CALLS_PER_TURN);
   });
@@ -178,8 +205,8 @@ describe("the builder's check", () => {
   it("too few calls left to fix and answer: the errors are only shown", async () => {
     await takeName();
     const chat = await plannedChat();
-    const reads = Array.from({ length: MAX_CALLS_PER_TURN - 4 }, () => callTools({ name: "read_part", input: { part: "Reading list" } }));
-    llm.answer(create("app", READING), ...reads, create("pipeline", COLLECT), say("Built."), say("Never asked."));
+    const reads = Array.from({ length: MAX_CALLS_PER_TURN - 4 }, () => callTools({ name: "read_part", input: { part: "reading_list" } }));
+    llm.answer(create("app", READING), ...reads, create("pipeline", TAKEN_FEED), say("Built."), say("Never asked."));
     const built = await send(chat.chatId, "Agreed.");
     expect(llm.requests).toHaveLength(MAX_CALLS_PER_TURN - 1);
     expect(answer(built)).toMatchObject({ text: "Built.", appProposal: { check: { errors: [{ message: TAKEN }] } } });
@@ -188,7 +215,7 @@ describe("the builder's check", () => {
   it("out of calls: what it had made is checked too", async () => {
     await takeName();
     const chat = await plannedChat();
-    llm.answer(create("app", READING), create("pipeline", COLLECT), ...Array.from({ length: MAX_CALLS_PER_TURN - 2 }, () => callTools({ name: "read_part", input: { part: "Book feed" } })));
+    llm.answer(create("app", READING), create("pipeline", TAKEN_FEED), ...Array.from({ length: MAX_CALLS_PER_TURN - 2 }, () => callTools({ name: "read_part", input: { part: "book_feed" } })));
     const built = await send(chat.chatId, "Agreed.");
     expect(answer(built)).toMatchObject({ text: expect.stringContaining("What I've built so far is kept.") as unknown, appProposal: { check: { errors: [{ message: TAKEN }] } } });
   });
@@ -197,7 +224,7 @@ describe("the builder's check", () => {
     await install(READING);
     await pipeline(BY_AUTHOR);
     const chat = await plannedChat();
-    llm.answer(create("app", WITHOUT_AUTHOR, "Reading list"), say("No author."), say("By author needs it."));
+    llm.answer(create("app", WITHOUT_AUTHOR, "reading_list"), say("No author."), say("By author needs it."));
     const changed = await send(chat.chatId, "Drop the author from my reading list.");
     expect(answer(changed).appProposal?.check?.errors).toEqual([{ path: expect.stringMatching(/^By author: steps/) as unknown, message: expect.stringContaining("author") as unknown }]);
     const refused = await saveApp(changed).expect(409);
@@ -217,7 +244,7 @@ describe("the builder's check", () => {
     });
 
     const asked = (await saveApp(changed).expect(409)).body as AppDraftConflictView;
-    expect(asked).toMatchObject({ changedSince: [], usedBy: [{ app: "Report", use: "Book", fields: ["title", "author"], problems: ['it has no field "author"'] }] });
+    expect(asked).toMatchObject({ changedSince: [], usedBy: [{ app: "Report", use: "book", fields: ["title", "author"], problems: ['it has no field "author"'] }] });
     expect(asked.message).toContain("Other Apps read what saving");
     expect(await db.client.appVersion.count({ where: { appId } })).toBe(1);
     // A yes to one question isn't a yes to the other.
@@ -233,7 +260,7 @@ describe("the builder's check", () => {
     llm.answer(removeAuthor(), say("No author."));
     await send(chat.chatId, "Drop the author.");
     await agent.put(`/api/apps/${appId}`).send({ source: `${READING}      isbn: { type: text }\n` }).expect(200);
-    llm.answer(edit("Reading list", [{ op: "add", at: "types.Book.fields.year", value: { type: "number" } }]), check(), say("The year."));
+    llm.answer(edit("reading_list", [{ op: "add", at: "types.book.fields.year", value: { type: "number" } }]), check(), say("The year."));
     const changed = await send(chat.chatId, "Add the year.");
     const warnings = [expect.stringMatching(/^Changed since this draft began: the App: .*isbn/) as unknown, expect.stringContaining('"Report" reads its Book') as unknown];
     expect(answer(changed).appProposal?.check).toEqual({ errors: [], warnings });
@@ -252,7 +279,7 @@ describe("the builder's check", () => {
     await pipeline(COLLECT);
     await agent.put(`/api/apps/${appId}`).send({ source: WITHOUT_AUTHOR }).expect(200);
     const chat = await newChat({ appId });
-    llm.answer(edit("Book feed", [{ op: "add", at: "description", value: "New books" }]), say("Described."));
+    llm.answer(edit("book_feed", [{ op: "add", at: "description", value: "New books" }]), say("Described."));
     const changed = await send(chat.chatId, "Describe the feed.");
     expect(answer(changed).appProposal?.check).toEqual({ errors: [], warnings: [] });
     await saveApp(changed).expect(201);
@@ -266,7 +293,7 @@ describe("the builder's check", () => {
 
     await takeName();
     const chat = await plannedChat();
-    llm.answer(create("app", READING), create("pipeline", COLLECT), check(), say("The name Book feed is taken: what should I call it?"), say("Never asked."));
+    llm.answer(create("app", READING), create("pipeline", TAKEN_FEED), check(), say("The name Book feed is taken: what should I call it?"), say("Never asked."));
     const built = await send(chat.chatId, "Agreed.");
     expect(toolResults(llm.last)[0]).toMatchObject({ content: `It doesn't fit together: Save would refuse it.\n- ${TAKEN}` });
     expect(llm.requests).toHaveLength(4);
@@ -284,43 +311,44 @@ describe("the builder's check", () => {
   it("what only a save finds: data that doesn't allow the change, and another pipeline's command", async () => {
     const secret = READING.replace("author: { type: text }", "author: { type: text, encrypted: true }");
     const appId = await install(secret);
-    await db.client.dataEntity.create({ data: { appId, type: "Book", key: "a", value: {}, mine: { author: "sealed" } } });
+    await saveRow(db.client, appId, "book", { key: "a", value: {}, mine: { author: "sealed" } });
     const on = async (definition: object) => {
       const saved = await pipeline(definition);
       await agent.patch(`/api/pipelines/${saved.pipelineId}`).send({ enabled: true }).expect(200);
     };
-    const list = (name: string, command: string) => ({ ...BY_AUTHOR, name, trigger: { on: "telegram.command", command }, steps: [{ id: "books", type: "data.read", with: { type: "Book" } }] });
+    const list = (name: string, command: string) => ({ ...BY_AUTHOR, title: name, trigger: { on: "telegram.command", command }, steps: [{ id: "books", type: "data.read", with: { type: "book" } }] });
     await on(list("List books", "books"));
     await on({ ...list("Unrelated", "titles"), app: undefined, steps: COLLECT.steps.slice(0, 1), policy: COLLECT.policy });
 
     const chat = await newChat({ appId });
     llm.answer(
-      edit("Reading list", [{ op: "remove", at: "types.Book.fields.author.encrypted" }]),
-      edit("List books", [{ op: "set", at: "trigger.command", value: "titles" }]),
+      edit("reading_list", [{ op: "remove", at: "types.book.fields.author.encrypted" }]),
+      edit("list_books", [{ op: "set", at: "trigger.command", value: "titles" }]),
       say("Done."),
       say("Both need you."),
     );
     const changed = await send(chat.chatId, "Don't encrypt the author, and call the command titles.");
     expect(answer(changed).appProposal?.check?.errors).toEqual([
       { path: "", message: expect.stringContaining(`/titles is already "Unrelated"'s command`) as unknown },
-      { path: "Book.author", message: "can't change like this: 1 item has a value. Add a new field instead" },
+      { path: "book.author", message: "can't change like this: 1 item has a value. Add a new field instead" },
     ]);
     await saveApp(changed).expect(409);
     expect(await db.client.appVersion.count({ where: { appId } })).toBe(1);
   });
 
   it("a pipeline of no App: checked as its Save does", async () => {
-    const { app: _, ...feed } = { ...COLLECT, name: "Release feed", steps: COLLECT.steps.slice(0, 1) };
+    const { app: _, ...feed } = { ...COLLECT, title: "Release feed", steps: COLLECT.steps.slice(0, 1) };
     const saved = await pipeline(feed);
     const own = await newChat({ pipelineId: saved.pipelineId });
-    llm.answer(edit("Release feed", [{ op: "add", at: "description", value: "New releases" }]), say("Described."));
+    llm.answer(edit("release_feed", [{ op: "add", at: "description", value: "New releases" }]), say("Described."));
     expect(answer(await send(own.chatId, "Describe it.")).proposal?.check).toEqual({ errors: [], warnings: [] });
 
     const chat = await plannedChat();
-    llm.answer(create("pipeline", feed), say("The feed."), say("That name is taken."));
+    // M74-T2c1: its title may repeat; the acronym it asks for is taken.
+    llm.answer(create("pipeline", { ...feed, acronym: "release_feed" }), say("The feed."), say("That acronym is taken."));
     const proposed = await send(chat.chatId, "Agreed.");
-    const message = 'There is already a pipeline named "Release feed": give this one another name';
-    expect(answer(proposed)).toMatchObject({ text: "That name is taken.", proposal: { check: { errors: [{ path: "name", message }] } } });
+    const message = '"release_feed" is taken here: an acronym is unique in its scope';
+    expect(answer(proposed)).toMatchObject({ text: "That acronym is taken.", proposal: { check: { errors: [{ path: "acronym", message }] } } });
     const refused = await agent.post(`/api/builder/chats/${chat.chatId}/messages/${answer(proposed).messageId}/save`).expect(409);
     expect((refused.body as { message: string }).message).toBe(message);
   });

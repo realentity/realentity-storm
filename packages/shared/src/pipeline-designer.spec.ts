@@ -14,7 +14,7 @@ import {
 } from "./pipeline-designer";
 
 const SOURCE = `# bills from email
-name: Bills
+title: Bills
 trigger: { schedule: "0 8 * * *", tz: Europe/Sofia }
 steps:
   - id: fetch
@@ -51,7 +51,7 @@ describe("the step builder's edits (M36-T2)", () => {
     expect(moved.indexOf("id: read")).toBeLessThan(moved.indexOf("id: fetch"));
     expect(moved).toContain("    with: { sinceDays: 7 }        # a week back");
     expect(moveStep(SOURCE, 0, -1)).toBe(SOURCE);
-    expect(() => removeStep("name: x\nsteps:\n  - { id: a, type: b.c }\n", 0)).toThrow(/needs a step/);
+    expect(() => removeStep("title: x\nsteps:\n  - { id: a, type: b.c }\n", 0)).toThrow(/needs a step/);
   });
 
   it("renames a step and every reference to it, and nothing else", () => {
@@ -99,14 +99,14 @@ describe("the step builder's edits (M36-T2)", () => {
     expect(setTrigger(commented, { webhook: "token" })).toContain("trigger: { webhook: token } # by hand for now\n");
     const none = SOURCE.replace(/^trigger: .*\n/m, "");
     expect(setTrigger(none, { schedule: "0 9 * * *", tz: "Europe/Sofia" })).toContain(
-      'name: Bills\ntrigger: { schedule: "0 9 * * *", tz: Europe/Sofia }\nsteps:',
+      'title: Bills\ntrigger: { schedule: "0 9 * * *", tz: Europe/Sofia }\nsteps:',
     );
   });
 
   it("sets the name, App and description, a new one after the name", () => {
-    expect(setPipelineProperty(SOURCE, "app", "Bills")).toContain("name: Bills\napp: Bills\ntrigger:");
+    expect(setPipelineProperty(SOURCE, "app", "Bills")).toContain("title: Bills\napp: Bills\ntrigger:");
     expect(setPipelineProperty(setPipelineProperty(SOURCE, "app", "Bills"), "app", "")).toBe(SOURCE);
-    expect(setPipelineProperty(SOURCE, "description", "Bills, kept")).toContain("name: Bills\ndescription: Bills, kept\n");
+    expect(setPipelineProperty(SOURCE, "description", "Bills, kept")).toContain("title: Bills\ndescription: Bills, kept\n");
   });
 
   // A site to read, allowed from its card: no YAML needed

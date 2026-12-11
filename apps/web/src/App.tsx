@@ -60,7 +60,7 @@ export function App() {
             <Route path="topics" element={<TopicsPage />} />
             <Route path="topics/:topicId" element={<TopicPage />} />
             <Route path="recipes" element={<RecipesPage />} />
-            <Route path="recipes/:site/:what" element={<RecipePage />} />
+            <Route path="recipes/:acronym" element={<RecipePage />} />
             <Route path="profile" element={<ProfilePage />} />
             <Route path="credentials" element={<CredentialsPage />} />
             <Route path="costs" element={<CostsPage />} />

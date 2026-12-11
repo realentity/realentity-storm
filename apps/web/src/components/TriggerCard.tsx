@@ -61,7 +61,7 @@ export function TriggerCard({
     if (k === kind) return;
     if (k === "manual") set("manual");
     if (k === "schedule") set({ schedule: "0 8 * * *", tz: defaultTimeZone() });
-    if (k === "event") set({ on: "run.finished", pipeline: pipelines.pipelines[0]?.name ?? "" });
+    if (k === "event") set({ on: "run.finished", pipeline: pipelines.pipelines[0]?.ref ?? "" });
     if (k === "webhook") set({ webhook: "token" });
   };
 
@@ -261,7 +261,7 @@ function Event({
         onChange={(e) => {
           const next = e.target.value;
           if (next === "entity.changed") onSet({ on: next, type: typeNames[0] ?? "" });
-          else if (next === "run.finished") onSet({ on: next, pipeline: pipelines.pipelines[0]?.name ?? "" });
+          else if (next === "run.finished") onSet({ on: next, pipeline: pipelines.pipelines[0]?.ref ?? "" });
           else onSet({ on: next });
         }}
         aria-label="Which event"

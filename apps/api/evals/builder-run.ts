@@ -78,8 +78,8 @@ async function workspaceOf(c: Case, agent: Agent): Promise<{ chat: { pipelineId?
   if (c.installed && installed) {
     const id = c.installed.file.replace(/^apps\/|\.yaml$/g, "");
     await agent.post("/api/bundles").send({ text: exampleFiles()[id] }).expect(201);
-    appId = ((await agent.get("/api/apps").expect(200)).body as AppSummaryView[]).find((a) => a.name === installed.app.name)?.appId;
-    if (!appId) throw new Error(`${c.name}: "${installed.app.name}" wasn't installed`);
+    appId = ((await agent.get("/api/apps").expect(200)).body as AppSummaryView[]).find((a) => a.name === installed.app.title)?.appId;
+    if (!appId) throw new Error(`${c.name}: "${installed.app.title}" wasn't installed`);
     const pipelines = (await agent.get("/api/pipelines").expect(200)).body as PipelineSummaryView[];
     for (const p of pipelines.filter((p) => (c.installed?.without ?? []).includes(p.name.replace(/^.+? · /, "")))) {
       await agent.delete(`/api/pipelines/${p.pipelineId}`).expect(204);

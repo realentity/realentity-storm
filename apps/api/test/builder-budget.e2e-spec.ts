@@ -8,25 +8,25 @@ import { createTestApp, type TestApp } from "./support/test-app";
 // M72-T5: what a builder message and a chat may cost. At a limit, and when a call fails, the builder stops, keeps what
 // it built and asks. A model without a price has a limit in tokens.
 
-const READING = `name: Reading list
+const READING = `title: Reading list
 types:
-  Book:
+  book:
     key: url
-    title: title
+    titleField: title
     fields:
       url: { type: url, required: true }
       title: { type: text, required: true }
 `;
 const COLLECT = {
-  name: "Book feed",
-  app: "Reading list",
+  title: "Book feed",
+  app: "reading_list",
   policy: { allowedDomains: ["books.example.org"] },
   steps: [
     { id: "feed", type: "http.fetch", with: { url: "https://books.example.org/new.atom" } },
-    { id: "save", type: "data.save", with: { items: "{{feed.items}}", type: "Book" } },
+    { id: "save", type: "data.save", with: { items: "{{feed.items}}", type: "book" } },
   ],
 };
-const { app: _, ...FEED } = { ...COLLECT, name: "Release feed", steps: COLLECT.steps.slice(0, 1) };
+const { app: _, ...FEED } = { ...COLLECT, title: "Release feed", steps: COLLECT.steps.slice(0, 1) };
 
 const create = (kind: "app" | "pipeline", part: unknown, changes: string | null = null) => callTools({ name: "create_part", input: { summary: "A part", kind, changes, part } });
 const read = () => callTools({ name: "list_runs", input: {} });
@@ -192,7 +192,7 @@ describe("the builder's budget", () => {
 
     llm.requests.length = 0;
     const cheap = costing(0.001, read());
-    llm.answer(costing(0.001, create("pipeline", { ...COLLECT, description: "New books" }, "Book feed")), ...Array.from({ length: MAX_CALLS_PER_TURN }, () => cheap));
+    llm.answer(costing(0.001, create("pipeline", { ...COLLECT, description: "New books" }, "book_feed")), ...Array.from({ length: MAX_CALLS_PER_TURN }, () => cheap));
     const stopped = await send(chat.chatId, "Describe the feed.");
     expect(llm.requests).toHaveLength(MAX_CALLS_PER_TURN);
     expect(answer(stopped)).toMatchObject({

@@ -372,9 +372,10 @@ export const api = {
       request<RunDetailView>("POST", `/apps/${appId}/actions/${encodeURIComponent(type)}/${index}`, key === undefined ? {} : { key }),
   },
   bundles: {
-    check: (text: string, mode?: BundleMode) => request<BundleCheckView>("POST", "/bundles/check", { text, mode }),
+    /** M74-T3: `acronym`, a copy's App's, as the user chose it. */
+    check: (text: string, mode?: BundleMode, acronym?: string) => request<BundleCheckView>("POST", "/bundles/check", { text, mode, acronym }),
     /** M40-T2: from an example: kept with its App, for its checklist. */
-    save: (text: string, options: { mode?: BundleMode; example?: { id: string; needs: ExampleNeed[] } } = {}) =>
+    save: (text: string, options: { mode?: BundleMode; example?: { id: string; needs: ExampleNeed[] }; acronym?: string } = {}) =>
       request<BundleCheckView>("POST", "/bundles", { text, ...options }),
     exportApp: (appId: string) => request<BundleExportView>("GET", `/bundles/apps/${appId}`),
     exportPipeline: (pipelineId: string) => request<BundleExportView>("GET", `/bundles/pipelines/${pipelineId}`),
@@ -413,27 +414,29 @@ export const api = {
   },
   documents: {
     list: () => request<DocumentView[]>("GET", "/documents"),
-    upload: (name: string, file: File) => {
+    /** M74-T6b2: a new document (its title, an acronym if chosen), or a new file for the one of `acronym`. */
+    upload: (document: { title?: string; acronym?: string }, file: File) => {
       const body = new FormData();
-      body.append("name", name);
+      if (document.title) body.append("title", document.title);
+      if (document.acronym) body.append("acronym", document.acronym);
       body.append("file", file);
       return request<DocumentView>("POST", "/documents", body);
     },
-    remove: (name: string) => request<void>("DELETE", `/documents/${encodeURIComponent(name)}`),
-    fileUrl: (documentId: string) => `/api/documents/${documentId}/file`,
+    remove: (acronym: string) => request<void>("DELETE", `/documents/${encodeURIComponent(acronym)}`),
+    /** Any file of the user's documents, by its id (M74-T6b2): an approved payload names the exact one. */
+    fileUrl: (documentFileId: string) => `/api/documents/files/${documentFileId}`,
   },
   recipes: {
     list: () => request<RecipeSummaryView[]>("GET", "/recipes"),
-    /** `name` is "<site>/<what>", the two path segments. */
-    get: (name: string) => request<RecipeDetailView>("GET", `/recipes/${name.split("/").map(encodeURIComponent).join("/")}`),
+    /** M74-T6c2: a recipe by its acronym. */
+    get: (acronym: string) => request<RecipeDetailView>("GET", `/recipes/${encodeURIComponent(acronym)}`),
     import: (body: ImportRecipeRequest) => request<RecipeDetailView>("POST", "/recipes", body),
     teach: (body: TeachRecipeRequest) => request<TeachStartedView>("POST", "/recipes/teach", body),
     /** A dry run with the latest version: it reads the list and changes nothing. */
-    try: (name: string, body: Partial<TryRecipeRequest>) =>
-      request<TeachStartedView>("POST", `/recipes/${name.split("/").map(encodeURIComponent).join("/")}/try`, body),
+    try: (acronym: string, body: Partial<TryRecipeRequest>) => request<TeachStartedView>("POST", `/recipes/${encodeURIComponent(acronym)}/try`, body),
     /** M11-T3: the agent's fix for the broken latest version, approved (the next version) or discarded. */
-    approveFix: (name: string) => request<RecipeDetailView>("POST", `/recipes/${name.split("/").map(encodeURIComponent).join("/")}/fix`),
-    discardFix: (name: string) => request<RecipeDetailView>("DELETE", `/recipes/${name.split("/").map(encodeURIComponent).join("/")}/fix`),
+    approveFix: (acronym: string) => request<RecipeDetailView>("POST", `/recipes/${encodeURIComponent(acronym)}/fix`),
+    discardFix: (acronym: string) => request<RecipeDetailView>("DELETE", `/recipes/${encodeURIComponent(acronym)}/fix`),
   },
   examples: {
     setup: () => request<SetupView>("GET", "/examples/setup"),

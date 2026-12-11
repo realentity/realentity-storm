@@ -167,7 +167,7 @@ export function proposalText(summary: string, definition: CompiledDefinition, wa
   });
   return [
     `Proposal: ${summary}`,
-    `${definition.name}, ${triggerText(definition.trigger)}`,
+    `${definition.title}, ${triggerText(definition.trigger)}`,
     ...steps,
     ...(warnings.length ? ["Warnings:", ...warnings.map((w) => `• ${w}`)] : []),
   ].join("\n");
@@ -180,13 +180,13 @@ export function proposalText(summary: string, definition: CompiledDefinition, wa
 export function planText(plan: BuilderPlan, version = 1): string {
   const lines = [`${version > 1 ? `The plan, changed (version ${version})` : "What I'll make"}: ${plan.summary}`];
   if (plan.app) {
-    lines.push(`App: ${plan.app.name}`);
-    for (const type of plan.app.types) lines.push(`• ${type.name}: ${type.about}${type.fields.length ? ` (${type.fields.join(", ")})` : ""}`);
+    lines.push(`App: ${plan.app.title}`);
+    for (const type of plan.app.types) lines.push(`• ${type.title}: ${type.about}${type.fields.length ? ` (${type.fields.join(", ")})` : ""}`);
     if (plan.app.pages.length) lines.push(`Pages: ${plan.app.pages.join("; ")}`);
   }
   for (const p of plan.pipelines) {
     const more = [p.waitsForMe && `waits for you: ${p.waitsForMe}`, p.sends && `sends: ${p.sends}`].filter(Boolean).join("; ");
-    lines.push(`Pipeline ${p.name}, ${p.trigger}: ${p.does}${more ? ` (${more})` : ""}`);
+    lines.push(`Pipeline ${p.title}, ${p.trigger}: ${p.does}${more ? ` (${more})` : ""}`);
   }
   if (plan.changes.length) lines.push(`Changes: ${plan.changes.join("; ")}`);
   if (plan.keeps.length) lines.push(`Stays as it is: ${plan.keeps.join("; ")}`);

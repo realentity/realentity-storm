@@ -1,4 +1,4 @@
-import { Integrations, llmCostSince, llmSpendSince } from "@realentity/storm-db";
+import { Integrations, runs as runReports } from "@realentity/storm-db";
 import { isOpenAiModel, ModelRouter, OpenAiApi, parseServerModel, serverModelId } from "@realentity/storm-llm";
 import {
   BUILDER_CHAT_MAX_TOKENS,
@@ -151,8 +151,8 @@ export class ControlsService {
     const since = new Date(now.getTime() - 30 * 86_400_000);
     const [settings, monthSpentUsd, rows] = await Promise.all([
       this.settings(userId),
-      llmSpendSince(this.prisma.client, userId, new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1))),
-      llmCostSince(this.prisma.client, userId, since),
+      runReports.spentSince(this.prisma.client, { userId }, new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1))),
+      runReports.spentBySourceSince(this.prisma.client, { userId }, since),
     ]);
     const totalUsd = Math.round(rows.reduce((sum, row) => sum + row.costUsd, 0) * 1_000_000) / 1_000_000;
     return { monthSpentUsd, monthlyBudgetUsd: settings.monthlyBudgetUsd, since: since.toISOString(), totalUsd, rows };

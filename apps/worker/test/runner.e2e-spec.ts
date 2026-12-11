@@ -67,7 +67,7 @@ describe("PipelineRunner", () => {
     db.client.proposal.update({ where: { proposalId: proposal.proposalId }, data: { status: "REJECTED" } });
 
   const DIGEST = `
-name: Digest
+title: Digest
 steps:
   - id: search
     type: test.search
@@ -139,7 +139,7 @@ steps:
   });
 
   const APPLY = `
-name: Apply
+title: Apply
 policy: { allowedDomains: [jobs.example.org] }
 steps:
   - id: search
@@ -206,7 +206,7 @@ steps:
   it("lets the user pick items at gate.review; the selection can only drop items", async () => {
     const runId = await runner.start(
       await version(`
-name: Pick
+title: Pick
 steps:
   - id: search
     type: test.search
@@ -270,7 +270,7 @@ steps:
 
     const sendRun = await runner.start(
       await version(`
-name: Send
+title: Send
 steps:
   - id: send
     type: test.send
@@ -297,7 +297,7 @@ steps:
   });
 
   it("says which field didn't fit and the reference it came from, not the validator's JSON", async () => {
-    const source = "name: Briefing\ntrigger: { on: flow.later }\nsteps:\n  - id: tell\n    type: notify.telegram\n    with: { text: \"{{trigger.data.trip.destination}}\" }\n";
+    const source = "title: Briefing\ntrigger: { on: flow.later }\nsteps:\n  - id: tell\n    type: notify.telegram\n    with: { text: \"{{trigger.data.trip.destination}}\" }\n";
     const runId = await runner.start(await version(source), { trigger: "event", triggerData: { data: {} } });
     await expect(runner.advance(runId)).resolves.toBe("FAILED");
     const failed = await db.client.step.findFirstOrThrow({ where: { runId, stepKey: "tell" } });
@@ -337,7 +337,7 @@ steps:
 
   describe("security", () => {
     const SEND = `
-name: Reply
+title: Reply
 steps:
   - id: search
     type: test.search
@@ -404,7 +404,7 @@ steps:
       expect(step.error).toMatch(/Policy refused recipient "attacker@evil.test"/);
 
       // The second item's new recipient was approved explicitly: allowed.
-      const runId2 = await runner.start(await version(SEND.replace("name: Reply", "name: Reply2")), { trigger: "manual" });
+      const runId2 = await runner.start(await version(SEND.replace("title: Reply", "title: Reply2")), { trigger: "manual" });
       await runner.advance(runId2);
       const [q0, q1] = await proposals(runId2);
       await reject(q0);
@@ -416,7 +416,7 @@ steps:
 
   describe("run controls", () => {
     const REPLY = `
-name: Replies
+title: Replies
 limits: { test.send: 1/day }
 steps:
   - id: search
@@ -512,7 +512,7 @@ steps:
       await reject(p1);
       await expect(runner.advance(first)).resolves.toBe("DONE");
 
-      const second = await runner.start(await version(unlimited.replace("name: Replies", "name: Other")), { trigger: "manual" });
+      const second = await runner.start(await version(unlimited.replace("title: Replies", "title: Other")), { trigger: "manual" });
       await runner.advance(second);
       const [q0, q1] = await proposals(second);
       await approve(q0);
@@ -522,7 +522,7 @@ steps:
     });
 
     const SUMMARY = `
-name: Summary
+title: Summary
 steps:
   - id: search
     type: test.search
@@ -551,7 +551,7 @@ steps:
       expect(done.llmUsage).toEqual(spend);
 
       answer = { summary: 42 };
-      const bad = await runner.start(await version(SUMMARY.replace("name: Summary", "name: Bad")), { trigger: "manual" });
+      const bad = await runner.start(await version(SUMMARY.replace("title: Summary", "title: Bad")), { trigger: "manual" });
       await expect(runner.advance(bad)).resolves.toBe("FAILED");
       const failed = await db.client.step.findFirstOrThrow({ where: { runId: bad, stepKey: "summary" } });
       expect(failed).toMatchObject({ status: "FAILED", output: null, llmUsage: spend });
@@ -568,7 +568,7 @@ steps:
       await db.client.userSetting.create({ data: { userId, monthlyBudgetUsd: 1 } });
 
       // Spend this month: 1.20 USD.
-      const spent = await runner.start(await version(SUMMARY.replace("name: Summary", "name: Spent")), { trigger: "manual" });
+      const spent = await runner.start(await version(SUMMARY.replace("title: Summary", "title: Spent")), { trigger: "manual" });
       await db.client.step.create({
         data: {
           runId: spent,
@@ -586,7 +586,7 @@ steps:
       expect(summarize.calls).toHaveLength(0);
       expect((await db.client.run.findUniqueOrThrow({ where: { runId } })).summary).toMatch(/Monthly LLM budget reached/);
 
-      const essentialId = await version(SUMMARY.replace("name: Summary", "name: Essential"));
+      const essentialId = await version(SUMMARY.replace("title: Summary", "title: Essential"));
       const { pipelineId } = await db.client.pipelineVersion.findUniqueOrThrow({ where: { pipelineVersionId: essentialId } });
       await db.client.pipeline.update({ where: { pipelineId }, data: { essential: true } });
       const essential = await runner.start(essentialId, { trigger: "manual" });
@@ -596,7 +596,7 @@ steps:
 
     /** This month's spend, as one finished LLM step. */
     const spend = async (costUsd: number, name = "Spent") => {
-      const runId = await runner.start(await version(SUMMARY.replace("name: Summary", `name: ${name}`)), { trigger: "manual" });
+      const runId = await runner.start(await version(SUMMARY.replace("title: Summary", `title: ${name}`)), { trigger: "manual" });
       await db.client.step.create({
         data: { runId, stepKey: "summary", type: "llm.summarize", status: "DONE", startedAt: new Date(), llmUsage: { costUsd } },
       });
@@ -628,7 +628,7 @@ steps:
       await spend(1.2);
 
       const pipeline = (name: string, type: string, extra = "") => `
-name: ${name}
+title: ${name}
 policy: { allowedDomains: [careers.example.test] }
 steps:
   - id: read

@@ -7,21 +7,21 @@ test("an App paused on its page says so on each of its pages and holds its data;
   const name = unique("Notes");
   const created = await page.request.post("/api/apps", {
     data: {
-      source: `name: ${name}
+      source: `title: ${name}
 types:
-  Note:
+  note:
     mine: true
     key: title
     fields:
       title: { type: text, required: true }
 pages:
-  - list: Note
+  - list: note
 `,
     },
   });
   expect(created.status(), await created.text()).toBe(201);
   const { appId } = (await created.json()) as AppDetailView;
-  const add = (title: string) => page.request.post(`/api/apps/${appId}/pages/Note`, { data: { values: { title } } });
+  const add = (title: string) => page.request.post(`/api/apps/${appId}/pages/note`, { data: { values: { title } } });
 
   await page.goto(`/apps/${appId}`);
   await page.getByTestId("pause-app").click();
@@ -32,7 +32,7 @@ pages:
   await expect(page.getByTestId("app-paused-runs")).toHaveText("No run of it is going.");
   await expect(page.getByTestId("resume-app")).toBeVisible();
 
-  await page.goto(`/a/${appId}/Note`);
+  await page.goto(`/a/${appId}/note`);
   await expect(page.getByTestId("app-paused-banner")).toContainText(`${name} is paused since`);
   const refused = await add("Shopping");
   expect(refused.status()).toBe(409);
@@ -43,7 +43,7 @@ pages:
   await expect(page.getByTestId("app-paused")).toHaveCount(0);
   await expect(page.getByTestId("pause-app")).toBeVisible();
   expect((await add("Shopping")).status()).toBe(201);
-  await page.goto(`/a/${appId}/Note`);
+  await page.goto(`/a/${appId}/note`);
   await expect(page.getByTestId("app-header")).toBeVisible();
   await expect(page.getByTestId("app-paused-banner")).toHaveCount(0);
 });

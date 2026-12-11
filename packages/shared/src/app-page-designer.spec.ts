@@ -2,9 +2,9 @@ import { exampleYaml } from "./example-files";
 import { addPage, moveListPage, removePage, setPageProperty } from "./app-page-designer";
 import { checkAppSource } from "./app-source";
 
-const SOURCE = `name: Bills
+const SOURCE = `title: Bills
 types:
-  Bill:
+  bill:
     key: id
     fields:
       id: { type: text, required: true }
@@ -12,31 +12,31 @@ types:
       amount: { type: money, currency: currency }
       currency: { type: text }
       status: { type: enum, values: [due, paid] }
-  Shop:
+  shop:
     key: name
     fields:
       name: { type: text, required: true }
 pages:
-  - list: Bill
+  - list: bill
     columns: [issuer, amount]   # the two I look at
 `;
 
 // M37-U: each page edit gives the YAML expected, the rest as written
 describe("the Pages tab's edits (M37-T1)", () => {
   it("sets a page's property where it is, keeping its comment", () => {
-    expect(setPageProperty(SOURCE, "list", "Bill", "columns", ["issuer", "amount", "status"])).toBe(
+    expect(setPageProperty(SOURCE, "list", "bill", "columns", ["issuer", "amount", "status"])).toBe(
       SOURCE.replace("columns: [issuer, amount]   #", "columns: [issuer, amount, status] #"),
     );
   });
 
   it("adds a property where it would be written, a list on one line", () => {
-    const edited = setPageProperty(SOURCE, "list", "Bill", "menu", { label: "Bills", icon: "receipt" });
+    const edited = setPageProperty(SOURCE, "list", "bill", "menu", { label: "Bills", icon: "receipt" });
     expect(edited).toContain(
-      "  - list: Bill\n    menu: { label: Bills, icon: receipt }\n    columns: [issuer, amount]   # the two I look at\n",
+      "  - list: bill\n    menu: { label: Bills, icon: receipt }\n    columns: [issuer, amount]   # the two I look at\n",
     );
-    const sorted = setPageProperty(SOURCE, "list", "Bill", "sort", "-amount");
+    const sorted = setPageProperty(SOURCE, "list", "bill", "sort", "-amount");
     expect(sorted).toContain("    columns: [issuer, amount]   # the two I look at\n    sort: -amount\n");
-    const grouped = setPageProperty(SOURCE, "list", "Bill", "group", {
+    const grouped = setPageProperty(SOURCE, "list", "bill", "group", {
       by: "status",
       totals: [{ field: "amount", when: { status: "due" } }],
     });
@@ -48,47 +48,47 @@ describe("the Pages tab's edits (M37-T1)", () => {
   });
 
   it("removes a property, its default in its place", () => {
-    expect(setPageProperty(SOURCE, "list", "Bill", "columns", undefined)).toBe(
+    expect(setPageProperty(SOURCE, "list", "bill", "columns", undefined)).toBe(
       SOURCE.replace("    columns: [issuer, amount]   # the two I look at\n", ""),
     );
-    expect(setPageProperty(SOURCE, "view", "Bill", "fields", undefined)).toBe(SOURCE);
+    expect(setPageProperty(SOURCE, "view", "bill", "fields", undefined)).toBe(SOURCE);
   });
 
   it("writes a default page on its first change, after its type's pages", () => {
-    const view = setPageProperty(SOURCE, "view", "Bill", "fields", ["issuer", "amount"]);
-    expect(view).toBe(`${SOURCE}  - view: Bill\n    fields: [issuer, amount]\n`);
-    const shop = addPage(view, "list", "Shop");
-    expect(shop.endsWith("  - list: Shop\n")).toBe(true);
-    const before = addPage(SOURCE.replace("  - list: Bill\n", "  - view: Bill\n"), "list", "Bill");
-    expect(before).toContain("pages:\n  - list: Bill\n  - view: Bill\n");
-    expect(() => addPage(SOURCE, "list", "Bill")).toThrow(/already/);
-    expect(() => addPage(SOURCE, "list", "Nope")).toThrow(/no type/);
+    const view = setPageProperty(SOURCE, "view", "bill", "fields", ["issuer", "amount"]);
+    expect(view).toBe(`${SOURCE}  - view: bill\n    fields: [issuer, amount]\n`);
+    const shop = addPage(view, "list", "shop");
+    expect(shop.endsWith("  - list: shop\n")).toBe(true);
+    const before = addPage(SOURCE.replace("  - list: bill\n", "  - view: bill\n"), "list", "bill");
+    expect(before).toContain("pages:\n  - list: bill\n  - view: bill\n");
+    expect(() => addPage(SOURCE, "list", "bill")).toThrow(/already/);
+    expect(() => addPage(SOURCE, "list", "nope")).toThrow(/no type/);
     const none = SOURCE.slice(0, SOURCE.indexOf("pages:"));
-    expect(addPage(none, "form", "Bill")).toBe(`${none}pages:\n  - form: Bill\n`);
+    expect(addPage(none, "form", "bill")).toBe(`${none}pages:\n  - form: bill\n`);
   });
 
   it("writes a view's sections a line each", () => {
-    const edited = setPageProperty(SOURCE, "view", "Bill", "sections", [
+    const edited = setPageProperty(SOURCE, "view", "bill", "sections", [
       { title: "Bill", fields: ["issuer", "amount"] },
       { title: "More", fields: ["status"] },
     ]);
     expect(edited).toContain(
-      "  - view: Bill\n    sections:\n      - { title: Bill, fields: [issuer, amount] }\n      - { title: More, fields: [status] }\n",
+      "  - view: bill\n    sections:\n      - { title: Bill, fields: [issuer, amount] }\n      - { title: More, fields: [status] }\n",
     );
   });
 
   it("removes a page and moves a list in the menu", () => {
-    expect(removePage(SOURCE, "list", "Bill")).toBe(SOURCE.slice(0, SOURCE.indexOf("pages:")));
-    const two = addPage(SOURCE, "list", "Shop");
-    expect(moveListPage(two, "Shop", -1)).toContain("pages:\n  - list: Shop\n  - list: Bill\n");
-    expect(moveListPage(two, "Bill", -1)).toBe(two);
+    expect(removePage(SOURCE, "list", "bill")).toBe(SOURCE.slice(0, SOURCE.indexOf("pages:")));
+    const two = addPage(SOURCE, "list", "shop");
+    expect(moveListPage(two, "shop", -1)).toContain("pages:\n  - list: shop\n  - list: bill\n");
+    expect(moveListPage(two, "bill", -1)).toBe(two);
   });
 
   it("gives a page the App check passes, from each template's", () => {
     const bills = exampleYaml("apps/bills.yaml");
-    const edited = setPageProperty(setPageProperty(bills, "list", "Bill", "sort", "-amount"), "view", "Bill", "fields", ["issuer"]);
+    const edited = setPageProperty(setPageProperty(bills, "list", "bill", "sort", "-amount"), "view", "bill", "fields", ["issuer"]);
     expect(checkAppSource(edited).errors).toEqual([]);
-    expect(edited).toContain("  - view: Bill\n    fields: [issuer]\n");
-    expect(() => setPageProperty(SOURCE, "list", "Bill", "sections", [])).toThrow(/no sections/);
+    expect(edited).toContain("  - view: bill\n    fields: [issuer]\n");
+    expect(() => setPageProperty(SOURCE, "list", "bill", "sections", [])).toThrow(/no sections/);
   });
 });

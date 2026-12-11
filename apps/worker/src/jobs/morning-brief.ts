@@ -1,5 +1,5 @@
-import { type PrismaClient } from "@realentity/storm-db";
-import { defaultTimeZone, type TelegramMessage } from "@realentity/storm-shared";
+import { PIPELINE_SHOWN, type PrismaClient } from "@realentity/storm-db";
+import { defaultTimeZone, shownPipeline, type TelegramMessage } from "@realentity/storm-shared";
 import { Logger } from "@nestjs/common";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -37,7 +37,10 @@ export class MorningBrief {
       select: { userId: true },
     });
     for (const { userId } of users) {
-      await this.notify({ text: await this.compose(userId, now), buttons: this.appOrigin ? [[{ text: "Open Storm", url: this.appOrigin }]] : undefined });
+      await this.notify({
+        text: await this.compose(userId, now),
+        buttons: this.appOrigin ? [[{ text: "Open Storm", url: this.appOrigin }]] : undefined,
+      });
     }
     if (users.length > 0) this.logger.log(`Morning brief sent to ${users.length} user(s)`);
     return users.length;
@@ -68,14 +71,14 @@ export class MorningBrief {
     const [proposals, paused] = await Promise.all([
       this.prisma.proposal.findMany({
         where: { userId, status: "PENDING_REVIEW", run: { dryRun: false } },
-        select: { run: { select: { pipelineVersion: { select: { pipeline: { select: { name: true } } } } } } },
+        select: { run: { select: { pipelineVersion: { select: { pipeline: { select: PIPELINE_SHOWN } } } } } },
       }),
       this.prisma.takeover.count({ where: { status: "OPEN", run: { userId } } }),
     ]);
     if (proposals.length === 0 && paused === 0) return null;
     const byPipeline = new Map<string, number>();
     for (const p of proposals) {
-      const name = p.run.pipelineVersion.pipeline.name;
+      const name = shownPipeline(p.run.pipelineVersion.pipeline);
       byPipeline.set(name, (byPipeline.get(name) ?? 0) + 1);
     }
     const parts = [
@@ -95,7 +98,7 @@ export class MorningBrief {
         OR: [{ status: "FAILED" }, { status: "DONE", steps: { some: { status: "FAILED" } } }],
       },
       include: {
-        pipelineVersion: { select: { pipeline: { select: { name: true } } } },
+        pipelineVersion: { select: { pipeline: { select: PIPELINE_SHOWN } } },
         steps: { where: { status: "FAILED" }, select: { stepKey: true, error: true }, take: 1 },
       },
       orderBy: { startedAt: "asc" },
@@ -104,7 +107,7 @@ export class MorningBrief {
     const lines = runs.slice(0, MAX_FAILURES).map((run) => {
       const step = run.steps[0];
       const why = run.summary ?? (step ? `${step.stepKey}: ${step.error ?? "failed"}` : "failed");
-      return `• ${run.pipelineVersion.pipeline.name}: ${why.slice(0, 160)}`;
+      return `• ${shownPipeline(run.pipelineVersion.pipeline)}: ${why.slice(0, 160)}`;
     });
     if (runs.length > MAX_FAILURES) lines.push(`• … and ${runs.length - MAX_FAILURES} more`);
     return ["Failed in the last day:", ...lines].join("\n");

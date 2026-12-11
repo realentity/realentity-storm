@@ -16,6 +16,7 @@ import { TestEnvironment } from "@realentity/storm-testing";
 import request from "supertest";
 import { z } from "zod";
 import { freeName } from "./support/names";
+import { ControlsService } from "../src/controls/controls.service";
 import { createTestApp, withClaude, type TestApp } from "./support/test-app";
 
 /** Stand-ins for later milestones' steps. */
@@ -40,7 +41,7 @@ const TEST_STEPS: StepDefinition[] = [
 ];
 
 const REPLY = `
-name: Replies
+title: Replies
 steps:
   - id: search
     type: test.search
@@ -187,7 +188,7 @@ describe("runs, proposals and controls", () => {
       const { proposalId } = await waitingAt("act");
       await agent
         .post(`/api/proposals/${proposalId}/approve`)
-        .send({ payload: { to: "Boss@Other.test", body: "Hi" }, approveNewTargets: ["Boss@Other.test"] })
+        .send({ payload: { to: "boss@Other.test", body: "Hi" }, approveNewTargets: ["boss@Other.test"] })
         .expect(200);
       expect((await db.client.proposal.findUniqueOrThrow({ where: { proposalId } })).approvedNewTargets).toEqual(["boss@other.test"]);
     });
@@ -311,7 +312,7 @@ describe("runs, proposals and controls", () => {
 
     it("lists runs (newest first, filtered by pipeline) and shows one with its steps and proposals", async () => {
       const { runId } = await waitingAt("act");
-      const other = await createPipeline(REPLY.replace("name: Replies", "name: Other"));
+      const other = await createPipeline(REPLY.replace("title: Replies", "title: Other"));
       await agent.post(`/api/pipelines/${other.pipelineId}/runs`).send({}).expect(202);
 
       const all = (await agent.get("/api/runs").expect(200)).body as RunSummaryView[];
@@ -392,6 +393,17 @@ describe("runs, proposals and controls", () => {
         failedItems: 1,
         startedAt: "2026-11-10T03:00:00.000Z",
       });
+
+      // M74-T9d: failed items are only of a run that finished; a failed run's failed step isn't one.
+      const later = await run("FAILED", "2026-11-10T05:00:00Z");
+      await db.client.step.create({ data: { runId: later.runId, stepKey: "reply", itemIndex: 0, type: "test.send", status: "FAILED", error: "refused" } });
+      const relisted = (await agent.get("/api/pipelines").expect(200)).body as PipelineDetailView[];
+      expect(relisted.find((p) => p.pipelineId === pipeline.pipelineId)?.lastRun).toEqual({
+        runId: later.runId,
+        status: "FAILED",
+        failedItems: 0,
+        startedAt: "2026-11-10T05:00:00.000Z",
+      });
     });
 
     // M3-T6
@@ -462,7 +474,7 @@ describe("runs, proposals and controls", () => {
     // M2-S5 (api side; the runner stops running runs at the next step boundary)
     it("engaging stops queued and waiting runs, expires their proposals, and refuses new work", async () => {
       const { runId: waiting, proposalId } = await waitingAt("act");
-      const pipeline = await createPipeline(REPLY.replace("name: Replies", "name: Queued"));
+      const pipeline = await createPipeline(REPLY.replace("title: Replies", "title: Queued"));
       const queuedRun = (await agent.post(`/api/pipelines/${pipeline.pipelineId}/runs`).send({}).expect(202)).body as RunDetailView;
       const running = await db.client.run.create({
         data: { userId, pipelineVersionId: pipeline.current!.pipelineVersionId, trigger: "manual", status: "RUNNING" },
@@ -670,6 +682,20 @@ describe("runs, proposals and controls", () => {
       await agent.put("/api/settings").send({ weeklyReview: true, monthlyBudgetUsd: null }).expect(200);
     });
 
+    // M74-T9d: this month's spend is from the 1st, the rows the last 30 days (runs.spentSince, runs.spentBySourceSince).
+    it("Settings: this month from its 1st, the rows of the last 30 days", async () => {
+      const pipeline = await createPipeline();
+      const runId = await finished(pipeline, "DONE", [["search", "test.search", "DONE", 0]]);
+      const at = (iso: string, costUsd: number, itemIndex: number) =>
+        db.client.step.create({ data: { runId, stepKey: "score", itemIndex, type: "llm.score", status: "DONE", startedAt: new Date(iso), llmUsage: usage(costUsd) } });
+      await at("2099-01-05T12:00:00Z", 1, 1);
+      await at("2098-12-25T12:00:00Z", 2, 2);
+      const spending = await api.app.get(ControlsService).spending(userId, new Date("2099-01-10T12:00:00Z"));
+      expect(spending.monthSpentUsd).toBe(1);
+      expect(spending.totalUsd).toBe(3);
+      expect(spending.since).toBe("2098-12-11T12:00:00.000Z");
+    });
+
     // M28-I1
     it("Costs: every run of the window with its LLM steps (items, cache tokens); runs without LLM calls too; older runs left out", async () => {
       const pipeline = await createPipeline();
@@ -699,7 +725,7 @@ describe("runs, proposals and controls", () => {
     });
 
     it("cost: per run in the runs list; per pipeline the last 30 days, per run, and per month on its schedule", async () => {
-      const scheduled = await createPipeline(REPLY.replace("name: Replies", 'name: Daily\ntrigger: { schedule: "0 8 * * *", tz: Europe/Sofia }'));
+      const scheduled = await createPipeline(REPLY.replace("title: Replies", 'title: Daily\ntrigger: { schedule: "0 8 * * *", tz: Europe/Sofia }'));
       const none = (await agent.get(`/api/pipelines/${scheduled.pipelineId}`).expect(200)).body as PipelineDetailView;
       expect(none.cost).toEqual({ days: 30, runs: 0, dryRuns: 0, totalUsd: 0, perRunUsd: null, runsPerMonth: 30, perMonthUsd: null });
 

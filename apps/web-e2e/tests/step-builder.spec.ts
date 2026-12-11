@@ -1,6 +1,6 @@
 import { exampleYaml } from "@realentity/storm-shared/example-files";
 import { expect, test, type Page } from "@playwright/test";
-import { unique } from "./support";
+import { acronymOf, unique } from "./support";
 
 /** Type into a card's box and leave it: written into the YAML then. */
 async function commit(page: Page, locator: ReturnType<Page["getByTestId"]>, value: string) {
@@ -61,8 +61,8 @@ test("a pipeline built on cards: trigger, steps, inputs, renames and problems wh
   await card(page, "telegram").getByTestId("step-options").click();
   await commit(page, card(page, "telegram").getByTestId("step-when"), "{{inbox.messages}}");
 
-  expect(await yaml(page)).toBe(`name: ${name}
-trigger: { schedule: "30 7 * * 1-5", tz: Europe/Sofia } # or { schedule: "0 8 * * 1-5", tz: Europe/Sofia }, { on: run.finished, pipeline: Jobs }, { webhook: hmac-sha256 }
+  expect(await yaml(page)).toBe(`title: ${name}
+trigger: { schedule: "30 7 * * 1-5", tz: Europe/Sofia } # or { schedule: "0 8 * * 1-5", tz: Europe/Sofia }, { on: run.finished, pipeline: jobs }, { webhook: hmac-sha256 }
 steps:
   - id: inbox
     type: email.fetch
@@ -86,13 +86,15 @@ test("table-growth.yaml built on cards compiles the same as the template", async
   test.setTimeout(120_000);
   const appName = unique("Tables");
   const tables = exampleYaml("apps/tables.yaml").replace(
-    "name: Tables",
-    `name: ${appName}`,
+    "title: Tables\nacronym: tables\n",
+    `title: ${appName}\nacronym: ${acronymOf(appName)}\n`,
   );
   await page.request.post("/api/bundles", { data: { text: tables } });
-  const template = exampleYaml("table-growth.yaml")
+  const template = exampleYaml("table_growth.yaml")
     .replaceAll("\r\n", "\n")
-    .replace("app: Tables", `app: ${appName}`);
+    // M74-T2c2: the App file gives it the acronym of its key; one built on cards gets its own when it is saved.
+    .replace("acronym: table_growth\n", "")
+    .replace("app: tables", `app: ${acronymOf(appName)}`);
   const name = unique("Table growth");
 
   await page.goto("/pipelines/new");
@@ -124,14 +126,14 @@ test("table-growth.yaml built on cards compiles the same as the template", async
   await fill("counts", "connection", "{{cred:database}}");
   await fill("counts", "sql", "SELECT 'orders' AS name, count(*) AS rows FROM orders\nUNION ALL SELECT 'users', count(*) FROM users");
   await add("data.save", "latest");
-  await fill("latest", "type", "Table");
+  await fill("latest", "type", "table");
   await fill("latest", "complete", "yes");
   // The data picker: counts' items.
   await card(page, "latest").locator('[data-input="items"]').getByTestId("data-picker").click();
   await page.locator('[data-testid="data-offer"][data-reference="{{counts.items}}"]').click();
   await add("data.history", "trend");
   await fill("trend", "items", "{{counts.items}}");
-  await fill("trend", "collection", "table-rows");
+  await fill("trend", "collection", "table_rows");
   await fill("trend", "key", "name");
   await fill("trend", "value", "rows");
   await fill("trend", "keep", "168");
@@ -156,7 +158,7 @@ test("table-growth.yaml built on cards compiles the same as the template", async
       }
     ).result;
   const made = await compile(built);
-  const expected = await compile(template.replace("name: Tables · Growth", `name: ${name}`));
+  const expected = await compile(template.replace("title: Growth", `title: ${name}`));
   expect([made.errors ?? [], built]).toEqual([[], built]);
   expect(made.definition).toEqual(expected.definition);
 });
@@ -167,7 +169,7 @@ test("every step in the catalog gets a form with each of its inputs", async ({ p
     type: string;
     input: { properties?: Record<string, unknown> };
   }[];
-  const source = `name: All steps\nsteps:\n${steps.map((s, i) => `  - id: s${i}\n    type: ${s.type}\n`).join("")}`;
+  const source = `title: All steps\nsteps:\n${steps.map((s, i) => `  - id: s${i}\n    type: ${s.type}\n`).join("")}`;
   await page.goto("/pipelines/new");
   await page.getByTestId("pipeline-tab-yaml").click();
   await page.getByTestId("pipeline-source").fill(source);
@@ -186,7 +188,7 @@ test("every step in the catalog gets a form with each of its inputs", async ({ p
 test("try up to a step: its output on its card, nothing after it, its fields in the picker", async ({ page }) => {
   await page.goto("/pipelines/new");
   await page.getByTestId("pipeline-tab-yaml").click();
-  await page.getByTestId("pipeline-source").fill(`name: ${unique("Try")}
+  await page.getByTestId("pipeline-source").fill(`title: ${unique("Try")}
 steps:
   - id: shape
     type: data.map

@@ -23,33 +23,32 @@ export class RecipesController {
     return this.recipes.list(user.userId);
   }
 
-  /** `name` is "<site>/<what>": the path has both segments. */
-  @Get("recipes/:site/:what")
-  recipe(@CurrentUser() user: AuthenticatedUser, @Param("site") site: string, @Param("what") what: string): Promise<RecipeDetailView> {
-    return this.recipes.get(user.userId, `${site}/${what}`);
+  /** M74-T6c2: a recipe by its acronym. */
+  @Get("recipes/:acronym")
+  recipe(@CurrentUser() user: AuthenticatedUser, @Param("acronym") acronym: string): Promise<RecipeDetailView> {
+    return this.recipes.get(user.userId, acronym);
   }
 
   /** M11-T3: the agent's fix for the broken latest version becomes the next version. */
-  @Post("recipes/:site/:what/fix")
+  @Post("recipes/:acronym/fix")
   @HttpCode(200)
-  approveFix(@CurrentUser() user: AuthenticatedUser, @Param("site") site: string, @Param("what") what: string): Promise<RecipeDetailView> {
-    return this.recipes.approveFix(user.userId, `${site}/${what}`);
+  approveFix(@CurrentUser() user: AuthenticatedUser, @Param("acronym") acronym: string): Promise<RecipeDetailView> {
+    return this.recipes.approveFix(user.userId, acronym);
   }
 
   /** Try: a dry run that reads the list with the latest version and changes nothing; the run page has what it read. */
-  @Post("recipes/:site/:what/try")
+  @Post("recipes/:acronym/try")
   try(
     @CurrentUser() user: AuthenticatedUser,
-    @Param("site") site: string,
-    @Param("what") what: string,
+    @Param("acronym") acronym: string,
     @Body(new ZodBodyPipe(TryRecipeSchema)) body: TryRecipeRequest,
   ): Promise<TeachStartedView> {
-    return this.recipes.try(user.userId, `${site}/${what}`, body);
+    return this.recipes.try(user.userId, acronym, body);
   }
 
-  @Delete("recipes/:site/:what/fix")
-  discardFix(@CurrentUser() user: AuthenticatedUser, @Param("site") site: string, @Param("what") what: string): Promise<RecipeDetailView> {
-    return this.recipes.discardFix(user.userId, `${site}/${what}`);
+  @Delete("recipes/:acronym/fix")
+  discardFix(@CurrentUser() user: AuthenticatedUser, @Param("acronym") acronym: string): Promise<RecipeDetailView> {
+    return this.recipes.discardFix(user.userId, acronym);
   }
 
   @Post("recipes")

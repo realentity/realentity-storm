@@ -1,6 +1,6 @@
-import { createPrismaConnection, realEvent, type Prisma, type PrismaConnection } from "@realentity/storm-db";
+import { createPrismaConnection, realEvent, type PrismaConnection } from "@realentity/storm-db";
 import { emptyUsage, ModelRouter, type LlmClient, type LlmUsage, type StructuredRequest } from "@realentity/storm-llm";
-import { readAppSource, type AppDefinition, type CompiledDefinition, type EntityField } from "@realentity/storm-shared";
+import { appAcronym, readAppSource, type AppDefinition, type CompiledDefinition, type EntityField } from "@realentity/storm-shared";
 import { defaultCatalog, exampleTriggerData, PipelineCompiler, tryEventWanted } from "@realentity/storm-steps";
 import { TestEnvironment } from "@realentity/storm-testing";
 import { z } from "zod";
@@ -12,6 +12,7 @@ import { HistoryStep } from "../../src/steps/history-step";
 import { ClassifyStep, ExtractStep, GenerateStep, ScoreStep, SummarizeStep } from "../../src/steps/llm-steps";
 import { AlertStep, MapStep } from "../../src/steps/map-alert-steps";
 import { bindSlots, createVersion } from "./test-steps";
+import { createRow, keepTypes, typeIdOf } from "./type-ids";
 
 /**
  * A value of a JSON schema, as plain as it can be: one item in each list, the first of each choice, every field there.
@@ -137,8 +138,8 @@ async function addItems(db: PrismaConnection, appId: string, app: AppDefinition)
     }
     const sampled = value[definition.key] ?? mine[definition.key];
     const key = typeof sampled === "string" || typeof sampled === "number" ? String(sampled) : "example";
-    await db.client.dataEntity.create({
-      data: { appId, type, key, value: value as Prisma.InputJsonObject, mine: mine as Prisma.InputJsonObject, stage: definition.stages?.initial ?? null },
+    await createRow(db.client, {
+      data: { appId, typeId: await typeIdOf(db.client, appId, type), key, value: value, mine: mine, stage: definition.stages?.initial ?? null },
     });
   }
 }
@@ -203,9 +204,10 @@ export class DryRuns {
   /** An App from its source, with one item of each of its types, as a used App has. */
   async installApp(source: string): Promise<AppDefinition> {
     const app = readAppSource(source);
-    const created = await this.db.client.app.create({ data: { userId: this.userId, name: app.name } });
+    const created = await this.db.client.app.create({ data: { userId: this.userId, name: app.title, acronym: appAcronym(app) } });
     const version = await this.db.client.appVersion.create({ data: { appId: created.appId, version: 1, definition: {}, source } });
     await this.db.client.app.update({ where: { appId: created.appId }, data: { currentVersionId: version.appVersionId } });
+    await keepTypes(this.db.client, created.appId);
     await addItems(this.db, created.appId, app);
     return app;
   }
@@ -214,13 +216,13 @@ export class DryRuns {
   async save(sources: string[], app?: AppDefinition): Promise<SavedPipeline[]> {
     const saved = [];
     for (const source of sources) {
-      const versionId = await createVersion(this.db.client, this.userId, source, this.compiler, app ? { app } : {});
+      const versionId = await createVersion(this.db.client, this.userId, app ? inApp(source, app) : source, this.compiler, app ? { app } : {});
       const version = await this.db.client.pipelineVersion.findUniqueOrThrow({ where: { pipelineVersionId: versionId } });
       const definition = version.definition as unknown as CompiledDefinition;
       // A made-up value each.
       const settings = [...new Set([...JSON.stringify(definition).matchAll(/\{\{\s*setting\.([A-Za-z][A-Za-z0-9]*)/g)].map(([, name]) => name))];
       if (settings.length > 0) await bindSlots(this.db.client, versionId, {}, Object.fromEntries(settings.map((name) => [name, "example"])));
-      saved.push({ name: definition.name, versionId, definition });
+      saved.push({ name: definition.title, versionId, definition });
     }
     return saved;
   }
@@ -247,8 +249,9 @@ export class DryRuns {
  * it does for you: only for this reason. Anything else that fails is a broken pipeline.
  */
 export const EMPTY_EVENT: Record<string, RegExp> = {
-  // Only Countdown schedules it, with a trip's data: until then, no destination to look up.
-  "Trips · Briefing": /query\.name expected string, received undefined/,
+  // By acronym (M74-T2c3: titles may repeat). Only Countdown schedules it, with a trip's data: until then, no
+  // destination to look up.
+  trip_briefing: /query\.name expected string, received undefined/,
 };
 
 /** What its dry runs found wrong, but for a pipeline that stops early only for the reason EMPTY_EVENT gives. */
@@ -256,8 +259,18 @@ export async function problemsOf(runs: DryRuns, pipelines: SavedPipeline[]): Pro
   const problems: string[] = [];
   for (const pipeline of pipelines) {
     const found = await runs.dryRun(pipeline);
-    const expected = EMPTY_EVENT[pipeline.name];
+    const acronym = pipeline.definition.acronym;
+    const expected = acronym ? EMPTY_EVENT[acronym] : undefined;
     problems.push(...(expected && found.length > 0 && found.every((p) => expected.test(p)) ? [] : found));
   }
   return problems;
+}
+
+/** M74-T2c1: a pipeline's text that names its App by title (a recording from before), naming it by its acronym. */
+function inApp(source: string, app: AppDefinition): string {
+  const line = `app: ${app.title}`;
+  return source
+    .split("\n")
+    .map((l) => (l.trimEnd() === line ? `app: ${appAcronym(app)}` : l))
+    .join("\n");
 }

@@ -105,7 +105,7 @@ Hi Ana, thanks for applying. Could we meet on Thursday, 12 November at 10:00 Sof
 We'll call you on https://meet.google.com/abc-defg-hij. Best, Maria (Acme)`;
 
 const EVENT = (extra = "") => `
-name: Interview event
+title: Interview event
 steps:
   - id: invite
     type: llm.extract
@@ -286,8 +286,8 @@ describe("M14: calendar and later starts", () => {
   it("guests are targets: a guest the user wrote gets Google's invitation; one the LLM read out of the email can't be a guest", async () => {
     const withGuest = (to: string) =>
       EVENT(`      attendees: [${to}]\n`).replace(
-        "name: Interview event",
-        `name: Interview with ${to}\npolicy: { allowedRecipients: [maria@acme.test] }`,
+        "title: Interview event",
+        `title: Interview with ${to}\npolicy: { allowedRecipients: [maria@acme.test] }`,
       );
     const runId = await runner.start(await createVersion(db.client, userId, withGuest("maria@acme.test"), compiler), { trigger: "manual" });
     await runner.advance(runId);
@@ -378,19 +378,19 @@ describe("M14: calendar and later starts", () => {
     let reminder: Counting;
 
     const SCHEDULE = (after = "7d") => `
-name: Schedule a follow-up
+title: Schedule a follow-up
 steps:
   - id: later
     type: flow.later
     with:
-      pipeline: Follow-up reminder
+      pipeline: follow_up_reminder
       after: ${after}
       key: follow-up:app-1
       data: { job: { title: ".NET Lead", company: Acme } }
       cancelOn: { event: email.classified, match: { "message.threadId": "<thread-1@mail.test>" } }
 `;
     const REMINDER = `
-name: Follow-up reminder
+title: Follow-up reminder
 trigger: { on: flow.later }
 steps:
   - id: tell
@@ -398,7 +398,7 @@ steps:
     with: { text: "No answer from {{trigger.data.job.company}}" }
 `;
     const CANCEL = `
-name: Cancel the follow-up
+title: Cancel the follow-up
 steps:
   - id: cancel
     type: flow.cancel
@@ -437,22 +437,30 @@ steps:
       return runId;
     };
 
-    // M39-I2's flow.later part: scheduled by the id its version was saved with, its target renamed since
-    it("starts the pipeline its version named, by id, after it was renamed", async () => {
+    // M39-I2's flow.later part: scheduled by the id its version was saved with (M74-T2c2: bound by its acronym), its
+    // title changed since
+    it("starts the pipeline its version named, by id, after its title changed", async () => {
       const target = await db.client.pipeline.findFirstOrThrow({ where: { userId, enabled: true } });
       const scheduler = await createVersion(db.client, userId, SCHEDULE(), compiler);
       const named = (await db.client.pipelineVersion.findUniqueOrThrow({ where: { pipelineVersionId: scheduler } })).definition as {
-        steps: { with: { pipeline?: string } }[];
+        refs: { pipelines: Record<string, string> };
       };
-      const name = named.steps.find((s) => s.with.pipeline)!.with.pipeline!;
-      await db.client
-        .$executeRaw`UPDATE "PipelineVersions" SET definition = definition || ${JSON.stringify({ refs: { pipelines: { [name]: target.pipelineId } } })}::jsonb WHERE "pipelineVersionId" = ${scheduler}::uuid`;
-      await db.client.pipeline.update({ where: { pipelineId: target.pipelineId }, data: { name: `${name} renamed` } });
+      expect(named.refs.pipelines).toEqual({ follow_up_reminder: target.pipelineId });
+      await db.client.pipeline.update({ where: { pipelineId: target.pipelineId }, data: { name: "Reminder, renamed" } });
       const runId = await runner.start(scheduler, { trigger: "manual" });
       expect(await runner.advance(runId)).toBe("DONE");
       const row = await db.client.scheduledStart.findFirstOrThrow({ orderBy: { dateCreated: "desc" } });
       expect(row.pipelineId).toBe(target.pipelineId);
       expect(await fire(row.scheduledStartId)).toEqual(expect.any(String));
+    });
+
+    // M74-T2c2: never by name: the id its version holds; one that isn't there any more starts none.
+    it("by id only: one that isn't there any more, none", async () => {
+      const at = { userId, fireAt: new Date(Date.now() + 60_000), data: {}, scheduledByRunId: "00000000-0000-4000-8000-000000000001" };
+      await expect(later.schedule({ ...at, pipeline: "gone", pipelineId: "00000000-0000-4000-8000-000000000002" })).rejects.toThrow(
+        `The pipeline "gone" isn't there any more to start later`,
+      );
+      expect(queued).toEqual([]);
     });
 
     it("starts the pipeline once, at its time, with the data", async () => {
@@ -518,12 +526,12 @@ steps:
     });
 
     it("refuses a pipeline that isn't started by flow.later, and a dry run schedules nothing", async () => {
-      const wrong = SCHEDULE().replace("pipeline: Follow-up reminder", "pipeline: Cancel the follow-up");
+      const wrong = SCHEDULE().replace("pipeline: follow_up_reminder", "pipeline: cancel_the_follow_up");
       await createVersion(db.client, userId, CANCEL, compiler);
       const runId = await runner.start(await createVersion(db.client, userId, wrong, compiler), { trigger: "manual" });
       expect(await runner.advance(runId)).toBe("FAILED");
       expect((await db.client.step.findFirstOrThrow({ where: { runId, stepKey: "later" } })).error).toBe(
-        '"Cancel the follow-up" can\'t be started by flow.later: its trigger must be { on: flow.later }',
+        '"cancel_the_follow_up" can\'t be started by flow.later: its trigger must be { on: flow.later }',
       );
       const dry = await runner.start(await createVersion(db.client, userId, SCHEDULE().replace("Schedule a follow-up", "Dry"), compiler), {
         trigger: "manual",

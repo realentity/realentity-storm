@@ -1,6 +1,6 @@
-import { appMap, needMet, type AppSummaryView, type SetupView } from "@realentity/storm-shared";
+import { appAcronym, appMap, needMet, type AppSummaryView, type SetupView } from "@realentity/storm-shared";
 import { IconCheck, IconDownload, IconKey, IconMap, IconSparkles, IconX } from "@tabler/icons-react";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { toast } from "react-toastify";
 import { api } from "../lib/endpoints";
@@ -19,12 +19,30 @@ export function ExamplesGallery({ apps, onInstalled }: Readonly<{ apps: AppSumma
   const action = useAction();
   const navigate = useNavigate();
   const [confirming, setConfirming] = useState<ExampleEntry | null>(null);
+  // M74-T3: installed again, under the acronym proposed (free among the user's Apps) or the one the user writes instead.
+  const [acronym, setAcronym] = useState("");
+  const [proposed, setProposed] = useState<string | null>(null);
+  const again = confirming ? installedAs(confirming, apps) !== undefined : false;
+  useEffect(() => {
+    setProposed(null);
+    if (!confirming || !again) return;
+    let current = true;
+    api.bundles
+      .check(confirming.bundle, "copy")
+      .then((view) => current && setProposed(view.items.find((i) => i.kind === "app")?.acronym ?? null))
+      .catch(() => undefined);
+    return () => {
+      current = false;
+    };
+  }, [confirming, again]);
   const close = () => {
     setConfirming(null);
+    setAcronym("");
     action.clearError();
   };
   const install = async (example: ExampleEntry) => {
-    const done = await action.run(() => api.bundles.save(example.bundle, { mode: "copy", example: { id: example.id, needs: example.needs } }));
+    const chosen = again && acronym.trim() ? { acronym: acronym.trim() } : {};
+    const done = await action.run(() => api.bundles.save(example.bundle, { mode: "copy", example: { id: example.id, needs: example.needs }, ...chosen }));
     const appId = done?.items.find((i) => i.kind === "app")?.id;
     if (!appId) return;
     toast.success(`Installed ${example.name}: its pipelines are off until you switch them on`);
@@ -73,6 +91,19 @@ export function ExamplesGallery({ apps, onInstalled }: Readonly<{ apps: AppSumma
           }
         >
           <InstallSummary example={confirming} setup={setup.data ?? null} installed={installedAs(confirming, apps)} />
+          {again && proposed && (
+            <label className="d-block mt-3">
+              <span className="form-label">The copy's acronym</span>
+              <input
+                className="form-control font-monospace"
+                value={acronym || proposed}
+                onChange={(e) => setAcronym(e.target.value)}
+                spellCheck={false}
+                data-testid="example-install-acronym"
+              />
+              <span className="form-hint">How its pipelines and other Apps name it. Never changed after.</span>
+            </label>
+          )}
           <ErrorAlert error={action.error} />
         </Modal>
       )}
@@ -80,9 +111,13 @@ export function ExamplesGallery({ apps, onInstalled }: Readonly<{ apps: AppSumma
   );
 }
 
-/** An App already installed from it, or of its App's name (made from the same template): installing it again copies it. */
+/**
+ * An App already installed from it, or (M74-T3) one with its App's acronym: installing it again copies it, under an
+ * acronym of its own.
+ */
 function installedAs(example: ExampleEntry, apps: AppSummaryView[]): AppSummaryView | undefined {
-  return apps.find((a) => a.example === example.id) ?? apps.find((a) => a.name === example.app?.name);
+  const acronym = example.app ? appAcronym(example.app) : null;
+  return apps.find((a) => a.example === example.id) ?? apps.find((a) => a.acronym === acronym);
 }
 
 /** What Install adds and what is left to do after, in the dialog that asks first. */
@@ -103,7 +138,7 @@ function InstallSummary({ example, setup, installed }: Readonly<{ example: Examp
       <div className="fw-bold mb-1">It adds</div>
       <ul className="mb-3">
         <li>
-          the App {example.app?.name ?? example.name}
+          the App {example.app?.title ?? example.name}
           {types.length > 0 && `, keeping ${types.join(", ")}`}
         </li>
         <li>

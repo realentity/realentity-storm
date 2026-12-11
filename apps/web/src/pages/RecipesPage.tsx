@@ -1,4 +1,4 @@
-import { type RecipeSummaryView } from "@realentity/storm-shared";
+import { acronymFromTitle, type RecipeIdentityView, type RecipeSummaryView } from "@realentity/storm-shared";
 import { IconAlertTriangle, IconDownload, IconFileImport, IconLoader2, IconPencil, IconPlayerPlay, IconSchool } from "@tabler/icons-react";
 import { useState, type FormEvent } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
@@ -11,11 +11,13 @@ import { useAction, useLoad } from "../lib/use-load";
 
 /**
  * Site recipes (docs/design.md §2.4): how browser.extract reads a site's list, versioned. Taught in the live browser
- * (teach mode) or imported; a recipe whose page changed is marked broken until it works again or is taught anew.
+ * (teach mode) or imported; a recipe whose page changed is marked broken until it works again or is taught anew. M74-T6c2:
+ * a recipe has a title (for people), an acronym (how pipelines name it) and the site it reads, fixed when it is made.
  */
 export function RecipesPage() {
   const recipes = useLoad(() => api.recipes.list(), [], (signal) => signal.type === "run");
-  const [teaching, setTeaching] = useState<{ name: string } | null>(null);
+  /** Teach: a new recipe (null), or the next version of one. */
+  const [teaching, setTeaching] = useState<{ recipe: RecipeIdentityView | null } | null>(null);
   const [importing, setImporting] = useState(false);
 
   return (
@@ -29,7 +31,7 @@ export function RecipesPage() {
               <IconFileImport size={18} className="me-1" />
               Import
             </button>
-            <button type="button" className="btn btn-primary" onClick={() => setTeaching({ name: "" })} data-testid="teach">
+            <button type="button" className="btn btn-primary" onClick={() => setTeaching({ recipe: null })} data-testid="teach">
               <IconSchool size={18} className="me-1" />
               Teach
             </button>
@@ -51,6 +53,7 @@ export function RecipesPage() {
               <thead>
                 <tr>
                   <th>Recipe</th>
+                  <th>Site</th>
                   <th>Version</th>
                   <th>Health</th>
                   <th />
@@ -58,23 +61,22 @@ export function RecipesPage() {
               </thead>
               <tbody>
                 {recipes.data.map((recipe) => (
-                  <tr key={recipe.name}>
+                  <tr key={recipe.recipeId}>
                     <td>
-                      <Link to={`/recipes/${recipe.name}`}>
-                        <code>{recipe.name}</code>
-                      </Link>
+                      <Link to={`/recipes/${recipe.acronym}`}>{recipe.title}</Link> <code data-testid="recipe-acronym">{recipe.acronym}</code>
                     </td>
+                    <td>{recipe.site}</td>
                     <td>v{recipe.version}</td>
                     <td>
                       <Health recipe={recipe} />
                       {recipe.proposedAt && (
                         <div className="small">
-                          <Link to={`/recipes/${recipe.name}`}>A fix is proposed: check it</Link>
+                          <Link to={`/recipes/${recipe.acronym}`}>A fix is proposed: check it</Link>
                         </div>
                       )}
                     </td>
                     <td className="text-end">
-                      <button type="button" className="btn btn-sm" onClick={() => setTeaching({ name: recipe.name })}>
+                      <button type="button" className="btn btn-sm" onClick={() => setTeaching({ recipe })}>
                         Teach again
                       </button>
                     </td>
@@ -85,7 +87,7 @@ export function RecipesPage() {
           </div>
         </div>
       )}
-      {teaching && <TeachRecipe initialName={teaching.name} onClose={() => setTeaching(null)} />}
+      {teaching && <TeachRecipe recipe={teaching.recipe} onClose={() => setTeaching(null)} />}
       {importing && (
         <ImportRecipe
           onClose={() => setImporting(false)}
@@ -156,12 +158,12 @@ function recipeYaml(recipe: unknown): string {
   return stringify(top, { lineWidth: 0 });
 }
 
-/** Saves a recipe as `<site>_<what>.yaml`, ready to import elsewhere. */
-function downloadYaml(name: string, recipe: unknown) {
+/** Saves a recipe as `<acronym>.yaml`, ready to import elsewhere. */
+function downloadYaml(acronym: string, recipe: unknown) {
   const blob = new Blob([recipeYaml(recipe)], { type: "application/yaml" });
   const link = document.createElement("a");
   link.href = URL.createObjectURL(blob);
-  link.download = `${name.replace("/", "_")}.yaml`;
+  link.download = `${acronym}.yaml`;
   link.click();
   URL.revokeObjectURL(link.href);
 }
@@ -220,7 +222,7 @@ function paramPairs(text: string): [string, string][] {
  * Try: a dry run with the latest version and the params given here, its items shown in place. It reads the site as a
  * run does, and changes nothing: the recipe isn't marked as working or broken, and nobody is told.
  */
-function TryRecipe({ name, recipe, version }: Readonly<{ name: string; recipe: unknown; version: number }>) {
+function TryRecipe({ acronym, recipe, version }: Readonly<{ acronym: string; recipe: unknown; version: number }>) {
   const params = paramsOf(recipe);
   const shape = recipe as { url?: string; fields?: Record<string, unknown>; detail?: { fields?: Record<string, unknown> } } | null;
   const address = typeof shape?.url === "string" ? shape.url : null;
@@ -247,7 +249,7 @@ function TryRecipe({ name, recipe, version }: Readonly<{ name: string; recipe: u
   const submit = async (event: FormEvent) => {
     event.preventDefault();
     const filled = Object.fromEntries(Object.entries(values).filter(([, value]) => value.trim() !== ""));
-    const started = await action.run(() => api.recipes.try(name, { params: filled, maxItems }));
+    const started = await action.run(() => api.recipes.try(acronym, { params: filled, maxItems }));
     if (started) setRunId(started.runId);
   };
 
@@ -390,15 +392,14 @@ function TryRecipe({ name, recipe, version }: Readonly<{ name: string; recipe: u
 
 /** One recipe's versions, newest first: each one as YAML, editable into the next version. */
 export function RecipePage() {
-  const { site = "", what = "" } = useParams();
-  const name = `${site}/${what}`;
-  const recipe = useLoad(() => api.recipes.get(name), [name], (signal) => signal.type === "run");
+  const { acronym = "" } = useParams();
+  const recipe = useLoad(() => api.recipes.get(acronym), [acronym], (signal) => signal.type === "run");
   const action = useAction();
   const [editing, setEditing] = useState<{ from: number; source: string } | null>(null);
   const [teaching, setTeaching] = useState(false);
   const latest = recipe.data?.versions[0];
   const decide = async (approve: boolean) => {
-    const saved = await action.run(() => (approve ? api.recipes.approveFix(name) : api.recipes.discardFix(name)));
+    const saved = await action.run(() => (approve ? api.recipes.approveFix(acronym) : api.recipes.discardFix(acronym)));
     if (!saved) return;
     toast.success(approve ? `Saved as v${saved.versions[0].version}` : "Fix discarded");
     recipe.reload();
@@ -406,7 +407,7 @@ export function RecipePage() {
   const saveEdit = async (event: FormEvent) => {
     event.preventDefault();
     if (!editing) return;
-    const saved = await action.run(() => api.recipes.import({ name, source: editing.source }));
+    const saved = await action.run(() => api.recipes.import({ acronym, source: editing.source }));
     if (!saved) return;
     toast.success(`Saved as v${saved.versions[0].version}`);
     setEditing(null);
@@ -415,7 +416,11 @@ export function RecipePage() {
   return (
     <>
       <PageHeader
-        title={<code>{name}</code>}
+        title={
+          <>
+            {recipe.data?.title ?? acronym} <code data-testid="recipe-acronym">{acronym}</code>
+          </>
+        }
         pretitle={<Link to="/recipes">Recipes</Link>}
         actions={
           <button type="button" className="btn" onClick={() => setTeaching(true)}>
@@ -424,8 +429,14 @@ export function RecipePage() {
           </button>
         }
       />
+      {recipe.data && (
+        <p className="text-secondary" data-testid="recipe-site">
+          Reads <strong>{recipe.data.site}</strong> only: a recipe&apos;s site is set when it is made and never changes. Pipelines name it{" "}
+          <code>{acronym}</code>.
+        </p>
+      )}
       <ErrorAlert error={recipe.error ?? (editing ? undefined : action.error)} />
-      {teaching && <TeachRecipe initialName={name} onClose={() => setTeaching(false)} />}
+      {teaching && recipe.data && <TeachRecipe recipe={recipe.data} onClose={() => setTeaching(false)} />}
       {editing && latest && (
         <form className="card mb-3 border-primary" data-testid="recipe-editor" onSubmit={(e) => void saveEdit(e)}>
           <div className="card-header">
@@ -494,7 +505,7 @@ export function RecipePage() {
           </div>
         </div>
       )}
-      {latest && <TryRecipe key={latest.version} name={name} recipe={latest.recipe} version={latest.version} />}
+      {latest && <TryRecipe key={latest.version} acronym={acronym} recipe={latest.recipe} version={latest.version} />}
       {recipe.data?.versions.map((version, index) => (
         <div className="card mb-3" key={version.version}>
           <div className="card-header">
@@ -509,7 +520,7 @@ export function RecipePage() {
               <button
                 type="button"
                 className="btn btn-sm"
-                onClick={() => downloadYaml(name, version.recipe)}
+                onClick={() => downloadYaml(acronym, version.recipe)}
                 title="This version as a YAML file, to import elsewhere"
                 aria-label={`Download v${version.version}`}
               >
@@ -547,14 +558,14 @@ const KINDS = {
     label: "Job ads",
     fields: ["url", "title", "company", "location", "posted"],
     explain: "url (the ad's link, it identifies the ad), title, company, location, posted (the date shown).",
-    example: { name: "jobs.example.com/search", url: "https://jobs.example.com/jobs/net/", params: "category=net", hint: "Leave out the promoted ads at the top." },
+    example: { title: "Job board", url: "https://jobs.example.com/jobs/net/", params: "category=net", hint: "Leave out the promoted ads at the top." },
   },
   products: {
     label: "Products",
     fields: ["url", "title", "price"],
     explain: "url (the product's link, it identifies the product), title (brand and name), price (the current price; text like € 129,95 is fine).",
     example: {
-      name: "bergfreunde.eu/search",
+      title: "Bergfreunde search",
       url: "https://www.bergfreunde.eu/s/fjallraven-jacket",
       params: "query=fjallraven-jacket",
       hint: "The current selling price, not the crossed-out one. Leave out the recommended products below the list.",
@@ -564,12 +575,16 @@ const KINDS = {
 } as const;
 type Kind = keyof typeof KINDS;
 
-/** Starts teach mode and opens its run, where the live browser waits for the user. */
-function TeachRecipe({ initialName, onClose }: { initialName: string; onClose: () => void }) {
+/**
+ * Starts teach mode and opens its run, where the live browser waits for the user. M74-T6c2: the next version of
+ * `recipe` (its address on its site), or a new recipe: its title, its acronym as chosen or made from the title.
+ */
+function TeachRecipe({ recipe, onClose }: { recipe: RecipeIdentityView | null; onClose: () => void }) {
   const navigate = useNavigate();
   const [kind, setKind] = useState<Kind>("jobs");
-  const [name, setName] = useState(initialName);
-  const [url, setUrl] = useState(initialName ? `https://${initialName.split("/")[0]}/` : "");
+  const [title, setTitle] = useState("");
+  const [acronym, setAcronym] = useState("");
+  const [url, setUrl] = useState(recipe ? `https://${recipe.site}/` : "");
   const [params, setParams] = useState("");
   const [fields, setFields] = useState("");
   const [hint, setHint] = useState("");
@@ -581,7 +596,13 @@ function TeachRecipe({ initialName, onClose }: { initialName: string; onClose: (
     const pairs = paramPairs(params);
     const chosen = kind === "other" ? fields.split(/[\s,]+/).filter(Boolean) : [...KINDS[kind].fields];
     const started = await action.run(() =>
-      api.recipes.teach({ name: name.trim(), url: url.trim(), params: Object.fromEntries(pairs), fields: chosen, hint: hint.trim() || undefined }),
+      api.recipes.teach({
+        ...(recipe ? { acronym: recipe.acronym } : { title: title.trim(), ...(acronym.trim() ? { acronym: acronym.trim() } : {}) }),
+        url: url.trim(),
+        params: Object.fromEntries(pairs),
+        fields: chosen,
+        hint: hint.trim() || undefined,
+      }),
     );
     if (!started) return;
     toast.info("Teach mode started: the live browser waits for you on the run page");
@@ -589,7 +610,7 @@ function TeachRecipe({ initialName, onClose }: { initialName: string; onClose: (
   };
   const fillExample = () => {
     if (!example) return;
-    setName(example.name);
+    if (!recipe) setTitle(example.title);
     setUrl(example.url);
     setParams(example.params);
     setHint(example.hint);
@@ -597,7 +618,7 @@ function TeachRecipe({ initialName, onClose }: { initialName: string; onClose: (
 
   return (
     <Modal
-      title="Teach a recipe"
+      title={recipe ? `Teach ${recipe.title} again` : "Teach a recipe"}
       size="lg"
       onClose={onClose}
       footer={
@@ -662,22 +683,14 @@ function TeachRecipe({ initialName, onClose }: { initialName: string; onClose: (
             <div className="form-hint">Reads {KINDS[kind].explain}</div>
           )}
         </div>
-        <div className="mb-3">
-          <label className="form-label required" htmlFor="teach-name">
-            Name
-          </label>
-          <input
-            id="teach-name"
-            className="form-control"
-            placeholder={example?.name ?? "site.com/list"}
-            value={name}
-            onChange={(e) => setName(e.target.value)}
-            required
-          />
-          <div className="form-hint">
-            <code>&lt;site&gt;/&lt;what&gt;</code>: the recipe only ever opens pages on that site. Pipelines use it by this name.
-          </div>
-        </div>
+        {recipe ? (
+          <p className="mb-3" data-testid="teach-recipe">
+            The next version of <strong>{recipe.title}</strong> <code>{recipe.acronym}</code>, on <strong>{recipe.site}</strong>: the address
+            below is on that site.
+          </p>
+        ) : (
+          <RecipeNaming title={title} acronym={acronym} setTitle={setTitle} setAcronym={setAcronym} placeholder={example?.title} idPrefix="teach" />
+        )}
         <div className="mb-3">
           <label className="form-label required" htmlFor="teach-url">
             Search results page
@@ -770,15 +783,59 @@ function TeachPreview({ url, pairs }: Readonly<{ url: string; pairs: [string, st
   );
 }
 
+/**
+ * M74-T6c2: a new recipe's title (for people) and its acronym (how pipelines name it, never changed), made from the
+ * title when left empty. The site is its address's host, fixed from then on.
+ */
+function RecipeNaming({
+  title,
+  acronym,
+  setTitle,
+  setAcronym,
+  placeholder,
+  idPrefix,
+}: Readonly<{ title: string; acronym: string; setTitle: (v: string) => void; setAcronym: (v: string) => void; placeholder?: string; idPrefix: string }>) {
+  const proposed = acronymFromTitle(title) ?? "jobs_search";
+  return (
+    <div className="row g-2 mb-3">
+      <div className="col-sm-7">
+        <label className="form-label required" htmlFor={`${idPrefix}-title`}>
+          Title
+        </label>
+        <input
+          id={`${idPrefix}-title`}
+          className="form-control"
+          placeholder={placeholder ?? "Job board"}
+          value={title}
+          onChange={(e) => setTitle(e.target.value)}
+          required
+        />
+      </div>
+      <div className="col-sm-5">
+        <label className="form-label" htmlFor={`${idPrefix}-acronym`}>
+          Acronym
+        </label>
+        <input id={`${idPrefix}-acronym`} className="form-control" placeholder={proposed} value={acronym} onChange={(e) => setAcronym(e.target.value)} />
+      </div>
+      <div className="form-hint">
+        Pipelines name it by its acronym (<code>recipes: [{acronym.trim() || proposed}]</code>), which never changes. It only ever opens pages on
+        the site of its address, set now and never changed.
+      </div>
+    </div>
+  );
+}
+
+/** A new recipe from YAML (its title, its acronym as chosen or made from the title); a recipe's next version is its page's Edit. */
 function ImportRecipe({ onClose, onSaved }: { onClose: () => void; onSaved: () => void }) {
-  const [name, setName] = useState("");
+  const [title, setTitle] = useState("");
+  const [acronym, setAcronym] = useState("");
   const [source, setSource] = useState("");
   const action = useAction();
   const submit = async (event: FormEvent) => {
     event.preventDefault();
-    const saved = await action.run(() => api.recipes.import({ name: name.trim(), source }));
+    const saved = await action.run(() => api.recipes.import({ title: title.trim(), ...(acronym.trim() ? { acronym: acronym.trim() } : {}), source }));
     if (!saved) return;
-    toast.info(`Saved ${saved.name} v${saved.versions[0].version}`);
+    toast.info(`Saved ${saved.title} v${saved.versions[0].version}`);
     onSaved();
   };
   return (
@@ -792,19 +849,14 @@ function ImportRecipe({ onClose, onSaved }: { onClose: () => void; onSaved: () =
             Cancel
           </button>
           <button type="submit" form="import-form" className="btn btn-primary" disabled={action.busy}>
-            Save as the next version
+            Save
           </button>
         </>
       }
     >
       <ErrorAlert error={action.error} />
       <form id="import-form" onSubmit={(e) => void submit(e)}>
-        <div className="mb-3">
-          <label className="form-label required" htmlFor="import-name">
-            Name
-          </label>
-          <input id="import-name" className="form-control" placeholder="jobs.example.com/search" value={name} onChange={(e) => setName(e.target.value)} required />
-        </div>
+        <RecipeNaming title={title} acronym={acronym} setTitle={setTitle} setAcronym={setAcronym} idPrefix="import" />
         <label className="form-label required" htmlFor="import-source">
           Recipe (YAML or JSON)
         </label>

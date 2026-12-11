@@ -1,5 +1,5 @@
 import { KeyRing, openField, SealKeys, sealField } from "@realentity/storm-crypto";
-import { createPrismaConnection, type Prisma, type PrismaConnection } from "@realentity/storm-db";
+import { ANY_OWNER, appTypes, createPrismaConnection, dataItems, type Prisma, type PrismaConnection } from "@realentity/storm-db";
 import { sealedAt, type AppIssue, type DataActionPreview } from "@realentity/storm-shared";
 import { HttpException } from "@nestjs/common";
 import { createHash, randomUUID } from "node:crypto";
@@ -26,6 +26,7 @@ import {
 } from "./support/data-check";
 import { exampleTypes, Random, RandomApps } from "./support/random-apps";
 import { createTestApp, type TestApp } from "./support/test-app";
+import { fieldIdOf, storedOf, typeIdOf } from "./support/type-ids";
 
 /** How many Apps, each changed a few times; more with STORM_RANDOM_APPS, others with STORM_RANDOM_SEED. */
 const APPS = Number(process.env.STORM_RANDOM_APPS ?? 30);
@@ -34,7 +35,6 @@ const ROUNDS = 4;
 /** Where a save, or a data action, is made to fail, at one of the rows it writes there. */
 const SAVE_FAILS = ["AppVersions", "AppSavePoints", "Apps"] as const;
 const ACTION_FAILS = ["DataEntities", "AppFiles", "AppDataActions"] as const;
-const TYPES = ["Bill", "Client", "Job", "Note", "Task"];
 const FIELDS = ["alpha", "beta", "gamma", "delta", "box", "box.one", "bag", "extra"];
 const PDF = Buffer.from("%PDF-1.4\n% a receipt\n%%EOF\n");
 
@@ -100,8 +100,7 @@ describe("random changes of an App and of its data", () => {
     await rm(documentsDir, { recursive: true, force: true });
   });
 
-  const source = (app: AppSpec) => JSON.stringify({ ...app, pages: [] });
-  const json = (value: object) => value as Prisma.InputJsonValue;
+  const source = ({ name, ...app }: AppSpec) => JSON.stringify({ title: name, ...app, pages: [] });
 
   const call = async <T>(work: () => Promise<T>): Promise<Answer<T>> => {
     try {
@@ -123,8 +122,13 @@ describe("random changes of an App and of its data", () => {
 
   /** Everything a save or a data action could change, of every App, and what is on disk. */
   const everything = async () => ({
-    items: await db.client.dataEntity.findMany({ orderBy: { dataEntityId: "asc" } }),
-    files: await db.client.appFile.findMany({ orderBy: { appFileId: "asc" } }),
+    // M74-T5b1/T5b2: stored by their type's, fields' and states' ids; looked at by acronyms, as the resolver reads them.
+    items: (await dataItems.inIdOrder(db.client, ANY_OWNER)).map(({ id, typeId: _typeId, ...item }) => ({ dataEntityId: id, ...item })),
+    // As stored: what a save must not change (read by acronyms, a date of a state it removes isn't read any more).
+    stored: await db.client.dataEntity.findMany({ orderBy: { dataEntityId: "asc" } }),
+    files: (
+      await db.client.appFile.findMany({ orderBy: { appFileId: "asc" }, include: { type: { select: { acronym: true } }, field: { select: { acronym: true } } } })
+    ).map(({ type, field, ...row }) => ({ ...row, type: type.acronym, field: field.acronym })),
     versions: await db.client.appVersion.findMany({ orderBy: { appVersionId: "asc" } }),
     savePoints: await db.client.appSavePoint.findMany({ orderBy: { appSavePointId: "asc" } }),
     apps: await db.client.app.findMany({ orderBy: { appId: "asc" } }),
@@ -143,7 +147,7 @@ describe("random changes of an App and of its data", () => {
       .filter((i) => i.appId === appId)
       .map(
         ({ dataEntityId, type, key, value, mine, stage, stageDates }) =>
-          ({ dataEntityId, type, key, value, mine, stage, stageDates }) as ItemRow,
+          ({ dataEntityId, type, key, value, mine, stage, stageDates }),
       ),
     files: all.files
       .filter((f) => f.appId === appId)
@@ -167,7 +171,7 @@ describe("random changes of an App and of its data", () => {
     const files: { appFileId: string; type: string; field: string; key: string | null; kind: "file" | "image" }[] = [];
     const items: ItemRow[] = [];
     for (const [type, spec] of Object.entries(app.types)) {
-      const there = await db.client.dataEntity.count({ where: { appId, type } });
+      const there = await db.client.dataEntity.count({ where: { appId, type: { acronym: type } } });
       for (let n = there > 0 ? random.below(3) : many ? 520 : random.below(9); n > 0; n--) {
         const key = `${random.pick(["k", "К", "k/", "k %"])}${randomUUID().slice(0, 8)}`;
         const file = (field: string, kind: "file" | "image"): Json => {
@@ -185,34 +189,23 @@ describe("random changes of an App and of its data", () => {
           files.push({ appFileId: randomUUID(), type, field, key: null, kind: f.type });
       }
     }
-    // What a type the App doesn't have left behind.
-    const gone = TYPES.filter((type) => !Object.hasOwn(app.types, type));
-    if (gone.length > 0 && random.chance(0.15)) {
-      const key = `left-${randomUUID().slice(0, 8)}`;
-      items.push({
-        dataEntityId: randomUUID(),
-        type: random.pick(gone),
-        key,
-        value: { id: key, alpha: key },
-        mine: {},
-        stage: null,
-        stageDates: {},
-      });
-    }
-    await db.client.dataEntity.createMany({
-      data: items.map(({ value, mine, stageDates, ...item }) => ({
-        ...item,
-        appId,
-        value: json(value),
-        mine: json(mine),
-        stageDates: json(stageDates),
-        removedAt: random.chance(0.1) ? new Date() : null,
-      })),
-    });
+    // M74-T5b1: none is left behind by a type the App doesn't have: an item is of its type by id, and a type with items
+    // isn't removed.
+    // M74-T5b2: as stored, by its fields' and states' ids.
+    const rows: Prisma.DataEntityCreateManyInput[] = [];
+    for (const { type, value, mine, stage, stageDates, ...item } of items)
+      rows.push({ ...item, appId, ...(await storedOf(db.client, appId, type, { value: value, mine: mine, stage, stageDates: stageDates })), removedAt: random.chance(0.1) ? new Date() : null });
+    await db.client.dataEntity.createMany({ data: rows });
     const content = (kind: "file" | "image") => (kind === "image" ? png : PDF);
+    const fieldIds = new Map<string, { typeId: string; fieldId: string }>();
+    for (const f of files) {
+      if (!fieldIds.has(`${f.type}.${f.field}`))
+        fieldIds.set(`${f.type}.${f.field}`, { typeId: await typeIdOf(db.client, appId, f.type), fieldId: await fieldIdOf(db.client, appId, f.type, f.field) });
+    }
     await db.client.appFile.createMany({
-      data: files.map(({ kind, ...f }) => ({
+      data: files.map(({ kind, type, field, ...f }) => ({
         ...f,
+        ...fieldIds.get(`${type}.${field}`)!,
         appId,
         filename: kind === "image" ? "a.png" : "a.pdf",
         mime: kind === "image" ? "image/png" : "application/pdf",
@@ -231,11 +224,16 @@ describe("random changes of an App and of its data", () => {
       ? { id: f.appFileId, name: "a.png", mime: "image/png", size: png.length }
       : { id: f.appFileId, name: "a.pdf", mime: "application/pdf", size: PDF.length };
 
-  /** A save that was taken: none of the data changed, and none of it lost its type or field, or its meaning. */
+  /**
+   * A save that was taken: none of the data changed, and none of it lost its type or field, or its meaning. M74-T5b1: but
+   * the files of a field (or type) it removed, which go with it.
+   */
   const taken = async (start: Everything, appId: string, before: AppSpec, after: AppSpec) => {
     const end = await everything();
-    for (const part of ["items", "files", "history", "disk"] as const)
-      if (!same(end[part], start[part])) expect({ part, rows: end[part] }).toEqual({ part, rows: start[part] });
+    const kept = (f: Everything["files"][number]) => f.appId !== appId || Object.hasOwn(after.types[f.type]?.fields ?? {}, f.field);
+    const expected = { ...start, files: start.files.filter(kept) };
+    for (const part of ["stored", "files", "history", "disk"] as const)
+      if (!same(end[part], expected[part])) expect({ part, rows: end[part] }).toEqual({ part, rows: expected[part] });
     expect(end.versions.length).toBe(start.versions.length + 1);
     const items = dataOf(end, appId).items;
     const lost = lostBy(before, after, items);
@@ -386,13 +384,16 @@ describe("random changes of an App and of its data", () => {
     const fresh = end.files.filter((f) => !was.has(f.appFileId));
     const used = new Set<string>();
     const expected = new Map(wanted.items.map((item) => [item.dataEntityId, item]));
+    // M74-T5b3: a sealed value belongs to its type's and field's ids.
+    const ids = await appTypes.ids(db.client, { userId }, { kind: "app", id: appId });
+    const sealedHere = (type: string, key: string, field: string) => sealedAt({ ...(ids.tryField(type, field) ?? { typeId: "", fieldId: "" }), key });
     const seen = now.items.map((row) => {
       const want = expected.get(row.dataEntityId);
       const out = structuredClone(row);
       for (const part of ["value", "mine"] as const) {
         const at = action.kind === "copyField" ? action.to : "";
         const [mark, value] = part === "mine" ? [want?.mine[at], out.mine[at]] : [readAt(want?.value, at), readAt(out.value, at)];
-        if (mark instanceof Sealed && plain(value) && opened(value, sealedAt(appId, row.type, row.key, at)) === mark.text)
+        if (mark instanceof Sealed && plain(value) && opened(value, sealedHere(row.type, row.key, at)) === mark.text)
           setPart(out, part, at, mark);
         if (mark instanceof FileCopy && plain(value)) {
           const copy = fresh.find((f) => f.appFileId === value.id);

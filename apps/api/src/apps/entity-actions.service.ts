@@ -1,5 +1,13 @@
 import { SealKeys, sealField } from "@realentity/storm-crypto";
-import { type DataEntity, type Prisma } from "@realentity/storm-db";
+import {
+  apps as appResources,
+  appTypes,
+  credentials as credentialResources,
+  dataItems,
+  pipelines as pipelineResources,
+  type AppPartIds,
+  type DataItem,
+} from "@realentity/storm-db";
 import { JobQueue } from "@realentity/storm-queue";
 import {
   actionApplies,
@@ -24,6 +32,8 @@ import {
   isWebhookTrigger,
   listPageOf,
   readAppSource,
+  titleFromAcronym,
+  typeTitle,
   viewPageOf,
   type AppDefinition,
   type AppRefs,
@@ -31,6 +41,7 @@ import {
   type DataType,
   type EntityActionDef,
   type RunDetailView,
+  appAcronym,
 } from "@realentity/storm-shared";
 import { BadRequestException, ConflictException, Injectable, NotFoundException } from "@nestjs/common";
 import { PrismaService } from "../database/prisma.service";
@@ -72,37 +83,34 @@ export class EntityActionsService {
   }
 
   private async writeValues(userId: string, appId: string, typeName: string, key: string, values: Item): Promise<void> {
-    const { app, type } = await this.app(userId, appId, typeName);
-    const entity = await this.held(appId, typeName, key);
+    const { app, type, ids, typeId } = await this.app(userId, appId, typeName);
+    const entity = await this.held(userId, typeId, key);
     const allowed = viewPageOf(app, typeName).form.map((f) => f.field);
     const checked = this.sealed(
-      appId,
+      ids,
       typeName,
       key,
       type,
-      await this.files.attach(appId, typeName, key, this.check(type, allowed, values), fileFields(type)),
+      await this.files.attach(userId, ids, typeName, key, this.check(type, allowed, values), fileFields(type)),
     );
     // M56: a ref matching another field is checked against the entity as it will be.
-    await this.checkRefs(userId, appId, app, type, checked, { ...this.item(type, entity), ...checked });
-    const mine = { ...(entity.mine as Item) };
+    await this.checkRefs(userId, appId, app, ids, type, checked, { ...this.item(type, entity), ...checked });
+    const mine = { ...entity.mine };
     for (const [field, value] of Object.entries(checked)) {
       if (value === null) delete mine[field];
       else mine[field] = value;
     }
     const before = this.item(type, entity);
-    await this.prisma.client.dataEntity.update({
-      where: { dataEntityId: entity.dataEntityId },
-      data: { mine: mine as Prisma.InputJsonObject },
-    });
+    await dataItems.update(this.prisma.client, { userId }, entity.id, { mine });
     // M46: a file replaced or cleared goes; one a pipeline's value still names stays.
-    await this.files.release(appId, typeName, key, entity.value, mine);
-    const after = this.item(type, { ...entity, mine: mine as Prisma.JsonObject });
+    await this.files.release(userId, typeId, key, entity.value, mine);
+    const after = this.item(type, { ...entity, mine });
     const changed = Object.keys(checked).filter(
       (f) =>
         canonicalJson(comparableSealed(entityValueAt(before, f) ?? null)) !==
         canonicalJson(comparableSealed(entityValueAt(after, f) ?? null)),
     );
-    if (changed.length > 0) await this.tell(userId, appId, app, typeName, key, after, before, changed, null);
+    if (changed.length > 0) await this.tell(userId, appId, ids, app, typeName, key, after, before, changed, null);
   }
 
   /** Moves its stage, as a move by: [me] allows; the date it first reached a state is kept. */
@@ -111,19 +119,19 @@ export class EntityActionsService {
   }
 
   private async moveHeld(userId: string, appId: string, typeName: string, key: string, to: string): Promise<void> {
-    const { app, type } = await this.app(userId, appId, typeName);
+    const { app, type, ids, typeId } = await this.app(userId, appId, typeName);
     const stages = type.stages;
     if (!stages) throw new NotFoundException(`${typeName} has no stages`);
-    const entity = await this.held(appId, typeName, key);
+    const entity = await this.held(userId, typeId, key);
     const from = entity.stage ?? stages.initial;
     if (from === to) return;
     if (!canMove(stages, from, to, "me")) throw new ConflictException(`${typeName} can't move from ${from} to ${to}`);
-    const stageDates = { ...(entity.stageDates as Record<string, string>) };
+    const stageDates = { ...entity.stageDates };
     stageDates[to] ??= new Date().toISOString();
     const before = this.item(type, entity);
-    await this.prisma.client.dataEntity.update({ where: { dataEntityId: entity.dataEntityId }, data: { stage: to, stageDates } });
+    await dataItems.update(this.prisma.client, { userId }, entity.id, { stage: to, stageDates });
     const after = this.item(type, { ...entity, stage: to });
-    await this.tell(userId, appId, app, typeName, key, after, before, [stages.field], { from, to });
+    await this.tell(userId, appId, ids, app, typeName, key, after, before, [stages.field], { from, to });
   }
 
   /**
@@ -135,13 +143,13 @@ export class EntityActionsService {
   }
 
   private async add(userId: string, appId: string, typeName: string, values: Item): Promise<string> {
-    const { app, type } = await this.app(userId, appId, typeName);
+    const { app, type, ids, typeId } = await this.app(userId, appId, typeName);
     if (!addedByHand(app, typeName)) throw new ConflictException(`${typeName} is added by pipelines; its list doesn't add one by hand`);
     const allowed = listPageOf(app, typeName).create!.map((f) => f.field);
     let checked = this.check(type, allowed, values);
-    await this.checkRefs(userId, appId, app, type, checked, checked);
+    await this.checkRefs(userId, appId, app, ids, type, checked, checked);
     // M48: a key Storm makes.
-    if (autoKey(type)) checked = { ...checked, [type.key]: await this.freshKey(appId, typeName) };
+    if (autoKey(type)) checked = { ...checked, [type.key]: await this.freshKey(userId, typeId) };
     const missing = Object.entries(type.fields).filter(
       ([name, f]) =>
         ((f.required && fieldApplies(f, checked)) || name === type.key) && allowed.includes(name) && (checked[name] ?? null) === null,
@@ -156,25 +164,22 @@ export class EntityActionsService {
     const key = typeof keyValue === "number" ? String(keyValue) : (keyValue as string);
     const stage = type.stages?.initial ?? null;
     const now = new Date();
-    const existing = await this.prisma.client.dataEntity.findUnique({ where: { appId_type_key: { appId, type: typeName, key } } });
+    const existing = await dataItems.tryGet(this.prisma.client, { userId }, { typeId, key });
     if (existing) throw new ConflictException(`There is already a ${typeName} "${key}"`);
-    checked = this.sealed(appId, typeName, key, type, await this.files.attach(appId, typeName, key, checked, fileFields(type)));
+    checked = this.sealed(ids, typeName, key, type, await this.files.attach(userId, ids, typeName, key, checked, fileFields(type)));
     const mine = Object.fromEntries(Object.entries(checked).filter(([name, value]) => name !== type.key && value !== null));
-    const created = await this.prisma.client.dataEntity.create({
-      data: {
-        appId,
-        type: typeName,
-        key,
-        value: { [type.key]: keyValue } as Prisma.InputJsonObject,
-        mine: mine as Prisma.InputJsonObject,
-        stage,
-        stageDates: stage ? { [stage]: now.toISOString() } : {},
-      },
+    const created = await dataItems.create(this.prisma.client, { userId }, { typeId }, {
+      key,
+      value: { [type.key]: keyValue },
+      mine,
+      stage,
+      stageDates: stage ? { [stage]: now.toISOString() } : {},
     });
     const item = this.item(type, created);
     await this.tell(
       userId,
       appId,
+      ids,
       app,
       typeName,
       key,
@@ -187,10 +192,10 @@ export class EntityActionsService {
   }
 
   /** M48: a key no entity of the type has yet. */
-  private async freshKey(appId: string, typeName: string): Promise<string> {
+  private async freshKey(userId: string, typeId: string): Promise<string> {
     for (;;) {
       const key = newKey();
-      if (!(await this.prisma.client.dataEntity.findUnique({ where: { appId_type_key: { appId, type: typeName, key } } }))) return key;
+      if (!(await dataItems.tryGet(this.prisma.client, { userId }, { typeId, key }))) return key;
     }
   }
 
@@ -200,18 +205,18 @@ export class EntityActionsService {
   }
 
   private async removeHeld(userId: string, appId: string, typeName: string, key: string, force: boolean): Promise<void> {
-    const { app } = await this.app(userId, appId, typeName);
+    const { app, ids, typeId } = await this.app(userId, appId, typeName);
     if (!addedByHand(app, typeName)) throw new ConflictException(`${typeName} is kept by pipelines; its list doesn't delete one by hand`);
-    const entity = await this.held(appId, typeName, key);
+    const entity = await this.held(userId, typeId, key);
     // M55: what points at it keeps its key, now pointing at nothing: said first, deleted only when asked again.
     if (!force) {
-      const pointing = await this.pointingAt(appId, app, typeName, key);
+      const pointing = await this.pointingAt(userId, ids, app, typeName, key);
       if (pointing.length > 0) {
         throw new ConflictException({ message: `${pointing.join(" and ")} point at it`, referencedBy: pointing });
       }
     }
-    await this.prisma.client.dataEntity.delete({ where: { dataEntityId: entity.dataEntityId } });
-    await this.files.removeEntity(appId, typeName, key);
+    await dataItems.delete(this.prisma.client, { userId }, entity.id);
+    await this.files.removeEntity(userId, typeId, key);
   }
 
   /**
@@ -219,18 +224,16 @@ export class EntityActionsService {
    * by { on: entity.action } of the same App, with the entity as {{trigger.item}}, while its `when` holds.
    */
   async act(userId: string, appId: string, typeName: string, index: number, key: string | undefined): Promise<RunDetailView> {
-    const { app, type, refs } = await this.app(userId, appId, typeName);
+    const { app, type, refs, ids, typeId } = await this.app(userId, appId, typeName);
     const action = key === undefined ? listPageOf(app, typeName).actions[index] : viewPageOf(app, typeName).actions[index];
     if (!action) throw new NotFoundException();
-    // M39-T3: the pipeline the App's version was saved with, by id (renamed since, it is still the one). M72-T10: one
-    // bound to none starts none, until it is chosen; by its name only in a version from before M39, which held names.
+    // M39-T3: the pipeline the App's version was saved with, by id. M72-T10: one bound to none starts none, until it is
+    // chosen.
     const id = refs?.pipelines[action.run];
-    if (refs && !id) throw new NotFoundException(`No pipeline is chosen for "${action.run}": choose it in the App`);
-    const target = await this.prisma.client.pipeline.findFirst({
-      where: id ? { userId, pipelineId: id, currentVersionId: { not: null } } : { userId, name: action.run, currentVersionId: { not: null } },
-    });
-    if (!target?.currentVersionId) throw new NotFoundException(`No saved pipeline is called "${action.run}"`);
-    const version = await this.prisma.client.pipelineVersion.findUniqueOrThrow({ where: { pipelineVersionId: target.currentVersionId } });
+    if (!id) throw new NotFoundException(`No pipeline is chosen for "${action.run}": choose it in the App`);
+    const found = await pipelineResources.tryCurrent(this.prisma.client, { userId }, { kind: "pipeline", id });
+    if (!found?.version) throw new NotFoundException(`The pipeline "${action.run}" isn't saved any more`);
+    const { pipeline: target, version } = found;
     const definition = version.definition as unknown as CompiledDefinition;
     const trigger = definition.trigger;
 
@@ -243,19 +246,21 @@ export class EntityActionsService {
     if (!isEventTrigger(trigger) || trigger.on !== "entity.action") {
       throw new ConflictException(`"${target.name}" isn't triggered by { on: entity.action }, so an entity's button can't start it`);
     }
-    const ofThisApp = definition.refs?.appId ? definition.refs.appId === appId : definition.app === app.name;
+    const ofThisApp = definition.refs?.appId ? definition.refs.appId === appId : definition.app === appAcronym(app);
     if (!ofThisApp || (trigger.type && trigger.type !== typeName)) {
       throw new ConflictException(
-        `"${target.name}" takes ${trigger.type ?? "entities"} of "${definition.app ?? "no App"}", not ${typeName} of "${app.name}"`,
+        `"${target.name}" takes ${trigger.type ?? "entities"} of "${definition.app ?? "no App"}", not ${typeName} of "${app.title}"`,
       );
     }
-    const entity = await this.entity(appId, typeName, key);
-    const item = this.handles(appId, typeName, key, type, this.item(type, entity));
+    // M74-T5c: the type as the pipeline's version was saved with it, not one removed and made again since (a 409).
+    if (definition.refs?.types) (await appTypes.ids(this.prisma.client, { userId }, { kind: "app", id: appId }, definition.refs.types)).type(typeName);
+    const entity = await this.entity(userId, typeId, key);
+    const item = this.handles(ids, typeName, key, type, this.item(type, entity));
     if (!actionApplies({ when: (action as EntityActionDef).when }, item, entityValueAt)) {
       throw new ConflictException(`"${action.label}" doesn't apply to this ${typeName} now`);
     }
     return this.runs.startVersion(userId, version.pipelineVersionId, false, "view", {
-      app: app.name,
+      app: app.title,
       type: typeName,
       key,
       item,
@@ -264,17 +269,20 @@ export class EntityActionsService {
   }
 
   /** M55: "3 Entries", "1 Bundle": the entities of each type whose ref field holds this one's key. */
-  private async pointingAt(appId: string, app: AppDefinition, typeName: string, key: string): Promise<string[]> {
+  private async pointingAt(userId: string, ids: AppPartIds, app: AppDefinition, typeName: string, key: string): Promise<string[]> {
     const said: string[] = [];
     for (const [name, other] of Object.entries(app.types)) {
       const fields = Object.entries(other.fields)
         .filter(([, f]) => isRefField(f) && f.to === typeName)
         .map(([f]) => f);
-      if (fields.length === 0) continue;
-      const rows = await this.prisma.client.dataEntity.findMany({ where: { appId, type: name, removedAt: null } });
+      const typeId = ids.tryType(name);
+      if (fields.length === 0 || typeId === null) continue;
+      const rows = await dataItems.list(this.prisma.client, { userId }, { typeId }, { removed: false });
       const holds = (value: unknown) => (Array.isArray(value) ? value.includes(key) : value === key);
       const count = rows.filter((r) => fields.some((f) => holds(entityValueAt(entityItem(r.value, r.mine), f)))).length;
-      if (count > 0) said.push(`${count} ${count === 1 ? name : `${name}s`}`);
+      // M74-T4b2: by the type's title, what people read.
+      const shown = typeTitle(other, name);
+      if (count > 0) said.push(`${count} ${count === 1 ? shown : `${shown}s`}`);
     }
     return said;
   }
@@ -283,13 +291,13 @@ export class EntityActionsService {
    * M55: a ref set on a form points at an entity of its type that is there; M56: each of a list of refs, and one that
    * matches another field (an Entry's path) is one with that field as the entity has it (`as`: as it will be saved).
    */
-  private async checkRefs(userId: string, appId: string, app: AppDefinition, type: DataType, values: Item, as: Item): Promise<void> {
+  private async checkRefs(userId: string, appId: string, app: AppDefinition, ids: AppPartIds, type: DataType, values: Item, as: Item): Promise<void> {
     const errors: { path: string; message: string }[] = [];
     // M57: a credential of the user's, allowed on the host the field is for.
     for (const name of credentialFields(type)) {
       const id = values[name];
       if (typeof id !== "string") continue;
-      const credential = await this.prisma.client.credential.findFirst({ where: { credentialId: id, userId } });
+      const credential = await credentialResources.tryGet(this.prisma.client, { userId }, id);
       const host = type.fields[name].for!;
       if (!credential) errors.push({ path: name, message: "isn't one of your credentials" });
       else if (!hostMatches(host, credential.allowedHosts))
@@ -305,24 +313,26 @@ export class EntityActionsService {
       if (!isRefField(field) || !field.to || value === null || value === undefined) continue;
       const keys = (Array.isArray(value) ? value : [value]).map(String);
       // M66: a ref to a use points at an entity of the App chosen for it (a ref to a use never matches).
-      let where: Prisma.DataEntityWhereInput = { appId, type: field.to };
+      let typeId = ids.tryType(field.to);
       if (app.uses && Object.hasOwn(app.uses, field.to)) {
         const chosen = (await this.uses.chosen(userId, appId, app)).get(field.to);
         if (!chosen) {
-          errors.push({ path: name, message: `${field.to} isn't chosen yet: choose which of your Apps it comes from, on ${app.name}'s page` });
+          errors.push({ path: name, message: `${field.to} isn't chosen yet: choose which of your Apps it comes from, on ${app.title}'s page` });
           continue;
         }
-        where = { appId: chosen.appId, type: chosen.typeName };
+        typeId = chosen.typeId;
       }
-      const there = await this.prisma.client.dataEntity.findMany({ where: { ...where, key: { in: keys }, removedAt: null } });
+      const there = typeId === null ? [] : await dataItems.list(this.prisma.client, { userId }, { typeId }, { keys, removed: false });
+      // M74-T4b2: the type it points at by its title (a use by the one its name makes): "the Bills", never "the bills".
+      const shown = `${Object.hasOwn(app.types, field.to) ? typeTitle(app.types[field.to], field.to) : titleFromAcronym(field.to)}s`;
       const missing = keys.filter((k) => !there.some((t) => t.key === k));
       if (missing.length > 0) {
-        errors.push({ path: name, message: `isn't one of the ${field.to}s${Array.isArray(value) ? `: ${missing.join(", ")}` : ""}` });
+        errors.push({ path: name, message: `isn't one of the ${shown}${Array.isArray(value) ? `: ${missing.join(", ")}` : ""}` });
         continue;
       }
       const wanted = field.match ? entityValueAt(as, field.match) : undefined;
       const other = field.match ? there.filter((t) => entityValueAt(entityItem(t.value, t.mine), field.match!) !== wanted) : [];
-      if (other.length > 0) errors.push({ path: name, message: `isn't one of this ${field.match}'s ${field.to}s` });
+      if (other.length > 0) errors.push({ path: name, message: `isn't one of this ${field.match}'s ${shown}` });
     }
     if (errors.length > 0) throw new BadRequestException({ message: "Some values can't be saved", errors });
   }
@@ -339,11 +349,11 @@ export class EntityActionsService {
   }
 
   /** M52: an encrypted field's text sealed for this entity: the api seals, never opens (docs/design.md §7). */
-  private sealed(appId: string, typeName: string, key: string, type: DataType, values: Item): Item {
+  private sealed(ids: AppPartIds, typeName: string, key: string, type: DataType, values: Item): Item {
     const out = { ...values };
     for (const field of encryptedFields(type)) {
       const value = out[field];
-      if (typeof value === "string") out[field] = sealField(this.keys, sealedAt(appId, typeName, key, field), value);
+      if (typeof value === "string") out[field] = sealField(this.keys, sealedAt({ ...ids.field(typeName, field), key }), value);
     }
     return out;
   }
@@ -352,17 +362,17 @@ export class EntityActionsService {
    * M57: an item as a pipeline gets it (its trigger): a credential field as a handle (its id sealed, as data.read gives
    * it), opened only by the worker as a request sends it.
    */
-  private handles(appId: string, typeName: string, key: string, type: DataType, item: Item): Item {
+  private handles(ids: AppPartIds, typeName: string, key: string, type: DataType, item: Item): Item {
     const out = { ...item };
     for (const field of credentialFields(type)) {
       const id = out[field];
-      if (typeof id === "string") out[field] = sealField(this.keys, credentialAt(appId, typeName, key, field), id);
+      if (typeof id === "string") out[field] = sealField(this.keys, credentialAt({ ...ids.field(typeName, field), key }), id);
       else delete out[field];
     }
     return out;
   }
 
-  private item(type: DataType, entity: Pick<DataEntity, "value" | "mine" | "stage">): Item {
+  private item(type: DataType, entity: Pick<DataItem, "value" | "mine" | "stage">): Item {
     return entityItem(entity.value, entity.mine, type.stages ? { field: type.stages.field, value: entity.stage } : undefined);
   }
 
@@ -373,6 +383,7 @@ export class EntityActionsService {
   private async tell(
     userId: string,
     appId: string,
+    ids: AppPartIds,
     app: AppDefinition,
     type: string,
     key: string,
@@ -383,12 +394,12 @@ export class EntityActionsService {
   ): Promise<void> {
     const dataType = app.types[type];
     const data = {
-      app: app.name,
+      app: app.title,
       appId,
       type,
       key,
-      item: this.handles(appId, type, key, dataType, item),
-      before: before ? this.handles(appId, type, key, dataType, before) : null,
+      item: this.handles(ids, type, key, dataType, item),
+      before: before ? this.handles(ids, type, key, dataType, before) : null,
       changed,
       by: "me",
       stage,
@@ -398,26 +409,30 @@ export class EntityActionsService {
     });
   }
 
-  private async app(userId: string, appId: string, typeName: string): Promise<{ app: AppDefinition; type: DataType; refs: AppRefs | null }> {
-    const row = await this.prisma.client.app.findFirst({ where: { appId, userId } });
-    const version = row?.currentVersionId
-      ? await this.prisma.client.appVersion.findUnique({ where: { appVersionId: row.currentVersionId } })
-      : null;
+  /** The App as it is now, its type, and (M74-T5b1) its ids, taken once: the type's, and the others' for what it reads. */
+  private async app(
+    userId: string,
+    appId: string,
+    typeName: string,
+  ): Promise<{ app: AppDefinition; type: DataType; refs: AppRefs | null; ids: AppPartIds; typeId: string }> {
+    const { app: row, version } = (await appResources.tryCurrent(this.prisma.client, { userId }, { kind: "app", id: appId })) ?? {};
     if (!row || !version) throw new NotFoundException();
     const app = readAppSource(version.source);
     const type = Object.hasOwn(app.types, typeName) ? app.types[typeName] : undefined;
-    if (!type) throw new NotFoundException(`"${app.name}" has no type "${typeName}"`);
-    return { app, type, refs: version.refs as AppRefs | null };
+    const ids = await appTypes.ids(this.prisma.client, { userId }, { kind: "app", id: appId });
+    const typeId = ids.tryType(typeName);
+    if (!type || typeId === null) throw new NotFoundException(`"${app.title}" has no type "${typeName}"`);
+    return { app, type, refs: version.refs as AppRefs | null, ids, typeId };
   }
 
   /** The entity to change, locked before it is read: what it holds stays so until it is saved (M72-T7). */
-  private async held(appId: string, type: string, key: string): Promise<DataEntity> {
-    await holdItems(this.prisma, appId, [type], [key]);
-    return this.entity(appId, type, key);
+  private async held(userId: string, typeId: string, key: string): Promise<DataItem> {
+    await holdItems(this.prisma, userId, [typeId], [key]);
+    return this.entity(userId, typeId, key);
   }
 
-  private async entity(appId: string, type: string, key: string): Promise<DataEntity> {
-    const entity = await this.prisma.client.dataEntity.findUnique({ where: { appId_type_key: { appId, type, key } } });
+  private async entity(userId: string, typeId: string, key: string): Promise<DataItem> {
+    const entity = await dataItems.tryGet(this.prisma.client, { userId }, { typeId, key });
     if (!entity) throw new NotFoundException();
     return entity;
   }

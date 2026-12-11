@@ -15,7 +15,7 @@ import { ExecutorRegistry } from "../src/runner/step-executor";
 import { catalog, Counting, createVersion, JOBS } from "./support/test-steps";
 
 const DIGEST = `
-name: Digest
+title: Digest
 trigger: { schedule: "0 8 * * 1-5" }
 steps:
   - id: search
@@ -27,7 +27,7 @@ steps:
 `;
 
 const REPLY = `
-name: Replies
+title: Replies
 steps:
   - id: search
     type: test.search
@@ -160,7 +160,7 @@ describe("Queue jobs", () => {
   it("routes runs that need the headed browser to the serialized queue", async () => {
     const runId = await runner.start(
       await version(`
-name: Watch
+title: Watch
 steps:
   - id: watch
     type: test.watch
@@ -210,7 +210,7 @@ steps:
     it("keeps pg-boss schedules in line with the enabled pipelines, in the pipeline's time zone", async () => {
       const scheduled = await pipelineOf(await version(DIGEST));
       const other = await pipelineOf(
-        await version(DIGEST.replace("name: Digest", "name: Night").replace('"0 8 * * 1-5"', '"30 3 * * *", tz: UTC')),
+        await version(DIGEST.replace("title: Digest", "title: Night").replace('"0 8 * * 1-5"', '"30 3 * * *", tz: UTC')),
       );
       const manual = await pipelineOf(await version(REPLY));
       await db.client.pipeline.updateMany({ data: { enabled: true } });
@@ -263,7 +263,7 @@ steps:
   it("at startup, re-queues interrupted and queued runs", async () => {
     const interrupted = await runner.start(await version(DIGEST), { trigger: "manual" });
     await db.client.run.update({ where: { runId: interrupted }, data: { status: "RUNNING" } });
-    const queued = await runner.start(await version(DIGEST.replace("name: Digest", "name: Later")), { trigger: "manual" });
+    const queued = await runner.start(await version(DIGEST.replace("title: Digest", "title: Later")), { trigger: "manual" });
 
     await handlers.recover();
     expect((await jobsFor(interrupted)).map((j) => j.name)).toEqual([QUEUES.runs]);

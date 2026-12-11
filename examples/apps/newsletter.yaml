@@ -3,7 +3,7 @@
 # Subscribers, approved as one batch. Each email says how to stop: a reply with "unsubscribe" keeps that address out
 # of every later issue.
 app:
-  name: Newsletter
+  title: Newsletter
   description: The week's links you pick, written up and emailed to your subscribers
   icon: news
   summary: >-
@@ -13,10 +13,10 @@ app:
   setup:
     - { kind: email, label: "An email account, to read the links you forward and send the issue" }
     - { kind: llm, label: "The LLM, to write the issue" }
-    - { kind: entities, type: Subscriber, label: "Who gets it (Subscribers)" }
+    - { kind: entities, type: subscriber, label: "Who gets it (Subscribers)" }
 types:
   # Who gets the newsletter: written by you. Only these addresses are ever sent to.
-  Subscriber:
+  subscriber:
     mine: true
     key: email
     fields:
@@ -24,18 +24,18 @@ types:
       name: { type: text, required: true, help: "How the email greets them" }
       since: { type: date, label: Subscribed }
   # A feed (RSS or Atom) links are collected from: written by you. Its site needs no allowedDomains: you typed it.
-  Feed:
+  feed:
     mine: true
     key: url
-    title: name
+    titleField: name
     fields:
       url: { type: url, required: true, help: "The feed's address, e.g. https://blog.example/feed.xml" }
       name: { type: text, required: true }
       paused: { type: yesno, help: "Not read until you untick it" }
-  # A link seen this week, and whether an issue used it: written by collect-links and newsletter-issue.
-  Link:
+  # A link seen this week, and whether an issue used it: written by collect_links and newsletter_issue.
+  link:
     key: url
-    title: title
+    titleField: title
     stages:
       field: status
       initial: new
@@ -51,10 +51,10 @@ types:
       summary: { type: longtext }
       issue: { type: text, label: In the issue of }
       note: { type: longtext, mine: true, label: Your note, help: "What you want to say about it: the issue uses it" }
-  # An issue written, and who got it: written by newsletter-issue.
-  Issue:
+  # An issue written, and who got it: written by newsletter_issue.
+  issue:
     key: id
-    title: title
+    titleField: title
     stages:
       field: status
       initial: drafted
@@ -66,17 +66,17 @@ types:
       title: { type: text, required: true }
       links: { type: number }
       recipients: { type: number }
-      sentAt: { type: datetime, label: Sent }
+      sent_at: { type: datetime, label: Sent }
       body: { type: longtext }
-  # An address that replied "unsubscribe": written by collect-links. Left out of every later issue; remove it here (and keep
+  # An address that replied "unsubscribe": written by collect_links. Left out of every later issue; remove it here (and keep
   # the Subscriber) when they ask to come back.
-  Unsubscribed:
+  unsubscribed:
     key: email
     fields:
       email: { type: email, required: true }
       at: { type: datetime, label: Asked }
 pages:
-  - list: Link
+  - list: link
     menu: { label: Links, icon: news }
     columns: [title, source, found, issue, status]
     filters: [status]
@@ -84,39 +84,39 @@ pages:
     group: { by: status }
     moves: true
     actions:
-      - { label: Collect now, run: collect-links }
-      - { label: Write the issue now, run: newsletter-issue }
-  - view: Link
+      - { label: Collect now, run: collect_links }
+      - { label: Write the issue now, run: newsletter_issue }
+  - view: link
     fields: [url, source, found, summary, issue, note]
-  - list: Issue
+  - list: issue
     menu: { label: Issues, icon: news }
-    columns: [title, links, recipients, sentAt, status]
+    columns: [title, links, recipients, sent_at, status]
     sort: -id
-  - view: Issue
-    fields: [sentAt, links, recipients, body]
-  - list: Subscriber
+  - view: issue
+    fields: [sent_at, links, recipients, body]
+  - list: subscriber
     menu: { label: Subscribers, icon: news }
     add: true
     columns: [name, email, since]
     sort: name
-  - list: Unsubscribed
+  - list: unsubscribed
     menu: { label: Unsubscribed, icon: news }
     columns: [email, at]
     sort: -at
-  - list: Feed
+  - list: feed
     menu: { label: Feeds, icon: news }
     add: true
     columns: [name, url, paused]
     sort: name
 
 pipelines:
-  collect-links:
+  collect_links:
     # Every three hours, the Newsletter App's new emails and its feeds: an email with #link in its subject (one you
     # forward or send to yourself) gives its first link, a feed its items of the last week; the ones not seen before
     # are new Links. A reply whose first line says "unsubscribe" keeps its sender out of later issues (Unsubscribed).
     # Nothing is sent. Your feeds are your Feeds (not paused), each read on its own; one that fails doesn't stop the
     # others.
-    name: Collect links
+    title: Collect links
     description: Links from the emails you forward with #link and from your feeds, kept for Friday's issue.
     trigger: { schedule: "0 */3 * * *" }
     steps:
@@ -125,7 +125,7 @@ pipelines:
         with: { limit: 100, sinceDays: 7 }
       - id: feedList
         type: data.read
-        with: { type: Feed, where: [{ field: paused, op: neq, value: true }], sort: name, limit: 25 }
+        with: { type: feed, where: [{ field: paused, op: neq, value: true }], sort: name, limit: 25 }
       - id: feeds
         type: http.fetch
         forEach: "{{feedList.items}}"
@@ -152,10 +152,10 @@ pipelines:
             )
       - id: fresh
         type: data.dedupe
-        with: { from: "{{candidates.items}}", key: url, againstType: Link }
+        with: { from: "{{candidates.items}}", key: url, againstType: link }
       - id: save
         type: data.save
-        with: { items: "{{fresh.items}}", type: Link }
+        with: { items: "{{fresh.items}}", type: link }
       # Replies asking to stop: the first line that isn't empty says "unsubscribe".
       - id: stops
         type: data.map
@@ -167,14 +167,14 @@ pipelines:
             }]
       - id: unsubscribed
         type: data.save
-        with: { items: "{{stops.items}}", type: Unsubscribed }
+        with: { items: "{{stops.items}}", type: unsubscribed }
 
-  newsletter-issue:
+  newsletter_issue:
     # On Friday at 9:00, and from the Links list's button: this week's new Links come to you to pick (gate.review);
     # the issue is written from the ones you pick, with your note on each, and kept as an Issue; then one email per
     # Subscriber (not the Unsubscribed) waits for your approval as one batch, each saying how to stop getting it.
     # Sent, the Issue is sent and the picked Links used; the others are skipped.
-    name: Write the issue
+    title: Write the issue
     description: The week's links you pick, written up and emailed to your subscribers after you approve them.
     trigger: { schedule: "0 9 * * 5" }
     needs:
@@ -184,7 +184,7 @@ pipelines:
     steps:
       - id: links
         type: data.read
-        with: { type: Link, where: [{ field: status, op: eq, value: new }], sort: -found, limit: 60 }
+        with: { type: link, where: [{ field: status, op: eq, value: new }], sort: -found, limit: 60 }
       - id: pick
         type: gate.review
         when: "{{links.items}}"
@@ -212,10 +212,10 @@ pipelines:
       - id: draft
         type: data.save
         when: "{{issued.items}}"
-        with: { items: "{{issued.items}}", type: Issue }
+        with: { items: "{{issued.items}}", type: issue }
       - id: gone
         type: data.read
-        with: { type: Unsubscribed, limit: 1000 }
+        with: { type: unsubscribed, limit: 1000 }
       - id: goneEmails
         type: data.map
         with:
@@ -223,7 +223,7 @@ pipelines:
           expression: '[$.email]'
       - id: subscribers
         type: data.read
-        with: { type: Subscriber, where: [{ field: email, op: nin, value: "{{goneEmails.value}}" }], sort: name, limit: 200 }
+        with: { type: subscriber, where: [{ field: email, op: nin, value: "{{goneEmails.value}}" }], sort: name, limit: 200 }
       - id: send
         type: email.send
         forEach: "{{subscribers.items}}"
@@ -249,17 +249,17 @@ pipelines:
               $urls := picked.url;
               $row := function($l) { $sift($l, function($v, $k) { $k in ["url", "title", "source", "found", "summary"] }) };
               {
-                "issue": $n > 0 ? [$merge([$issue, { "recipients": $n, "sentAt": $now() }])] : [],
+                "issue": $n > 0 ? [$merge([$issue, { "recipients": $n, "sent_at": $now() }])] : [],
                 "used": $n > 0 ? [links[url in $urls].$merge([$row($), { "issue": $issue.id }])] : [],
                 "skipped": $n > 0 or $not($exists($issue)) ? [links[$not(url in $urls)].$row($)] : []
               }
             )
       - id: sent
         type: data.save
-        with: { items: "{{done.value.issue}}", type: Issue, stage: sent }
+        with: { items: "{{done.value.issue}}", type: issue, stage: sent }
       - id: used
         type: data.save
-        with: { items: "{{done.value.used}}", type: Link, stage: used }
+        with: { items: "{{done.value.used}}", type: link, stage: used }
       - id: skipped
         type: data.save
-        with: { items: "{{done.value.skipped}}", type: Link, stage: skipped }
+        with: { items: "{{done.value.skipped}}", type: link, stage: skipped }

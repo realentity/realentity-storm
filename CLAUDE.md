@@ -42,3 +42,10 @@ This repository is public. Everything committed here, in every commit, is visibl
 - A new or changed step type, trigger or event goes into `docs/capabilities.md` in the same change.
 - How it works: `docs/design.md` (its `§` numbers are cited from the code). Running it: `docs/self-hosting.md`.
 - Milestone ids in comments (`M12-T5`) come from the development plan; keep them as they are.
+
+## Storm's resources
+
+- One way in (docs/design.md §9): a resource is loaded by a `StormSignature` or a `StormLookup` and written by
+  signature only, through its resolver in `packages/db/src/resources`. Never query a resource's table, or write raw SQL,
+  anywhere else: `storm/one-way-in` fails lint. Don't add to `one-way-in.allowed.json`; take a file out when its queries
+  move behind a resolver.

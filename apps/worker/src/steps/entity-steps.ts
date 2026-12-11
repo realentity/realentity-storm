@@ -1,4 +1,18 @@
-import { AppBusyError, AppPausedError, lockAppShared, lockItems, type AppFile, type Prisma, type PrismaClient } from "@realentity/storm-db";
+import {
+  AppBusyError,
+  AppPausedError,
+  appTypes,
+  appUses,
+  apps,
+  dataItems,
+  lockAppShared,
+  lockItems,
+  type AppFileRow,
+  type AppPartIds,
+  type DataItem,
+  type Prisma,
+  type PrismaClient,
+} from "@realentity/storm-db";
 import { attachFiles, releaseFiles, removeFromDisk } from "@realentity/storm-files";
 import {
   addedByHand,
@@ -20,6 +34,8 @@ import {
   matchesAll,
   readAppSource,
   sealedAt,
+  titleFromAcronym,
+  typeTitle,
   useProblems,
   valueAt,
   withTextLists,
@@ -28,6 +44,7 @@ import {
   type Condition,
   type DataType,
   type SealedValue,
+  isAcronym,
 } from "@realentity/storm-shared";
 import { type CredentialVault } from "../secrets/credential-vault";
 import { type StepContext, type StepExecutor } from "../runner/step-executor";
@@ -45,11 +62,16 @@ const WORK_MS = 600_000;
  * M72-T7: a change of an App's data by a pipeline: `work` in one transaction, never during a save of the App. It reads
  * the App in it, as it is then. Of a paused App, only a run that started before the pause changes it (M72-T7e).
  */
-export function changingData<T>(prisma: PrismaClient, appId: string, context: Pick<StepContext, "runId">, work: (tx: Db) => Promise<T>): Promise<T> {
+export function changingData<T>(
+  prisma: PrismaClient,
+  appId: string,
+  context: Pick<StepContext, "runId" | "userId">,
+  work: (tx: Db) => Promise<T>,
+): Promise<T> {
   return prisma.$transaction(
     async (tx) => {
       await lockAppShared(tx, appId, LOCK_WAIT_MS);
-      const app = await tx.app.findUnique({ where: { appId }, select: { name: true, pausedAt: true } });
+      const app = await apps.tryGet(tx, { userId: context.userId }, { kind: "app", id: appId }, { select: { name: true, pausedAt: true } });
       if (app?.pausedAt) {
         const run = await tx.run.findUnique({ where: { runId: context.runId }, select: { startedAt: true } });
         if (!run || run.startedAt >= app.pausedAt) throw new AppPausedError(app.name, "its data changes only by the runs that started before");
@@ -65,23 +87,27 @@ export async function appType(
   prisma: Db,
   context: StepContext,
   typeName: string,
-): Promise<{ appId: string; app: AppDefinition; type: DataType }> {
+): Promise<{ appId: string; app: AppDefinition; type: DataType; ids: AppPartIds; typeId: string }> {
   const { appId, app } = await pipelineApp(prisma, context, typeName);
   const type = Object.hasOwn(app.types, typeName) ? app.types[typeName] : undefined;
-  if (!type) throw new Error(`"${app.name}" has no type "${typeName}"`);
-  return { appId, app, type };
+  // M74-T5b1: the App's ids, taken once: what reads or writes its data passes them on. M74-T5c: only while those the
+  // version was saved with are still them.
+  const ids = await appTypes.ids(prisma, { userId: context.userId }, { kind: "app", id: appId }, context.typeIds);
+  const typeId = ids.tryType(typeName);
+  if (!type || typeId === null) throw new Error(`"${app.title}" has no type "${typeName}"`);
+  return { appId, app, type, ids, typeId };
 }
 
 /** The pipeline's App as its current version says. */
 async function pipelineApp(prisma: Db, context: StepContext, typeName: string): Promise<{ appId: string; app: AppDefinition }> {
   if (!context.app) throw new Error(`${typeName} is an App's type, and this pipeline has no app:`);
-  // M39-T3: by the id its version was saved with, so a renamed App is still found; by name before M39.
-  const row = context.appId
-    ? await prisma.app.findFirst({ where: { appId: context.appId, userId: context.userId } })
-    : await prisma.app.findUnique({ where: { userId_name: { userId: context.userId, name: context.app } } });
-  const version = row?.currentVersionId ? await prisma.appVersion.findUnique({ where: { appVersionId: row.currentVersionId } }) : null;
-  if (!row || !version) throw new Error(`There is no App named "${context.app}"`);
-  return { appId: row.appId, app: readAppSource(version.source) };
+  // M39-T3: by the id its version was saved with; else by the acronym its text names it by (M74-T2c1).
+  const owner = { userId: context.userId };
+  const appId =
+    context.appId ?? (isAcronym(context.app) ? (await apps.tryGet(prisma, owner, { kind: "app", acronym: context.app, scope: owner }))?.appId : undefined);
+  const found = appId ? await apps.tryCurrent(prisma, owner, { kind: "app", id: appId }) : null;
+  if (!found?.version) throw new Error(`There is no App "${context.app}"`);
+  return { appId: found.app.appId, app: readAppSource(found.version.source) };
 }
 
 /**
@@ -95,22 +121,24 @@ async function usedType(
   app: AppDefinition,
   name: string,
   use: AppUse,
-): Promise<{ appId: string; typeName: string; type: DataType } | null> {
+): Promise<{ appId: string; typeId: string; typeName: string; type: DataType } | null> {
   const notChosen = () => {
     // An optional use not chosen reads nothing: the App works without it.
     if (use.optional) return null;
-    throw new Error(`${name} isn't chosen yet: choose which of your Apps it comes from, on ${app.name}'s page`);
+    throw new Error(`${name} isn't chosen yet: choose which of your Apps it comes from, on ${app.title}'s page`);
   };
-  const chosen = await prisma.appUse.findUnique({ where: { appId_name: { appId, name } } });
+  const chosen = await appUses.tryGet(prisma, { userId: context.userId }, { appId, name });
   if (!chosen) return notChosen();
-  const owner = await prisma.app.findFirst({ where: { appId: chosen.sourceAppId, userId: context.userId } });
-  const version = owner?.currentVersionId ? await prisma.appVersion.findUnique({ where: { appVersionId: owner.currentVersionId } }) : null;
+  const used = await apps.tryCurrent(prisma, { userId: context.userId }, { kind: "app", id: chosen.sourceAppId });
+  const { app: owner, version } = used ?? { app: null, version: null };
   if (!owner || !version) return notChosen();
   const definition = readAppSource(version.source);
   const type = Object.hasOwn(definition.types, chosen.sourceType) ? definition.types[chosen.sourceType] : undefined;
   const problems = type ? useProblems(use, type, identifiedUses(app).has(name)) : [`it has no type ${chosen.sourceType} any more`];
-  if (!type || problems.length > 0) throw new Error(`${owner.name} › ${chosen.sourceType} no longer fits ${name}: ${problems.join("; ")}. Choose again on ${app.name}'s page`);
-  return { appId: owner.appId, typeName: chosen.sourceType, type };
+  // M74-T4c: the type by its title, what people read.
+  const shown = type ? typeTitle(type, chosen.sourceType) : titleFromAcronym(chosen.sourceType);
+  if (!type || problems.length > 0) throw new Error(`${owner.name} › ${shown} no longer fits ${name}: ${problems.join("; ")}. Choose again on ${app.title}'s page`);
+  return { appId: owner.appId, typeId: chosen.sourceTypeId, typeName: chosen.sourceType, type };
 }
 
 interface SaveEntitiesInput {
@@ -163,7 +191,7 @@ interface Written {
   app: string;
   result: unknown;
   events: Record<string, unknown>[];
-  released: AppFile[];
+  released: AppFileRow[];
 }
 
 async function writeEntities(
@@ -173,7 +201,7 @@ async function writeEntities(
   filesRoot?: string,
   vault?: CredentialVault,
 ): Promise<Written> {
-  const { appId, app, type } = await appType(prisma, context, typeName);
+  const { appId, app, type, ids, typeId } = await appType(prisma, context, typeName);
   if (type.mine) throw new Error(`${typeName} is a type of mine: pipelines read it, only the user writes it`);
   // M45: the App may have started adding by hand after the pipeline was saved; what I added would be marked removed.
   if (complete && addedByHand(app, typeName)) throw new Error(`${typeName} is added by hand too: a pipeline's list can't be complete`);
@@ -181,9 +209,10 @@ async function writeEntities(
   const invalid: { key: string | null; saved: boolean; problems: string[] }[] = [];
   // Locked before they are read: an edit saved since would be lost here, and a file it added removed as no one's.
   const keys = [...new Set(items.flatMap((item) => keyOf(type, item) ?? []))];
-  if (!context.dryRun) await lockItems(prisma, appId, [typeName], complete ? undefined : keys);
-  const saved = await prisma.dataEntity.findMany({ where: complete ? { appId, type: typeName } : { appId, type: typeName, key: { in: keys } } });
-  const before = new Map(saved.map((e) => [e.key, e]));
+  const [owner, scope] = [{ userId: context.userId }, { typeId }];
+  if (!context.dryRun) await lockItems(prisma, owner, [typeId], complete ? undefined : keys);
+  const saved = await dataItems.list(prisma, owner, scope, complete ? {} : { keys });
+  const before = new Map<string, DataItem>(saved.map((e) => [e.key, e]));
   // M72-T7e: each item over what pipelines wrote before, by one rule for every kind of value (nextValue): what it
   // doesn't give, or gives as another kind, stays; an item given twice, the second over the first.
   const keyed = new Map<string, { value: Item; sent: string[]; stage?: string }>();
@@ -191,7 +220,7 @@ async function writeEntities(
     const key = keyOf(type, given);
     const earlier = key === null ? undefined : keyed.get(key);
     const old = key === null ? undefined : before.get(key);
-    const checked = nextValue(type, given, earlier?.value ?? ((old?.value ?? null) as Item | null), (old?.mine ?? {}) as Item);
+    const checked = nextValue(type, given, earlier?.value ?? old?.value ?? null, old?.mine ?? {});
     if (checked.problems.length > 0) invalid.push({ key: checked.key, saved: !checked.rejected, problems: checked.problems });
     if (checked.rejected || !checked.key) continue;
     // The stage isn't part of what pipelines write: it moves by the type's moves.
@@ -202,7 +231,7 @@ async function writeEntities(
   }
   // A key Storm made (M48) is new: locked too, as nothing can hold it yet.
   const made = complete ? [] : [...keyed.keys()].filter((key) => !before.has(key));
-  if (!context.dryRun && made.length > 0) await lockItems(prisma, appId, [typeName], made);
+  if (!context.dryRun && made.length > 0) await lockItems(prisma, owner, [typeId], made);
   const now = new Date();
   const added: Item[] = [];
   const changed: { key: string; item: Item; before: Item; after: Item }[] = [];
@@ -215,9 +244,9 @@ async function writeEntities(
     // M46: a file field: a file file.keep kept for this type and field (attached now), never another entity's. One that
     // isn't is as a value of another kind: the one there stays.
     for (const name of fileFields.filter((f) => sent.includes(f))) {
-      const attached = filesRoot && !context.dryRun ? await attachOne(prisma, { appId, type: typeName, key }, value, name) : dryFile(value, name, filesRoot);
+      const attached = filesRoot && !context.dryRun ? await attachOne(prisma, owner, { ids, type: typeName, key }, value, name) : dryFile(value, name, filesRoot);
       if (attached === null) {
-        const kept = old ? valueAt(old.value as Item, name) : undefined;
+        const kept = old ? valueAt(old.value, name) : undefined;
         if (kept === undefined) delete value[name];
         else value[name] = kept;
         invalid.push({ key, saved: true, problems: [`${name} isn't a file file.keep kept for ${typeName}.${name}`] });
@@ -226,8 +255,8 @@ async function writeEntities(
     // M52: an encrypted field sealed for this entity.
     for (const name of encryptedFields(type).filter((f) => sent.includes(f))) {
       if (!vault) throw new Error(`${typeName}.${name} is encrypted, and this worker has no key to seal it`);
-      const held = old ? (old.value as Item)[name] : undefined;
-      value[name] = vault.sealFor(sealedAt(appId, typeName, key, name), value[name] as string | SealedValue, held);
+      const held = old ? old.value[name] : undefined;
+      value[name] = vault.sealFor(sealedAt({ ...ids.field(typeName, name), key }), value[name] as string | SealedValue, held);
     }
     const isNew = !old || old.removedAt !== null;
     const current = stages ? (old?.stage ?? stages.initial) : null;
@@ -236,7 +265,7 @@ async function writeEntities(
       if (canMove(stages, current!, wanted, "pipeline")) stage = wanted;
       else invalid.push({ key, saved: true, problems: [`${stages.field} can't move from ${current} to ${wanted}`] });
     }
-    const stageDates = { ...((old?.stageDates ?? {}) as Record<string, string>) };
+    const stageDates = { ...(old?.stageDates ?? {}) };
     if (stage && !stageDates[stage]) stageDates[stage] = now.toISOString();
     const move = stage !== (old?.stage ?? null) && stage ? { from: old?.stage ?? null, to: stage } : null;
     writes.push({ key, value, stage, stageDates });
@@ -248,7 +277,7 @@ async function writeEntities(
       continue;
     }
     const previous = entityItem(old.value, old.mine, stageOf(type, old.stage));
-    const compared = fields ?? [...new Set([...Object.keys(type.fields), ...Object.keys(old.value as Item), ...Object.keys(value)])];
+    const compared = fields ?? [...new Set([...Object.keys(type.fields), ...Object.keys(old.value), ...Object.keys(value)])];
     const differs = [...compared, ...(move && stages && !compared.includes(stages.field) ? [stages.field] : [])].filter(
       (f) => canonicalJson(comparableSealed(valueAt(previous, f) ?? null)) !== canonicalJson(comparableSealed(valueAt(item, f) ?? null)),
     );
@@ -263,18 +292,12 @@ async function writeEntities(
   }
   const gone = complete ? saved.filter((e) => !e.removedAt && !keyed.has(e.key)) : [];
 
-  const released: AppFile[] = [];
+  const released: AppFileRow[] = [];
   if (!context.dryRun) {
-    for (const { key, value, stage, stageDates } of writes) {
-      await prisma.dataEntity.upsert({
-        where: { appId_type_key: { appId, type: typeName, key } },
-        create: { appId, type: typeName, key, value: value as Prisma.InputJsonValue, stage, stageDates, firstSeenAt: now, lastSeenAt: now },
-        update: { value: value as Prisma.InputJsonValue, stage, stageDates, lastSeenAt: now, removedAt: null },
-      });
-    }
-    await prisma.dataEntity.updateMany({ where: { dataEntityId: { in: gone.map((e) => e.dataEntityId) } }, data: { removedAt: now } });
+    await dataItems.save(prisma, owner, scope, writes, now);
+    await dataItems.markRemoved(prisma, owner, gone.map((e) => e.id), now);
     if (fileFields.length > 0 && filesRoot) {
-      for (const { key, value } of writes) released.push(...(await releaseFiles(prisma, { appId, type: typeName, key }, value, before.get(key)?.mine)));
+      for (const { key, value } of writes) released.push(...(await releaseFiles(prisma, owner, { typeId, key }, value, before.get(key)?.mine)));
     }
   }
   const result = {
@@ -286,7 +309,7 @@ async function writeEntities(
     removed: gone.map((e) => entityItem(e.value, e.mine, stageOf(type, e.stage))),
     invalid,
   };
-  return { appId, app: app.name, result, events, released };
+  return { appId, app: app.title, result, events, released };
 }
 
 /** Entities data.read gives at most, before `where` and `limit`. */
@@ -320,30 +343,30 @@ export class ReadStep implements StepExecutor {
     if (use) return this.readUse(context, own, typeName, use, { where, sort, limit, removed });
     const { appId } = own;
     const type = Object.hasOwn(own.app.types, typeName) ? own.app.types[typeName] : undefined;
-    if (!type) throw new Error(`"${own.app.name}" has no type "${typeName}"`);
-    const rows = await this.prisma.dataEntity.findMany({
-      where: { appId, type: typeName, removedAt: removed ? { not: null } : null },
-      orderBy: { firstSeenAt: "desc" },
-      take: READ_MAX,
-    });
+    if (!type) throw new Error(`"${own.app.title}" has no type "${typeName}"`);
+    // M74-T5b1: its type's id, as the App keeps it. M74-T5c: only while the version's are still them.
+    const ids = await appTypes.ids(this.prisma, { userId: context.userId }, { kind: "app", id: appId }, context.typeIds);
+    const typeId = ids.tryType(typeName);
+    const rows = typeId === null ? [] : await dataItems.list(this.prisma, { userId: context.userId }, { typeId }, { removed, order: "firstSeen", take: READ_MAX });
     // M52: an encrypted field as its sealed value (a handle), only when it is this entity's.
     const sealed = encryptedFields(type);
     const credentials = credentialFields(type);
     const entities = rows.map((row) => ({
       row,
       item: this.withCredentials(
+        // M74-T5b3: where each belongs, by its type's and field's ids.
         inPlace(withTextLists(type, entityItem(row.value, row.mine, stageOf(type, row.stage))), sealed, (field) =>
-          sealedAt(appId, typeName, row.key, field),
+          sealedAt({ ...ids.field(typeName, field), key: row.key }),
         ),
         credentials,
-        (field) => credentialAt(appId, typeName, row.key, field),
+        (field) => credentialAt({ ...ids.field(typeName, field), key: row.key }),
       ),
     }));
     // M71: when each first reached each stage (an outcome: an interview that ended in a rejection was still one).
     // Only of those it has now: a removed stage's dates stay on the entity (M72-T7e).
     const states = type.stages?.states ?? [];
     if (stageDates && type.stages) {
-      for (const { row, item } of entities) item["@stages"] = Object.fromEntries(Object.entries(row.stageDates as object).filter(([state]) => states.includes(state)));
+      for (const { row, item } of entities) item["@stages"] = Object.fromEntries(Object.entries(row.stageDates).filter(([state]) => states.includes(state)));
     }
     return narrowed(entities, type, { where, sort, limit });
   }
@@ -361,12 +384,8 @@ export class ReadStep implements StepExecutor {
   ): Promise<unknown> {
     const used = await usedType(this.prisma, context, own.appId, own.app, name, use);
     if (!used) return { items: [], count: 0 };
-    const { appId, typeName, type } = used;
-    const rows = await this.prisma.dataEntity.findMany({
-      where: { appId, type: typeName, removedAt: query.removed ? { not: null } : null },
-      orderBy: { firstSeenAt: "desc" },
-      take: READ_MAX,
-    });
+    const { typeId, type } = used;
+    const rows = await dataItems.list(this.prisma, { userId: context.userId }, { typeId }, { removed: query.removed, order: "firstSeen", take: READ_MAX });
     const entities = rows.map((row) => ({ row, item: declaredOnly(withTextLists(type, entityItem(row.value, row.mine, stageOf(type, row.stage))), use.fields) }));
     return narrowed(entities, type, query);
   }
@@ -418,9 +437,9 @@ function order(a: unknown, b: unknown, desc: boolean): number {
 }
 
 /** M46: one file field of an item attached: its reference, or null when it isn't one file.keep kept for it. */
-async function attachOne(prisma: Db, where: { appId: string; type: string; key: string }, value: Item, field: string): Promise<unknown> {
+async function attachOne(prisma: Db, owner: { userId: string }, where: { ids: AppPartIds; type: string; key: string }, value: Item, field: string): Promise<unknown> {
   try {
-    const attached = await attachFiles(prisma, where, { [field]: (value[field] as { id?: string })?.id ?? null }, [field], () => {
+    const attached = await attachFiles(prisma, owner, where, { [field]: (value[field] as { id?: string })?.id ?? null }, [field], () => {
       throw new Refused();
     });
     if (!attached[field]) return null;

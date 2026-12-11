@@ -1,12 +1,13 @@
 import { payloadHash } from "@realentity/storm-crypto";
-import { emailSenders, Integrations, stepTypeIn, type Prisma, type PrismaClient } from "@realentity/storm-db";
+import { emailSenders, Integrations, PIPELINE_SHOWN, type Prisma, type PrismaClient, stepTypeIn } from "@realentity/storm-db";
 import {
+  type CompiledDefinition,
   decidedMessage,
   editTelegramMessage,
-  telegramReady,
-  type CompiledDefinition,
   type ProposalForTelegram,
+  shownPipeline,
   type TelegramLookup,
+  telegramReady,
 } from "@realentity/storm-shared";
 import { Inject, Injectable, Logger } from "@nestjs/common";
 import { PrismaService } from "../database/prisma.service";
@@ -16,7 +17,7 @@ export const TELEGRAM_FETCH = Symbol("TELEGRAM_FETCH");
 
 export const TELEGRAM_PROPOSAL_INCLUDE = {
   run: {
-    select: { dryRun: true, pipelineVersion: { select: { pipelineId: true, definition: true, pipeline: { select: { name: true } } } } },
+    select: { dryRun: true, pipelineVersion: { select: { pipelineId: true, definition: true, pipeline: { select: PIPELINE_SHOWN } } } },
   },
   step: { select: { type: true } },
 } satisfies Prisma.ProposalInclude;
@@ -48,7 +49,7 @@ export function forTelegram(proposal: ProposalForBot, senders?: ReadonlyMap<stri
   const definition = proposal.run.pipelineVersion.definition as unknown as CompiledDefinition;
   return {
     proposalId: proposal.proposalId,
-    pipeline: proposal.run.pipelineVersion.pipeline.name,
+    pipeline: shownPipeline(proposal.run.pipelineVersion.pipeline),
     gate: proposal.step.type === "gate.review" ? "gate.review" : "gate.act",
     stepType: definition.steps.find((s) => s.id === proposal.stepKey)?.type ?? proposal.stepKey,
     target: proposal.target,
@@ -114,7 +115,7 @@ export class TelegramNotices {
       }
       const yes = group.filter((p) => approved.has(p.proposalId)).length;
       const outcome = [yes && `✅ ${yes} approved`, group.length - yes && `✖ ${group.length - yes} rejected`].filter(Boolean).join(", ");
-      const pipeline = group[0].run.pipelineVersion.pipeline.name;
+      const pipeline = shownPipeline(group[0].run.pipelineVersion.pipeline);
       await editTelegramMessage(
         this.config,
         messageId,

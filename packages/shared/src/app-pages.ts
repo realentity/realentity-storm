@@ -17,9 +17,11 @@ import {
   type ListPage,
   type PageControl,
   type PageSource,
+  type Stages,
   type ViewPage,
 } from "./app";
 import { filterMatch, kindOfField, type FilterValue, type SourceView } from "./app-sources";
+import { titleFromAcronym } from "./storm-signature";
 import { type ViewChart, type ViewFormat, type ViewIcon, type ViewRow } from "./view";
 
 /**
@@ -55,6 +57,8 @@ export interface PageColumn {
   control?: "chips";
   /** A date shown with a badge when it is near (M33). */
   due?: { days: number; unless?: Record<string, string | boolean | string[]> };
+  /** M74-T4b2: the stage's field: each state's title, shown for it. */
+  titles?: Record<string, string>;
 }
 
 /** A group's total (M33: only of the entities as `when` says). */
@@ -120,7 +124,15 @@ export interface PageRelated {
    * M56: rows in groups by this field: an enum's values, or a ref's entities (of `ref`; the ones whose `match` is the
    * page's entity when it is `by`), each group with its Add.
    */
-  group: { field: string; label: string; values: string[] | null; ref: string | null; match: string | null } | null;
+  group: {
+    field: string;
+    label: string;
+    values: string[] | null;
+    ref: string | null;
+    match: string | null;
+    /** M74-T4b2: by the stage: each state's title. */
+    titles?: Record<string, string>;
+  } | null;
 }
 
 /** A type's stage (M32), for its pages. */
@@ -128,10 +140,14 @@ export interface PageStages {
   field: string;
   label: string;
   states: string[];
+  /** M74-T4b2: each state's title, what people read: its stage's `titles`, else made from its acronym. */
+  titles: Record<string, string>;
 }
 
 export interface ResolvedListPage {
   type: string;
+  /** M74-T4c: the type's title, what people read for it ("New Bill", "Delete this Bill?"); `type` is its acronym. */
+  typeTitle: string;
   /** A type of mine (M32): pipelines never write it. */
   mine: boolean;
   /** The form that adds one by hand (M32: a type of mine's; M45: a list with `add`); null: added only by pipelines. */
@@ -152,12 +168,14 @@ export interface ResolvedListPage {
   group: { by: PageColumn; period: "month" | "year" | null; totals: PageTotal[] } | null;
   removed: boolean;
   /** Each row's stage moves of mine (M33): from a state, where to. */
-  moves: { field: string; to: Record<string, string[]> } | null;
+  moves: { field: string; to: Record<string, string[]>; titles: Record<string, string> } | null;
   chart: { history: string; label: string; stepped: boolean } | null;
 }
 
 export interface ResolvedViewPage {
   type: string;
+  /** M74-T4c: the type's title, what people read for it ("New Bill", "Delete this Bill?"); `type` is its acronym. */
+  typeTitle: string;
   mine: boolean;
   /** M45: deleted by hand (a type of mine, or one added by hand). */
   remove: boolean;
@@ -172,18 +190,23 @@ export interface ResolvedViewPage {
   related: PageRelated[];
 }
 
-/** "salaryCurrency" → "Salary currency"; @firstSeen → "First seen". */
+/** M74-T4b2: a type's title, what people read: its `title`, else made from its acronym ("job_offer": "Job offer"). */
+export function typeTitle(type: Pick<DataType, "title">, acronym: string): string {
+  return type.title ?? titleFromAcronym(acronym);
+}
+
+/** M74-T4b2: each state's title: its stage's `titles`, else made from its acronym ("in_review": "In review"). */
+export function stateTitles(stages: Pick<Stages, "states" | "titles">): Record<string, string> {
+  return Object.fromEntries(stages.states.map((state) => [state, stages.titles?.[state] ?? titleFromAcronym(state)]));
+}
+
+/** "salary_currency" → "Salary currency"; @firstSeen → "First seen". */
 export function fieldLabel(type: DataType, field: string): string {
   if (field === "@firstSeen") return "First seen";
   if (field === "@lastSeen") return "Last seen";
   const label = type.fields[field]?.label;
   if (label) return label;
-  const last = field.split(".").at(-1)!;
-  const words = last
-    .replace(/([a-z])([A-Z])/g, "$1 $2")
-    .replace(/[_-]+/g, " ")
-    .toLowerCase();
-  return words.charAt(0).toUpperCase() + words.slice(1);
+  return titleFromAcronym(field.split(".").at(-1)!);
 }
 
 function column(type: DataType, field: string, label?: string): PageColumn {
@@ -194,12 +217,13 @@ function column(type: DataType, field: string, label?: string): PageColumn {
     label: label ?? fieldLabel(type, field),
     as: field.startsWith("@") ? "date" : FORMAT[kind],
     ...(currency ? { currency } : {}),
+    ...(type.stages?.field === field ? { titles: stateTitles(type.stages) } : {}),
   };
 }
 
 /** A type's name and address fields: its title (else its key), and its first url field. */
 function naming(type: DataType): { title: string; link: string | null } {
-  return { title: type.title ?? type.key, link: Object.entries(type.fields).find(([, f]) => f.type === "url")?.[0] ?? null };
+  return { title: type.titleField ?? type.key, link: Object.entries(type.fields).find(([, f]) => f.type === "url")?.[0] ?? null };
 }
 
 /**
@@ -240,10 +264,11 @@ export function listPageOf(app: AppDefinition, typeName: string): ResolvedListPa
   const menu = page?.menu;
   return {
     type: typeName,
+    typeTitle: typeTitle(type, typeName),
     mine: type.mine,
     create: addedByHand(app, typeName) ? formFields(app, type, addFieldNames(type, app.pages.find((p): p is FormPage => "form" in p && p.form === typeName))) : null,
     actions: page?.actions ?? [],
-    label: (menu && menu.label) || typeName,
+    label: (menu && menu.label) || typeTitle(type, typeName),
     icon: (menu && menu.icon) || app.icon,
     menu: menu !== false,
     title,
@@ -266,7 +291,11 @@ export function listPageOf(app: AppDefinition, typeName: string): ResolvedListPa
     chart: page?.chart ? { history: page.chart.history, label: page.chart.label ?? "Over time", stepped: page.chart.stepped } : null,
     moves:
       page?.moves && type.stages
-        ? { field: type.stages.field, to: Object.fromEntries(type.stages.states.map((from) => [from, movesFrom(type.stages!, from, "me")])) }
+        ? {
+            field: type.stages.field,
+            to: Object.fromEntries(type.stages.states.map((from) => [from, movesFrom(type.stages!, from, "me")])),
+            titles: stateTitles(type.stages),
+          }
         : null,
   };
 }
@@ -281,7 +310,9 @@ function pageFilter(type: DataType, field: string, control?: PageControl): PageF
   const match = filterMatch(kind);
   const drawn = { control: control?.control ?? filterControlsOf(kind)[0], multiple: control?.multiple ?? false, source: control?.source ?? null, caseless: caselessFields(type).has(field) };
   let values: { value: string; label: string }[] = [];
-  if (f?.type === "enum") values = (f.values ?? []).map((value) => ({ value, label: value }));
+  // M74-T4b2: the stage's states by their titles; an enum's other values are data, shown as they are.
+  const titles = type.stages?.field === field ? stateTitles(type.stages) : {};
+  if (f?.type === "enum") values = (f.values ?? []).map((value) => ({ value, label: titles[value] ?? value }));
   else if (kind === "yesno")
     values = [
       { value: "true", label: "Yes" },
@@ -323,6 +354,7 @@ function relatedGroup(type: DataType, field: string, by: string): PageRelated["g
     values: f?.type === "enum" ? (f.values ?? []) : null,
     ref: f?.type === "ref" ? (f.to ?? null) : null,
     match: f?.type === "ref" && f.match === by ? by : null,
+    ...(type.stages?.field === field ? { titles: stateTitles(type.stages) } : {}),
   };
 }
 
@@ -336,9 +368,12 @@ export function viewPageOf(app: AppDefinition, typeName: string): ResolvedViewPa
   const form = app.pages.find((p): p is FormPage => "form" in p && p.form === typeName);
   return {
     type: typeName,
+    typeTitle: typeTitle(type, typeName),
     mine: type.mine,
     remove: addedByHand(app, typeName),
-    stages: type.stages ? { field: type.stages.field, label: fieldLabel(type, type.stages.field), states: type.stages.states } : null,
+    stages: type.stages
+      ? { field: type.stages.field, label: fieldLabel(type, type.stages.field), states: type.stages.states, titles: stateTitles(type.stages) }
+      : null,
     form: formFields(app, type, formFieldNames(type, form)),
     actions: page?.actions ?? [],
     ...naming(type),

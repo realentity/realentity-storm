@@ -6,7 +6,8 @@ import { type CompiledDefinition } from "./pipeline";
  * since it inserts them again) and without empty defaults. Versions keep the compiled form only.
  */
 export function definitionToSource(definition: CompiledDefinition): string {
-  const authored: Record<string, unknown> = { name: definition.name };
+  const authored: Record<string, unknown> = { title: definition.title };
+  if (definition.acronym) authored.acronym = definition.acronym;
   if (definition.description) authored.description = definition.description;
   if (definition.app) authored.app = definition.app;
   if (definition.trigger !== "manual") authored.trigger = definition.trigger;

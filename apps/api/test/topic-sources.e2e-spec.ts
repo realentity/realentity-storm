@@ -142,9 +142,24 @@ describe("topic sources", () => {
       ["acme/orion", "a1b2c3d", 1],
       ["acme/orion-private", null, 0],
     ]);
+    // M74-T9e: another user's passage under it (never so) is not the user's to delete.
+    const other = await db.client.user.create({ data: { email: `other-${Date.now()}@storm.test` } });
+    await db.client.topicPassage.create({
+      data: {
+        userId: other.userId,
+        topicId,
+        topicSourceId: source.topicSourceId,
+        path: "docs/adr/0002.md",
+        ref: "a1b2c3d4e5",
+        refDate: new Date(),
+        ordinal: 0,
+        text: "Theirs.",
+      },
+    });
     const rebuilt = (await agent.post(`/api/topic-sources/${source.topicSourceId}/rebuild`).expect(200)).body as TopicSourceView;
     expect(rebuilt).toMatchObject({ cursor: null, readAt: null, passages: 0 });
-    expect(await db.client.topicPassage.count()).toBe(0);
+    expect((await db.client.topicPassage.findMany()).map((p) => p.text)).toEqual(["Theirs."]);
+    await db.client.user.delete({ where: { userId: other.userId } });
 
     await agent.delete(`/api/topic-sources/${source.topicSourceId}`).expect(204);
     expect(((await agent.get(`/api/topics/${topicId}/sources`).expect(200)).body as TopicSourceView[]).map((s) => s.location)).toEqual([
@@ -157,8 +172,9 @@ describe("topic sources", () => {
     const { topicId } = (await agent.post("/api/topics").send({ name: "Acme" }).expect(201)).body as TopicView;
     const add = (body: Record<string, unknown>) =>
       agent.post(`/api/topics/${topicId}/sources`).send({ kind: "MAILBOX", location: "", ...body });
-    await add({}).expect(400);
-    await add({ emailAccountId: "6f1c2b3a-0d4e-4f5a-8b6c-7d8e9f0a1b2c" }).expect(400);
+    // None chosen is refused by the request's schema; one that isn't the user's, by the service.
+    expect((await add({}).expect(400)).body).toMatchObject({ message: "Validation failed" });
+    expect((await add({ emailAccountId: "6f1c2b3a-0d4e-4f5a-8b6c-7d8e9f0a1b2c" }).expect(400)).body).toMatchObject({ message: "No such email account" });
     const account = (
       await agent
         .post("/api/email-accounts")

@@ -5,7 +5,7 @@ import { factKey } from "@realentity/storm-shared";
 import { defaultCatalog, type AgentAction, type FormFile } from "@realentity/storm-steps";
 import { TestEnvironment } from "@realentity/storm-testing";
 import { createHash } from "node:crypto";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { ArtifactStore } from "../src/browser/artifact-store";
@@ -22,6 +22,7 @@ import { CredentialVault } from "../src/secrets/credential-vault";
 import { BrowserAgentStep, BrowserSubmitStep } from "../src/steps/agent-steps";
 import { startFixtureSites, type FixtureSites } from "./support/fixture-sites";
 import { click, ref, ScriptedChat, type, type Move } from "./support/scripted-chat";
+import { storeDocument } from "./support/documents";
 import { createVersion } from "./support/test-steps";
 
 jest.setTimeout(60_000);
@@ -35,7 +36,7 @@ const FILL: Move[] = [
   (page) => [type(/Full name/, "Ana Petrova")(page) as never, type(/Email/, "ana@storm.test")(page) as never],
   click("combobox", /Where are you based/),
   click("option", /^Sofia$/),
-  (page) => ({ name: "attach", input: { ref: ref(page, "file", /Upload CV/), document: "cv-main" } }),
+  (page) => ({ name: "attach", input: { ref: ref(page, "file", /Upload CV/), document: "cv_main" } }),
   (page) => ({ name: "check", input: { ref: ref(page, "checkbox", /processing of my data/), checked: true } }),
 ];
 const READY: Move = (page) => ({ name: "finish", input: { outcome: "ready", submit: ref(page, "button", /Submit application/), answer: "Filled the form" } });
@@ -83,11 +84,7 @@ describe("browser agent", () => {
 
   beforeEach(async () => {
     await db.client.userSetting.upsert({ where: { userId }, create: { userId, profile: PROFILE }, update: { profile: PROFILE } });
-    const row = await db.client.document.create({
-      data: { userId, name: "cv-main", filename: "Ana Petrova CV.pdf", mime: "application/pdf", size: CV.length, sha256: sha(CV), path: "pending" },
-    });
-    await writeFile(join(documentsDir, `${row.documentId}.pdf`), CV);
-    await db.client.document.update({ where: { documentId: row.documentId }, data: { path: `${row.documentId}.pdf` } });
+    await storeDocument(db.client, userId, documentsDir, "cv_main", "Ana Petrova CV.pdf", CV);
   });
 
   afterEach(async () => {
@@ -110,7 +107,7 @@ describe("browser agent", () => {
 
   const sha = (content: Buffer) => createHash("sha256").update(content).digest("hex");
   const posting = () => sites.url("careers", "/jobs/3");
-  const PIPELINE = (maxActions = 15, policy = "careers.localhost") => `name: Agent apply
+  const PIPELINE = (maxActions = 15, policy = "careers.localhost") => `title: Agent apply
 policy: { allowedDomains: [${policy}] }
 steps:
   - id: agent
@@ -118,7 +115,7 @@ steps:
     with:
       url: "${posting()}"
       goal: Find the application form and fill it from my profile
-      documents: [cv-main]
+      documents: [cv_main]
       maxActions: ${maxActions}
   - id: send
     type: browser.submit
@@ -173,11 +170,11 @@ steps:
       ["type", "Email", "ana@storm.test"],
       ["click", "Where are you based?", null],
       ["click", "Sofia", null],
-      ["attach", "Upload CV", "cv-main"],
+      ["attach", "Upload CV", "cv_main"],
       ["check", "I agree to the processing of my data for this application", true],
     ]);
-    const cv = await db.client.document.findFirstOrThrow({ where: { name: "cv-main" } });
-    expect(output.files).toEqual([{ key: "#cvFile", document: "cv-main", documentId: cv.documentId, sha256: sha(CV), filename: "Ana Petrova CV.pdf" }]);
+    const cv = await db.client.documentFile.findFirstOrThrow({ where: { replacedAt: null, document: { acronym: "cv_main" } } });
+    expect(output.files).toEqual([{ key: "#cvFile", document: "cv_main", documentFileId: cv.documentFileId, sha256: sha(CV), filename: "Ana Petrova CV.pdf" }]);
     expect(output.submit).toEqual({ css: expect.any(String) as unknown, role: "button", name: "Submit application" });
     expect(output.notes).toBe('A check that you\'re a person ("3 + 4 ="): you answer it in the live view before it is sent.');
 
@@ -186,7 +183,7 @@ steps:
     expect(chat.results().some((r) => r.includes("tried to send what you typed"))).toBe(true);
     // The model saw the profile and the documents it may attach; the Sonnet default; the Application prepared.
     expect(JSON.stringify(chat.requests[0].messages[0])).toContain(PROFILE);
-    expect(JSON.stringify(chat.requests[0].messages[0])).toContain("<documents>cv-main</documents>");
+    expect(JSON.stringify(chat.requests[0].messages[0])).toContain("<documents>cv_main</documents>");
     expect(chat.requests[0].choice.model).toBe("claude-sonnet-5-5");
     expect(chat.requests[0].tools.map((t) => t.name)).toEqual(["navigate", "click", "type", "select", "check", "attach", "read", "screenshot", "ask", "finish"]);
 
@@ -290,7 +287,7 @@ steps:
     ]);
     const { runId } = await run(PIPELINE());
     expect(chat.results()[1]).toMatch(/^"~\/\.ssh\/id_rsa" is not one of the documents you may attach/);
-    expect(((await agentStep(runId)).output as { files: FormFile[] }).files.map((f) => f.document)).toEqual(["cv-main"]);
+    expect(((await agentStep(runId)).output as { files: FormFile[] }).files.map((f) => f.document)).toEqual(["cv_main"]);
 
     // An approved payload whose attach names a file it wasn't given is refused before anything goes.
     const proposal = await db.client.proposal.findFirstOrThrow({ where: { runId } });

@@ -22,7 +22,8 @@ type Action =
 interface AttachedFile {
   key: string;
   document: string;
-  documentId: string;
+  /** M74-T6b2: the exact file approved. */
+  documentFileId: string;
   filename: string;
 }
 interface AgentPayload {
@@ -167,7 +168,7 @@ function AttachLine({ name, file }: { name: string; file: AttachedFile | undefin
         Attach <strong>{file?.filename ?? "(not an approved file: it will stop)"}</strong> to <strong>{name}</strong>
       </span>
       {file && (
-        <a className="btn btn-icon btn-sm" href={api.documents.fileUrl(file.documentId)} title={`Download ${file.filename}`}>
+        <a className="btn btn-icon btn-sm" href={api.documents.fileUrl(file.documentFileId)} title={`Download ${file.filename}`}>
           <IconDownload size={14} />
         </a>
       )}

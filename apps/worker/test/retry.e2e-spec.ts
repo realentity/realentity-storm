@@ -7,7 +7,7 @@ import { ExecutorRegistry } from "../src/runner/step-executor";
 import { catalog, Counting, createVersion } from "./support/test-steps";
 
 const PIPELINE = `
-name: Retry
+title: Retry
 policy: { allowedRecipients: [ana@acme.test] }
 steps:
   - id: draft

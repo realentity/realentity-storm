@@ -1,12 +1,20 @@
-/** A document name: lowercase letters, digits, ".", "_" and "-", e.g. "cv-main". */
-export const DOCUMENT_NAME_PATTERN = /^[a-z0-9][a-z0-9._-]{0,63}$/;
-
-export interface DocumentView {
-  documentId: string;
-  name: string;
+/** A file of a document (M74-T6b2): what an approved payload names, by its id and SHA-256. */
+export interface DocumentFileView {
+  documentFileId: string;
   filename: string;
   mime: string;
   size: number;
   sha256: string;
   dateCreated: string;
+}
+
+/**
+ * A stored document (M10). M74-T6b2: its identity: a pipeline names it by its acronym (never changed), people by its
+ * title; its current file, or null when removed.
+ */
+export interface DocumentView {
+  documentId: string;
+  acronym: string;
+  title: string;
+  file: DocumentFileView | null;
 }

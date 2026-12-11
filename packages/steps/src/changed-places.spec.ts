@@ -3,7 +3,7 @@ import { applyEdits, type PartEdit } from "./edits";
 import { parse, stringify } from "yaml";
 
 const APP = {
-  name: "Papers",
+  title: "Papers",
   types: {
     Receipt: {
       key: "id",
@@ -17,7 +17,7 @@ const APP = {
   ],
 };
 const PIPELINE = {
-  name: "Read papers",
+  title: "Read papers",
   trigger: { schedule: "0 7 * * *" },
   steps: [
     { id: "fetch", type: "email.fetch", with: { sinceDays: 7 } },
@@ -37,8 +37,8 @@ const beyond = (before: unknown, after: unknown, ...allowed: string[]) => beyond
 // M72-T6
 describe("the places a change touches", () => {
   it("none for the same part, whatever the order of its keys", () => {
-    const { name, ...rest } = APP;
-    expect(changedPlaces(APP, { ...rest, name })).toEqual([]);
+    const { title, ...rest } = APP;
+    expect(changedPlaces(APP, { ...rest, title })).toEqual([]);
     expect(changedPlaces(PIPELINE, structuredClone(PIPELINE))).toEqual([]);
   });
 

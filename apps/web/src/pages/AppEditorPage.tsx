@@ -23,9 +23,10 @@ import { BuilderMarksBanner, EditorChat } from "../components/EditorChat";
 import { PagesDesigner } from "../components/PagesDesigner";
 import { ReferenceQuestions } from "../components/ReferenceQuestions";
 import { PipelinePick, type PipelinePicks } from "../components/PipelinePick";
-import { RenameNote } from "../components/RenameNote";
+import { pipelineChoice } from "../lib/pipeline-choice";
 import { appMarks, type BuilderMarks } from "../lib/builder-marks";
 import { focusOf } from "../lib/focus";
+import { savedParts } from "../lib/saved-parts";
 import { StagesDesigner } from "../components/StagesDesigner";
 import { AppProperties, TypesDesigner, type DesignerEdit } from "../components/TypesDesigner";
 import { ErrorAlert, Loading, Modal, PageHeader } from "../components/ui";
@@ -61,6 +62,9 @@ export function AppEditorPage() {
   // M72-T2: an App's draft opened here (?draft=): its latest version, what is kept in it, Save all saving it whole.
   const draftId = useSearchParams()[0].get("draft");
   const draft = useLoad(() => (draftId ? api.appDrafts.get(draftId) : Promise.resolve(null)), [draftId]);
+  // M74-T4c: the App as saved, whose parts keep their acronyms (a draft's, its App's; a new App has none).
+  const draftOf = draft.data?.appId ?? null;
+  const savedOfDraft = useLoad(() => (draftOf ? api.apps.get(draftOf) : Promise.resolve(null)), [draftOf]);
   const [kept, setKept] = useState<string | null>(null);
   const [asked, setAsked] = useState<{ conflict: AppDraftConflictView; answers: SaveAnswers } | null>(null);
   const [source, setSource] = useState<string | null>(null);
@@ -119,7 +123,7 @@ export function AppEditorPage() {
       toast.error(e instanceof Error ? e.message : String(e));
     }
   };
-  const entities = Object.fromEntries((existing.data?.types ?? []).map((t) => [t.name, t.entities]));
+  const saved = savedParts((draftId ? savedOfDraft.data : existing.data)?.definition);
 
   const save = async (answers: SaveAnswers = {}, bindings = bindingsFor(picked, null)) => {
     setAsking(null);
@@ -185,7 +189,7 @@ export function AppEditorPage() {
             ? `Draft: ${draft.data.name}${source === kept ? "" : ", changed here"}`
             : existing.data
               ? `Design: next is v${(existing.data.version ?? 0) + 1}`
-              : `New App: ${app.name ?? "…"}`
+              : `New App: ${app.title ?? "…"}`
         }
         actions={
           <div className="btn-list">
@@ -320,12 +324,12 @@ export function AppEditorPage() {
                   onLine={showLine}
                   onEdit={edit}
                   editable={editable}
-                  entities={entities}
+                  saved={saved}
                   marked={marks?.marked}
                 />
               </div>
             )}
-            {tab === "stages" && <StagesDesigner app={app} issues={onTab("stages")} onLine={showLine} onEdit={edit} editable={editable} />}
+            {tab === "stages" && <StagesDesigner app={app} issues={onTab("stages")} onLine={showLine} onEdit={edit} editable={editable} saved={saved} />}
             {tab === "pages" && (
               <PagesDesigner
                 source={source}
@@ -348,7 +352,7 @@ export function AppEditorPage() {
             <ButtonsCard
               runs={buttonRunsOf(source)}
               picks={{
-                pipelines: (pipelines.data ?? []).filter((p) => p.currentVersion !== null).map((p) => ({ id: p.pipelineId, name: p.name })),
+                pipelines: (pipelines.data ?? []).filter((p) => p.currentVersion !== null).map((p) => pipelineChoice(p, appId ?? null)),
                 bound: { ...check.result?.buttons, ...picked.pipelines },
                 onPick: (name, id) => setPicked((p) => ({ ...p, pipelines: { ...p.pipelines, [name]: id } })),
               }}
@@ -516,7 +520,6 @@ function CheckCard({ check, isNew }: { check: ReturnType<typeof useCheck>; isNew
             ))}
           </div>
         )}
-        {view?.renamed && <RenameNote renamed={view.renamed} what="pipeline" />}
         {view && view.usedBy.length > 0 && (
           <div data-testid="used-by">
             <div className="fw-bold mb-1">Other Apps read it</div>

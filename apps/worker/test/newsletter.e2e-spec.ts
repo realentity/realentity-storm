@@ -1,6 +1,6 @@
 import { payloadHash } from "@realentity/storm-crypto";
 import { createPrismaConnection, type Prisma, type PrismaConnection } from "@realentity/storm-db";
-import { entityItem, readAppSource } from "@realentity/storm-shared";
+import { acronymFromTitle, entityItem, readAppSource } from "@realentity/storm-shared";
 import { exampleYaml } from "@realentity/storm-shared/example-files";
 import { defaultCatalog, PipelineCompiler } from "@realentity/storm-steps";
 import { TestEnvironment } from "@realentity/storm-testing";
@@ -10,6 +10,7 @@ import { DedupeStep, SaveStep } from "../src/steps/data-steps";
 import { ReadStep } from "../src/steps/entity-steps";
 import { MapStep } from "../src/steps/map-alert-steps";
 import { bindSlots, Counting, createVersion } from "./support/test-steps";
+import { createRow, keepTypes, readItems, saveRow, typeIdOf } from "./support/type-ids";
 
 jest.setTimeout(60_000);
 
@@ -55,19 +56,20 @@ describe("examples/apps/newsletter.yaml", () => {
   });
 
   beforeEach(async () => {
-    const app = await db.client.app.create({ data: { userId, name: "Newsletter" } });
+    const app = await db.client.app.create({ data: { userId, name: "Newsletter", acronym: acronymFromTitle("Newsletter")! } });
     const version = await db.client.appVersion.create({ data: { appId: app.appId, version: 1, definition: {}, source: appSource } });
     await db.client.app.update({ where: { appId: app.appId }, data: { currentVersionId: version.appVersionId } });
+    await keepTypes(db.client, app.appId);
     appId = app.appId;
     for (const [email, name] of [["ana@mail.example", "Ana"], ["bo@mail.example", "Bo"], ["cy@mail.example", "Cy"]]) {
-      await db.client.dataEntity.create({ data: { appId, type: "Subscriber", key: email, value: { email }, mine: { name } } });
+      await saveRow(db.client, appId, "subscriber", { key: email, value: { email }, mine: { name } });
     }
     for (const [url, name, paused] of [
       ["https://github.blog/feed/", "GitHub blog", false],
       ["https://broken.example/feed", "Broken", false],
       ["https://quiet.example/feed", "Quiet", true],
     ] as const) {
-      await db.client.dataEntity.create({ data: { appId, type: "Feed", key: url, value: { url }, mine: { name, paused } } });
+      await saveRow(db.client, appId, "feed", { key: url, value: { url }, mine: { name, paused } });
     }
     fetched = [];
     inbox = [
@@ -122,7 +124,7 @@ describe("examples/apps/newsletter.yaml", () => {
 
   const rows = async (type: string) =>
     Object.fromEntries(
-      (await db.client.dataEntity.findMany({ where: { appId, type }, orderBy: { key: "asc" } })).map((r) => [r.key, { stage: r.stage, ...entityItem(r.value, r.mine) }]),
+      (await readItems(db.client, appId, type)).map((r) => [r.key, { stage: r.stage, ...entityItem(r.value, r.mine) }]),
     );
   const start = async (pipeline: string) => {
     const versionId = await createVersion(db.client, userId, exampleYaml(`${pipeline}.yaml`), compiler, { app: definition });
@@ -145,35 +147,35 @@ describe("examples/apps/newsletter.yaml", () => {
       }
     }
   };
-  const link = (url: string, title: string, note?: string) =>
-    db.client.dataEntity.create({
-      data: { appId, type: "Link", key: url, value: { url, title, source: "email", found: hoursAgo(10) }, mine: note ? { note } : {}, stage: "new" },
+  const link = async (url: string, title: string, note?: string) =>
+    createRow(db.client, {
+      data: { appId, typeId: await typeIdOf(db.client, appId, "link"), key: url, value: { url, title, source: "email", found: hoursAgo(10) }, mine: note ? { note } : {}, stage: "new" },
     });
 
   it("collects the links you forward with #link and the feeds' items of the week; a reply saying unsubscribe is kept; nothing twice", async () => {
-    await decide(await start("collect-links"));
-    expect(await rows("Link")).toEqual({
+    await decide(await start("collect_links"));
+    expect(await rows("link")).toEqual({
       "https://blog.example/queues": expect.objectContaining({ stage: "new", title: "A good read on queues", source: "email" }) as unknown,
       "https://github.blog/radar": expect.objectContaining({ stage: "new", title: "Release radar", source: "github.blog" }) as unknown,
     });
-    expect(Object.keys(await rows("Unsubscribed"))).toEqual(["bo@mail.example"]);
+    expect(Object.keys(await rows("unsubscribed"))).toEqual(["bo@mail.example"]);
     // M59-T6: your Feeds, not the paused one, each read on its own host (you typed it): no allowedDomains needed.
     expect(fetched).toEqual([
       { url: "https://broken.example/feed", ownHost: true },
       { url: "https://github.blog/feed/", ownHost: true },
     ]);
 
-    await decide(await start("collect-links"));
-    expect(Object.keys(await rows("Link"))).toHaveLength(2);
+    await decide(await start("collect_links"));
+    expect(Object.keys(await rows("link"))).toHaveLength(2);
   });
 
   it("the links you pick written up with your notes, one email to each subscriber but the unsubscribed; sent, the Issue and Links move on", async () => {
     await link("https://blog.example/queues", "Queues", "The best intro to queues I've read.");
     await link("https://blog.example/caches", "Caches");
     await link("https://blog.example/meh", "Meh");
-    await db.client.dataEntity.create({ data: { appId, type: "Unsubscribed", key: "bo@mail.example", value: { email: "bo@mail.example" } } });
+    await saveRow(db.client, appId, "unsubscribed", { key: "bo@mail.example", value: { email: "bo@mail.example" } });
 
-    await decide(await start("newsletter-issue"), ["https://blog.example/queues", "https://blog.example/caches"]);
+    await decide(await start("newsletter_issue"), ["https://blog.example/queues", "https://blog.example/caches"]);
     expect(write.calls).toHaveLength(1);
     const context = write.calls[0].context as { newsletter: string; links: { url: string; note?: string }[] };
     expect(context.newsletter).toBe("Weekly links");
@@ -186,8 +188,8 @@ describe("examples/apps/newsletter.yaml", () => {
     expect(send.calls[0].body).toMatch(/^Hello Ana,\n\nTwo good reads/);
     expect(send.calls[0].body).toMatch(/To stop, reply to this email with the word unsubscribe\.$/);
 
-    expect(await rows("Issue")).toEqual({ [day]: expect.objectContaining({ stage: "sent", recipients: 2, links: 2, title: `Weekly links · ${day}` }) as unknown });
-    const links = await rows("Link");
+    expect(await rows("issue")).toEqual({ [day]: expect.objectContaining({ stage: "sent", recipients: 2, links: 2, title: `Weekly links · ${day}` }) as unknown });
+    const links = await rows("link");
     expect(links["https://blog.example/queues"]).toMatchObject({ stage: "used", issue: day, note: "The best intro to queues I've read." });
     expect(links["https://blog.example/caches"]).toMatchObject({ stage: "used", issue: day });
     expect(links["https://blog.example/meh"]).toMatchObject({ stage: "skipped" });
@@ -195,16 +197,16 @@ describe("examples/apps/newsletter.yaml", () => {
 
   it("every email turned down: nothing sent, the Issue stays drafted and the Links new", async () => {
     await link("https://blog.example/queues", "Queues");
-    await decide(await start("newsletter-issue"), ["https://blog.example/queues"], () => true);
+    await decide(await start("newsletter_issue"), ["https://blog.example/queues"], () => true);
     expect(send.calls).toEqual([]);
-    expect(Object.values(await rows("Issue"))).toEqual([expect.objectContaining({ stage: "drafted" })]);
-    expect(await rows("Link")).toMatchObject({ "https://blog.example/queues": { stage: "new" } });
+    expect(Object.values(await rows("issue"))).toEqual([expect.objectContaining({ stage: "drafted" })]);
+    expect(await rows("link")).toMatchObject({ "https://blog.example/queues": { stage: "new" } });
   });
 
   it("no new links: nothing written or sent", async () => {
-    await decide(await start("newsletter-issue"));
+    await decide(await start("newsletter_issue"));
     expect(write.calls).toEqual([]);
     expect(send.calls).toEqual([]);
-    expect(await rows("Issue")).toEqual({});
+    expect(await rows("issue")).toEqual({});
   });
 });

@@ -1,7 +1,7 @@
 import { expect, test } from "@playwright/test";
 import { createPipeline, unique } from "./support";
 
-const SLOW = (name: string) => `name: ${name}
+const SLOW = (name: string) => `title: ${name}
 steps:
 ${[1, 2, 3, 4, 5].map((n) => `  - id: wait${n}\n    type: test.wait\n    with: { ms: 1500 }`).join("\n")}
 `;

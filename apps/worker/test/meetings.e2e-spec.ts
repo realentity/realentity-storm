@@ -1,6 +1,6 @@
 import { payloadHash } from "@realentity/storm-crypto";
 import { createPrismaConnection, type Prisma, type PrismaConnection } from "@realentity/storm-db";
-import { entityItem, readAppSource } from "@realentity/storm-shared";
+import { acronymFromTitle, entityItem, readAppSource } from "@realentity/storm-shared";
 import { exampleYaml } from "@realentity/storm-shared/example-files";
 import { defaultCatalog, PipelineCompiler } from "@realentity/storm-steps";
 import { TestEnvironment } from "@realentity/storm-testing";
@@ -10,6 +10,7 @@ import { SaveStep } from "../src/steps/data-steps";
 import { ReadStep } from "../src/steps/entity-steps";
 import { MapStep } from "../src/steps/map-alert-steps";
 import { Counting, createVersion } from "./support/test-steps";
+import { createRow, keepTypes, tryReadItem, typeIdOf } from "./support/type-ids";
 
 jest.setTimeout(60_000);
 
@@ -53,9 +54,10 @@ describe("examples/apps/meetings.yaml", () => {
   });
 
   beforeEach(async () => {
-    const app = await db.client.app.create({ data: { userId, name: "Meetings" } });
+    const app = await db.client.app.create({ data: { userId, name: "Meetings", acronym: acronymFromTitle("Meetings")! } });
     const version = await db.client.appVersion.create({ data: { appId: app.appId, version: 1, definition: {}, source: appSource } });
     await db.client.app.update({ where: { appId: app.appId }, data: { currentVersionId: version.appVersionId } });
+    await keepTypes(db.client, app.appId);
     appId = app.appId;
     inbox = [];
     chosen = "2026-11-25T10:00:00+01:00";
@@ -104,12 +106,12 @@ describe("examples/apps/meetings.yaml", () => {
   });
 
   const meeting = async () => {
-    const row = await db.client.dataEntity.findUnique({ where: { appId_type_key: { appId, type: "Meeting", key: THREAD } } });
+    const row = await tryReadItem(db.client, appId, "meeting", THREAD);
     return row && { item: entityItem(row.value, row.mine), stage: row.stage };
   };
-  const proposedOne = () =>
-    db.client.dataEntity.create({
-      data: { appId, type: "Meeting", key: THREAD, value: { threadId: THREAD, subject: "Can we meet?", name: "Ana", email: "ana@client.example", proposedAt: "2026-11-18T09:00:00.000Z" }, stage: "proposed" },
+  const proposedOne = async () =>
+    createRow(db.client, {
+      data: { appId, typeId: await typeIdOf(db.client, appId, "meeting"), key: THREAD, value: { thread_id: THREAD, subject: "Can we meet?", name: "Ana", email: "ana@client.example", proposed_at: "2026-11-18T09:00:00.000Z" }, stage: "proposed" },
     });
   const finish = async (runId: string) => {
     const status = await runner.advance(runId);
@@ -165,7 +167,7 @@ describe("examples/apps/meetings.yaml", () => {
     expect(steps.create.calls).toHaveLength(1);
     expect(await meeting()).toMatchObject({
       stage: "booked",
-      item: { start: "2026-11-25T09:00:00.000Z", link: "https://calendar.example/ev-1", proposedAt: "2026-11-18T09:00:00.000Z", email: "ana@client.example" },
+      item: { start: "2026-11-25T09:00:00.000Z", link: "https://calendar.example/ev-1", proposed_at: "2026-11-18T09:00:00.000Z", email: "ana@client.example" },
     });
   });
 
@@ -187,13 +189,13 @@ describe("examples/apps/meetings.yaml", () => {
     };
     steps.awaiting = new Counting("email.awaiting", () => ({ threads: [thread(THREAD, "ana@client.example"), thread("<other@x.example>", "bo@x.example")] }));
     runner = new PipelineRunner(db.client, defaultCatalog(), new ExecutorRegistry([new ReadStep(db.client), new SaveStep(db.client), new MapStep(), ...Object.values(steps)]));
-    const runId = await start("meeting-nudge");
+    const runId = await start("meeting_nudge");
     expect(await runner.advance(runId)).toBe("WAITING_FOR_USER");
     expect(steps.awaiting.calls[0]).toMatchObject({ afterDays: 3, maxFollowUps: 1 });
     expect(steps.nudge.calls).toHaveLength(1);
     await approveAll(runId);
     await finish(runId);
     expect(steps.send.calls.map((c) => c.to)).toEqual(["ana@client.example"]);
-    expect(await meeting()).toMatchObject({ stage: "proposed", item: { proposedAt: "2026-11-18T09:00:00.000Z", nudgedAt: expect.any(String) as string } });
+    expect(await meeting()).toMatchObject({ stage: "proposed", item: { proposed_at: "2026-11-18T09:00:00.000Z", nudged_at: expect.any(String) as string } });
   });
 });

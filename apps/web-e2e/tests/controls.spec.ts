@@ -1,5 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
-import { createPipeline, openAppPage, startRun, unique } from "./support";
+import { acronymOf, createPipeline, openAppPage, startRun, unique } from "./support";
 
 /** The calendar of a list opened while it has no items, and what saves one for each of these days. */
 async function emptyCalendar(page: Page) {
@@ -7,18 +7,18 @@ async function emptyCalendar(page: Page) {
   const label = `Plans ${name.split(" ")[1]}`;
   const created = await page.request.post("/api/apps", {
     data: {
-      source: `name: ${name}
+      source: `title: ${name}
 types:
-  Plan:
+  plan:
     key: id
     fields:
       id: { type: text, required: true }
       due: { type: date }
 pages:
-  - list: Plan
+  - list: plan
     menu: { label: "${label}" }
     sources:
-      days: { from: Plan, distinct: due, by: day }
+      days: { from: plan, distinct: due, by: day }
     controls:
       - { control: calendar, source: days, filters: due }
 `,
@@ -28,13 +28,13 @@ pages:
   const save = async (...days: string[]) => {
     const pipeline = await createPipeline(
       page,
-      `name: ${unique("Plan reader")}
-app: ${name}
+      `title: ${unique("Plan reader")}
+app: ${acronymOf(name)}
 steps:
   - id: save
     type: data.save
     with:
-      type: Plan
+      type: plan
       items:
 ${days.map((day) => `        - { id: "${day}", due: "${day}" }\n`).join("")}`,
     );
@@ -85,12 +85,12 @@ test("a list filters by chips, a calendar day and buttons, and opens from its li
   const label = `Notes ${name.split(" ")[1]}`;
   const created = await page.request.post("/api/apps", {
     data: {
-      source: `name: ${name}
+      source: `title: ${name}
 icon: bookmark
 types:
-  Note:
+  note:
     key: id
-    title: title
+    titleField: title
     fields:
       id: { type: text, required: true }
       title: { type: text, required: true }
@@ -98,13 +98,13 @@ types:
       due: { type: date }
       kind: { type: enum, values: [idea, note] }
 pages:
-  - list: Note
+  - list: note
     menu: { label: "${label}" }
     columns: [title, { field: tags, control: chips }, due, kind]
     sort: title
     sources:
-      tags: { from: Note, distinct: tags }
-      days: { from: Note, distinct: due, by: day }
+      tags: { from: note, distinct: tags }
+      days: { from: note, distinct: due, by: day }
     controls:
       - { control: chips, source: tags, filters: tags, multiple: true }
       - { control: calendar, source: days, filters: due }
@@ -115,13 +115,13 @@ pages:
   expect(created.status(), await created.text()).toBe(201);
   const pipeline = await createPipeline(
     page,
-    `name: ${unique("Note reader")}
-app: ${name}
+    `title: ${unique("Note reader")}
+app: ${acronymOf(name)}
 steps:
   - id: save
     type: data.save
     with:
-      type: Note
+      type: note
       items:
         - { id: a, title: Alpha, tags: [home, work], due: "2026-11-10", kind: idea }
         - { id: b, title: Beta, tags: [Home], due: "2026-11-20", kind: note }
@@ -194,22 +194,22 @@ test("tags typed on the form are saved as a list; the list groups a task under e
   const name = unique("Chores");
   const created = await page.request.post("/api/apps", {
     data: {
-      source: `name: ${name}
+      source: `title: ${name}
 types:
-  Task:
+  task:
     key: id
-    title: title
+    titleField: title
     fields:
       id: { type: text, auto: true }
       title: { type: text, required: true }
       tag: { type: list, of: text }
 pages:
-  - list: Task
+  - list: task
     add: true
     columns: [title, { field: tag, control: chips }]
     group: { by: tag }
     sort: title
-  - form: Task
+  - form: task
     fields: [title, tag]
 `,
     },
@@ -217,7 +217,7 @@ pages:
   expect(created.status(), await created.text()).toBe(201);
   const appId = ((await created.json()) as { appId: string }).appId;
   const add = async (title: string, tags: string) => {
-    await page.goto(`/a/${appId}/Task`);
+    await page.goto(`/a/${appId}/task`);
     await page.getByTestId("add-entity").click();
     const form = page.getByTestId("add-form");
     await form.getByLabel("Title").fill(title);
@@ -230,7 +230,7 @@ pages:
   await add("Call the plumber", "home");
   await add("Read", "");
 
-  await page.goto(`/a/${appId}/Task`);
+  await page.goto(`/a/${appId}/task`);
   const groups = page.getByTestId("entity-group");
   await expect(groups).toHaveCount(3);
   await expect(groups.nth(0)).toHaveText(/errands\s*1/);

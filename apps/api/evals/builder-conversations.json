@@ -12,7 +12,7 @@
     "installed": { "file": "apps/tasks.yaml" },
     "about": true,
     "description": "Give tasks a priority too: low, normal or high.",
-    "changes": { "app": ["^Task\\.priority added"], "alsoFine": ["page of Task changed$", "^form of Task changed$"] }
+    "changes": { "app": ["^task\\.priority added"], "alsoFine": ["page of task changed$", "^form of task changed$"] }
   },
   {
     "name": "a pipeline of an App changed in place: only its time (M70-V2)",
@@ -29,7 +29,7 @@
     "about": true,
     "editor": { "find": "description: What you have to do, by due date, open until done", "replace": "description: My to-dos, by when they are due" },
     "description": "Also let me mark a task as important, yes or no.",
-    "changes": { "app": ["^Task\\.important added"], "alsoFine": ["page of Task changed$", "^form of Task changed$"] }
+    "changes": { "app": ["^task\\.important added"], "alsoFine": ["page of task changed$", "^form of task changed$"] }
   },
   {
     "name": "an App I have, looked up and added to instead of made again (M70-V3)",
@@ -37,5 +37,20 @@
     "installed": { "file": "apps/tasks.yaml", "without": ["From Telegram"] },
     "pipeline": "From Telegram",
     "description": "I'd like to add tasks from Telegram too: /task and then the task's title, any #word in it a tag. Reply 'Added' with the title."
+  },
+  {
+    "name": "a field a pipeline uses replaced: the new one added, the pipelines moved to it, the old one removed (M74-T7d)",
+    "file": null,
+    "installed": { "file": "apps/car.yaml" },
+    "about": true,
+    "description": "On car papers, replace the expires field with a new date field valid_until, still shown as Until. Move everything that uses expires to it, then remove expires. I haven't added any papers yet.",
+    "changes": {
+      "app": ["^paper\\.valid_until added", "^paper\\.expires removed"],
+      "alsoFine": ["page of paper changed$"],
+      "pipelines": {
+        "Paper in calendar": ["^trigger: ", "^step ahead: with\\.expression "],
+        "Papers due": ["^step (left: with\\.expression|soon: with\\.text|urgent: with\\.text|renewed: with\\.text) ", "^\\s"]
+      }
+    }
   }
 ]

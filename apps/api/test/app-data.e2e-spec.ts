@@ -1,4 +1,4 @@
-import { createPrismaConnection, lockAppShared, lockItems, type PrismaConnection } from "@realentity/storm-db";
+import { ANY_OWNER, appTypes, createPrismaConnection, lockAppShared, lockItems, type PrismaConnection } from "@realentity/storm-db";
 import { attachFiles, sweepFiles } from "@realentity/storm-files";
 import { JobQueue } from "@realentity/storm-queue";
 import { type AppCheckView, type AppDetailView, type AppSaveRefusal, type BundleCheckView, type FileRef } from "@realentity/storm-shared";
@@ -10,10 +10,11 @@ import { AppsService } from "../src/apps/apps.service";
 import { PrismaService } from "../src/database/prisma.service";
 import { holding, waiting } from "./support/holding";
 import { createTestApp, type TestApp } from "./support/test-app";
+import { readRows, saveItem, saveItems, storedOf, typeIdOf, updateItem } from "./support/type-ids";
 
-const BILLS = `name: Bills
+const BILLS = `title: Bills
 types:
-  Bill:
+  bill:
     key: id
     stages:
       field: status
@@ -28,9 +29,9 @@ types:
       scan: { type: file }
       token: { type: text, encrypted: true }
 pages:
-  - list: Bill
+  - list: bill
     add: true
-  - form: Bill
+  - form: bill
     fields: [vat, scan, token]
 `;
 const PDF = Buffer.from("%PDF-1.4\n% a receipt\n%%EOF\n");
@@ -74,13 +75,13 @@ describe("an App saved, and its data with it", () => {
   });
 
   const onDisk = async () => (await readdir(join(documentsDir, "app-files")).catch(() => [])).sort();
-  const item = (key: string, value: object = {}, more: object = {}) =>
-    db.client.dataEntity.create({ data: { appId, type: "Bill", key, value: { id: key, ...value }, ...more } });
-  const rows = (id = appId) => db.client.dataEntity.findMany({ where: { appId: id }, orderBy: { key: "asc" } });
+  const item = async (key: string, value: object = {}, more: object = {}) =>
+    saveItem(db.client, appId, "bill", { key, value: { id: key, ...value }, ...more });
+  const rows = (id = appId) => readRows(db.client, { where: { appId: id }, orderBy: { key: "asc" } });
   const files = () => db.client.appFile.findMany({ where: { appId }, orderBy: { dateCreated: "asc" } });
   const upload = async () =>
-    (await agent.post(`/api/apps/${appId}/files`).field("type", "Bill").field("field", "scan").attach("file", PDF, "scan.pdf").expect(201)).body as FileRef;
-  const setValues = (key: string, values: object) => agent.put(`/api/apps/${appId}/pages/Bill/${key}/values`).send({ values }).expect(200);
+    (await agent.post(`/api/apps/${appId}/files`).field("type", "bill").field("field", "scan").attach("file", PDF, "scan.pdf").expect(201)).body as FileRef;
+  const setValues = (key: string, values: object) => agent.put(`/api/apps/${appId}/pages/bill/${key}/values`).send({ values }).expect(200);
   const save = (source: string) => agent.put(`/api/apps/${appId}`).send({ source });
   /** All that a save could change, of every App, when an item was last seen too, and what is on disk. */
   const data = async () => ({
@@ -105,19 +106,19 @@ describe("an App saved, and its data with it", () => {
     await item("b", {}, { stage: "sent", stageDates: { sent: "2026-11-01T00:00:00.000Z" }, removedAt: new Date() });
     const scan = await upload();
     await setValues("b", { scan: scan.id, token: "secret" });
-    const other = ((await agent.post("/api/apps").send({ source: BILLS.replace("name: Bills", "name: Others") }).expect(201)).body as AppDetailView).appId;
-    await db.client.dataEntity.create({ data: { appId: other, type: "Bill", key: "a", value: { id: "a", vat: "1" } } });
+    const other = ((await agent.post("/api/apps").send({ source: BILLS.replace("title: Bills", "title: Others") }).expect(201)).body as AppDetailView).appId;
+    await saveItem(db.client, other, "bill", { key: "a", value: { id: "a", vat: "1" } });
     const told = jest.spyOn(JobQueue.prototype, "enqueueEvent");
 
     const has = "1 item has a value";
-    await refused(without(without(BILLS, "vat"), "scan"), [`Bill.vat can't be removed: ${has}`, `Bill.scan can't be removed: ${has}`]);
-    await refused(BILLS.replace("vat: { type: text }", "vat: { type: text, encrypted: true }"), [`Bill.vat can't change like this: ${has}. Add a new field instead`]);
-    await refused(BILLS.replace("{ type: text, encrypted: true }", "{ type: text }"), [`Bill.token can't change like this: ${has}. Add a new field instead`]);
-    await refused(BILLS.replace("  Bill:\n", "  Invoice:\n").replace("list: Bill", "list: Invoice").replace("form: Bill", "form: Invoice"), [
-      "Bill can't be removed: it has 2 items",
+    await refused(without(without(BILLS, "vat"), "scan"), [`bill.vat can't be removed: ${has}`, `bill.scan can't be removed: ${has}`]);
+    await refused(BILLS.replace("vat: { type: text }", "vat: { type: text, encrypted: true }"), [`bill.vat can't change like this: ${has}. Add a new field instead`]);
+    await refused(BILLS.replace("{ type: text, encrypted: true }", "{ type: text }"), [`bill.token can't change like this: ${has}. Add a new field instead`]);
+    await refused(BILLS.replace("  bill:\n", "  invoice:\n").replace("list: bill", "list: invoice").replace("form: bill", "form: invoice"), [
+      "bill can't be removed: it has 2 items",
     ]);
     await refused(BILLS.replace("[new, sent, paid]", "[new, paid]").replace("{ from: new, to: [sent] }", "{ from: new, to: [paid] }").replace("        - { from: sent, to: [paid] }\n", ""), [
-      "Bill stage sent can't be removed: 1 item is in it",
+      "bill stage sent can't be removed: 1 item is in it",
     ]);
     expect(told).not.toHaveBeenCalled();
   });
@@ -141,32 +142,34 @@ describe("an App saved, and its data with it", () => {
   it("a new nested field leaves what a pipeline saved where its holder would be", async () => {
     await item("a", { vat: "10", address: "1 Main Street" });
     const before = await data();
-    await refused(add(without(BILLS, "vat"), "address.city: { type: text }"), ["Bill.vat can't be removed: 1 item has a value"]);
+    await refused(add(without(BILLS, "vat"), "address.city: { type: text }"), ["bill.vat can't be removed: 1 item has a value"]);
     await save(add(BILLS, "address.city: { type: text }")).expect(200);
     expect(await data()).toEqual(before);
   });
 
-  it("a file field without a value may go: a file its item still names elsewhere stays, and can be read", async () => {
+  // M74-T5b1: a file is its field's (by id): the field removed, its files go, even one its item names elsewhere; the
+  // items stay as they were, and the bytes are swept from disk later.
+  it("a file field without a value may go, and its files with it; the items stay as they were", async () => {
     await item("a");
     const scan = await upload();
     await setValues("a", { scan: scan.id });
-    await db.client.dataEntity.updateMany({ where: { appId, key: "a" }, data: { value: { id: "a", copy: { ...scan } } } });
+    await updateItem(db.client, appId, "bill", "a", { value: { id: "a", copy: { ...scan } } });
     await setValues("a", { scan: null });
     const before = await data();
-    expect(before.disk).toEqual([`${scan.id}.pdf`]);
+    expect([before.files.length, before.disk]).toEqual([1, [`${scan.id}.pdf`]]);
     await save(without(BILLS, "scan")).expect(200);
-    expect(await data()).toEqual(before);
-    await agent.get(`/api/app-files/${scan.id}`).expect(200);
+    expect(await data()).toEqual({ ...before, files: [] });
+    await agent.get(`/api/app-files/${scan.id}`).expect(404);
   });
 
   it("an import is checked the same: a problem of its App, none of the file saved; a copy isn't about that data", async () => {
     await item("a", { vat: "1" });
-    const pipeline = "name: Add bills\napp: Bills\nsteps:\n  - id: save\n    type: data.save\n    with:\n      type: Bill\n      items:\n        - { id: x }\n";
+    const pipeline = "title: Add bills\napp: bills\nsteps:\n  - id: save\n    type: data.save\n    with:\n      type: bill\n      items:\n        - { id: x }\n";
     const text = `${without(BILLS, "vat")}---\n${pipeline}`;
     const [before, versions] = [await data(), await saved()];
     const check = async (mode: string) => (await agent.post("/api/bundles/check").send({ text, mode }).expect(201)).body as BundleCheckView;
     const update = await check("update");
-    expect([update.ok, update.items[0].errors]).toEqual([false, [{ path: "Bill.vat", message: "can't be removed: 1 item has a value" }]]);
+    expect([update.ok, update.items[0].errors]).toEqual([false, [{ path: "bill.vat", message: "can't be removed: 1 item has a value" }]]);
     await agent.post("/api/bundles").send({ text, mode: "update" }).expect(400);
     expect([await data(), await saved(), await db.client.pipeline.count()]).toEqual([before, versions, 0]);
 
@@ -176,24 +179,24 @@ describe("an App saved, and its data with it", () => {
     const apps = api.app.get(AppsService);
     const late = apps.save.bind(apps);
     jest.spyOn(apps, "save").mockImplementationOnce(async (...args) => {
-      await db.client.dataEntity.create({ data: { appId, type: "Bill", key: "b", value: { id: "b", vat: "2" } } });
+      await saveItem(db.client, appId, "bill", { key: "b", value: { id: "b", vat: "2" } });
       return late(...args);
     });
     const refusal = (await agent.post("/api/bundles").send({ text, mode: "update" }).expect(409)).body as AppSaveRefusal;
-    expect(refusal.errors).toEqual([{ path: "Bill.vat", message: "can't be removed: 1 item has a value" }]);
+    expect(refusal.errors).toEqual([{ path: "bill.vat", message: "can't be removed: 1 item has a value" }]);
     expect([await saved(), await db.client.pipeline.count()]).toEqual([versions, 0]);
 
     expect((await check("copy")).ok).toBe(true);
     await agent.post("/api/bundles").send({ text, mode: "copy" }).expect(201);
-    expect((await db.client.dataEntity.findMany()).map((e) => [e.appId, e.key])).toEqual([[appId, "b"]]);
+    expect((await readRows(db.client)).map((e) => [e.appId, e.key])).toEqual([[appId, "b"]]);
   });
 
   it("answers to the questions a save asked before are refused, not taken as a yes", async () => {
     await item("a", { vat: "1" });
     const before = await data();
     const source = without(BILLS, "vat");
-    const losses = ["Bill.vat removed: values of 1 item deleted permanently"];
-    for (const answers of [{ losses }, { choices: { "Bill.vat": null } }]) await agent.put(`/api/apps/${appId}`).send({ source, ...answers }).expect(400);
+    const losses = ["bill.vat removed: values of 1 item deleted permanently"];
+    for (const answers of [{ losses }, { choices: { "bill.vat": null } }]) await agent.put(`/api/apps/${appId}`).send({ source, ...answers }).expect(400);
     expect(await data()).toEqual(before);
   });
 
@@ -213,19 +216,20 @@ describe("an App saved, and its data with it", () => {
 
   it("every item is looked at, however many or large: in whole batches, and one larger than a batch by itself", async () => {
     const key = (i: number) => `k${String(i).padStart(4, "0")}`;
-    await db.client.dataEntity.createMany({ data: Array.from({ length: 1000 }, (_, i) => ({ appId, type: "Bill", key: key(i), value: { id: key(i) } })) });
+    await saveItems(db.client, appId, "bill", Array.from({ length: 1000 }, (_, i) => ({ key: key(i), value: { id: key(i) } })));
     await save(without(BILLS, "vat")).expect(200);
     await save(BILLS).expect(200);
 
-    const { id } = { id: (await rows())[999].dataEntityId };
-    await db.client.dataEntity.update({ where: { dataEntityId: id }, data: { value: { id: key(999), vat: "1" } } });
-    await refused(without(BILLS, "vat"), ["Bill.vat can't be removed: 1 item has a value"]);
-    await db.client.dataEntity.updateMany({ where: { appId, key: { lt: key(501) } }, data: { mine: { vat: "2" } } });
-    await refused(without(BILLS, "vat"), ["Bill.vat can't be removed: 502 items have a value"]);
+    await updateItem(db.client, appId, "bill", key(999), { value: { id: key(999), vat: "1" } });
+    await refused(without(BILLS, "vat"), ["bill.vat can't be removed: 1 item has a value"]);
+    // M74-T5b2: as stored, by the field's id.
+    const { mine, mineExtra } = await storedOf(db.client, appId, "bill", { mine: { vat: "2" } });
+    await db.client.dataEntity.updateMany({ where: { appId, key: { lt: key(501) } }, data: { mine, mineExtra } });
+    await refused(without(BILLS, "vat"), ["bill.vat can't be removed: 502 items have a value"]);
 
     await db.client.dataEntity.deleteMany();
     for (const [i, mb] of [1, 5, 2, 3].entries()) await item(key(i), { raw: "x".repeat(mb * 1_000_000), vat: i === 1 ? "" : "1" });
-    await refused(without(BILLS, "vat"), ["Bill.vat can't be removed: 3 items have a value"]);
+    await refused(without(BILLS, "vat"), ["bill.vat can't be removed: 3 items have a value"]);
   });
 
   describe("uploads no one has", () => {
@@ -236,16 +240,17 @@ describe("an App saved, and its data with it", () => {
       const [used, unused] = [await upload(), await upload()];
       await old(used.id);
       await old(unused.id);
+      const ids = await appTypes.ids(db.client, ANY_OWNER, { kind: "app", id: appId });
       const attaching = await holding(db.client, (tx) =>
-        attachFiles(tx, { appId, type: "Bill", key: "a" }, { scan: used.id }, ["scan"], () => {
+        attachFiles(tx, ANY_OWNER, { ids, type: "bill", key: "a" }, { scan: used.id }, ["scan"], () => {
           throw new Error("refused");
         }),
       );
-      await sweepFiles(db.client, documentsDir, appId);
+      await sweepFiles(db.client, ANY_OWNER, documentsDir, appId);
       await attaching.letGo();
       expect((await files()).map((f) => [f.appFileId, f.key])).toEqual([[used.id, "a"]]);
       expect(await onDisk()).toEqual([`${used.id}.pdf`]);
-      await sweepFiles(db.client, documentsDir, appId);
+      await sweepFiles(db.client, ANY_OWNER, documentsDir, appId);
       expect(await onDisk()).toEqual([`${used.id}.pdf`]);
     });
 
@@ -253,7 +258,7 @@ describe("an App saved, and its data with it", () => {
       const file = await upload();
       const taking = await holding(db.client, (tx) => tx.appFile.update({ where: { appFileId: file.id }, data: { key: "b" } }));
       await item("a");
-      const saving = agent.put(`/api/apps/${appId}/pages/Bill/a/values`).send({ values: { scan: file.id } }).then((r) => r);
+      const saving = agent.put(`/api/apps/${appId}/pages/bill/a/values`).send({ values: { scan: file.id } }).then((r) => r);
       await waiting(db.client);
       await taking.letGo();
       expect((await saving).status).toBe(400);
@@ -268,7 +273,7 @@ describe("an App saved, and its data with it", () => {
       await setValues("a", { scan: scan.id });
       const change = await holding(db.client, async (tx) => {
         await lockAppShared(tx, appId, 5_000);
-        await lockItems(tx, appId, ["Bill"], ["a"]);
+        await lockItems(tx, ANY_OWNER, [await typeIdOf(tx, appId, "bill")], ["a"]);
       });
       const deleting = agent.delete(`/api/apps/${appId}`).then((r) => r);
       await waiting(db.client);
@@ -279,7 +284,7 @@ describe("an App saved, and its data with it", () => {
     });
 
     it("a deletion that fails leaves the App, its files, and, uninstalled, its pipelines", async () => {
-      const pipeline = `name: Add bills\napp: Bills\nsteps:\n  - id: save\n    type: data.save\n    with:\n      type: Bill\n      items:\n        - { id: x }\n`;
+      const pipeline = `title: Add bills\napp: bills\nsteps:\n  - id: save\n    type: data.save\n    with:\n      type: bill\n      items:\n        - { id: x }\n`;
       await agent.post("/api/pipelines").send({ source: pipeline }).expect(201);
       await item("a");
       const scan = await upload();

@@ -3,23 +3,24 @@ import { type AppDetailView, type PipelineDetailView } from "@realentity/storm-s
 import { TestEnvironment } from "@realentity/storm-testing";
 import type request from "supertest";
 import { createTestApp, type TestApp } from "./support/test-app";
+import { saveRow } from "./support/type-ids";
 
-const APP = (buttons = false) => `name: Shelf
+const APP = (buttons = false) => `title: Shelf
 types:
-  Book:
+  book:
     key: isbn
     fields:
       isbn: { type: text, required: true }
       title: { type: text }
-${buttons ? "pages:\n  - list: Book\n    actions:\n      - { label: Fetch, run: Books in }\n" : ""}`;
+${buttons ? "pages:\n  - list: book\n    actions:\n      - { label: Fetch, run: books_in }\n" : ""}`;
 
-const SAVER = `name: Books in
-app: Shelf
+const SAVER = `title: Books in
+app: shelf
 steps:
   - id: save
     type: data.save
     with:
-      type: Book
+      type: book
       items:
         - { isbn: "978-0", title: Dune }
 `;
@@ -57,6 +58,13 @@ describe("deleting Apps and pipelines", () => {
       db.client.run.create({ data: { userId, pipelineVersionId: versionId, status, trigger: "manual" } });
     const done = await run("DONE");
     await db.client.step.create({ data: { runId: done.runId, stepKey: "save", type: "data.save", status: "DONE" } });
+    // M74-T9d: an example learned from it goes with it; one of another pipeline stays.
+    const example = (pipelineId: string | null) =>
+      db.client.$executeRaw`
+        INSERT INTO "Examples" ("exampleId", "userId", "stepType", "pipelineId", "context", "output")
+        VALUES (gen_random_uuid(), ${userId}::uuid, 'email.draftReply', ${pipelineId}::uuid, 'the email', 'the reply')`;
+    await example(pipeline.pipelineId);
+    await example(null);
 
     // A run still going: refused.
     const going = await run("RUNNING");
@@ -78,13 +86,16 @@ describe("deleting Apps and pipelines", () => {
     expect(await db.client.pipelineVersion.count({ where: { pipelineId: pipeline.pipelineId } })).toBe(0);
     expect(await db.client.run.count({ where: { pipelineVersionId: versionId } })).toBe(0);
     expect(await db.client.step.count({ where: { runId: done.runId } })).toBe(0);
+    expect(await db.client.example.count({ where: { userId, pipelineId: pipeline.pipelineId } })).toBe(0);
+    expect(await db.client.example.count({ where: { userId, pipelineId: null } })).toBe(1);
+    await db.client.example.deleteMany({ where: { userId } });
     await agent.delete(`/api/pipelines/${pipeline.pipelineId}`).expect(404);
   });
 
   it("an App goes with its versions and entities; refused while pipelines belong to it", async () => {
     const app = (await agent.post("/api/apps").send({ source: APP() }).expect(201)).body as AppDetailView;
     const pipeline = (await agent.post("/api/pipelines").send({ source: SAVER }).expect(201)).body as PipelineDetailView;
-    await db.client.dataEntity.create({ data: { appId: app.appId, type: "Book", key: "978-0", value: { isbn: "978-0" } } });
+    await saveRow(db.client, app.appId, "book", { key: "978-0", value: { isbn: "978-0" } });
 
     const refused = await agent.delete(`/api/apps/${app.appId}`).expect(409);
     expect((refused.body as { message: string }).message).toBe('"Books in" belongs to "Shelf": delete or move it first');
@@ -101,7 +112,7 @@ describe("deleting Apps and pipelines", () => {
     const app = (await agent.post("/api/apps").send({ source: APP(true) }).expect(201)).body as AppDetailView;
     const pipeline = (await agent.post("/api/pipelines").send({ source: SAVER }).expect(201)).body as PipelineDetailView;
     const versionId = pipeline.current!.pipelineVersionId;
-    await db.client.dataEntity.create({ data: { appId: app.appId, type: "Book", key: "978-0", value: { isbn: "978-0" } } });
+    await saveRow(db.client, app.appId, "book", { key: "978-0", value: { isbn: "978-0" } });
 
     // A run still going: refused.
     const going = await db.client.run.create({ data: { userId, pipelineVersionId: versionId, status: "RUNNING", trigger: "manual" } });
@@ -109,12 +120,12 @@ describe("deleting Apps and pipelines", () => {
     expect((running.body as { message: string }).message).toBe('A run of "Books in" is still going: stop it or let it finish first');
     await db.client.run.update({ where: { runId: going.runId }, data: { status: "DONE" } });
 
-    // Another App's button starts it: refused, saying which.
-    const other = (await agent.post("/api/apps").send({ source: APP(true).replace("name: Shelf", "name: Library") }).expect(201))
+    // Another App's button starts it (M74-T2c2: named as app/pipeline): refused, saying which.
+    const other = (await agent.post("/api/apps").send({ source: APP(true).replace("title: Shelf", "title: Library").replace("run: books_in", "run: shelf/books_in") }).expect(201))
       .body as AppDetailView;
     const started = await agent.post(`/api/apps/${app.appId}/uninstall`).expect(409);
     expect((started.body as { message: string }).message).toBe('a button of "Library" starts "Books in": change it first');
-    await agent.put(`/api/apps/${other.appId}`).send({ source: APP().replace("name: Shelf", "name: Library") }).expect(200);
+    await agent.put(`/api/apps/${other.appId}`).send({ source: APP().replace("title: Shelf", "title: Library") }).expect(200);
 
     await agent.post(`/api/apps/${app.appId}/uninstall`).expect(204);
     expect(await db.client.app.count({ where: { appId: app.appId } })).toBe(0);

@@ -7,6 +7,7 @@ interface FormatDef {
   options?: z.ZodType[];
   values?: unknown[];
   in?: z.ZodType;
+  out?: z.ZodType;
   keyType?: z.ZodType;
   valueType?: z.ZodType;
   element?: z.ZodType;
@@ -44,8 +45,11 @@ function render(schema: z.ZodType, indent: string): string {
     case "readonly":
     case "catch":
       return render(unwrap(schema).type, indent);
-    case "pipe":
-      return d.in ? render(d.in, indent) : "any";
+    case "pipe": {
+      // M74-T2c1: a preprocess (`name:` read as `title:`) is a transform into the schema: that is what is written.
+      const written = d.in && def(d.in).type !== "transform" ? d.in : d.out;
+      return written ? render(written, indent) : "any";
+    }
     case "lazy":
       return d.getter ? render(d.getter(), indent) : "any";
     case "object":

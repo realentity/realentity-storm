@@ -3,7 +3,7 @@ import { createPrismaConnection, type Prisma, type PrismaConnection } from "@rea
 import { defaultCatalog } from "@realentity/storm-steps";
 import { TestEnvironment } from "@realentity/storm-testing";
 import { createHash } from "node:crypto";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { ArtifactStore } from "../src/browser/artifact-store";
@@ -16,6 +16,7 @@ import { ExecutorRegistry } from "../src/runner/step-executor";
 import { TakeoverDesk } from "../src/runner/takeovers";
 import { CredentialVault } from "../src/secrets/credential-vault";
 import { BrowserDownloadStep, BrowserUploadStep, FileReadStep } from "../src/steps/file-steps";
+import { storeDocument } from "./support/documents";
 import { startFixtureSites, type FixtureSites } from "./support/fixture-sites";
 import { pdfWithText } from "./support/pdf";
 import { createVersion } from "./support/test-steps";
@@ -56,11 +57,7 @@ describe("file steps", () => {
   });
 
   beforeEach(async () => {
-    const row = await db.client.document.create({
-      data: { userId, name: "cv-main", filename: "Ana Petrova CV.pdf", mime: "application/pdf", size: CV.length, sha256: sha(CV), path: "pending" },
-    });
-    await writeFile(join(documentsDir, `${row.documentId}.pdf`), CV);
-    await db.client.document.update({ where: { documentId: row.documentId }, data: { path: `${row.documentId}.pdf` } });
+    await storeDocument(db.client, userId, documentsDir, "cv_main", "Ana Petrova CV.pdf", CV);
   });
 
   afterEach(async () => {
@@ -87,7 +84,7 @@ describe("file steps", () => {
   const step = (runId: string, stepKey: string) => db.client.step.findFirstOrThrow({ where: { runId, stepKey } });
 
   it("browser.download keeps an allowed file (the address, or what a click downloads) and file.read gives its text", async () => {
-    const { runId, status } = await run(`name: Notes
+    const { runId, status } = await run(`title: Notes
 steps:
   - id: direct
     type: browser.download
@@ -102,11 +99,11 @@ steps:
     expect(status).toBe("DONE");
     expect((await step(runId, "direct")).output).toMatchObject({ filename: "notes.txt", mime: "text/plain", size: 40 });
     expect((await step(runId, "clicked")).output).toMatchObject({ filename: "report.pdf", mime: "application/pdf" });
-    expect((await step(runId, "read")).output).toMatchObject({ text: "Interview on Tuesday — бележки", truncated: false, documentId: null });
+    expect((await step(runId, "read")).output).toMatchObject({ text: "Interview on Tuesday — бележки", truncated: false, documentFileId: null });
   });
 
   it("a download whose content isn't what its name says is deleted, and the step fails saying so", async () => {
-    const { runId, status } = await run(`name: Disguised
+    const { runId, status } = await run(`title: Disguised
 steps:
   - id: get
     type: browser.download
@@ -118,25 +115,25 @@ steps:
   });
 
   it("M11-T5: browser.upload sends the approved document only after Act, and file.read reads a PDF's text", async () => {
-    const source = `name: Upload CV
+    const source = `title: Upload CV
 policy: { allowedDomains: [ats.localhost] }
 steps:
   - id: cv
     type: file.read
-    with: { document: cv-main }
+    with: { document: cv_main }
   - id: upload
     type: browser.upload
     with: { url: "${sites.url("ats", "/quick-apply")}", field: "#resume", file: "{{cv}}" }
 `;
     const { runId, status } = await run(source);
     expect(status).toBe("WAITING_FOR_USER");
-    expect((await step(runId, "cv")).output).toMatchObject({ text: "Ana Petrova - senior .NET engineer", document: "cv-main", sha256: sha(CV) });
+    expect((await step(runId, "cv")).output).toMatchObject({ text: "Ana Petrova - senior .NET engineer", document: "cv_main", sha256: sha(CV) });
     const uploads = () => sites.posts.filter((p) => p.host === "ats.localhost" && p.path === "/uploads");
     expect(uploads()).toEqual([]);
 
     const proposal = await db.client.proposal.findFirstOrThrow({ where: { runId } });
     const payload = proposal.originalPayload as Record<string, unknown>;
-    expect(payload.file).toMatchObject({ document: "cv-main", filename: "Ana Petrova CV.pdf", sha256: sha(CV) });
+    expect(payload.file).toMatchObject({ document: "cv_main", filename: "Ana Petrova CV.pdf", sha256: sha(CV) });
     await db.client.proposal.update({
       where: { proposalId: proposal.proposalId },
       data: { status: "APPROVED", finalPayload: payload as Prisma.InputJsonValue, payloadHash: payloadHash(payload) },

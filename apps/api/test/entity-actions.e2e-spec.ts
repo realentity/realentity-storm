@@ -1,15 +1,16 @@
 import { createPrismaConnection, type PrismaConnection } from "@realentity/storm-db";
 import { QUEUES } from "@realentity/storm-queue";
-import { type AppDetailView, type AppEntityView, type PipelineDetailView, type RunDetailView } from "@realentity/storm-shared";
+import { type AppDetailView, type AppEntityView, type CompiledDefinition, type PipelineDetailView, type RunDetailView } from "@realentity/storm-shared";
 import type request from "supertest";
 import { createTestApp, type TestApp } from "./support/test-app";
+import { createRow, fieldIdOf, itemKey, readRow, stateIdOf, typeIdOf, updateRow } from "./support/type-ids";
 
 const APP = `
-name: Job Search
+title: Job Search
 types:
-  Job:
+  job:
     key: url
-    title: title
+    titleField: title
     stages:
       field: status
       initial: new
@@ -23,28 +24,28 @@ types:
       favorite: { type: yesno, mine: true }
       comments: { type: longtext, mine: true }
       rating: { type: number, mine: true }
-  Company:
+  company:
     mine: true
     key: name
     fields:
       name: { type: text, required: true }
       email: { type: email }
 pages:
-  - form: Job
+  - form: job
     fields: [comments, rating]
-  - view: Job
+  - view: job
     actions:
-      - { label: Apply, run: Job submit, when: { status: favorite } }
-      - { label: Wrong, run: Plain }
-  - list: Job
+      - { label: Apply, run: job_submit, when: { status: favorite } }
+      - { label: Wrong, run: plain }
+  - list: job
     actions:
-      - { label: Check now, run: Plain }
+      - { label: Check now, run: plain }
 `;
 
 const SUBMIT = `
-name: Job submit
-app: Job Search
-trigger: { on: entity.action, type: Job }
+title: Job submit
+app: job_search
+trigger: { on: entity.action, type: job }
 steps:
   - id: tell
     type: notify.telegram
@@ -52,7 +53,7 @@ steps:
 `;
 
 const PLAIN = `
-name: Plain
+title: Plain
 steps:
   - id: tell
     type: notify.telegram
@@ -66,7 +67,7 @@ describe("entity actions", () => {
   let db: PrismaConnection;
   let appId: string;
   const url = "https://jobs.test/1";
-  const page = () => `/api/apps/${appId}/pages/Job/${encodeURIComponent(url)}`;
+  const page = () => `/api/apps/${appId}/pages/job/${encodeURIComponent(url)}`;
 
   beforeAll(async () => {
     api = await createTestApp();
@@ -76,10 +77,10 @@ describe("entity actions", () => {
 
   beforeEach(async () => {
     appId = ((await agent.post("/api/apps").send({ source: APP }).expect(201)).body as AppDetailView).appId;
-    await db.client.dataEntity.create({
+    await createRow(db.client, {
       data: {
         appId,
-        type: "Job",
+        typeId: await typeIdOf(db.client, appId, "job"),
         key: url,
         value: { url, title: "Developer" },
         stage: "new",
@@ -116,7 +117,7 @@ describe("entity actions", () => {
     expect(saved.mine).toEqual({ comments: "Looks good", rating: 4 });
     expect(saved.row.value).toMatchObject({ title: "Developer", comments: "Looks good", rating: 4, status: "new" });
     expect((await events()).map((e) => e.data.data)).toEqual([
-      expect.objectContaining({ app: "Job Search", type: "Job", key: url, changed: ["comments", "rating"], by: "me", stage: null }),
+      expect.objectContaining({ app: "Job Search", type: "job", key: url, changed: ["comments", "rating"], by: "me", stage: null }),
     ]);
 
     const cleared = (
@@ -137,7 +138,7 @@ describe("entity actions", () => {
       { path: "favorite", message: "isn't on this form" },
       { path: "rating", message: "isn't a number" },
     ]);
-    expect((await db.client.dataEntity.findFirstOrThrow({ where: { key: url } })).value).toEqual({ url, title: "Developer" });
+    expect((await readRow(db.client, { where: { key: url } })).value).toEqual({ url, title: "Developer" });
   });
 
   it("moves the stage as the user's moves allow, keeping when it first reached each state", async () => {
@@ -160,65 +161,107 @@ describe("entity actions", () => {
     const submit = (await agent.post("/api/pipelines").send({ source: SUBMIT }).expect(201)).body as PipelineDetailView;
     const plain = (await agent.post("/api/pipelines").send({ source: PLAIN }).expect(201)).body as PipelineDetailView;
     // M72-T10: saved after the App, they are chosen for its buttons.
-    const pipelines = { "Job submit": submit.pipelineId, Plain: plain.pipelineId };
+    const pipelines = { job_submit: submit.pipelineId, plain: plain.pipelineId };
     await agent.put(`/api/apps/${appId}`).send({ source: APP, bindings: { pipelines } }).expect(200);
-    await agent.post(`/api/apps/${appId}/actions/Job/0`).send({ key: url }).expect(409);
+    await agent.post(`/api/apps/${appId}/actions/job/0`).send({ key: url }).expect(409);
     await agent.put(`${page()}/stage`).send({ to: "favorite" }).expect(200);
     await agent
       .put(`${page()}/values`)
       .send({ values: { comments: "Ready" } })
       .expect(200);
-    const run = (await agent.post(`/api/apps/${appId}/actions/Job/0`).send({ key: url }).expect(202)).body as RunDetailView;
+    const run = (await agent.post(`/api/apps/${appId}/actions/job/0`).send({ key: url }).expect(202)).body as RunDetailView;
     expect(run.pipelineId).toBe(submit.pipelineId);
     const stored = await db.client.run.findUniqueOrThrow({ where: { runId: run.runId } });
     expect([stored.trigger, stored.triggerData]).toEqual([
       "view",
       {
         app: "Job Search",
-        type: "Job",
+        type: "job",
         key: url,
         item: { url, title: "Developer", status: "favorite", comments: "Ready" },
         action: "Apply",
       },
     ]);
     // Plain isn't triggered by entity.action.
-    await agent.post(`/api/apps/${appId}/actions/Job/1`).send({ key: url }).expect(409);
-    await agent.post(`/api/apps/${appId}/actions/Job/0`).send({}).expect(202);
-    await agent.post(`/api/apps/${appId}/actions/Job/7`).send({}).expect(404);
+    await agent.post(`/api/apps/${appId}/actions/job/1`).send({ key: url }).expect(409);
+    await agent.post(`/api/apps/${appId}/actions/job/0`).send({}).expect(202);
+    await agent.post(`/api/apps/${appId}/actions/job/7`).send({}).expect(404);
+  });
+
+  // M74-T5c: a pipeline's version holds the App's types it names by id, with all their fields' and states' ids; a
+  // button starts it only while they are still those.
+  it("a version holds its types by id; a button refuses one with a field removed and made again since", async () => {
+    const submit = (await agent.post("/api/pipelines").send({ source: SUBMIT }).expect(201)).body as PipelineDetailView;
+    const plain = (await agent.post("/api/pipelines").send({ source: PLAIN }).expect(201)).body as PipelineDetailView;
+    const bindings = { pipelines: { job_submit: submit.pipelineId, plain: plain.pipelineId } };
+    await agent.put(`/api/apps/${appId}`).send({ source: APP, bindings }).expect(200);
+    const held = async (pipelineId = submit.pipelineId) => {
+      const { currentVersionId } = await db.client.pipeline.findUniqueOrThrow({ where: { pipelineId } });
+      const version = await db.client.pipelineVersion.findUniqueOrThrow({ where: { pipelineVersionId: currentVersionId! } });
+      return (version.definition as unknown as CompiledDefinition).refs?.types;
+    };
+    const fields = ["url", "title", "favorite", "comments", "rating", "status"];
+    const states = ["new", "favorite", "applied", "rejected"];
+    const ids = async () => ({
+      job: {
+        id: await typeIdOf(db.client, appId, "job"),
+        fields: Object.fromEntries(await Promise.all(fields.map(async (f): Promise<[string, string]> => [f, await fieldIdOf(db.client, appId, "job", f)]))),
+        states: Object.fromEntries(await Promise.all(states.map(async (s): Promise<[string, string]> => [s, await stateIdOf(db.client, appId, "job", s)]))),
+      },
+    });
+    // Only the type it names (company isn't), with all its fields and states.
+    expect(await held()).toEqual(await ids());
+    expect(await held(plain.pipelineId)).toBeUndefined();
+
+    // rating removed, then made again: another field, which the version doesn't hold.
+    const withoutRating = APP.replace(/^ {6}rating: .*$/m, "").replace("[comments, rating]", "[comments]");
+    await agent.put(`/api/apps/${appId}`).send({ source: withoutRating, bindings }).expect(200);
+    await agent.put(`/api/apps/${appId}`).send({ source: APP, bindings }).expect(200);
+    await agent.put(`${page()}/stage`).send({ to: "favorite" }).expect(200);
+    const refused = await agent.post(`/api/apps/${appId}/actions/job/0`).send({ key: url }).expect(409);
+    expect((refused.body as { message: string }).message).toBe(
+      'the field "rating" of job was removed and made again after this version of the pipeline was saved: save the pipeline again',
+    );
+    expect(await db.client.run.count()).toBe(0);
+
+    // Saved again, it holds the ones there are now, and starts.
+    await agent.post(`/api/pipelines/${submit.pipelineId}/versions`).send({ source: SUBMIT.replace("Apply to", "Apply now to") }).expect(201);
+    expect(await held()).toEqual(await ids());
+    await agent.post(`/api/apps/${appId}/actions/job/0`).send({ key: url }).expect(202);
   });
 
   it("adds, edits and deletes entities of a type of mine; never one pipelines write", async () => {
     const added = (
       await agent
-        .post(`/api/apps/${appId}/pages/Company`)
+        .post(`/api/apps/${appId}/pages/company`)
         .send({ values: { name: "Acme", email: "JOBS@acme.test" } })
         .expect(201)
     ).body as AppEntityView;
     expect(added.row).toMatchObject({ key: "Acme", value: { name: "Acme", email: "jobs@acme.test" } });
     await agent
-      .post(`/api/apps/${appId}/pages/Company`)
+      .post(`/api/apps/${appId}/pages/company`)
       .send({ values: { name: "Acme" } })
       .expect(409);
     await agent
-      .post(`/api/apps/${appId}/pages/Company`)
+      .post(`/api/apps/${appId}/pages/company`)
       .send({ values: { email: "a@b.test" } })
       .expect(400);
     const edited = (
       await agent
-        .put(`/api/apps/${appId}/pages/Company/Acme/values`)
+        .put(`/api/apps/${appId}/pages/company/Acme/values`)
         .send({ values: { email: "hr@acme.test" } })
         .expect(200)
     ).body as AppEntityView;
     expect(edited.row.value).toEqual({ name: "Acme", email: "hr@acme.test" });
     await agent
-      .put(`/api/apps/${appId}/pages/Company/Acme/values`)
+      .put(`/api/apps/${appId}/pages/company/Acme/values`)
       .send({ values: { name: "Other" } })
       .expect(400);
-    await agent.delete(`/api/apps/${appId}/pages/Company/Acme`).expect(204);
-    await agent.get(`/api/apps/${appId}/pages/Company/Acme`).expect(404);
+    await agent.delete(`/api/apps/${appId}/pages/company/Acme`).expect(204);
+    await agent.get(`/api/apps/${appId}/pages/company/Acme`).expect(404);
 
     await agent
-      .post(`/api/apps/${appId}/pages/Job`)
+      .post(`/api/apps/${appId}/pages/job`)
       .send({ values: { url: "https://jobs.test/2", title: "x" } })
       .expect(409);
     await agent.delete(page()).expect(409);
@@ -231,31 +274,31 @@ describe("entity actions", () => {
         .post("/api/apps")
         .send({
           source: `
-name: Tasks
+title: Tasks
 types:
-  Task:
+  task:
     key: title
     fields:
       title: { type: text, required: true }
       due: { type: date }
       tag: { type: enum, values: [home, work] }
 pages:
-  - list: Task
+  - list: task
     add: true
-  - form: Task
+  - form: task
     fields: [due, tag]
 `,
         })
         .expect(201)
     ).body as AppDetailView;
-    const at = `/api/apps/${tasks.appId}/pages/Task`;
+    const at = `/api/apps/${tasks.appId}/pages/task`;
     const added = (await agent.post(at).send({ values: { title: "Renew the passport", due: "2026-12-01" } }).expect(201)).body as AppEntityView;
     expect(added.row.value).toEqual({ title: "Renew the passport", due: "2026-12-01" });
     expect(added.page.remove).toBe(true);
 
     // A pipeline writes the same task: its tag and due date; my due date stays over its.
-    await db.client.dataEntity.update({
-      where: { appId_type_key: { appId: tasks.appId, type: "Task", key: "Renew the passport" } },
+    await updateRow(db.client, {
+      where: await itemKey(db.client, tasks.appId, "task", "Renew the passport"),
       data: { value: { title: "Renew the passport", due: "2026-12-15", tag: "home" } },
     });
     const task = `${at}/${encodeURIComponent("Renew the passport")}`;
@@ -285,24 +328,24 @@ pages:
         .post("/api/apps")
         .send({
           source: `
-name: Todo
+title: Todo
 types:
-  Task:
+  task:
     key: id
-    title: title
+    titleField: title
     fields:
       id: { type: text, auto: true }
       title: { type: text, required: true }
 pages:
-  - list: Task
+  - list: task
     add: true
-  - form: Task
+  - form: task
     fields: [title]
 `,
         })
         .expect(201)
     ).body as AppDetailView;
-    const at = `/api/apps/${tasks.appId}/pages/Task`;
+    const at = `/api/apps/${tasks.appId}/pages/task`;
     const list = (await agent.get(at).expect(200)).body as { page: { create: { field: string }[] } };
     expect(list.page.create.map((f) => f.field)).toEqual(["title"]);
     const added = (await agent.post(at).send({ values: { title: "Renew the passport" } }).expect(201)).body as AppEntityView;

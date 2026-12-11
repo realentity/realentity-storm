@@ -1,4 +1,4 @@
-import { type Prisma } from "@realentity/storm-db";
+import { apps, pipelines as pipelineResources, type Prisma } from "@realentity/storm-db";
 import { type CompiledDefinition } from "@realentity/storm-shared";
 import { type PrismaService } from "../database/prisma.service";
 import { appOf } from "./app-pipelines";
@@ -16,24 +16,20 @@ export interface SavePointPipeline {
  * back to. An App with none yet (saved before there were any) first gets one of its versions as they are now, so that
  * save can be gone back on too; a new App (`isNew`) has nothing before it.
  */
-export async function keepSavePoint(prisma: PrismaService, appId: string, isNew = false): Promise<void> {
-  if (!prisma.beforeCommit(`save-point:${appId}`, () => record(prisma, appId)) || isNew) return;
-  if (!(await prisma.client.appSavePoint.findFirst({ where: { appId }, select: { appSavePointId: true } }))) await record(prisma, appId);
+export async function keepSavePoint(prisma: PrismaService, userId: string, appId: string, isNew = false): Promise<void> {
+  if (!prisma.beforeCommit(`save-point:${appId}`, () => record(prisma, userId, appId)) || isNew) return;
+  if (!(await prisma.client.appSavePoint.findFirst({ where: { appId }, select: { appSavePointId: true } }))) await record(prisma, userId, appId);
 }
 
-async function record(prisma: PrismaService, appId: string): Promise<void> {
-  const { userId, currentVersionId } = await prisma.client.app.findUniqueOrThrow({ where: { appId } });
+async function record(prisma: PrismaService, userId: string, appId: string): Promise<void> {
+  const owner = { userId };
+  const { currentVersionId } = await apps.get(prisma.client, owner, { kind: "app", id: appId });
   if (!currentVersionId) return;
-  const apps = await prisma.client.app.findMany({ where: { userId }, select: { appId: true, name: true } });
-  const saved = await prisma.client.pipeline.findMany({ where: { userId, currentVersionId: { not: null } }, orderBy: { name: "asc" } });
-  const versions = await prisma.client.pipelineVersion.findMany({
-    where: { pipelineVersionId: { in: saved.map((p) => p.currentVersionId!) } },
-    select: { pipelineVersionId: true, definition: true },
-  });
-  const pipelines = saved.flatMap(({ pipelineId, currentVersionId: pipelineVersionId, name }): SavePointPipeline[] => {
-    const version = versions.find((v) => v.pipelineVersionId === pipelineVersionId);
-    const app = appOf(version?.definition as unknown as CompiledDefinition | undefined, apps);
-    return version && app?.appId === appId ? [{ pipelineId, pipelineVersionId: version.pipelineVersionId, name }] : [];
+  const names = await apps.list(prisma.client, owner, { select: { appId: true, name: true } });
+  const saved = await pipelineResources.listCurrent(prisma.client, owner, { orderBy: { name: "asc" } });
+  const pipelines = saved.flatMap(({ pipeline: { pipelineId, name }, version }): SavePointPipeline[] => {
+    const app = appOf(version.definition as unknown as CompiledDefinition | undefined, names);
+    return app?.appId === appId ? [{ pipelineId, pipelineVersionId: version.pipelineVersionId, name }] : [];
   });
   const last = await prisma.client.appSavePoint.findFirst({ where: { appId }, orderBy: { number: "desc" }, select: { number: true } });
   await prisma.client.appSavePoint.create({

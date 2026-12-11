@@ -40,4 +40,9 @@ describe("describeFormat", () => {
     // Not named again in the next call.
     expect(describeFormat(schema)).toContain('needs?: { <name>: {\n      kind: "text"');
   });
+
+  it("a preprocessed schema by the schema it feeds (M74-T2c1: the App and pipeline formats)", () => {
+    const schema = z.preprocess((v) => v, z.object({ title: z.string() }));
+    expect(describeFormat(schema)).toBe(["{", "  title: string", "}"].join("\n"));
+  });
 });

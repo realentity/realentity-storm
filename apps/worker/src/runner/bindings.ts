@@ -1,4 +1,4 @@
-import { type PrismaClient } from "@realentity/storm-db";
+import { apps, type PrismaClient } from "@realentity/storm-db";
 import { type CompiledDefinition } from "@realentity/storm-shared";
 
 /** M50: what fills a run's slots: credentials and email accounts (M50-T7) by id, settings as text. */
@@ -22,7 +22,7 @@ export async function loadBindings(
   const appId =
     definition.refs?.appId ??
     (definition.app
-      ? (await prisma.app.findUnique({ where: { userId_name: { userId, name: definition.app } }, select: { appId: true } }))?.appId
+      ? (await apps.tryGet(prisma, { userId }, { kind: "app", acronym: definition.app, scope: { userId } }))?.appId
       : undefined);
   const rows = await prisma.binding.findMany({
     where: { OR: [{ pipelineId }, ...(appId ? [{ appId }] : [])] },

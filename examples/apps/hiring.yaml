@@ -3,7 +3,7 @@
 # pick who to invite to an interview. The invitations, and a kind no to the others, wait for your approval as two
 # batches; untick a no to hold it back. Candidates by stage: new, invited, hired, rejected.
 app:
-  name: Hiring
+  title: Hiring
   description: Applicants scored against your roles, invited or declined in batches
   icon: briefcase
   summary: >-
@@ -12,21 +12,21 @@ app:
   setup:
     - { kind: email, label: "An email account, where applications arrive" }
     - { kind: llm, label: "The LLM, to read and score the applications and write the answers" }
-    - { kind: entities, type: Role, label: "Your open roles, with what each needs (Roles)" }
+    - { kind: entities, type: role, label: "Your open roles, with what each needs (Roles)" }
 types:
   # A role you're hiring for, written by you: what an applicant is scored against.
-  Role:
+  role:
     mine: true
     key: name
     fields:
       name: { type: text, required: true, help: "As applicants would call it, e.g. Backend developer" }
       description: { type: longtext, required: true, help: "The work, the team, where and how" }
-      mustHave: { type: longtext, label: Must have, help: "What an applicant can't do without, one per line" }
+      must_have: { type: longtext, label: Must have, help: "What an applicant can't do without, one per line" }
       closed: { type: yesno, help: "Applicants for it are no longer read" }
   # Someone who applied: written by applications, moved by it (invited, rejected) and by you.
-  Candidate:
+  candidate:
     key: id
-    title: name
+    titleField: name
     stages:
       field: status
       initial: new
@@ -40,18 +40,18 @@ types:
       id: { type: text, required: true }
       name: { type: text }
       email: { type: text }
-      role: { type: ref, to: Role }
+      role: { type: ref, to: role }
       score: { type: number }
       why: { type: longtext, label: Why this score }
       summary: { type: longtext }
       cv: { type: file, label: CV }
-      appliedAt: { type: datetime, label: Applied }
-      messageId: { type: text }
+      applied_at: { type: datetime, label: Applied }
+      message_id: { type: text }
       notes: { type: longtext, mine: true }
 pages:
-  - list: Candidate
+  - list: candidate
     menu: { label: Candidates, icon: briefcase }
-    columns: [name, role, score, appliedAt, status]
+    columns: [name, role, score, applied_at, status]
     filters: [role, status]
     search: [name, email]
     sort: -score
@@ -59,18 +59,18 @@ pages:
     moves: true
     actions:
       - { label: Check now, run: applications, confirm: "Read the new applications now? You pick who to invite before anything is sent." }
-  - view: Candidate
-    fields: [email, role, score, why, summary, cv, appliedAt, notes]
-  - form: Candidate
+  - view: candidate
+    fields: [email, role, score, why, summary, cv, applied_at, notes]
+  - form: candidate
     fields: [notes]
-  - list: Role
+  - list: role
     menu: { label: Roles, icon: briefcase }
     add: true
     columns: [name, closed]
-  - view: Role
-    fields: [description, mustHave, closed]
+  - view: role
+    fields: [description, must_have, closed]
     related:
-      - { type: Candidate, by: role, label: Candidates, columns: [name, score, appliedAt, status] }
+      - { type: candidate, by: role, label: Candidates, columns: [name, score, applied_at, status] }
 
 pipelines:
   applications:
@@ -79,7 +79,7 @@ pipelines:
     # the day's applicants wait for you, the best first: pick who to invite. Each invitation is drafted and waits at
     # the gate with the others; a kind no to everyone else waits as another batch (untick one to hold it back). Each
     # one sent moves its Candidate: invited, or rejected. Replies go in the applicant's thread, to their address.
-    name: Applications
+    title: Applications
     description: The day's applicants scored against your roles; you pick who to invite, the rest get a kind no.
     trigger: { schedule: "0 17 * * 1-5" }
     limits:
@@ -90,7 +90,7 @@ pipelines:
         with: { limit: 50, sinceDays: 2 }
       - id: roles
         type: data.read
-        with: { type: Role, where: [{ field: closed, op: neq, value: true }], sort: name, limit: 50 }
+        with: { type: role, where: [{ field: closed, op: neq, value: true }], sort: name, limit: 50 }
       - id: hiring
         type: data.map
         with:
@@ -110,7 +110,7 @@ pipelines:
       - id: keep
         type: file.keep
         forEach: "{{triage.kept}}"
-        with: { type: Candidate, field: cv, message: "{{item}}", max: 3 }
+        with: { type: candidate, field: cv, message: "{{item}}", max: 3 }
       # The CV: the first PDF, Word document (.docx) or text file kept (file.read reads only these), else the first file.
       - id: cvFile
         type: data.map
@@ -134,13 +134,13 @@ pipelines:
                 "name": $m.fromName ? $m.fromName : $m.from,
                 "email": $m.from,
                 "cv": cvs[$i].value.file,
-                "appliedAt": $m.date,
-                "messageId": $m.messageId
+                "applied_at": $m.date,
+                "message_id": $m.messageId
               }
             })]
       - id: listed
         type: data.save
-        with: { items: "{{found.items}}", type: Candidate }
+        with: { items: "{{found.items}}", type: candidate }
       - id: cv
         type: file.read
         forEach: "{{triage.kept}}"
@@ -150,7 +150,7 @@ pipelines:
         type: data.map
         with:
           from: "{{roles.items}}"
-          expression: '$join($.("Role \"" & name & "\": " & description & (mustHave ? "\nMust have: " & mustHave : "")), "\n\n")'
+          expression: '$join($.("Role \"" & name & "\": " & description & (must_have ? "\nMust have: " & must_have : "")), "\n\n")'
       - id: read
         type: llm.extract
         forEach: "{{triage.kept}}"
@@ -199,8 +199,8 @@ pipelines:
                 "why": $scored ? $scored.scoreReason : "Applies for no open role.",
                 "summary": $v.summary,
                 "cv": found[$i].cv,
-                "appliedAt": $m.date,
-                "messageId": $m.messageId,
+                "applied_at": $m.date,
+                "message_id": $m.messageId,
                 "subject": $m.subject,
                 "references": $append($m.references, [$m.messageId]),
                 "account": $m.account
@@ -213,7 +213,7 @@ pipelines:
           expression: '[$.$sift($, function($v, $k) { $not($k in ["subject", "references", "account"]) })]'
       - id: scored
         type: data.save
-        with: { items: "{{rows.items}}", type: Candidate }
+        with: { items: "{{rows.items}}", type: candidate }
       - id: shortlist
         type: gate.review
         with: { items: "{{applicants.items}}", title: "Today's applicants: pick who to invite to an interview" }
@@ -233,7 +233,7 @@ pipelines:
           to: "{{item.email}}"
           subject: "Re: {{item.subject}}"
           body: "{{draft.text}}"
-          inReplyTo: "{{item.messageId}}"
+          inReplyTo: "{{item.message_id}}"
           references: "{{item.references}}"
           account: "{{item.account}}"
       - id: others
@@ -248,7 +248,7 @@ pipelines:
           to: "{{item.email}}"
           subject: "Re: {{item.subject}}"
           body: "Hello {{item.name}},\n\nThank you for your application and for the time you took. This time I'm going on with other applicants; I'll keep your details in mind for a future role.\n\nAll the best."
-          inReplyTo: "{{item.messageId}}"
+          inReplyTo: "{{item.message_id}}"
           references: "{{item.references}}"
           account: "{{item.account}}"
       - id: invited
@@ -261,7 +261,7 @@ pipelines:
             )})]'
       - id: saveInvited
         type: data.save
-        with: { items: "{{invited.items}}", type: Candidate, stage: invited }
+        with: { items: "{{invited.items}}", type: candidate, stage: invited }
       - id: declined
         type: data.map
         with:
@@ -272,4 +272,4 @@ pipelines:
             )})]'
       - id: saveDeclined
         type: data.save
-        with: { items: "{{declined.items}}", type: Candidate, stage: rejected }
+        with: { items: "{{declined.items}}", type: candidate, stage: rejected }

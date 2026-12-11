@@ -5,6 +5,8 @@ import { TestEnvironment } from "@realentity/storm-testing";
 import { randomUUID } from "node:crypto";
 import type request from "supertest";
 import { createTestApp, type TestApp } from "./support/test-app";
+import { placeOf, readItem, readItems, saveItem } from "./support/type-ids";
+import { collectionOf } from "./support/collections";
 
 const RELEASES_APP = exampleYaml("apps/releases.yaml");
 const TABLES_APP = exampleYaml("apps/tables.yaml");
@@ -25,8 +27,7 @@ describe("moving a collection into an App", () => {
 
   afterEach(async () => {
     await db.client.app.deleteMany();
-    await db.client.dataPoint.deleteMany();
-    await db.client.dataRecord.deleteMany();
+    await db.client.collection.deleteMany();
     await db.client.$executeRaw`DELETE FROM pgboss.job`;
   });
 
@@ -37,21 +38,22 @@ describe("moving a collection into an App", () => {
 
   // M33-T5: a collection a pipeline's data.save kept, into an App's type
   it("moves a collection into a type, a mark as the yes/no field (mine) of its name; a list draws its history chart", async () => {
+    const releasesId = await collectionOf(db.client, userId, "releases");
     const release = (id: string, title: string, marks: Record<string, string> = {}, removedAt: Date | null = null) =>
       db.client.dataRecord.create({
-        data: { userId, collection: "releases", key: id, value: { id, title, published: "2026-11-01T10:00:00Z", url: `https://github.com/acme/app/releases/${id}` }, marks, removedAt },
+        data: { userId, collectionId: releasesId, key: id, value: { id, title, published: "2026-11-01T10:00:00Z", url: `https://github.com/acme/app/releases/${id}` }, marks, removedAt },
       });
     await release("v1", "v1.0.0", { upgraded: "2026-11-02T10:00:00.000Z" });
     await release("v2", "v2.0.0");
     await release("v0", "v0.9.0", {}, new Date());
-    await db.client.dataRecord.create({ data: { userId, collection: "releases", key: "bad", value: { title: "no id" } } });
+    await db.client.dataRecord.create({ data: { userId, collectionId: releasesId, key: "bad", value: { title: "no id" } } });
 
     const app = (await agent.post("/api/apps").send({ source: RELEASES_APP }).expect(201)).body as AppDetailView;
-    expect(app.imports).toEqual([{ from: "collection", collection: "releases", label: 'the "releases" collection', count: 4 }]);
+    expect(app.imports).toEqual([{ from: "collection", collection: "releases", label: 'the "Releases" collection', count: 4 }]);
     await agent.post(`/api/apps/${app.appId}/import`).send({ from: "collection", collection: "releases" }).expect(400);
-    const moved = (await agent.post(`/api/apps/${app.appId}/import`).send({ from: "collection", collection: "releases", type: "Release" }).expect(201)).body as AppImportResult;
+    const moved = (await agent.post(`/api/apps/${app.appId}/import`).send({ from: "collection", collection: "releases", type: "release" }).expect(201)).body as AppImportResult;
     expect(moved).toEqual({ moved: 3, skipped: 1 });
-    const releases = await db.client.dataEntity.findMany({ where: { appId: app.appId, type: "Release" }, orderBy: { key: "asc" } });
+    const releases = await readItems(db.client, app.appId, "release");
     expect(releases.map((r) => [r.key, r.mine, r.removedAt !== null])).toEqual([
       ["v0", {}, true],
       ["v1", { upgraded: true }, false],
@@ -60,38 +62,39 @@ describe("moving a collection into an App", () => {
     expect(releases[1]?.value).toMatchObject({ published: "2026-11-01T10:00:00.000Z", url: "https://github.com/acme/app/releases/v1" });
 
     const tables = (await agent.post("/api/apps").send({ source: TABLES_APP }).expect(201)).body as AppDetailView;
-    await db.client.dataEntity.createMany({ data: [{ appId: tables.appId, type: "Table", key: "orders", value: { name: "orders", rows: 120 } }] });
+    await saveItem(db.client, tables.appId, "table", { key: "orders", value: { name: "orders", rows: 120 } });
+    const tableRows = await collectionOf(db.client, userId, "table_rows");
     await db.client.dataPoint.createMany({
-      data: [100, 120].map((value, i) => ({ userId, collection: "table-rows", key: "orders", value, at: new Date(Date.UTC(2026, 10, 1, i)) })),
+      data: [100, 120].map((value, i) => ({ userId, collectionId: tableRows, key: "orders", value, at: new Date(Date.UTC(2026, 10, 1, i)) })),
     });
-    const list = (await agent.get(`/api/apps/${tables.appId}/pages/Table`).expect(200)).body as AppListView;
+    const list = (await agent.get(`/api/apps/${tables.appId}/pages/table`).expect(200)).body as AppListView;
     expect(list.chart).toEqual({ series: [{ key: "orders", label: "orders", points: [expect.objectContaining({ value: 100 }), expect.objectContaining({ value: 120 })] }], more: 0 });
   });
 
   // M72-T7e: as data.save writes them: an encrypted field's text sealed, never kept as it came; a file a row names isn't
   // one of this App's
   it("seals an encrypted field's text, and leaves out a file a row names", async () => {
-    await db.client.dataRecord.create({ data: { userId, collection: "secrets", key: "API_TOKEN", value: { name: "API_TOKEN", value: "s3cret", scan: { id: randomUUID() } } } });
+    await db.client.dataRecord.create({ data: { userId, collectionId: await collectionOf(db.client, userId, "secrets"), key: "API_TOKEN", value: { name: "API_TOKEN", value: "s3cret", scan: { id: randomUUID() } } } });
     const source = JSON.stringify({
-      name: "Vault",
-      types: { Secret: { key: "name", fields: { name: { type: "text" }, value: { type: "text", encrypted: true }, scan: { type: "file" } } } },
+      title: "Vault",
+      types: { secret: { key: "name", fields: { name: { type: "text" }, value: { type: "text", encrypted: true }, scan: { type: "file" } } } },
     });
     const app = (await agent.post("/api/apps").send({ source }).expect(201)).body as AppDetailView;
-    await agent.post(`/api/apps/${app.appId}/import`).send({ from: "collection", collection: "secrets", type: "Secret" }).expect(201);
-    const value = (await db.client.dataEntity.findUniqueOrThrow({ where: { appId_type_key: { appId: app.appId, type: "Secret", key: "API_TOKEN" } } }))
-      .value as Record<string, unknown>;
+    await agent.post(`/api/apps/${app.appId}/import`).send({ from: "collection", collection: "secrets", type: "secret" }).expect(201);
+    const value = (await readItem(db.client, app.appId, "secret", "API_TOKEN"))
+      .value;
     expect(JSON.stringify(value)).not.toContain("s3cret");
-    expect(isSealed(value.value) && value.value.$sealed.at).toBe(sealedAt(app.appId, "Secret", "API_TOKEN", "value"));
+    expect(isSealed(value.value) && value.value.$sealed.at).toBe(sealedAt({ ...(await placeOf(db.client, app.appId, "secret", "value")), key: "API_TOKEN" }));
     expect(value).not.toHaveProperty("scan");
   });
 
   // M71: only collections; the old pages' bills, prices and jobs are gone
   it("offers nothing to an App with only types of mine, refuses a collection it can't take, and the old sources", async () => {
-    await db.client.dataRecord.create({ data: { userId, collection: "notes", key: "a", value: { id: "a" } } });
-    const mine = JSON.stringify({ name: "Notes", types: { Note: { key: "id", mine: true, fields: { id: { type: "text" } } } } });
+    await db.client.dataRecord.create({ data: { userId, collectionId: await collectionOf(db.client, userId, "notes"), key: "a", value: { id: "a" } } });
+    const mine = JSON.stringify({ title: "Notes", types: { note: { key: "id", mine: true, fields: { id: { type: "text" } } } } });
     const app = (await agent.post("/api/apps").send({ source: mine }).expect(201)).body as AppDetailView;
     expect(app.imports).toEqual([]);
-    await agent.post(`/api/apps/${app.appId}/import`).send({ from: "collection", collection: "notes", type: "Note" }).expect(409);
+    await agent.post(`/api/apps/${app.appId}/import`).send({ from: "collection", collection: "notes", type: "note" }).expect(409);
     for (const from of ["bills", "prices", "jobs"]) await agent.post(`/api/apps/${app.appId}/import`).send({ from }).expect(400);
   });
 });

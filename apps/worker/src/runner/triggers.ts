@@ -1,5 +1,5 @@
 import { open, type KeyRing } from "@realentity/storm-crypto";
-import { AppPausedError, type PrismaClient } from "@realentity/storm-db";
+import { AppPausedError, pipelines, type PrismaClient } from "@realentity/storm-db";
 import { type EventJob, type JobQueue, type LaterJob, type WebhookJob } from "@realentity/storm-queue";
 import { isEventTrigger, isWebhookTrigger, type CompiledDefinition, type DefinitionRefs, type EventTrigger } from "@realentity/storm-shared";
 import { Logger } from "@nestjs/common";
@@ -37,8 +37,8 @@ export class Triggers {
     }
     if (await this.paused(job.userId)) return [];
     const started: string[] = [];
-    for (const { pipelineId, name, versionId, trigger, app, refs } of await this.enabled(job.userId)) {
-      if (!isEventTrigger(trigger) || !matches(trigger, job, app, refs)) continue;
+    for (const { pipelineId, name, versionId, trigger, refs } of await this.enabled(job.userId)) {
+      if (!isEventTrigger(trigger) || !matches(trigger, job, refs)) continue;
       if (pipelineId === job.source.pipelineId) {
         this.logger.warn(`"${name}" is triggered by its own ${job.event}: not started`);
         continue;
@@ -61,7 +61,7 @@ export class Triggers {
   async webhook(call: WebhookJob): Promise<string | null> {
     const hook = await this.prisma.webhook.findUnique({ where: { webhookId: call.webhookId }, include: { pipeline: true } });
     if (!hook?.pipeline.enabled || !hook.pipeline.currentVersionId) return null;
-    const version = await this.prisma.pipelineVersion.findUniqueOrThrow({ where: { pipelineVersionId: hook.pipeline.currentVersionId } });
+    const version = await pipelines.versions.get(this.prisma, { userId: hook.userId }, hook.pipeline.currentVersionId);
     const trigger = (version.definition as unknown as CompiledDefinition).trigger;
     if (!isWebhookTrigger(trigger)) return null;
     const body = Buffer.from(call.body, "base64");
@@ -92,9 +92,9 @@ export class Triggers {
       return null;
     };
     if (await this.paused(row.userId)) return skip("the kill switch was on");
-    const pipeline = await this.prisma.pipeline.findUnique({ where: { pipelineId: row.pipelineId } });
+    const pipeline = await pipelines.tryGet(this.prisma, { userId: row.userId }, { kind: "pipeline", id: row.pipelineId });
     if (!pipeline?.enabled || !pipeline.currentVersionId) return skip(`"${pipeline?.name ?? "?"}" isn't enabled`);
-    const version = await this.prisma.pipelineVersion.findUniqueOrThrow({ where: { pipelineVersionId: pipeline.currentVersionId } });
+    const version = await pipelines.versions.get(this.prisma, { userId: row.userId }, pipeline.currentVersionId);
     const trigger = (version.definition as unknown as CompiledDefinition).trigger;
     if (!isEventTrigger(trigger) || trigger.on !== "flow.later") return skip(`"${pipeline.name}" isn't triggered by flow.later any more`);
     const scheduledBy = row.scheduledByRunId ? await this.prisma.run.findUnique({ where: { runId: row.scheduledByRunId } }) : null;
@@ -131,37 +131,26 @@ export class Triggers {
   }
 
   private async enabled(userId: string) {
-    const pipelines = await this.prisma.pipeline.findMany({ where: { userId, enabled: true, currentVersionId: { not: null } } });
-    const versions = await this.prisma.pipelineVersion.findMany({
-      where: { pipelineVersionId: { in: pipelines.map((p) => p.currentVersionId!) } },
-    });
-    const byId = new Map(versions.map((v) => [v.pipelineVersionId, v]));
-    return pipelines.flatMap((p) => {
-      const version = byId.get(p.currentVersionId!);
-      if (!version) return [];
-      const { trigger, app, refs } = version.definition as unknown as CompiledDefinition;
-      return [{ pipelineId: p.pipelineId, name: p.name, versionId: version.pipelineVersionId, trigger, app, refs }];
+    const saved = await pipelines.listCurrent(this.prisma, { userId }, { where: { enabled: true } });
+    return saved.map(({ pipeline: p, version }) => {
+      const { trigger, refs } = version.definition as unknown as CompiledDefinition;
+      return { pipelineId: p.pipelineId, name: p.name, versionId: version.pipelineVersionId, trigger, refs };
     });
   }
 }
 
 /**
- * M39-T3: what an event is about is matched by id where both sides have one (the finished pipeline, the changed
- * entity's App), so a rename breaks nothing; by name for a version saved before M39. M72-T10: a pipeline it names that
- * is bound to none matches none, until it is chosen (references by id: nothing binds itself later).
+ * M39-T3: what an event is about is matched by id (the finished pipeline, the changed entity's App). M72-T10: a pipeline
+ * it names that is bound to none matches none, until it is chosen (references by id: nothing binds itself later).
  */
-function matches(trigger: EventTrigger, job: EventJob, app: string | undefined, refs: DefinitionRefs | undefined): boolean {
+function matches(trigger: EventTrigger, job: EventJob, refs: DefinitionRefs | undefined): boolean {
   if (trigger.on !== job.event) return false;
   const data = job.data;
   switch (trigger.on) {
     case "run.finished": {
-      if (refs) {
-        const target = refs.pipelines[trigger.pipeline];
-        if (!target || !job.source.pipelineId || target !== job.source.pipelineId) return false;
-        return (trigger.status ?? ["DONE"]).includes(data.status as "DONE");
-      }
-      const same = data.pipeline === trigger.pipeline;
-      return same && (trigger.status ?? ["DONE"]).includes(data.status as "DONE");
+      const target = refs?.pipelines[trigger.pipeline];
+      if (!target || !job.source.pipelineId || target !== job.source.pipelineId) return false;
+      return (trigger.status ?? ["DONE"]).includes(data.status as "DONE");
     }
     case "recipe.broken":
       return !trigger.site || data.site === trigger.site;
@@ -173,7 +162,8 @@ function matches(trigger: EventTrigger, job: EventJob, app: string | undefined, 
     case "entity.changed":
       // Only a pipeline of the same App watches its types (M30).
       return (
-        (refs?.appId && typeof data.appId === "string" ? refs.appId === data.appId : app === data.app) &&
+        // The compiler refuses entity.changed in a pipeline of no App: its version holds the App's id.
+        refs?.appId === data.appId &&
         data.type === trigger.type &&
         (!trigger.field || (Array.isArray(data.changed) && data.changed.includes(trigger.field))) &&
         (!trigger.stage || (data.stage as { to?: string } | null)?.to === trigger.stage)

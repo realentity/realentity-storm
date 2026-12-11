@@ -1,4 +1,4 @@
-import { type AppDetailView, type DataAction, type DataActionPreview } from "@realentity/storm-shared";
+import { fieldLabel, stateTitles, typeTitle, type AppDetailView, type DataAction, type DataActionPreview } from "@realentity/storm-shared";
 import { useState } from "react";
 import { toast } from "react-toastify";
 import { fileSize } from "../lib/email-payload";
@@ -35,6 +35,8 @@ export function AppDataActions({ app, onDone }: Readonly<{ app: AppDetailView; o
   const definition = app.definition.types[type];
   const fields = definition ? Object.keys(definition.fields).filter((f) => f !== definition.key && f !== definition.stages?.field) : [];
   const states = definition?.stages?.states ?? [];
+  // M74-T4b2: types, fields and states as people read them; what is sent, their acronyms.
+  const stateTitle: Record<string, string> = definition?.stages ? stateTitles(definition.stages) : {};
 
   const action = (): DataAction | null => {
     if (!type) return null;
@@ -94,7 +96,7 @@ export function AppDataActions({ app, onDone }: Readonly<{ app: AppDetailView; o
                 <select id="data-type" className="form-select" value={type} onChange={(e) => (setType(e.target.value), setField(""), setTo(""), setCopyTo(""), setFrom(NONE), reset())} data-testid="data-type">
                   {types.map((t) => (
                     <option key={t} value={t}>
-                      {t}
+                      {typeTitle(app.definition.types[t], t)}
                     </option>
                   ))}
                 </select>
@@ -108,7 +110,7 @@ export function AppDataActions({ app, onDone }: Readonly<{ app: AppDetailView; o
                     <option value="">Choose…</option>
                     {fields.map((f) => (
                       <option key={f} value={f}>
-                        {f}
+                        {fieldLabel(definition, f)}
                       </option>
                     ))}
                   </select>
@@ -125,7 +127,7 @@ export function AppDataActions({ app, onDone }: Readonly<{ app: AppDetailView; o
                       .filter((f) => f !== field)
                       .map((f) => (
                         <option key={f} value={f}>
-                          {f}
+                          {fieldLabel(definition, f)}
                         </option>
                       ))}
                   </select>
@@ -141,7 +143,7 @@ export function AppDataActions({ app, onDone }: Readonly<{ app: AppDetailView; o
                       <option value={NONE}>No stage of their own</option>
                       {states.map((s) => (
                         <option key={s} value={s}>
-                          {s}
+                          {stateTitle[s] ?? s}
                         </option>
                       ))}
                     </select>
@@ -154,7 +156,7 @@ export function AppDataActions({ app, onDone }: Readonly<{ app: AppDetailView; o
                       <option value="">Choose…</option>
                       {states.map((s) => (
                         <option key={s} value={s}>
-                          {s}
+                          {stateTitle[s] ?? s}
                         </option>
                       ))}
                     </select>

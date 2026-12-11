@@ -1,7 +1,7 @@
-import { CONDITION_OPS, defaultTimeZone, isTimeZone, TYPE_NAME, type TargetKind } from "@realentity/storm-shared";
+import { AcronymSchema, CONDITION_OPS, defaultTimeZone, isTimeZone, PipelineRefSchema, TYPE_NAME, type TargetKind } from "@realentity/storm-shared";
 import jsonata from "jsonata";
 import { z } from "zod";
-import { RecipeNameSchema } from "./recipe";
+import { RecipeAcronymSchema } from "./recipe";
 
 /** data.map's expression parses (M29): a mistake shows when the pipeline is saved, not on its first run. */
 function isJsonata(expression: string): boolean {
@@ -221,7 +221,7 @@ const Attachments = z.preprocess(
     .max(MAX_ATTACHMENTS, `at most ${MAX_ATTACHMENTS} attachments`)
     .refine((files) => files.reduce((sum, f) => sum + f.size, 0) <= MAX_ATTACHMENTS_BYTES, `attachments are at most ${MAX_ATTACHMENTS_BYTES / 1_048_576} MB together`)
     .optional()
-    .describe("an entity's file field ({{trigger.item.document}}) or a list of them"),
+    .describe("a data item's file field ({{trigger.item.document}}) or a list of them"),
 ).optional();
 
 const Messages = z.array(EmailMessageSchema).describe("list of emails");
@@ -322,13 +322,13 @@ export const TopicProposalSchema = z.object({
 });
 export type TopicProposal = z.infer<typeof TopicProposalSchema>;
 
-/** Which topic's memory a draft uses (M42-T3): auto (the email's topics not waiting for the user), none, or one by name. */
-const Topic = z
-  .string()
-  .min(1)
-  .max(80)
-  .default("auto")
-  .describe('"auto": the email\'s (or its thread\'s) linked or confirmed topics; "none"; or a topic\'s name');
+/**
+ * Which topic's memory a draft uses (M42-T3): auto (the email's topics not waiting for the user), none, or one by its
+ * acronym (M74-T6a2: no topic has "auto" or "none" for one).
+ */
+const Topic = AcronymSchema.default("auto").describe('"auto": the email\'s (or its thread\'s) linked or confirmed topics; "none"; or a topic\'s acronym');
+/** M74-T6a2: topics by their acronyms, which a saved version holds by id. */
+const TopicAcronyms = z.array(AcronymSchema);
 /** What a draft drew on, for the gate: the facts it used, with their sources. */
 const DrewOn = z.array(z.string()).describe("the topic facts the text relies on, each with its source; empty without a topic");
 
@@ -355,12 +355,14 @@ const TimeZone = z
 /** A product variant by its attributes (shop.product), e.g. { size: "M", color: "Black" }. */
 const Select = z.record(z.string().min(1).max(40), z.string().min(1).max(100));
 
-/** A collection of the user's own for data.save and data.history (M13). */
-export const COLLECTION = /^[a-z][a-z0-9._-]{0,63}$/;
+/**
+ * A collection of the user's own for data.save and data.history (M13), by its acronym (M74-T6d2), e.g. "prices": a saved
+ * version holds its id; the first run that writes into it makes it.
+ */
+const CollectionAcronym = AcronymSchema.describe('a collection of yours, by its acronym, e.g. "prices"');
 
-/** A stored document (Documents page), e.g. "cv-main". */
-export const DOCUMENT_NAME = /^[a-z0-9][a-z0-9._-]{0,63}$/;
-const DocumentName = z.string().regex(DOCUMENT_NAME, 'a document name, e.g. "cv-main"');
+/** A stored document (Documents page) by its acronym (M74-T6b2), e.g. "cv_main": a saved version holds its id. */
+const DocumentAcronym = AcronymSchema.describe('a stored document\'s acronym, e.g. "cv_main"');
 
 /** Where a value typed into a form came from (M10, M15). */
 export const ANSWER_SOURCES = ["profile", "written", "fact", "asked", "none"] as const;
@@ -402,11 +404,14 @@ export const FormFieldSchema = z.object({
 });
 export type FormField = z.infer<typeof FormFieldSchema>;
 
-/** A stored document attached to a file field: bound by content, so a document replaced after approval doesn't go. */
+/**
+ * A stored document attached to a file field: bound by content, so a document replaced after approval doesn't go.
+ * M74-T6b2: the document by its acronym, and the exact file approved by its id.
+ */
 export const FormFileSchema = z.object({
   key: z.string().min(1).max(500),
-  document: DocumentName,
-  documentId: z.uuid(),
+  document: DocumentAcronym,
+  documentFileId: z.uuid(),
   sha256: z.string().regex(/^[0-9a-f]{64}$/),
   filename: z.string().min(1).max(200),
 });
@@ -438,7 +443,7 @@ export const AgentActionSchema = z.discriminatedUnion("kind", [
   }),
   z.object({ kind: z.literal("select"), target: ElementTargetSchema, value: z.string().max(300) }),
   z.object({ kind: z.literal("check"), target: ElementTargetSchema, value: z.boolean() }),
-  z.object({ kind: z.literal("attach"), target: ElementTargetSchema, document: DocumentName }),
+  z.object({ kind: z.literal("attach"), target: ElementTargetSchema, document: DocumentAcronym }),
 ]);
 export type AgentAction = z.infer<typeof AgentActionSchema>;
 
@@ -448,7 +453,7 @@ export const CORE_STEPS: StepDefinition[] = [
     type: "data.dedupe",
     description:
       "Removes items whose `key` field repeats, keeping the first; with `againstType` (a type of the pipeline's App), " +
-      "also the items whose key is already an entity of it, so each comes through once; with `againstCollection`, " +
+      "also the items whose key is already a data item of it, so each comes through once; with `againstCollection`, " +
       "the items already saved in that list of yours (data.save's `collection`, the same `key`).",
     sideEffect: false,
     saasSafe: true,
@@ -459,12 +464,10 @@ export const CORE_STEPS: StepDefinition[] = [
         .string()
         .regex(TYPE_NAME)
         .optional()
-        .describe("also drop items whose key is already an entity of this type of the pipeline's App"),
-      againstCollection: z
-        .string()
-        .regex(COLLECTION, "lowercase letters, digits, . _ -, e.g. follow-ups")
-        .optional()
-        .describe("also drop items already saved in this collection of yours (data.save with collection)"),
+        .describe("also drop items whose key is already a data item of this type of the pipeline's App"),
+      againstCollection: CollectionAcronym.optional().describe(
+        'also drop items already saved in this collection of yours (data.save with collection), by its acronym, e.g. "follow_ups"',
+      ),
     }),
     output: z.object({ items: Items, duplicates: z.number().int() }),
   },
@@ -480,9 +483,9 @@ export const CORE_STEPS: StepDefinition[] = [
     type: "data.save",
     description:
       "Saves items and says what changed since the last save. With " +
-      "`collection`: into that named list, one item per `key`; `changed` compares `fields` (default every field); " +
+      "`collection` (an acronym, e.g. releases; the first run that saves makes it): into that list of yours, one item per `key`; `changed` compares `fields` (default every field); " +
       "`complete: true` means the items are the whole list, so missing ones are `removed`. With `type` (a type of the " +
-      "pipeline's App): as entities of that type, by its key; each field read as its kind, a wrong one left out " +
+      "pipeline's App): as data items of that type, by its key; each field read as its kind, a wrong one left out " +
       "and said in `invalid`, an item without a required field not saved.",
     sideEffect: false,
     // M52: an encrypted field's value stays sealed into an encrypted field of the App (sealed again for its entity).
@@ -490,19 +493,15 @@ export const CORE_STEPS: StepDefinition[] = [
     saasSafe: true,
     input: z.object({
       items: Items,
-      collection: z
-        .string()
-        .regex(COLLECTION, "lowercase letters, digits, . _ -, e.g. releases")
-        .optional()
-        .describe("a list of the user's own (a pipeline outside an App)"),
+      collection: CollectionAcronym.optional().describe('a list of the user\'s own (a pipeline outside an App), by its acronym, e.g. "releases"'),
       key: z.string().min(1).optional().describe("the field that identifies an item in the collection, e.g. url or id"),
       fields: z.array(z.string().min(1)).min(1).optional().describe("the fields whose change counts (default: all)"),
       complete: z.boolean().default(false).describe("the items are the whole list: saved ones missing from it are removed"),
       type: z
         .string()
-        .regex(TYPE_NAME, "a type of the pipeline's App, e.g. Job")
+        .regex(TYPE_NAME, "a type of the pipeline's App, e.g. job")
         .optional()
-        .describe("an entity type of the pipeline's App instead of a collection"),
+        .describe("a data type of the pipeline's App instead of a collection"),
       stage: z
         .string()
         .trim()
@@ -537,14 +536,14 @@ export const CORE_STEPS: StepDefinition[] = [
   {
     type: "data.read",
     description:
-      "Reads entities of a type of the pipeline's App, as items: their fields, mine included. `where` keeps " +
+      "Reads data items of a type of the pipeline's App, as items: their fields, mine included. `where` keeps " +
       'those matching every condition (as data.filter, on the type\'s fields), `sort` orders them ("-salary": highest ' +
       "first), `limit` caps them; `removed: true` reads the removed ones instead. `stageDates: true` adds " +
-      '"@stages": when each entity first reached each stage (data.save never keeps an @ name).',
+      '"@stages": when each data item first reached each stage (data.save never keeps an @ name).',
     sideEffect: false,
     saasSafe: true,
     input: z.object({
-      type: z.string().regex(TYPE_NAME, "a type of the pipeline's App, e.g. Job"),
+      type: z.string().regex(TYPE_NAME, "a type of the pipeline's App, e.g. job"),
       where: z.array(FilterCondition).min(1).optional(),
       sort: z
         .string()
@@ -562,7 +561,8 @@ export const CORE_STEPS: StepDefinition[] = [
   {
     type: "data.history",
     description:
-      "Keeps a number per item over time (a price, a count) in `collection` by `key`, and adds `history` to each item: " +
+      "Keeps a number per item over time (a price, a count) in `collection` (an acronym, e.g. prices; the first run that " +
+      "records makes it) by `key`, and adds `history` to each item: " +
       "previous, change, changePct, min, max, count, direction (new, up, down, same), lowest (the lowest so far), " +
       "usualChange (the median change between the earlier values, once there are 3) and vsUsual (change ÷ usualChange: " +
       "3 is three times the usual growth), median (of the earlier values kept, once there are 2) and vsMedian (value ÷ " +
@@ -572,7 +572,7 @@ export const CORE_STEPS: StepDefinition[] = [
     saasSafe: true,
     input: z.object({
       items: Items,
-      collection: z.string().regex(COLLECTION, "lowercase letters, digits, . _ -, e.g. prices"),
+      collection: CollectionAcronym,
       key: z.string().min(1),
       value: z.string().min(1).describe("the field holding the number"),
       keep: z.number().int().min(2).max(365).default(60).describe("values kept per key"),
@@ -645,7 +645,7 @@ export const CORE_STEPS: StepDefinition[] = [
       "(ETag / Last-Modified), it reuses what it read then. An API key goes in `headers` or `query` as {{cred:name}} " +
       "(a stored credential): it is sent only to the hosts the credential allows, also after a redirect. An App's " +
       "credential field (or encrypted one) from data.read goes there too, as {{owner.value.token}}, opened only as it is sent. " +
-      "A `url` that is a field of mine of an App entity (a Feed's url the user typed: {{item.url}} over data.read's " +
+      "A `url` that is a field of mine of an App's data item (a Feed's url the user typed: {{item.url}} over data.read's " +
       "items) is read though its host isn't in allowedDomains, still never at a private address.",
     sideEffect: false,
     saasSafe: true,
@@ -714,7 +714,7 @@ export const CORE_STEPS: StepDefinition[] = [
       "the answer, and for https the certificate's expiry (`certExpires`, `certDays`). Up: the status is `expect`, else " +
       "any 2xx or 3xx. It never fails the step (a timeout, a refused connection, a bad certificate are `down` with the " +
       "`error`) and never reads the page. The address is written in the pipeline or comes from a field of mine of an " +
-      "App entity (a Monitor's url the user typed): only such a one may be a private, LAN or Tailscale address; a " +
+      "App's data item (a Monitor's url the user typed): only such a one may be a private, LAN or Tailscale address; a " +
       "cloud's metadata or a link-local address never. `ignoreTlsErrors` for a self-signed certificate on your network.",
     sideEffect: false,
     saasSafe: true,
@@ -744,7 +744,7 @@ export const CORE_STEPS: StepDefinition[] = [
     description:
       "Checks whether a host answers: `kind` tcp (a connection to `port`) or ping (one ICMP echo). `state` up or " +
       "down, `ms`, `error`. Never fails the step. The host is written in the pipeline or comes from a field of mine of " +
-      "an App entity: only such a one may be a private, LAN or Tailscale address; a cloud's metadata or a link-local " +
+      "an App's data item: only such a one may be a private, LAN or Tailscale address; a cloud's metadata or a link-local " +
       "address never. Ping needs the system's ping and ICMP allowed: where it isn't, the check says so (use tcp).",
     sideEffect: false,
     saasSafe: true,
@@ -907,7 +907,7 @@ export const CORE_STEPS: StepDefinition[] = [
       "Reads named fields out of `content` (an email, a page's text) with the LLM: `fields` maps each name to what it " +
       "is. `values` has each as text (\"\" when the content doesn't say), `missing` the ones it doesn't, `found` is " +
       "true when none is missing. Dates and times come as ISO 8601 with the offset the content implies (else " +
-      "`timeZone`'s), e.g. 2026-11-12T10:00:00+02:00. `files`: an entity's images and PDFs of the pipeline's App " +
+      "`timeZone`'s), e.g. 2026-11-12T10:00:00+02:00. `files`: a data item's images and PDFs of the pipeline's App " +
       "({{item.scan}}, {{trigger.item.receipt}}), which the model sees too: a receipt's merchant, a warranty's date; " +
       "an empty one is skipped. Not for a score or how well something fits criteria: that is llm.score.",
     sideEffect: false,
@@ -916,11 +916,11 @@ export const CORE_STEPS: StepDefinition[] = [
     saasSafe: true,
     input: z.object({
       content: z.unknown().optional(),
-      files: z.array(z.unknown()).max(5).optional().describe('an entity\'s file or image fields, e.g. ["{{item.scan}}"]'),
+      files: z.array(z.unknown()).max(5).optional().describe('a data item\'s file or image fields, e.g. ["{{item.scan}}"]'),
       fields: z
-        .record(z.string().regex(/^[a-z][a-zA-Z0-9]{0,39}$/), z.string().min(1).max(300))
+        .record(z.string().regex(/^[a-z][a-zA-Z0-9_]{0,39}$/, "a name, e.g. due_date"), z.string().min(1).max(300))
         .refine((fields) => Object.keys(fields).length >= 1 && Object.keys(fields).length <= 20, "1 to 20 fields")
-        .describe('e.g. { start: "when the interview starts", company: "the company" }'),
+        .describe('e.g. { starts_at: "when the interview starts", company: "the company" }: named as a type\'s fields, when data.save keeps them'),
       instruction: z.string().max(2000).optional(),
       timeZone: TimeZone,
     }),
@@ -1047,7 +1047,7 @@ export const CORE_STEPS: StepDefinition[] = [
     input: z.object({
       messages: Messages,
       more: Messages.optional().describe("more emails, untriaged: the user's own sent ones"),
-      topics: z.array(z.string().min(1).max(80)).optional().describe("only these topics, by name; default: every active one"),
+      topics: TopicAcronyms.optional().describe("only these topics, by acronym; default: every active one"),
     }),
     output: z.object({
       results: z.array(
@@ -1077,7 +1077,7 @@ export const CORE_STEPS: StepDefinition[] = [
     saasSafe: true,
     input: z.object({
       messages: Messages.default([]),
-      topics: z.array(z.string().min(1).max(80)).optional().describe("only these topics, by name; default: every active one"),
+      topics: TopicAcronyms.optional().describe("only these topics, by acronym; default: every active one"),
       documents: z
         .array(SourceFileSchema)
         .optional()
@@ -1124,10 +1124,7 @@ export const CORE_STEPS: StepDefinition[] = [
     llm: true,
     saasSafe: true,
     input: z.object({
-      topics: z
-        .array(z.string().min(1).max(80))
-        .optional()
-        .describe("only these topics, by name, tidied even when their facts fit; default: every active one with more than fit"),
+      topics: TopicAcronyms.optional().describe("only these topics, by acronym, tidied even when their facts fit; default: every active one with more than fit"),
     }),
     output: z.object({
       proposals: z.array(TopicProposalSchema),
@@ -1145,7 +1142,7 @@ export const CORE_STEPS: StepDefinition[] = [
     sideEffect: false,
     saasSafe: true,
     input: z.object({
-      topics: z.array(z.string().min(1).max(80)).optional().describe("only these topics' sources, by name; default: every active one"),
+      topics: TopicAcronyms.optional().describe("only these topics' sources, by acronym; default: every active one"),
     }),
     output: z.object({
       changes: z.array(SourceChangeSchema),
@@ -1184,7 +1181,7 @@ export const CORE_STEPS: StepDefinition[] = [
     sideEffect: false,
     saasSafe: true,
     input: z.object({
-      topics: z.array(z.string().min(1).max(80)).optional().describe("only these topics' sources, by name; default: every active one"),
+      topics: TopicAcronyms.optional().describe("only these topics' sources, by acronym; default: every active one"),
     }),
     output: z.object({
       changes: z.array(SourceChangeSchema),
@@ -1302,7 +1299,7 @@ export const CORE_STEPS: StepDefinition[] = [
       "Sends an email from one of the user's email accounts (SMTP); with `inReplyTo` (and the original's `references`) a reply in " +
       "the same thread: the message replied to is added to the references. A reply goes from the account the email came to: " +
       "account {{item.message.account}} (or the item's own `account`). `attachments`: files kept in the " +
-      "pipeline's App, an entity's file field or a list of them (a receipt: {{trigger.item.document}}; the papers picked: " +
+      "pipeline's App, a data item's file field or a list of them (a receipt: {{trigger.item.document}}; the papers picked: " +
       "{{pick.selected.document}}), at most 20 and 18 MB together; the gate shows them by name and size, and only " +
       "those files go.",
     sideEffect: true,
@@ -1383,7 +1380,7 @@ export const CORE_STEPS: StepDefinition[] = [
   {
     type: "flow.later",
     description:
-      "Starts another pipeline (by name; its trigger must be { on: flow.later }) `after` a while (30m, 36h, 7d) or " +
+      "Starts another pipeline (by acronym; its trigger must be { on: flow.later }) `after` a while (30m, 36h, 7d) or " +
       "`at` a time, with `data` as its {{trigger.data}}. Once, unless cancelled first: by flow.cancel with its `key`, " +
       "or by an event matching `cancelOn` (e.g. { event: entity.changed, match: { key: …, by: pipeline } }). " +
       "Another flow.later with the same key replaces it. A dry run schedules nothing. For \"later\", \"remind me in N " +
@@ -1391,7 +1388,7 @@ export const CORE_STEPS: StepDefinition[] = [
     sideEffect: false,
     saasSafe: true,
     input: z.object({
-      pipeline: z.string().trim().min(1).max(100),
+      pipeline: PipelineRefSchema.describe("by acronym (another App's: app/pipeline)"),
       after: z
         .string()
         .regex(/^\d{1,4}[mhd]$/, "a number and m, h or d, e.g. 7d")
@@ -1454,15 +1451,15 @@ export const CORE_STEPS: StepDefinition[] = [
     type: "browser.extract",
     description:
       "Reads a list (e.g. job postings) from a site with saved recipes (Recipes page), headless and without an LLM: " +
-      "every page up to the recipe's limit, each item's fields plus `source` (the recipe). A list param runs one " +
+      "every page up to the recipe's limit, each item's fields plus `source` (the recipe's acronym). A list param runs one " +
       "search per value. Read-only. Fails clearly, and marks the recipe broken, when the page no longer matches it; " +
       "with `fallback`, browser.agent finds the list instead and a fixed recipe is proposed for the user to approve, read with now. " +
-      "A site without a recipe can't be read yet: the user teaches it first (Recipes page, Teach); a pipeline may name " +
-      "the recipe it will have (\"<site>/search\").",
+      "Recipes are named by acronym (snake_case); a saved version holds their ids. A site without a recipe can't be read " +
+      "yet: the user teaches it first (Recipes page, Teach); a pipeline may name the recipe it will have (e.g. \"jobs_search\").",
     sideEffect: false,
     saasSafe: false,
     input: z.object({
-      recipes: z.array(RecipeNameSchema).min(1).max(5).describe('saved recipes, e.g. ["jobs.example.com/search"]'),
+      recipes: z.array(RecipeAcronymSchema).min(1).max(5).describe('saved recipes by acronym, e.g. ["jobs_search"]'),
       params: z
         .record(z.string(), z.union([z.string(), z.array(z.string()).min(1).max(10)]))
         .default({})
@@ -1485,7 +1482,7 @@ export const CORE_STEPS: StepDefinition[] = [
     saasSafe: false,
     primary: ["items"],
     input: z.object({
-      recipe: RecipeNameSchema.describe("the saved recipe the items came from, with a `detail` section"),
+      recipe: RecipeAcronymSchema.describe("the saved recipe the items came from (by acronym), with a `detail` section"),
       items: Items.describe('items browser.extract read with it, e.g. "{{fresh.items}}"'),
       maxItems: z.number().int().min(1).max(100).default(20).describe("how many item pages to open at most"),
       timeoutSeconds: z.number().int().min(5).max(120).default(30),
@@ -1501,21 +1498,23 @@ export const CORE_STEPS: StepDefinition[] = [
     description:
       "Makes a recipe for browser.extract, once per site and not in scheduled pipelines (teach mode): opens `url` in the " +
       "live browser; the user brings it to the list to read and press Continue; the LLM proposes a recipe from the page, " +
-      "it is checked on the page (items outlined), and Continue saves it as the next version of `recipe`.",
+      "it is checked on the page (items outlined), and Continue saves it as the next version of `recipe` (by acronym): a new " +
+      "recipe, titled `title`, reads the site of `url` from then on; an existing one only its own site.",
     sideEffect: false,
     llm: true,
     headed: true,
     llmOutput: true,
     saasSafe: false,
     input: z.object({
-      recipe: RecipeNameSchema,
+      recipe: RecipeAcronymSchema,
+      title: z.string().trim().min(1).max(200).optional().describe("a new recipe's title, for people; default: made from its acronym"),
       url: z.url({ protocol: /^https?$/ }),
       params: z
         .record(z.string().regex(/^[a-z][a-zA-Z0-9]{0,39}$/), z.string().min(1).max(200))
         .default({})
         .describe('values in the list address that become params, e.g. { category: "net" }'),
       fields: z
-        .array(z.string().regex(/^[a-z][a-zA-Z0-9]{0,39}$/))
+        .array(z.string().regex(/^[a-z][a-zA-Z0-9_]{0,39}$/, "a name, e.g. due_date"))
         .min(1)
         .max(15)
         .default(["url", "title", "company", "location", "posted"]),
@@ -1540,8 +1539,8 @@ export const CORE_STEPS: StepDefinition[] = [
     input: z.object({
       url: z.url({ protocol: /^https?$/ }),
       headed: z.boolean().default(false).describe("watchable in the live view; one headed run at a time"),
-      document: DocumentName.optional().describe('the stored document for the form\'s file field (a CV, a company profile), e.g. "cv-main"'),
-      cv: DocumentName.optional().describe("the same as document, its older name (a CV / résumé field first)"),
+      document: DocumentAcronym.optional().describe('the stored document for the form\'s file field (a CV, a company profile), by its acronym, e.g. "cv_main"'),
+      cv: DocumentAcronym.optional().describe("the same as document, its older name (a CV / résumé field first)"),
       message: z.string().max(2000).optional().describe("how to write free-text answers (a message to the employer or buyer)"),
       about: z.record(z.string(), z.unknown()).optional().describe("what the form applies for (a call, an offer), for the answers"),
       timeoutSeconds: z.number().int().min(5).max(120).default(30),
@@ -1616,16 +1615,16 @@ export const CORE_STEPS: StepDefinition[] = [
   {
     type: "file.read",
     description:
-      "Reads the text of one of the user's stored documents (`document`, e.g. cv-main), of a file browser.download " +
-      "kept (`artifact`), or of an entity's file of the pipeline's App (`file`: {{item.receipt}}): text files as " +
+      "Reads the text of one of the user's stored documents (`document`, by its acronym, e.g. cv_main), of a file browser.download " +
+      "kept (`artifact`), or of a data item's file of the pipeline's App (`file`: {{item.receipt}}): text files as " +
       "they are, PDFs' and Word documents' (.docx) text (an image: llm.extract's files). Its output also binds a document by content for " +
       "browser.upload.",
     sideEffect: false,
     saasSafe: true,
     input: z.object({
-      document: DocumentName.optional(),
+      document: DocumentAcronym.optional(),
       artifact: z.uuid().optional().describe("a download's artifactId"),
-      file: z.unknown().optional().describe("an entity's file field, e.g. {{item.receipt}}"),
+      file: z.unknown().optional().describe("a data item's file field, e.g. {{item.receipt}}"),
       maxChars: z.number().int().min(100).max(100_000).default(20_000),
     }),
     output: z.object({
@@ -1635,7 +1634,7 @@ export const CORE_STEPS: StepDefinition[] = [
       text: z.string(),
       truncated: z.boolean(),
       document: z.string().nullable(),
-      documentId: z.string().nullable(),
+      documentFileId: z.string().nullable(),
       artifactId: z.string().nullable(),
     }),
   },
@@ -1646,7 +1645,7 @@ export const CORE_STEPS: StepDefinition[] = [
       "file sent with a Telegram command (`telegram`: {{trigger.file}}; null keeps nothing) as files of the " +
       "pipeline's App, for `type`'s file or image `field`: checked by content (an image field takes only " +
       "images), at most `max`. `files` (and `first`) are their references, to put in that field of data.save's items, " +
-      "which attaches them to the entity; kept files no entity takes go after a day. Nothing leaves Storm. A dry run " +
+      "which attaches them to the data item; kept files no data item takes go after a day. Nothing leaves Storm. A dry run " +
       "keeps nothing: `found` says how many it would.",
     sideEffect: false,
     saasSafe: true,
@@ -1686,7 +1685,7 @@ export const CORE_STEPS: StepDefinition[] = [
       url: z.url({ protocol: /^https?$/ }),
       goal: z.string().min(1).max(2000).describe("what to do, e.g. find the application form and fill it from the user's profile"),
       headed: z.boolean().default(false).describe("watchable in the live view; one headed run at a time"),
-      documents: z.array(DocumentName).max(5).default([]).describe('stored documents it may attach, e.g. ["cv-main"]'),
+      documents: z.array(DocumentAcronym).max(5).default([]).describe('stored documents it may attach, by acronym, e.g. ["cv_main"]'),
       message: z.string().max(2000).optional().describe("how to write free-text answers (a message to the employer or buyer)"),
       about: z.record(z.string(), z.unknown()).optional().describe("what the form applies for (a job, a call, an offer), for the answers"),
       maxActions: z.number().int().min(1).max(50).default(25),

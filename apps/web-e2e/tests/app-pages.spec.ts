@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { createPipeline, startRun, unique, openAppPage } from "./support";
+import { acronymOf, createPipeline, startRun, unique, openAppPage } from "./support";
 
 // M31-E1, S1: an App's list opened from its tile on Home, filtered and grouped with totals, an entity's page; values only as text
 test("an App opens from Home on its list, which filters and groups its entities and opens an entity's page", async ({ page }) => {
@@ -7,12 +7,12 @@ test("an App opens from Home on its list, which filters and groups its entities 
   const label = `Bills ${name.split(" ")[1]}`;
   const created = await page.request.post("/api/apps", {
     data: {
-      source: `name: ${name}
+      source: `title: ${name}
 icon: receipt
 types:
-  Bill:
+  bill:
     key: id
-    title: payee
+    titleField: payee
     fields:
       id: { type: text, required: true }
       payee: { type: text, required: true }
@@ -23,12 +23,12 @@ types:
       link: { type: text }
       site: { type: url }
 pages:
-  - list: Bill
+  - list: bill
     menu: { label: "${label}" }
     columns: [payee, amount, due, status, link]
     sort: due
     group: { by: status, totals: [amount] }
-  - view: Bill
+  - view: bill
     sections:
       - { title: Payment, fields: [amount, due, status] }
       - { title: From, fields: [payee, link, site] }
@@ -39,13 +39,13 @@ pages:
 
   const pipeline = await createPipeline(
     page,
-    `name: ${unique("Bill reader")}
-app: ${name}
+    `title: ${unique("Bill reader")}
+app: ${acronymOf(name)}
 steps:
   - id: save
     type: data.save
     with:
-      type: Bill
+      type: bill
       items:
         - { id: e1, payee: Electricity, amount: 120.5, currency: BGN, due: "2026-11-10", status: due, link: "javascript:alert(1)", site: "https://power.example.org/bill" }
         - { id: w1, payee: Water, amount: 30, currency: BGN, due: "2026-11-20", status: paid }
@@ -90,6 +90,6 @@ steps:
   await expect(page.getByTestId("entity-link")).toHaveAttribute("rel", "noopener noreferrer");
   // Back to the list: the breadcrumb's last link.
   await page.getByTestId("breadcrumb").getByRole("link").last().click();
-  await expect(page).toHaveURL(/\/a\/[0-9a-f-]{36}\/Bill$/);
+  await expect(page).toHaveURL(/\/a\/[0-9a-f-]{36}\/bill$/);
   await expect(page.getByTestId("entity-row").first()).toBeVisible();
 });

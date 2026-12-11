@@ -2,37 +2,37 @@
 # want); every morning each shop's page is read (shop.product), kept as an Offer with its price history, and you are
 # told only what is new. M71: generic steps only, each in the pipeline below.
 app:
-  name: Prices
+  title: Prices
   description: Products you watch, and what each shop asks for them
   icon: tag
   summary: >-
     The products you watch across shops, their price history, and a message when one drops below your
     target.
   setup:
-    - { kind: entities, type: Product, label: "The products to watch, added on its page" }
-    - { kind: entities, type: Shop, label: "The shops that sell them, a page each, added on its page" }
+    - { kind: entities, type: product, label: "The products to watch, added on its page" }
+    - { kind: entities, type: shop, label: "The shops that sell them, a page each, added on its page" }
     - { kind: telegram, label: "Telegram, to tell you about drops" }
     - { kind: llm, label: "The LLM, to read a shop's page that has no product data" }
 types:
-  Product:
+  product:
     mine: true                     # mine: added and edited on its page; pipelines only read it
     key: name
     fields:
       name: { type: text, required: true }
-      targetPrice: { type: money, currency: currency, label: Target }
+      target_price: { type: money, currency: currency, label: Target }
       currency: { type: text }     # the target's; a shop in another currency is never compared with it
       enabled: { type: yesno, label: Watched }
-  Shop:
+  shop:
     mine: true                     # a product's page at one shop: its address is yours, so it is read without allowedDomains
     key: name
     fields:
       name: { type: text, required: true, help: "e.g. Jacket at shop.example, M" }
-      product: { type: ref, to: Product, required: true }
+      product: { type: ref, to: product, required: true }
       url: { type: url, required: true, label: Page }
       variant: { type: text, help: "The one you want, when the page has several: size: M, color: Black" }
-  Offer:
+  offer:
     key: offer                     # product | address | variant
-    title: shop
+    titleField: shop
     fields:
       offer: { type: text, required: true }
       product: { type: text, required: true }
@@ -41,25 +41,25 @@ types:
       variant: { type: text }
       price: { type: money, currency: currency }
       currency: { type: text }
-      inStock: { type: yesno, label: In stock }
+      in_stock: { type: yesno, label: In stock }
       title: { type: text }
       problem: { type: text }
-      checkedAt: { type: datetime, label: Checked }
+      checked_at: { type: datetime, label: Checked }
 pages:
-  - list: Offer
+  - list: offer
     menu: { label: Prices, icon: tag }
-    columns: [shop, variant, price, inStock, problem, checkedAt]
+    columns: [shop, variant, price, in_stock, problem, checked_at]
     sort: price
     group: { by: product }
     removed: true
-  - view: Offer
+  - view: offer
     sections:
-      - { title: Offer, fields: [product, shop, variant, price, inStock, title, problem, checkedAt, url] }
-    history: { collection: price-watch, label: Price, stepped: true }
-  - list: Product
+      - { title: Offer, fields: [product, shop, variant, price, in_stock, title, problem, checked_at, url] }
+    history: { collection: price_watch, label: Price, stepped: true }
+  - list: product
     menu: { label: Watched products, icon: tag }
-    columns: [name, targetPrice, enabled]
-  - list: Shop
+    columns: [name, target_price, enabled]
+  - list: shop
     menu: { label: Shops, icon: tag }
     columns: [name, product, url, variant]
 
@@ -68,26 +68,26 @@ pipelines:
     # M24: every morning, the watched products at each of their shops; a message only when something is new: a shop at or
     # under its target (once), the lowest in 90 days, back in stock, with the cheapest shop named. A shop whose page
     # can't be read keeps its last price, with the problem, and is said in its own message.
-    name: Check prices
+    title: Check prices
     description: The watched products, told only when a price is worth knowing.
     trigger: { schedule: "0 9 * * *" }
     steps:
       - id: products
         type: data.read
-        with: { type: Product, where: [{ field: enabled, op: neq, value: false }] }
+        with: { type: product, where: [{ field: enabled, op: neq, value: false }] }
       - id: watched
         type: data.map
         with: { from: "{{products.items}}", expression: "[name]" }
       - id: shops
         type: data.read
-        with: { type: Shop, where: [{ field: product, op: in, value: "{{watched.value}}" }], sort: name, limit: 1000 }
+        with: { type: shop, where: [{ field: product, op: in, value: "{{watched.value}}" }], sort: name, limit: 1000 }
       - id: read
         type: shop.product
         forEach: "{{shops.items}}"
         with: { url: "{{item.url}}", select: "{{item.variant}}", failWhenNone: false }
       - id: before
         type: data.read
-        with: { type: Offer, limit: 1000 }
+        with: { type: offer, limit: 1000 }
       - id: offers
         type: data.map
         with:
@@ -112,24 +112,24 @@ pipelines:
                   "variant": $s.variant ? $s.variant : undefined,
                   "price": $price,
                   "currency": $currency,
-                  "inStock": $priced ? $r.inStock : $last.inStock,
+                  "in_stock": $priced ? $r.inStock : $last.in_stock,
                   "title": $priced ? $r.title : $last.title,
                   "problem": $priced ? null : ($r.problem ? $r.problem : "no price"),
-                  "checkedAt": $now(),
+                  "checked_at": $now(),
                   "priced": $priced,
-                  "vsTarget": $priced and $type($p.targetPrice) = "number" and $comparable ? $price - $p.targetPrice : null
+                  "vsTarget": $priced and $type($p.target_price) = "number" and $comparable ? $price - $p.target_price : null
                 }
               )})
             )
       - id: save
         type: data.save
-        with: { items: "{{offers.items}}", type: Offer, complete: true }
+        with: { items: "{{offers.items}}", type: offer, complete: true }
       - id: priced
         type: data.filter
         with: { items: "{{offers.items}}", where: [{ field: priced, op: eq, value: true }] }
       - id: prices
         type: data.history
-        with: { items: "{{priced.items}}", collection: price-watch, key: offer, value: price, keep: 90 }
+        with: { items: "{{priced.items}}", collection: price_watch, key: offer, value: price, keep: 90 }
       - id: target
         type: data.alert
         with: { items: "{{priced.items}}", key: offer, value: vsTarget, below: 0.005, label: offer }
@@ -143,15 +143,15 @@ pipelines:
               $money := function($amount, $currency) { $formatNumber($amount, "0.00") & ($currency ? " " & $currency : "") };
               $cheapest := function($name) {(
                 $p := $all.products[name = $name];
-                $in := $all.offers[product = $name and $not(inStock = false) and ($not($p.currency) or $not(currency) or $uppercase(currency) = $uppercase($p.currency))];
+                $in := $all.offers[product = $name and $not(in_stock = false) and ($not($p.currency) or $not(currency) or $uppercase(currency) = $uppercase($p.currency))];
                 $sort($in, function($a, $b) { $a.price > $b.price })[0]
               )};
               $lines := $map($all.offers, function($o) {(
                 $p := $all.products[name = $o.product];
                 $why := [
-                  $o.offer in $all.crossed.offer ? "at or under your target " & $money($p.targetPrice, $p.currency) : undefined,
+                  $o.offer in $all.crossed.offer ? "at or under your target " & $money($p.target_price, $p.currency) : undefined,
                   $o.history.lowest ? "the lowest in 90 days" : undefined,
-                  $count($all.changed[key = $o.offer and before.inStock = false and after.inStock = true]) > 0 ? "back in stock" : undefined
+                  $count($all.changed[key = $o.offer and before.in_stock = false and after.in_stock = true]) > 0 ? "back in stock" : undefined
                 ];
                 $c := $cheapest($o.product);
                 $count($why) = 0 ? undefined :

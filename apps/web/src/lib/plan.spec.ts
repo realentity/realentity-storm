@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import { dependencies, describeChange, describeTrigger, policySummary, stepGraph } from "./plan";
 
 const APPLY: CompiledDefinition = {
-  name: "Apply",
+  title: "Apply",
   trigger: { schedule: "0 8 * * 1-5", tz: "Europe/Sofia" },
   limits: { "test.submit": "5/day" },
   policy: { allowedDomains: [], allowedRecipients: [] },

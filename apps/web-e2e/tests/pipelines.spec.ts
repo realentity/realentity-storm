@@ -146,7 +146,7 @@ test.describe("pipelines", () => {
       type: "test.search",
       with: { query: n === 0 ? "dotnet" : `after {{stage${n}.items}}` },
     }));
-    const pipeline = await createPipeline(page, JSON.stringify({ name: unique("Long graph"), steps }));
+    const pipeline = await createPipeline(page, JSON.stringify({ title: unique("Long graph"), steps }));
     await page.goto(`/pipelines/${pipeline.pipelineId}`);
     const graph = page.getByTestId("step-graph");
     await expect(graph).toContainText("stage9");

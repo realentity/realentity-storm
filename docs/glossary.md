@@ -1,0 +1,147 @@
+# Glossary
+
+One terminology for the people who use Storm, the people who build it, and its AI. When a word here and a word elsewhere
+disagree, this file is right and the other place is fixed. A term marked *proposed* is agreed in direction but not
+built yet; *in the code* gives the name the code uses where it differs.
+
+## The idea
+
+An **App** is a sequence of actions that read data, change it and save it (its **pipelines**: the business logic),
+and screens where the user works with that data and starts those actions (its **pages**). Everything in Storm is
+saved and works by **Id**; one resource names another in the text by its **Acronym**; people read its **Title**.
+
+**Storm is generic.** Every capability works for any App: a type, a field, a page, a control, a step, a connector.
+Nothing is built for one App. When something seems to need its own code, the question first is "how could this be
+generic?", and it is asked before it is built.
+
+## How the objects connect
+
+```text
+App ─┬─ data types ─┬─ fields ── controls (to read, to enter)
+     │              ├─ stages ── states, moves
+     │              └─ data items (saved, by the type's key)
+     ├─ pages: list, view, form, report ── data sources (queries of the App's data items)
+     ├─ pipelines ── steps ── items (between steps) ── data.save → data items
+     │                 └─ triggers (a schedule, a webhook, an email, a data item's change or button, another pipeline)
+     ├─ uses (another App's data type)
+     └─ slots ── bindings ── credentials, connectors, accounts
+
+Shared by every App: credentials, connectors (proposed), topics, site recipes, documents.
+Outside data → connector → mapper → a data type (proposed).
+```
+
+## Naming: Id, Acronym, Title
+
+Every Storm **resource** (an App, a pipeline, a data type, a field, a state, a topic, a site recipe, a document, a
+credential, a history collection) has three names (design.md §9, "One way in"):
+
+- **Id**: a UUID. What Storm refers to it by, inside: in the database and in saved versions. Never shown to people,
+  never written by them.
+- **Acronym**: its key in the text (YAML), `snake_case`: lowercase `a-z` and `0-9` in words joined by one `_`,
+  starting with a letter, at most 64 characters (`job_search`, `due_date`). Unique in its scope (an App among the
+  user's Apps, a field in its type, a state in its stage). Never changed: a new acronym is a new resource. A **path**
+  names a part from outside its scope: `reading_list/book/author`.
+- **Title**: what people read ("Job search", "Due date"). May repeat, may change; a rename changes only the title.
+  A part without a title shows one made from its acronym (`due_date` is "Due date").
+
+A resource is named by a **signature** (its id, or its acronym in its scope) or found by a **lookup** (a signature,
+or a title that exactly one resource has: none or several is an error, never a guess).
+
+"Key" is not a name of a resource: a data type's **key** is the field that tells its data items apart (below).
+
+## Apps and their data
+
+- **App**: a user's application, written as one YAML text: its acronym and title, its data types, its pages, its
+  slots, its uses of other Apps' data types, and the pipelines that belong to it. Saved in versions.
+- **Data type** (a **type**): a kind of record an App keeps, such as `bill` or `job_offer`: its fields, its key, its
+  title field, its stages. Written under the App's `types:`.
+- **Field**: one value of a type's data items (`due_date`), with a **kind** (text, long text, number, money, date,
+  date and time, url, email, yes/no, enum, list, file, image, ref, credential), and whether it is required. A dotted
+  field (`issuer.legal_name`) is a value inside an object; each part is an acronym.
+- **Key** (of a type): the field whose value tells one data item from another (`key: number`); a pipeline saving an
+  item with the same key updates that data item.
+- **Title field** (`titleField:`): the field a data item is named by on its pages; default the key.
+- **Mine**: a field (or a whole type) only the user writes, on forms; pipelines read it and never write it.
+- **Stage**, **state**, **move**: a type's stage is a field that moves its data items through states (`to_pay` →
+  `paid`), as its moves allow (by the user, by a pipeline): a state machine of the type, not of the App (an App has
+  one for each type with stages). Each state is an acronym with a title.
+- **Data item**: one saved record of a data type: what pipelines wrote, what the user set (mine), its state.
+  *In the code:* entity (`DataEntities`).
+- **Ref**: a field that points at a data item of another type (`to: payee`), of its App or of a use.
+- **Use**: an App's reading of another App's data type (`uses:`): a name, the App and type it reads, and the fields.
+
+## Pages and controls
+
+- **Page**: a screen of an App. A **list** shows a type's data items (columns, filters, groups with totals, moves on
+  the rows); a **view** is one data item's own page (its fields, sections, history, buttons); a **form** adds or edits
+  one (shown in a **modal** where a list adds one); a **report** shows counts and sums over time.
+- **Data source** (`sources:` on a page): a named query of the App's own data items, such as the distinct values of a
+  field with how many have each; it gives a filter or a field its choices. It reads only Storm's data.
+- **Control**: how a value is shown or entered on a page. Today:
+  - **Read controls** of a column: `text` (the default) or `chips` (a list's or an enum's values).
+  - **Filter controls** of a list: `dropdown`, `buttons` or `chips` of a field's values, `date` or `calendar` of a
+    date's days; `multiple: true` picks several.
+  - **Input controls** on a form: drawn from the field's kind (an enum as a select, a date as a date picker, a list as
+    its items); they can't be chosen yet.
+  - **Buttons**: a page's actions run a pipeline (`run:`); a stage's moves are buttons too.
+  - *Proposed:* every field has a default control to read it and one to enter it, from its kind, and a custom one
+    where the default doesn't fit (an enum as buttons, single or multi select), set once on the field and used
+    wherever the field is shown or entered.
+
+## Pipelines and runs
+
+- **Pipeline**: steps that run in order, started by a trigger: of an App (`app:`) or of no App. Saved in versions.
+- **Step**: one action of a pipeline (`id`, `type`, `with`): its **step type** (`http.get`, `llm.extract`,
+  `data.save`, ...) from the step catalog (capabilities.md §4). A step's **output** is read by later steps through
+  **references** (`{{fetch.items}}`).
+- **Item**: a JSON object passing between a pipeline's steps: what a step gives (often a list of them, `items`), and
+  what `data.save` saves as a data item. Its keys are its own; it becomes a data item only through a type, whose fields
+  it fills by their exact acronyms.
+- **Trigger**: what starts a pipeline: a schedule, a webhook, an email, a data item's change or button, another
+  pipeline's end, the user.
+- **Run**: one execution of a pipeline version: its steps' results, its status, its files.
+- **Gate** and **proposal**: a step that waits for the user; a proposal is what it asks them to approve.
+- **Collection**: a pipeline's own list, outside any App (`data.save` with `collection:`), one record per key; and its
+  numbers over time (`data.history`), for charts and alerts. One kind for both, named by its acronym (`listing_prices`)
+  and made by the first run that writes into it.
+
+## Shared by every App
+
+Kept in their own tables, used by many Apps, never written into an App's text but named by its slots or by acronym:
+
+- **Credential**: a secret (a token, a password), sealed in the database; pipelines and the model see only a reference
+  (`{{cred:mail}}`).
+- **Slot** and **binding**: a slot (`needs:`) says what an App or a pipeline needs from outside (an email account, a
+  credential, a calendar) without naming one; a binding is the user's choice that fills it.
+- **Topic**: a subject the user follows (a project, a client), with its sources, facts and emails (topics.md).
+- **Site recipe**: the saved, replayable steps a browser takes on one website.
+- **Document**: one of the user's files (a CV, a cover letter) that forms attach.
+- **Connector** (*proposed* as a resource): how Storm reaches an outside system (an API, a database, a mailbox), with
+  its credential. Today the email accounts, the Google accounts and the Telegram bot each have their own table and
+  steps, and `MailConnector` is an interface in the code; one generic connector is the aim (M75).
+
+## Reading outside data (*proposed*, M75)
+
+- Outside data (an API's JSON, a database table, a file, a mailbox) rarely has a type's shape: its keys are its own
+  (`dueDate`), nested, in lists. Storm never guesses how they match: `data.save` matches an item's keys to a type's
+  fields exactly, and until mappers exist a pipeline reshapes what it reads with `data.map`.
+- A **mapper** maps a connector's data onto a data type: for each field of the type, where its value is in the
+  outside data (a path such as `issuer.legalName`, nested objects and lists included), and where the list of records
+  is. The type is always known, so it is written from the type's side, field by field. It is set when the pipeline is
+  made and checked when it is saved; then it runs as any step. A record it can't map is reported, never saved by a
+  guess.
+- The user sets it on its own page, from a sample: the type's fields on one side, the sample's values on the other.
+  The builder asks whether to propose one or leave it to the user; a mapping it proposes is shown for the user to
+  check before it is used.
+
+## Decided
+
+- 2026-12-07: outside data is never matched to a type by a guess: `data.save` matches keys exactly (M74-T4b2).
+- 2026-12-07: a saved record of a type is a **data item** (*entity* in the code); an **item** is the JSON between
+  steps.
+- 2026-12-07: a **data source** queries the App's own data items; the outside side is a **connector** and its
+  **mapper** (M75).
+- 2026-12-07: every capability is generic; anything that seems to need its own code is asked about first ("how
+  could this be generic?").
+- 2026-12-07: per-field controls (a default to read and to enter, a custom one where needed) are the model; today's
+  controls are filter and read controls of pages, and form inputs drawn from the kind.

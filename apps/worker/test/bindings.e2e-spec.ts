@@ -1,15 +1,16 @@
 import { createPrismaConnection, type PrismaConnection } from "@realentity/storm-db";
-import { readAppSource } from "@realentity/storm-shared";
+import { acronymFromTitle, readAppSource } from "@realentity/storm-shared";
 import { defaultCatalog, PipelineCompiler } from "@realentity/storm-steps";
 import { TestEnvironment } from "@realentity/storm-testing";
 import { PipelineRunner } from "../src/runner/pipeline-runner";
 import { ExecutorRegistry } from "../src/runner/step-executor";
 import { Counting, createVersion } from "./support/test-steps";
+import { keepTypes } from "./support/type-ids";
 
 const APP = (name: string) => `
-name: ${name}
+title: ${name}
 types:
-  Incident:
+  incident:
     key: id
     fields: { id: { type: text } }
 needs:
@@ -17,8 +18,8 @@ needs:
 `;
 
 const TELL = (app: string) => `
-name: Tell ${app}
-app: ${app}
+title: Tell ${app}
+app: ${acronymFromTitle(app)}
 steps:
   - id: tell
     type: notify.telegram
@@ -55,9 +56,10 @@ describe("bindings in runs", () => {
 
   const install = async (name: string, repository: string | null) => {
     const source = APP(name);
-    const app = await db.client.app.create({ data: { userId, name } });
+    const app = await db.client.app.create({ data: { userId, name: name, acronym: acronymFromTitle(name)! } });
     const version = await db.client.appVersion.create({ data: { appId: app.appId, version: 1, definition: {}, source } });
     await db.client.app.update({ where: { appId: app.appId }, data: { currentVersionId: version.appVersionId } });
+    await keepTypes(db.client, app.appId);
     if (repository !== null) await db.client.binding.create({ data: { appId: app.appId, slot: "repository", text: repository } });
     return createVersion(db.client, userId, TELL(name), compiler, { app: readAppSource(source) });
   };

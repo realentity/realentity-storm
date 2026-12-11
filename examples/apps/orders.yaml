@@ -1,9 +1,9 @@
 # The Orders App: what you buy online, from the shops' emails (orders): ordered, shipped, delivered, returned,
-# each email adding to the same Order. A delivered order's return window is watched (return-window,
-# return-reminder) unless you mark it Keep, and Return it on its page drafts the request (return-request).
+# each email adding to the same Order. A delivered order's return window is watched (return_window,
+# return_reminder) unless you mark it Keep, and Return it on its page drafts the request (return_request).
 #
 app:
-  name: Orders
+  title: Orders
   description: Online orders from email, and their return windows
   icon: package
   summary: >-
@@ -14,9 +14,9 @@ app:
     - { kind: llm, label: "The LLM, to read each email" }
     - { kind: telegram, label: "Telegram, for the orders and return reminders" }
 types:
-  Order:
+  order:
     key: order                     # the shop's domain and the order number: every email about it is the same Order
-    title: shop
+    titleField: shop
     stages:
       field: status
       initial: ordered
@@ -36,29 +36,29 @@ types:
       currency: { type: text }
       ordered: { type: date }
       delivered: { type: date }
-      returnBy: { type: date, label: Return by }
+      return_by: { type: date, label: Return by }
       tracking: { type: text }
-      trackingUrl: { type: url, label: Track }
+      tracking_url: { type: url, label: Track }
       from: { type: email }
       subject: { type: text }
       keep: { type: yesno, mine: true, label: Keep }   # no return reminder for it
       notes: { type: longtext, mine: true }
 pages:
-  - list: Order
+  - list: order
     menu: { label: Orders, icon: package }
-    columns: [shop, items, total, status, { field: returnBy, due: { days: 3, unless: { keep: true } } }, keep]
+    columns: [shop, items, total, status, { field: return_by, due: { days: 3, unless: { keep: true } } }, keep]
     filters: [status, keep]
     sort: -ordered
     group: { by: ordered, period: month, totals: [total] }
     moves: true
-  - view: Order
+  - view: order
     sections:
       - { title: Order, fields: [shop, number, items, total, ordered] }
-      - { title: Delivery, fields: [tracking, trackingUrl, delivered, returnBy] }
+      - { title: Delivery, fields: [tracking, tracking_url, delivered, return_by] }
       - { title: Email, fields: [from, subject] }
     actions:
-      - { label: Return it, run: return-request, when: { status: delivered }, confirm: "Draft a return request for this order and mark it returning?" }
-  - form: Order
+      - { label: Return it, run: return_request, when: { status: delivered }, confirm: "Draft a return request for this order and mark it returning?" }
+  - form: order
     fields: [keep, notes]
 
 pipelines:
@@ -68,7 +68,7 @@ pipelines:
     # domain with the order number), whose stage it moves forward. What an earlier email said is kept: each is merged into
     # the Order as it was. A delivered order without a return date in its emails gets 14 days from delivery. Nothing is
     # sent.
-    name: Read orders
+    title: Read orders
     description: Order, shipping, delivery and refund emails kept as Orders.
     trigger: { schedule: "*/30 * * * *" }
     steps:
@@ -87,7 +87,7 @@ pipelines:
           keep: [order]
       - id: existing
         type: data.read
-        with: { type: Order, sort: -ordered, limit: 500 }
+        with: { type: order, sort: -ordered, limit: 500 }
       - id: read
         type: llm.extract
         forEach: "{{triage.kept}}"
@@ -101,9 +101,9 @@ pipelines:
             currency: the total's currency code, like EUR
             ordered: when it was ordered, a date
             status: one of ordered (a confirmation), shipped, delivered, refunded, cancelled
-            returnBy: the last day to return it, if the email says, a date
+            return_by: the last day to return it, if the email says, a date
             tracking: the tracking number
-            trackingUrl: the address to track the parcel
+            tracking_url: the address to track the parcel
       - id: orders
         type: data.map
         with:
@@ -123,24 +123,24 @@ pipelines:
                   $stage := $lookup($stages, $lowercase($v.status));
                   $merged := $merge([$old, $new, { "order": $key, "from": emails[$i].from, "subject": emails[$i].subject }]);
                   $delivered := $merged.delivered ? $merged.delivered : ($stage = "delivered" ? $today);
-                  $returnBy := $merged.returnBy ? $merged.returnBy : ($delivered ? $fromMillis($toMillis($delivered) + 14 * 24 * 60 * 60 * 1000, "[Y0001]-[M01]-[D01]"));
-                  $merge([$merged, { "delivered": $delivered, "returnBy": $returnBy, "status": $stage }])
+                  $return_by := $merged.return_by ? $merged.return_by : ($delivered ? $fromMillis($toMillis($delivered) + 14 * 24 * 60 * 60 * 1000, "[Y0001]-[M01]-[D01]"));
+                  $merge([$merged, { "delivered": $delivered, "return_by": $return_by, "status": $stage }])
                 )
               })[number]
             )
       - id: save
         type: data.save
-        with: { items: "{{orders.items}}", type: Order }
+        with: { items: "{{orders.items}}", type: order }
       - id: tell
         type: notify.telegram
         forEach: "{{save.changed}}"
         when: "{{item.item.status}}"
         with: { text: "{{item.item.shop}} order {{item.item.number}}: {{item.item.status}}. {{item.item.items}}" }
 
-  return-reminder:
-    # Started by return-window a few days before a delivered order's return window closes: what it is and until when,
+  return_reminder:
+    # Started by return_window a few days before a delivered order's return window closes: what it is and until when,
     # on Telegram.
-    name: Return reminder
+    title: Return reminder
     description: A delivered order's return window closes soon.
     trigger: { on: flow.later }
     steps:
@@ -149,17 +149,17 @@ pipelines:
         with:
           text: >-
             Return window: {{trigger.data.order.shop}} order {{trigger.data.order.number}} ({{trigger.data.order.items}})
-            can be returned until {{trigger.data.order.returnBy}}. Keeping it? Mark Keep on its page; returning it? Return
+            can be returned until {{trigger.data.order.return_by}}. Keeping it? Mark Keep on its page; returning it? Return
             it is there too.
 
-  return-window:
+  return_window:
     # When an Order of the Orders App changes: a delivered one you haven't marked Keep gets a reminder at 09:00 three days
-    # before its return date (return-reminder), or soon when that is already past and the date isn't; moved with the
-    # date, and cancelled once it is returning, returned or cancelled, or you mark it Keep. Save return-reminder first:
+    # before its return date (return_reminder), or soon when that is already past and the date isn't; moved with the
+    # date, and cancelled once it is returning, returned or cancelled, or you mark it Keep. Save return_reminder first:
     # this one names it.
-    name: Return window
+    title: Return window
     description: Schedules a reminder before a delivered order's return window closes.
-    trigger: { on: entity.changed, type: Order }
+    trigger: { on: entity.changed, type: order }
     steps:
       - id: open
         type: data.map
@@ -168,7 +168,7 @@ pipelines:
           expression: |-
             (
               $t := $toMillis($now());
-              $end := returnBy ? $toMillis(returnBy) + 24 * 60 * 60 * 1000;
+              $end := return_by ? $toMillis(return_by) + 24 * 60 * 60 * 1000;
               $day := $end - 4 * 24 * 60 * 60 * 1000;
               $at := $day + 9 * 60 * 60 * 1000 > $t ? $fromMillis($day, "[Y0001]-[M01]-[D01]") & "T09:00" : $fromMillis($t + 10 * 60 * 1000);
               status = "delivered" and $not(keep = true) and $end > $t ? { "remindAt": $at }
@@ -177,7 +177,7 @@ pipelines:
         type: flow.later
         forEach: "{{open.items}}"
         with:
-          pipeline: return-reminder
+          pipeline: return_reminder
           at: "{{item.remindAt}}"
           key: "return:{{trigger.key}}"
           data: { order: "{{trigger.item}}" }
@@ -191,13 +191,13 @@ pipelines:
         forEach: "{{closed.items}}"
         with: { key: "return:{{trigger.key}}" }
 
-  return-request:
+  return_request:
     # From a delivered Order's button in the Orders App: a return request to send the shop
     # (through its returns page or a reply to its email), on Telegram, and the Order moves to returning, which ends its
     # return reminder. Storm sends nothing to the shop: the shop's address came from its email, and you send it yourself.
-    name: Return request
+    title: Return request
     description: A return request to send, from an order's button; the order moves to returning.
-    trigger: { on: entity.action, type: Order }
+    trigger: { on: entity.action, type: order }
     steps:
       - id: order
         type: data.map
@@ -215,7 +215,7 @@ pipelines:
           context: { order: "{{trigger.item}}" }
       - id: moved
         type: data.save
-        with: { items: "{{order.items}}", type: Order, stage: returning }
+        with: { items: "{{order.items}}", type: order, stage: returning }
       - id: tell
         type: notify.telegram
         with: { text: "Returning {{trigger.item.shop}} order {{trigger.item.number}}. A request to send them:\n\n{{draft.text}}" }

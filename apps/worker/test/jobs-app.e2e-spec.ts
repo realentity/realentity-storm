@@ -1,7 +1,7 @@
 import { exampleYaml } from "@realentity/storm-shared/example-files";
 import { createPrismaConnection, type PrismaConnection } from "@realentity/storm-db";
 import { emptyUsage, ModelRouter, type LlmClient, type LlmUsage, type StructuredRequest } from "@realentity/storm-llm";
-import { readAppSource } from "@realentity/storm-shared";
+import { acronymFromTitle, readAppSource } from "@realentity/storm-shared";
 import { defaultCatalog, PipelineCompiler, type EmailMessage } from "@realentity/storm-steps";
 import { TestEnvironment } from "@realentity/storm-testing";
 import { type z } from "zod";
@@ -12,6 +12,7 @@ import { ReadStep } from "../src/steps/entity-steps";
 import { ClassifyStep, ExtractStep, ScoreStep } from "../src/steps/llm-steps";
 import { MapStep } from "../src/steps/map-alert-steps";
 import { Counting, createVersion } from "./support/test-steps";
+import { itemKey, keepTypes, readRow, updateRow } from "./support/type-ids";
 
 jest.setTimeout(60_000);
 
@@ -83,9 +84,10 @@ describe("examples/apps/job-search.yaml", () => {
   });
 
   beforeEach(async () => {
-    const created = await db.client.app.create({ data: { userId, name: "Job Search" } });
+    const created = await db.client.app.create({ data: { userId, name: "Job Search", acronym: acronymFromTitle("Job Search")! } });
     const version = await db.client.appVersion.create({ data: { appId: created.appId, version: 1, definition: {}, source: JOB_SEARCH } });
     await db.client.app.update({ where: { appId: created.appId }, data: { currentVersionId: version.appVersionId } });
+    await keepTypes(db.client, created.appId);
     appId = created.appId;
     llm = new Recruiter();
     inbox = [];
@@ -132,7 +134,7 @@ describe("examples/apps/job-search.yaml", () => {
     stepKey: "k",
     itemIndex: null,
     dryRun: false,
-    app: "Job Search",
+    app: "job_search",
     recordUsage: () => undefined,
     attention: NO_ATTENTION,
   };
@@ -148,10 +150,10 @@ describe("examples/apps/job-search.yaml", () => {
   const keep = async (items: Record<string, unknown>[], ...stages: string[]) => {
     const save = new SaveStep(db.client);
     const ctx = { ...context, userId };
-    await save.execute(catalog.get("data.save")!.input.parse({ items, type: "Job" }), ctx);
-    for (const stage of stages) await save.execute(catalog.get("data.save")!.input.parse({ items, type: "Job", stage }), ctx);
+    await save.execute(catalog.get("data.save")!.input.parse({ items, type: "job" }), ctx);
+    for (const stage of stages) await save.execute(catalog.get("data.save")!.input.parse({ items, type: "job", stage }), ctx);
   };
-  const entity = (key: string) => db.client.dataEntity.findUniqueOrThrow({ where: { appId_type_key: { appId, type: "Job", key: job(key).url } } });
+  const entity = async (key: string) => readRow(db.client, { where: await itemKey(db.client, appId, "job", job(key).url) });
   /** A pipeline of the App run to its end; what it told on Telegram. */
   const run = async (pipeline: string, dryRun = false): Promise<string[]> => {
     const versionId = await createVersion(db.client, userId, exampleYaml(pipeline), compiler, { app });
@@ -168,15 +170,15 @@ describe("examples/apps/job-search.yaml", () => {
   it("application-replies moves the Job an email is about forward only, keeps what's mine, and tells", async () => {
     await keep([job("acme"), job("globex", { score: 40 })], "applied");
     await keep([job("initech")]);
-    await db.client.dataEntity.update({ where: { dataEntityId: (await entity("acme")).dataEntityId }, data: { mine: { comments: "met them at a meetup" } } });
+    await updateRow(db.client, { where: { dataEntityId: (await entity("acme")).dataEntityId }, data: { mine: { comments: "met them at a meetup" } } });
     llm.replyTo = job("acme").url;
     inbox = [email("hr@acme.test", "Interview invitation"), email("noreply@globex.test", "We received your application")];
 
     // A dry run moves nothing, and tells as a run would.
-    expect(await run("application-replies", true)).toHaveLength(1);
+    expect(await run("application_replies", true)).toHaveLength(1);
     expect((await entity("acme")).stage).toBe("applied");
 
-    expect(await run("application-replies")).toEqual([`Acme (acme engineer): interview. They invite you to a call.\n${job("acme").url}`]);
+    expect(await run("application_replies")).toEqual([`Acme (acme engineer): interview. They invite you to a call.\n${job("acme").url}`]);
     // Only the open applications are offered, without their descriptions or my comments.
     const asked = llm.prompts.at(-1)!.prompt;
     const offered = JSON.parse(/<content>\n([\s\S]*)\n<\/content>/.exec(asked)![1]) as { applications: unknown[] };
@@ -201,14 +203,14 @@ describe("examples/apps/job-search.yaml", () => {
 
     // An older email saying they answered doesn't move it back, and says nothing.
     inbox = [email("hr@acme.test", "Re: your application")];
-    expect(await run("application-replies")).toEqual([]);
+    expect(await run("application_replies")).toEqual([]);
     expect((await entity("acme")).stage).toBe("interview");
   });
 
   it("application-replies reads no email without an open application", async () => {
     await keep([job("acme")]);
     inbox = [email("hr@acme.test", "Interview invitation")];
-    expect(await run("application-replies")).toEqual([]);
+    expect(await run("application_replies")).toEqual([]);
     expect(fetch.calls).toHaveLength(0);
   });
 
@@ -219,9 +221,9 @@ describe("examples/apps/job-search.yaml", () => {
     // Globex never answered: applied four weeks ago. Soylent applied today: too soon to say.
     const globex = await entity("globex");
     const weeksAgo = new Date(Date.now() - 28 * 86_400_000).toISOString();
-    await db.client.dataEntity.update({ where: { dataEntityId: globex.dataEntityId }, data: { stageDates: { ...(globex.stageDates as object), applied: weeksAgo } } });
+    await updateRow(db.client, { where: { dataEntityId: globex.dataEntityId }, data: { stageDates: { ...(globex.stageDates as object), applied: weeksAgo } } });
 
-    const told = await run("job-board");
+    const told = await run("job_board");
     expect(told).toEqual([expect.stringContaining("75: hooli engineer at Hooli, Remote."), expect.stringContaining("75: umbrella engineer at Umbrella, Remote.")]);
     const scoring = llm.prompts.find((p) => p.system.startsWith("You score"))!.prompt;
     const past = /<past>\n([\s\S]*?)\n<\/past>/.exec(scoring)![1].split("\n").map((line) => JSON.parse(line) as Record<string, unknown>);
@@ -230,13 +232,14 @@ describe("examples/apps/job-search.yaml", () => {
       { title: "acme engineer", company: "Acme", scoredThen: 80, outcome: "interview" },
       { title: "globex engineer", company: "Globex", scoredThen: 80, outcome: "no answer in 3 weeks" },
     ]);
-    expect((await entity("hooli")).value).toMatchObject({ score: 75, scoreReason: "fits", location: "Remote" });
+    expect((await entity("hooli")).value).toMatchObject({ score: 75, score_reason: "fits", location: "Remote" });
+    expect((await entity("hooli")).value).not.toHaveProperty("scoreReason");
     // Nothing of what data.read says about an entity is kept with one.
     expect(JSON.stringify((await entity("acme")).value)).not.toContain("@");
 
     // Seen before: neither scored nor told again.
     const prompts = llm.prompts.length;
-    expect(await run("job-board")).toEqual([]);
+    expect(await run("job_board")).toEqual([]);
     expect(llm.prompts.length).toBe(prompts);
   });
 });

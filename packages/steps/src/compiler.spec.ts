@@ -1,5 +1,5 @@
 import { exampleApps, examplePipelineFiles, exampleYaml } from "@realentity/storm-shared/example-files";
-import { readAppSource, type CompileResult, type CompiledDefinition } from "@realentity/storm-shared";
+import { appAcronym, readAppSource, type CompileResult, type CompiledDefinition } from "@realentity/storm-shared";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { z } from "zod";
@@ -51,14 +51,14 @@ function errorsOf(result: CompileResult): string[] {
   return result.errors.map((e) => `${e.path}: ${e.message}`);
 }
 
-const pipeline = (steps: object[], extra: object = {}): object => ({ name: "Test", steps, ...extra });
+const pipeline = (steps: object[], extra: object = {}): object => ({ title: "Test", steps, ...extra });
 const ids = (definition: CompiledDefinition): string[] => definition.steps.map((s) => s.id);
 
 describe("PipelineCompiler", () => {
   it("compiles the README job-search pipeline from YAML, inserting no gate where one is authored", () => {
     const result = ok(
       compiler.compileText(`
-name: Daily .NET job search
+title: Daily .NET job search
 trigger: { schedule: "0 8 * * 1-5", tz: Europe/Sofia }
 steps:
   - id: search
@@ -109,27 +109,27 @@ limits:
     it("compiles a list read with a recipe, its new items' own pages read for more (docs/capabilities.md, browser.details)", () => {
       ok(
         compiler.compileText(`
-name: Jobs with descriptions
+title: Jobs with descriptions
 steps:
   - id: search
     type: browser.extract
-    with: { recipes: [jobs.example.com/search], params: { category: net } }
+    with: { recipes: [jobs_search], params: { category: net } }
   - id: fresh
     type: data.save
     with: { items: "{{search.items}}", collection: jobs, key: url }
   - id: more
     type: browser.details
-    with: { recipe: jobs.example.com/search, items: "{{fresh.added}}", maxItems: 30 }
+    with: { recipe: jobs_search, items: "{{fresh.added}}", maxItems: 30 }
 `),
       );
-      expect(errorsOf(compiler.compile(pipeline([{ id: "more", type: "browser.details", with: { recipe: "jobs.example.com/search", items: [], maxItems: 500 } }])))).toEqual([
+      expect(errorsOf(compiler.compile(pipeline([{ id: "more", type: "browser.details", with: { recipe: "jobs_search", items: [], maxItems: 500 } }])))).toEqual([
         expect.stringMatching(/^steps\[0\]\.with\.maxItems: /),
       ]);
     });
 
     it("compiles the walkthrough's pipeline (docs/recipes.md)", () => {
       const guide = readFileSync(join(__dirname, "../../../docs/recipes.md"), "utf8");
-      const pipelines = [...guide.matchAll(/```yaml\r?\n(name:[\s\S]*?)```/g)].map((match) => match[1]);
+      const pipelines = [...guide.matchAll(/```yaml\r?\n(title:[\s\S]*?)```/g)].map((match) => match[1]);
       expect(pipelines).toHaveLength(1);
       ok(compiler.compileText(pipelines[0]));
     });
@@ -165,7 +165,7 @@ steps:
     it("rejects unknown top-level keys, bad ids, bad triggers and limits", () => {
       const errors = errorsOf(
         compiler.compile({
-          name: "x",
+          title: "x",
           run: "now",
           trigger: { schedule: "every day", tz: "Mars/Olympus" },
           steps: [{ id: "Bad.Id", type: "llm.generate", with: { instruction: "x" } }],
@@ -362,7 +362,7 @@ steps:
   it("checks a value's literal parts even when another part of it is a reference; only those wait for the run", () => {
     const fetch = (query: Record<string, unknown>) =>
       compiler.compile({
-        name: "Geo",
+        title: "Geo",
         trigger: { on: "flow.later" },
         policy: { allowedDomains: ["geo.example.org"] },
         steps: [{ id: "geo", type: "http.fetch", with: { url: "https://geo.example.org/search", query } }],
@@ -429,7 +429,7 @@ steps:
   // M10: the form's address is the page's, not the LLM's: it may be fillAndSubmit's target; LLM-written fields may not
   it("takes a form's address from browser.mapForm as a target, never its LLM-written text", () => {
     const steps = (url: string) => [
-      { id: "map", type: "browser.mapForm", with: { url: "https://ats.example.org/jobs/7", cv: "cv-main" } },
+      { id: "map", type: "browser.mapForm", with: { url: "https://ats.example.org/jobs/7", cv: "cv_main" } },
       { id: "apply", type: "browser.fillAndSubmit", with: { url, fields: "{{map.fields}}", files: "{{map.files}}" } },
     ];
     const result = ok(compiler.compile(pipeline(steps("{{map.formUrl}}"))));
@@ -441,7 +441,7 @@ steps:
   // M11-T2, M11-S3 (compile time): browser.agent sends nothing itself; browser.submit always gets its gate
   it("puts a gate between browser.agent and browser.submit; the target is the agent's start address, never its text", () => {
     const steps = (url: string) => [
-      { id: "agent", type: "browser.agent", with: { url: "https://careers.example.org/jobs/3", goal: "Apply", documents: ["cv-main"] } },
+      { id: "agent", type: "browser.agent", with: { url: "https://careers.example.org/jobs/3", goal: "Apply", documents: ["cv_main"] } },
       {
         id: "send",
         type: "browser.submit",
@@ -457,7 +457,7 @@ steps:
   // M4-T4, M4-S2 (compile time)
   describe("email", () => {
     const REPLIES = (to: string) => `
-name: Recruiter replies
+title: Recruiter replies
 trigger: { schedule: "*/15 * * * *", tz: Europe/Sofia }
 steps:
   - id: fetch
@@ -495,7 +495,7 @@ steps:
     const apps = exampleApps().map((source) => readAppSource(source));
     it.each(examplePipelineFiles())("the example %s compiles", (file) => {
       const text = exampleYaml(file);
-      const app = apps.find((a) => /^app: (.+)$/m.exec(text)?.[1]?.trim() === a.name);
+      const app = apps.find((a) => /^app: (.+)$/m.exec(text)?.[1]?.trim() === appAcronym(a));
       const result = ok(compiler.compileText(text, app ? { app } : {}));
       // M44: both reply pipelines sort by topic first, and gate the send.
       if (file === "recruiter-replies.yaml" || file === "topic-replies.yaml") {
@@ -532,8 +532,21 @@ steps:
   });
 
   describe("triggers (M12-T1/T2)", () => {
-    const after = { on: "run.finished", pipeline: "Jobs" };
+    const after = { on: "run.finished", pipeline: "jobs" };
     const tell = (text: string) => [{ id: "n", type: "notify.telegram", with: { text } }];
+
+    // M74-T2c2: another pipeline by its acronym (another App's: app/pipeline), never by its title.
+    it("names the pipeline a run.finished or a flow.later starts by its acronym", () => {
+      ok(compiler.compile(pipeline(tell("x"), { trigger: { on: "run.finished", pipeline: "job_search/jobs" } })));
+      const errors = (trigger: unknown) => errorsOf(compiler.compile(pipeline(tell("x"), { trigger }))).join("; ");
+      expect(errors({ on: "run.finished", pipeline: "Jobs daily" })).toMatch(/trigger.*a pipeline's acronym/);
+      const starting = (target: string) => compiler.compile(pipeline([{ id: "l", type: "flow.later", with: { pipeline: target, after: "1d" } }]));
+      const later = (target: string) => errorsOf(starting(target)).join("; ");
+      ok(starting("follow_up"));
+      ok(starting("job_search/follow_up"));
+      expect(later("Follow up")).toMatch(/pipeline: a pipeline's acronym/);
+      expect(later("a/b/c")).toMatch(/pipeline: a pipeline's acronym/);
+    });
 
     it("accepts event and webhook triggers and rejects unknown events and filters", () => {
       ok(compiler.compile(pipeline(tell("x"), { trigger: after })));

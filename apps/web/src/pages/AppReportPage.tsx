@@ -56,7 +56,9 @@ export function AppReportPage() {
       <ErrorAlert error={report.error} />
       {data.count === 0 ? (
         <Empty>
-          {data.days === null ? `No ${type} yet.` : `No ${type} with a ${data.page.date.label.toLowerCase()} in the last ${data.days} days.`}
+          {data.days === null
+            ? `No ${data.page.typeTitle} yet.`
+            : `No ${data.page.typeTitle} with a ${data.page.date.label.toLowerCase()} in the last ${data.days} days.`}
         </Empty>
       ) : (
         <Report data={data} />

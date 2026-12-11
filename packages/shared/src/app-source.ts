@@ -1,4 +1,3 @@
-import { type RenameView } from "./pipeline-api";
 import { isMap, isScalar, isSeq, LineCounter, parseDocument, type Document } from "yaml";
 import { z } from "zod";
 import { AppDefinitionSchema, type AppDefinition, type AppIssue, type AppUsedByView } from "./app";
@@ -40,6 +39,8 @@ export interface PlainIssue {
 export function plainIssues(issues: readonly z.core.$ZodIssue[], at: (string | number)[] = []): PlainIssue[] {
   return issues.flatMap((issue) => {
     const path = [...at, ...issue.path.map((p) => (typeof p === "symbol" ? String(p) : p))];
+    // M74-T4b2: a key a map refuses ("Bill" for a type), said as its own check says it ("…: snake_case").
+    if (issue.code === "invalid_key" && issue.issues.length > 0) return plainIssues(issue.issues, path);
     if (issue.code !== "invalid_union" || issue.errors.length === 0) return [{ path, message: issue.message }];
     const fit = (option: z.core.$ZodIssue[]) => option.filter((i) => i.path.length <= 1).length * 1000 + option.length;
     const closest = [...issue.errors].sort((a, b) => fit(a) - fit(b))[0];
@@ -202,8 +203,6 @@ export interface AppCheckView {
   pipelines: { pipelineId: string; name: string; errors: AppIssue[] }[];
   /** What the draft changes against the current version; empty for a new App. */
   changes: string[];
-  /** M39-T5: the draft renames the App: its pipelines, which follow the new name. */
-  renamed?: RenameView;
   /** M66-T4: other Apps' uses of its types the draft would no longer fit (a type or field renamed or removed): Save asks first. */
   usedBy: AppUsedByView[];
   /** M72-T7e: what the saved data doesn't allow: Save refuses it. */

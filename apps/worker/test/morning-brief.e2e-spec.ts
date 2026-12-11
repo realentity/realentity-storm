@@ -1,11 +1,12 @@
 import { createPrismaConnection, type PrismaConnection } from "@realentity/storm-db";
-import { type TelegramMessage } from "@realentity/storm-shared";
+import { acronymFromTitle, type TelegramMessage } from "@realentity/storm-shared";
 import { TestEnvironment } from "@realentity/storm-testing";
 import { MorningBrief, type BriefEvent } from "../src/jobs/morning-brief";
 import { createVersion } from "./support/test-steps";
+import { createRow, typeIdOf } from "./support/type-ids";
 
 const SIMPLE = (name: string) => `
-name: ${name}
+title: ${name}
 steps:
   - id: tell
     type: notify.telegram
@@ -45,6 +46,10 @@ describe("morning brief", () => {
 
   it("today's calendar, what waits, what failed in the last day; an App's bills aren't its news", async () => {
     const replies = await createVersion(db.client, userId, SIMPLE("Recruiter replies"));
+    // M74-T2d: a pipeline of an App is said with its App's title.
+    const mail = await db.client.app.create({ data: { userId, name: "Mail", acronym: "mail" } });
+    const { pipelineId } = await db.client.pipelineVersion.findUniqueOrThrow({ where: { pipelineVersionId: replies } });
+    await db.client.pipeline.update({ where: { pipelineId }, data: { appId: mail.appId } });
     const jobs = await createVersion(db.client, userId, SIMPLE("Job search"));
     const run = (pipelineVersionId: string, status: "FAILED" | "WAITING_FOR_USER" | "DONE", hoursAgo: number, summary?: string, dryRun = false) =>
       db.client.run.create({ data: { userId, pipelineVersionId, trigger: "schedule", status, summary, dryRun, startedAt: new Date(now.getTime() - hoursAgo * HOUR) } });
@@ -61,19 +66,19 @@ describe("morning brief", () => {
     const partly = await run(replies, "DONE", 8, "1 item failed: note #1");
     await db.client.step.create({ data: { runId: partly.runId, stepKey: "note", itemIndex: 0, type: "test.note", status: "FAILED", error: "refused" } });
     await run(replies, "DONE", 7, "all fine");
-    await run(jobs, "FAILED", 6, "dev.bg/search no longer matches the page");
+    await run(jobs, "FAILED", 6, "dev_bg_search no longer matches the page");
     await run(jobs, "FAILED", 30, "too old to tell");
     await run(jobs, "FAILED", 3, "a dry run", true);
 
     // M71: a Bills App's unpaid bills are its own pipeline's message (Bills due soon), not the brief's.
-    const { appId } = await db.client.app.create({ data: { userId, name: "Bills" } });
-    const bill = (issuer: string, amount: number, dueDate: string, paid = false) =>
-      db.client.dataEntity.create({
+    const { appId } = await db.client.app.create({ data: { userId, name: "Bills", acronym: acronymFromTitle("Bills")! } });
+    const bill = async (issuer: string, amount: number, dueDate: string, paid = false) =>
+      createRow(db.client, {
         data: {
           appId,
-          type: "Bill",
+          typeId: await typeIdOf(db.client, appId, "bill"),
           key: `${issuer}|${dueDate}`,
-          value: { billKey: `${issuer}|${dueDate}`, issuer, issuerKey: issuer, amount, currency: "BGN", dueDate, month: `${dueDate.slice(0, 7)}-01` },
+          value: { bill_key: `${issuer}|${dueDate}`, issuer, issuer_key: issuer, amount, currency: "BGN", due_date: dueDate, month: `${dueDate.slice(0, 7)}-01` },
           stage: paid ? "paid" : "due",
         },
       });
@@ -95,10 +100,10 @@ describe("morning brief", () => {
       "Today:",
       "• 10:00 Interview with Acme (Google Meet)",
       "• all day Mum's birthday",
-      "Waiting for you: 2 to approve (Recruiter replies: 2); 1 run(s) need you in the live view",
+      "Waiting for you: 2 to approve (Mail · Recruiter replies: 2); 1 run(s) need you in the live view",
       "Failed in the last day:",
-      "• Recruiter replies: 1 item failed: note #1",
-      "• Job search: dev.bg/search no longer matches the page",
+      "• Mail · Recruiter replies: 1 item failed: note #1",
+      "• Job search: dev_bg_search no longer matches the page",
     ]);
     // Today in Sofia: from its midnight (22:00 UTC the day before) to the next.
     expect(asked).toEqual([[new Date("2026-11-02T22:00:00Z"), new Date("2026-11-03T22:00:00Z")]]);

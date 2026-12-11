@@ -98,7 +98,7 @@ class AddressGuard {
       const what = name === address ? `${address} is` : `${name} is ${address},`;
       if (this.blocked(this.never, address)) throw new Refused(`${what} a loopback, link-local or metadata address: never checked`);
       if (!mayBePrivate && this.blocked(this.private, address)) {
-        throw new Refused(`${what} a private address: only an address you typed in a field of mine (a Monitor's) may be private`);
+        throw new Refused(`${what} a private address: only an address you typed in a field of mine (a monitor's) may be private`);
       }
     }
     return addresses[0];

@@ -25,13 +25,13 @@ export class FlowLaterStep implements StepExecutor {
     if (fireAt.getTime() <= Date.now()) throw new Error(`flow.later's time ${fireAt.toISOString()} has passed`);
     // M72-T10: one bound to none starts none, until it is chosen (references by id).
     const pipelineId = context.pipelineIds?.[pipeline];
-    if (context.pipelineIds && !pipelineId) throw new Error(`No pipeline is chosen for "${pipeline}": choose it, and save this pipeline again`);
+    if (!pipelineId) throw new Error(`No pipeline is chosen for "${pipeline}": choose it, and save this pipeline again`);
     if (context.dryRun) return { scheduledStartId: null, fireAt: fireAt.toISOString(), replaced: 0 };
     const { scheduledStartId, replaced } = await this.later.schedule({
       userId: context.userId,
       pipeline,
-      // M39-T3: the id its version was saved with, so a renamed pipeline is still the one started.
-      ...(pipelineId ? { pipelineId } : {}),
+      // M39-T3: the id its version was saved with.
+      pipelineId,
       fireAt,
       data,
       ...(key ? { key } : {}),

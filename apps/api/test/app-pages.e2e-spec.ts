@@ -1,16 +1,18 @@
-import { createPrismaConnection, type Prisma, type PrismaConnection } from "@realentity/storm-db";
+import { createPrismaConnection, type PrismaConnection } from "@realentity/storm-db";
 import { type AppDetailView, type AppEntityView, type AppListView, type AppMenuItem, type AppReportView } from "@realentity/storm-shared";
 import { TestEnvironment } from "@realentity/storm-testing";
 import type request from "supertest";
 import { createTestApp, type TestApp } from "./support/test-app";
+import { saveItems } from "./support/type-ids";
+import { collectionOf } from "./support/collections";
 
 const BILLS = `
-name: Bills
+title: Bills
 icon: receipt
 types:
-  Bill:
+  bill:
     key: id
-    title: payee
+    titleField: payee
     fields:
       id: { type: text, required: true }
       payee: { type: text, required: true }
@@ -20,27 +22,27 @@ types:
       status: { type: enum, values: [due, paid, late] }
       paid: { type: yesno, mine: true }
       labels: { type: list, of: text }
-  Payee:
+  payee:
     key: name
     fields:
       name: { type: text, required: true }
 pages:
-  - list: Bill
+  - list: bill
     menu: { label: My bills }
     filters: [status, paid, labels, due]
     sources:
-      labels: { from: Bill, distinct: labels }
-      days: { from: Bill, distinct: due, by: day }
-      payees: { from: Payee, sort: name }
-      unpaid: { from: Bill, where: [{ field: status, op: eq, value: due }], sort: payee, display: payee }
+      labels: { from: bill, distinct: labels }
+      days: { from: bill, distinct: due, by: day }
+      payees: { from: payee, sort: name }
+      unpaid: { from: bill, where: [{ field: status, op: eq, value: due }], sort: payee, display: payee }
     sort: -due
     group: { by: due, period: month, totals: [amount] }
     removed: true
-  - view: Bill
-    history: { collection: bill-amounts }
-  - list: Payee
+  - view: bill
+    history: { collection: bill_amounts }
+  - list: payee
     menu: false
-  - report: Bill
+  - report: bill
     date: due
     periods: [30]
     tiles:
@@ -70,28 +72,25 @@ describe("app pages", () => {
 
   beforeEach(async () => {
     appId = ((await agent.post("/api/apps").send({ source: BILLS }).expect(201)).body as AppDetailView).appId;
-    const bill = (id: string, value: Prisma.InputJsonObject, extra: Partial<Prisma.DataEntityCreateManyInput> = {}) => ({
-      appId,
-      type: "Bill",
+    const bill = (id: string, value: Record<string, unknown>, extra: { mine?: Record<string, unknown>; removedAt?: Date } = {}) => ({
       key: id,
       value: { id, ...value },
       ...extra,
     });
-    await db.client.dataEntity.createMany({
-      data: [
+    await saveItems(db.client, appId, "bill", [
         bill("e1", { payee: "Electricity", amount: 120.5, currency: "BGN", due: "2026-11-10", status: "due", labels: ["Home", "utilities"] }),
         bill("w1", { payee: "Water", amount: 30, currency: "BGN", due: "2026-11-20", status: "paid" }, { mine: { paid: true } }),
         bill("n1", { payee: "Netflix", amount: 12.99, currency: "EUR", due: "2026-11-05", status: "due", labels: "streaming" }),
         bill("e0", { payee: "Electricity", amount: 99, currency: "BGN", due: "2026-10-10", status: "paid" }),
         bill("x1", { payee: "No date", amount: 5, currency: "BGN" }),
         bill("old", { payee: "Old gym", amount: 40, currency: "BGN", due: "2026-09-01" }, { removedAt: new Date() }),
-      ],
-    });
+    ]);
+    const [amounts, other] = [await collectionOf(db.client, userId, "bill_amounts"), await collectionOf(db.client, userId, "other")];
     await db.client.dataPoint.createMany({
       data: [
-        { userId, collection: "bill-amounts", key: "e1", value: 110, at: new Date("2026-10-10") },
-        { userId, collection: "bill-amounts", key: "e1", value: 120.5, at: new Date("2026-11-10") },
-        { userId, collection: "other", key: "e1", value: 1 },
+        { userId, collectionId: amounts, key: "e1", value: 110, at: new Date("2026-10-10") },
+        { userId, collectionId: amounts, key: "e1", value: 120.5, at: new Date("2026-11-10") },
+        { userId, collectionId: other, key: "e1", value: 1 },
       ],
     });
   });
@@ -99,7 +98,7 @@ describe("app pages", () => {
   afterEach(async () => {
     await db.client.pipeline.deleteMany();
     await db.client.app.deleteMany();
-    await db.client.dataPoint.deleteMany();
+    await db.client.collection.deleteMany();
   });
 
   afterAll(async () => {
@@ -107,7 +106,7 @@ describe("app pages", () => {
     await api.close();
   });
 
-  const list = async (query = "") => (await agent.get(`/api/apps/${appId}/pages/Bill${query}`).expect(200)).body as AppListView;
+  const list = async (query = "") => (await agent.get(`/api/apps/${appId}/pages/bill${query}`).expect(200)).body as AppListView;
   const keys = (view: AppListView) => view.rows.map((r) => r.key);
 
   it("puts each App on the launcher: its lists in the menu, those hidden from it left out, then the reports", async () => {
@@ -118,8 +117,8 @@ describe("app pages", () => {
         icon: "receipt",
         description: null,
         pages: [
-          { kind: "list", type: "Bill", label: "My bills", icon: "receipt" },
-          { kind: "report", type: "Bill", label: "Bill report", icon: "chart" },
+          { kind: "list", type: "bill", label: "My bills", icon: "receipt" },
+          { kind: "report", type: "bill", label: "Bill report", icon: "chart" },
         ],
         nothingOn: false,
         pending: 0,
@@ -139,10 +138,10 @@ describe("app pages", () => {
   });
 
   it("reports counts and sums per currency, a trend and a table, over the period picked", async () => {
-    const report = async (query = "") => (await agent.get(`/api/apps/${appId}/reports/Bill${query}`).expect(200)).body as AppReportView;
+    const report = async (query = "") => (await agent.get(`/api/apps/${appId}/reports/bill${query}`).expect(200)).body as AppReportView;
     // All time: every bill, a removed one and one without a due date too.
     const all = await report("?days=all");
-    expect(all).toMatchObject({ app: "Bills", type: "Bill", days: null, from: null, count: 6, page: { label: "Bill report", date: { field: "due", label: "Due" } } });
+    expect(all).toMatchObject({ app: "Bills", type: "bill", days: null, from: null, count: 6, page: { label: "Bill report", date: { field: "due", label: "Due" } } });
     expect(all.tiles).toEqual([
       { label: "Bills", sums: { "": 6 }, share: null },
       { label: "Amount", sums: { BGN: 294.5, EUR: 12.99 }, share: null },
@@ -164,19 +163,19 @@ describe("app pages", () => {
     ]);
     // Left out: the page's first period.
     expect(await report()).toMatchObject({ days: 30 });
-    await agent.get(`/api/apps/${appId}/reports/Bill?days=0`).expect(400);
-    await agent.get(`/api/apps/${appId}/reports/Payee`).expect(404);
+    await agent.get(`/api/apps/${appId}/reports/bill?days=0`).expect(400);
+    await agent.get(`/api/apps/${appId}/reports/payee`).expect(404);
   });
 
   it("marks an App in the menu while none of its pipelines that run on their own is on; its page lists them", async () => {
     const pipeline = (name: string, trigger: string) => `
-name: ${name}
-app: Bills
+title: ${name}
+app: bills
 trigger: ${trigger}
 steps:
   - id: read
     type: data.read
-    with: { type: Bill }
+    with: { type: bill }
 `;
     const create = async (source: string) => ((await agent.post("/api/pipelines").send({ source }).expect(201)).body as { pipelineId: string }).pipelineId;
     const menu = async () => ((await agent.get("/api/apps/menu").expect(200)).body as AppMenuItem[])[0]?.nothingOn;
@@ -225,14 +224,14 @@ steps:
     const paged = await list("?offset=1&limit=2");
     expect([keys(paged), paged.total, paged.groups?.length]).toEqual([["e1", "n1"], 5, 3]);
     expect(keys(await list("?tab=removed"))).toEqual(["old"]);
-    await agent.get(`/api/apps/${appId}/pages/Bill?filter=${encodeURIComponent('{"payee":"Water"}')}`).expect(400);
-    await agent.get(`/api/apps/${appId}/pages/Bill?filter=nope`).expect(400);
-    await agent.get(`/api/apps/${appId}/pages/Invoice`).expect(404);
+    await agent.get(`/api/apps/${appId}/pages/bill?filter=${encodeURIComponent('{"payee":"Water"}')}`).expect(400);
+    await agent.get(`/api/apps/${appId}/pages/bill?filter=nope`).expect(400);
+    await agent.get(`/api/apps/${appId}/pages/invoice`).expect(404);
   });
 
   // M65-I2: sources (distinct values with counts, items) and filters by type, together with search.
   it("returns its sources, and filters by a list's values, a day or a range, several values as any", async () => {
-    await db.client.dataEntity.createMany({ data: [{ appId, type: "Payee", key: "Water", value: { name: "Water" } }, { appId, type: "Payee", key: "Acme", value: { name: "Acme" } }] });
+    await saveItems(db.client, appId, "payee", [{ key: "Water", value: { name: "Water" } }, { key: "Acme", value: { name: "Acme" } }]);
     const view = await list();
     expect(view.sources).toEqual({
       labels: { kind: "values", field: "labels", values: [{ value: "Home", label: "Home", count: 1 }, { value: "streaming", label: "streaming", count: 1 }, { value: "utilities", label: "utilities", count: 1 }] },
@@ -263,33 +262,31 @@ steps:
     const narrowed = await filtered({ status: "due", due: "2026-11-05" });
     expect(narrowed.sources.labels).toMatchObject({ values: [{ value: "streaming", count: 1 }] });
     expect(narrowed.sources.days).toMatchObject({ values: [{ value: "2026-11-05" }, { value: "2026-11-10" }] });
-    await agent.get(`/api/apps/${appId}/pages/Bill?filter=${encodeURIComponent('{"due":"yesterday"}')}`).expect(400);
+    await agent.get(`/api/apps/${appId}/pages/bill?filter=${encodeURIComponent('{"due":"yesterday"}')}`).expect(400);
   });
 
   // M65-T8: grouped by a list of text, a row under each of its values; spellings of one value without case as one.
   it("groups by a list of text: a row under each of its values, the ones without under No …", async () => {
     const source = `
-name: Chores
+title: Chores
 icon: list
 types:
-  Task:
+  task:
     key: id
-    title: title
+    titleField: title
     fields:
       id: { type: text, required: true }
       title: { type: text, required: true }
       tag: { type: list, of: text }
 pages:
-  - list: Task
+  - list: task
     group: { by: tag }
     sort: title
 `;
     const chores = ((await agent.post("/api/apps").send({ source }).expect(201)).body as AppDetailView).appId;
-    const task = (id: string, title: string, tag?: unknown) => ({ appId: chores, type: "Task", key: id, value: { id, title, ...(tag === undefined ? {} : { tag }) } as Prisma.InputJsonObject });
-    await db.client.dataEntity.createMany({
-      data: [task("a", "Buy milk", ["errands", "Home"]), task("b", "Call the plumber", "home"), task("c", "Read")],
-    });
-    const view = (await agent.get(`/api/apps/${chores}/pages/Task`).expect(200)).body as AppListView;
+    const task = (id: string, title: string, tag?: unknown) => ({ key: id, value: { id, title, ...(tag === undefined ? {} : { tag }) } });
+    await saveItems(db.client, chores, "task", [task("a", "Buy milk", ["errands", "Home"]), task("b", "Call the plumber", "home"), task("c", "Read")]);
+    const view = (await agent.get(`/api/apps/${chores}/pages/task`).expect(200)).body as AppListView;
     expect(view.groups?.map((g) => [g.value, g.label, g.count])).toEqual([
       ["errands", "errands", 1],
       ["Home", "Home", 2],
@@ -305,10 +302,10 @@ pages:
   });
 
   it("an entity's page: its fields as the view says, its history by its key", async () => {
-    const view = (await agent.get(`/api/apps/${appId}/pages/Bill/e1`).expect(200)).body as AppEntityView;
-    expect(view).toMatchObject({ app: "Bills", type: "Bill", list: { label: "My bills", title: "payee" }, row: { key: "e1" } });
+    const view = (await agent.get(`/api/apps/${appId}/pages/bill/e1`).expect(200)).body as AppEntityView;
+    expect(view).toMatchObject({ app: "Bills", type: "bill", list: { label: "My bills", title: "payee" }, row: { key: "e1" } });
     expect(view.page.sections[0]?.fields.map((f) => f.field)).toEqual(["id", "payee", "amount", "currency", "due", "status", "paid", "labels"]);
     expect(view.history?.map((p) => p.value)).toEqual([110, 120.5]);
-    await agent.get(`/api/apps/${appId}/pages/Bill/nope`).expect(404);
+    await agent.get(`/api/apps/${appId}/pages/bill/nope`).expect(404);
   });
 });

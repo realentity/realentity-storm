@@ -7,7 +7,7 @@ import { createTestApp, type TestApp } from "./support/test-app";
 // M72-T9: a chat started as a question about a pipeline's runs only reads: what would change something (a plan, a
 // build, a part) is refused in code, whatever the model is asked; it is said to be a question, once while it is shown.
 
-const NEWS = { name: "News", steps: [{ id: "tell", type: "notify.telegram", with: { text: "The news" } }] };
+const NEWS = { title: "News", steps: [{ id: "tell", type: "notify.telegram", with: { text: "The news" } }] };
 
 describe("a question about runs", () => {
   let api: TestApp;
@@ -46,8 +46,8 @@ describe("a question about runs", () => {
       callTools(
         { name: "list_runs", input: {} },
         { name: "state_plan", input: planFor(null, "News") },
-        { name: "create_part", input: { summary: "More news", kind: "pipeline", changes: null, part: { ...NEWS, name: "More news" } } },
-        { name: "edit_part", input: { summary: "Other news", part: "News", edits: [{ op: "set", at: "steps.tell.with.text", value: "Other news" }] } },
+        { name: "create_part", input: { summary: "More news", kind: "pipeline", changes: null, part: { ...NEWS, title: "More news" } } },
+        { name: "edit_part", input: { summary: "Other news", part: "news", edits: [{ op: "set", at: "steps.tell.with.text", value: "Other news" }] } },
         { name: "build", input: { parts: ["News"] } },
       ),
       say("It hasn't run yet."),
@@ -64,7 +64,7 @@ describe("a question about runs", () => {
       { tool: "list_runs", about: "", failed: false },
       { tool: "state_plan", about: expect.any(String) as unknown, failed: true },
       { tool: "create_part", about: "More news", failed: true },
-      { tool: "edit_part", about: "News", failed: true },
+      { tool: "edit_part", about: "news", failed: true },
       { tool: "build", about: "", failed: true },
     ]);
     expect(answered.messages[0].steps).toEqual([]);
@@ -82,7 +82,7 @@ describe("a question about runs", () => {
     const pipelineId = await createPipeline();
     const chat = (await agent.post("/api/builder/chats").send({ pipelineId }).expect(201)).body as BuilderChatView;
     expect(chat.readOnly).toBe(false);
-    llm.answer(callTools({ name: "edit_part", input: { summary: "Other news", part: "News", edits: [{ op: "set", at: "steps.tell.with.text", value: "Other news" }] } }), say("Changed."));
+    llm.answer(callTools({ name: "edit_part", input: { summary: "Other news", part: "news", edits: [{ op: "set", at: "steps.tell.with.text", value: "Other news" }] } }), say("Changed."));
     const changed = await send(chat.chatId, "Say other news.");
     expect(toolResults(llm.requests[1])[0]).not.toMatchObject({ is_error: true });
     expect(changed.messages.at(-1)?.proposal).toMatchObject({ status: "open" });

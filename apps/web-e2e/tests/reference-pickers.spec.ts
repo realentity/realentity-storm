@@ -1,15 +1,15 @@
 import { expect, test, type Page } from "@playwright/test";
 import type { AppDetailView, PipelineDetailView } from "@realentity/storm-shared";
-import { createPipeline, unique } from "./support";
+import { acronymOf, createPipeline, unique } from "./support";
 
-const appSource = (name: string, run = "") => `name: ${name}
+const appSource = (name: string, run = "") => `title: ${name}
 types:
-  Book:
+  book:
     key: title
     fields:
       title: { type: text, required: true }
-${run ? `pages:\n  - list: Book\n    actions:\n      - { label: Start, run: ${run} }\n` : ""}`;
-const pipelineSource = (name: string, more = "", steps = "") => `name: ${name}
+${run ? `pages:\n  - list: book\n    actions:\n      - { label: Start, run: ${run} }\n` : ""}`;
+const pipelineSource = (name: string, more = "", steps = "") => `title: ${name}
 ${more}steps:
 ${steps}  - id: tell
     type: notify.telegram
@@ -38,7 +38,7 @@ test.describe("reference pickers", () => {
   test("its App: shown by id, another picked or none, saved so without a question", async ({ page }) => {
     const shelf = await createApp(page, appSource(unique("Shelf picked")));
     const library = await createApp(page, appSource(unique("Library picked")));
-    const pipeline = await createPipeline(page, pipelineSource(unique("Books picked"), `app: ${shelf.name}\n`));
+    const pipeline = await createPipeline(page, pipelineSource(unique("Books picked"), `app: ${shelf.acronym}\n`));
     const app = page.getByTestId("pipeline-app");
 
     await page.goto(`/pipelines/${pipeline.pipelineId}/edit`);
@@ -46,7 +46,7 @@ test.describe("reference pickers", () => {
     await app.selectOption({ label: `in ${library.name}` });
     await save(page, pipeline.pipelineId);
     const moved = await current(page, pipeline.pipelineId);
-    expect([moved.version, moved.definition.app, moved.definition.refs?.appId]).toEqual([2, library.name, library.appId]);
+    expect([moved.version, moved.definition.app, moved.definition.refs?.appId]).toEqual([2, library.acronym, library.appId]);
 
     await page.goto(`/pipelines/${pipeline.pipelineId}/edit`);
     await expect(app).toHaveValue(library.appId);
@@ -56,9 +56,10 @@ test.describe("reference pickers", () => {
     expect([none.version, none.definition.app, none.definition.refs?.appId]).toEqual([3, undefined, undefined]);
   });
 
-  test("a trigger's pipeline: one bound to none says so; the one picked is bound by id and its name written", async ({ page }) => {
+  test("a trigger's pipeline: one bound to none says so; the one picked is bound by id and its acronym written", async ({ page }) => {
     const digestName = unique("Digest picked");
-    const after = await createPipeline(page, pipelineSource(unique("After picked"), `trigger: { on: run.finished, pipeline: ${digestName} }\n`));
+    const digestRef = acronymOf(digestName);
+    const after = await createPipeline(page, pipelineSource(unique("After picked"), `trigger: { on: run.finished, pipeline: ${digestRef} }\n`));
     const digest = await createPipeline(page, pipelineSource(digestName));
     const other = await createPipeline(page, pipelineSource(unique("Other picked")));
     const tried = unique("Only tried");
@@ -66,10 +67,10 @@ test.describe("reference pickers", () => {
     expect(dryRun.status(), await dryRun.text()).toBe(202);
     const which = page.getByTestId("event-pipeline");
 
-    // Named when there was none: bound to none, though one has the name now.
+    // Named when there was none: bound to none, though one has the acronym now.
     await page.goto(`/pipelines/${after.pipelineId}/edit`);
     await expect(which).toHaveValue("");
-    await expect(which.locator("option:checked")).toHaveText(`"${digestName}": no pipeline`);
+    await expect(which.locator("option:checked")).toHaveText(`"${digestRef}": no pipeline`);
     // Its list: the saved pipelines, not itself, nor one only dry-run.
     await expect(which.locator("option", { hasText: other.name })).toHaveCount(1);
     await expect(which.locator("option", { hasText: after.name })).toHaveCount(0);
@@ -77,20 +78,20 @@ test.describe("reference pickers", () => {
     await which.selectOption({ label: digestName });
     await expect(which).toHaveValue(digest.pipelineId);
     await save(page, after.pipelineId);
-    expect((await current(page, after.pipelineId)).definition.refs?.pipelines).toEqual({ [digestName]: digest.pipelineId });
+    expect((await current(page, after.pipelineId)).definition.refs?.pipelines).toEqual({ [digestRef]: digest.pipelineId });
 
-    // Another picked: its name is written in the text, and it is bound.
+    // Another picked: its acronym is written in the text (M74-T2c2), and it is bound.
     await page.goto(`/pipelines/${after.pipelineId}/edit`);
     await expect(which).toHaveValue(digest.pipelineId);
     await which.selectOption({ label: other.name });
     await save(page, after.pipelineId);
     const moved = await current(page, after.pipelineId);
-    expect(moved.definition.trigger).toMatchObject({ on: "run.finished", pipeline: other.name });
-    expect(moved.definition.refs?.pipelines).toEqual({ [other.name]: other.pipelineId });
+    expect(moved.definition.trigger).toMatchObject({ on: "run.finished", pipeline: other.acronym });
+    expect(moved.definition.refs?.pipelines).toEqual({ [other.acronym]: other.pipelineId });
 
-    // None picked: the name stays, bound to none.
+    // None picked: the acronym stays, bound to none.
     await page.goto(`/pipelines/${after.pipelineId}/edit`);
-    await which.selectOption({ label: `"${other.name}": no pipeline` });
+    await which.selectOption({ label: `"${other.acronym}": no pipeline` });
     await save(page, after.pipelineId);
     expect((await current(page, after.pipelineId)).definition.refs?.pipelines).toEqual({});
   });
@@ -102,7 +103,7 @@ test.describe("reference pickers", () => {
     const second = await createPipeline(page, pipelineSource(unique("Second broken")));
     const pipeline = await createPipeline(
       page,
-      pipelineSource(unique("Books broken"), `app: ${shelf.name}\ntrigger: { on: run.finished, pipeline: ${first.name} }\n`),
+      pipelineSource(unique("Books broken"), `app: ${shelf.acronym}\ntrigger: { on: run.finished, pipeline: ${first.acronym} }\n`),
     );
     const yaml = page.getByTestId("pipeline-source");
     const app = page.getByTestId("pipeline-app");
@@ -120,67 +121,68 @@ test.describe("reference pickers", () => {
     await expect(page.getByTestId("event-pipeline")).toHaveValue(second.pipelineId);
 
     await page.getByTestId("pipeline-tab-yaml").click();
-    await yaml.fill((await yaml.inputValue()).replace(`app: ${library.name}`, "app: No such App"));
+    await yaml.fill((await yaml.inputValue()).replace(`app: ${library.acronym}`, "app: no_such_app"));
     await page.getByTestId("pipeline-tab-cards").click();
-    await expect(app.locator("option:checked")).toHaveText("in No such App, which isn't an App of yours");
+    await expect(app.locator("option:checked")).toHaveText("in no_such_app, which isn't an App of yours");
   });
 
-  test("a flow.later's pipeline: picked from the list, its name written in the input, bound by id", async ({ page }) => {
+  test("a flow.later's pipeline: picked from the list, its acronym written in the input, bound by id", async ({ page }) => {
     const remind = await createPipeline(page, pipelineSource(unique("Remind picked"), "trigger: { on: flow.later }\n"));
     const later = await createPipeline(
       page,
-      pipelineSource(unique("Later picked"), "", '  - id: later\n    type: flow.later\n    with: { pipeline: Nothing yet, after: 1d }\n'),
+      pipelineSource(unique("Later picked"), "", '  - id: later\n    type: flow.later\n    with: { pipeline: nothing_yet, after: 1d }\n'),
     );
     const card = page.locator('[data-step="later"]');
 
     await page.goto(`/pipelines/${later.pipelineId}/edit`);
     await expect(card.getByTestId("later-pipeline")).toHaveValue("");
     await card.getByTestId("later-pipeline").selectOption({ label: remind.name });
-    await expect(card.getByTestId("input-pipeline")).toHaveValue(remind.name);
+    await expect(card.getByTestId("input-pipeline")).toHaveValue(remind.acronym);
     await save(page, later.pipelineId);
-    expect((await current(page, later.pipelineId)).definition.refs?.pipelines).toEqual({ [remind.name]: remind.pipelineId });
+    expect((await current(page, later.pipelineId)).definition.refs?.pipelines).toEqual({ [remind.acronym]: remind.pipelineId });
   });
 
   test("an App's buttons in the designer: what each starts shown by id; one picked is written in the YAML and bound, saved without a question", async ({
     page,
   }) => {
     const fetchName = unique("Fetch picked");
-    const app = await createApp(page, appSource(unique("Reading picked"), fetchName));
+    const fetchRef = acronymOf(fetchName);
+    const app = await createApp(page, appSource(unique("Reading picked"), fetchRef));
     const fetch = await createPipeline(page, pipelineSource(fetchName));
     const other = await createPipeline(page, pipelineSource(unique("Other button")));
     const which = page.getByTestId("button-pipeline");
 
-    // Saved when there was none of its name: bound to none, and Save would ask.
+    // Saved when there was none of its acronym: bound to none, and Save would ask.
     await page.goto(`/apps/${app.appId}/edit`);
     await expect(which).toHaveValue("");
-    await expect(which.locator("option:checked")).toHaveText(`"${fetchName}": no pipeline`);
-    await expect(page.getByTestId("app-asked")).toContainText(`"${fetchName}" named no pipeline when this was saved`);
+    await expect(which.locator("option:checked")).toHaveText(`"${fetchRef}": no pipeline`);
+    await expect(page.getByTestId("app-asked")).toContainText(`"${fetchRef}" named no pipeline when this was saved`);
 
     await which.selectOption({ label: fetchName });
     await expect(which).toHaveValue(fetch.pipelineId);
     await expect(page.getByTestId("app-asked")).toHaveCount(0);
-    await expect(page.getByTestId("app-changes")).toContainText(`"${fetchName}" is the pipeline "${fetchName}"`);
+    await expect(page.getByTestId("app-changes")).toContainText(`"${fetchRef}" is the pipeline "${fetchName}"`);
     await page.getByTestId("save-app").click();
     await page.waitForURL(`/apps/${app.appId}`);
     // Bound: saved again as it is, nothing changes and nothing is asked.
-    expect((await page.request.put(`/api/apps/${app.appId}`, { data: { source: appSource(app.name, fetchName) } })).status()).toBe(422);
+    expect((await page.request.put(`/api/apps/${app.appId}`, { data: { source: appSource(app.name, fetchRef) } })).status()).toBe(422);
 
-    // Another picked: its name in each button that named the first, and bound.
+    // Another picked: its acronym in each button that named the first, and bound.
     await page.goto(`/apps/${app.appId}/edit`);
     await expect(which).toHaveValue(fetch.pipelineId);
     await which.selectOption({ label: other.name });
     await page.getByTestId("tab-yaml").click();
-    await expect(page.getByTestId("app-source")).toHaveValue(new RegExp(`run: ${other.name}`));
+    await expect(page.getByTestId("app-source")).toHaveValue(new RegExp(`run: ${other.acronym}`));
     await page.getByTestId("save-app").click();
     await page.waitForURL(`/apps/${app.appId}`);
-    expect((await page.request.put(`/api/apps/${app.appId}`, { data: { source: appSource(app.name, other.name) } })).status()).toBe(422);
+    expect((await page.request.put(`/api/apps/${app.appId}`, { data: { source: appSource(app.name, other.acronym) } })).status()).toBe(422);
   });
 
   test("a button picked, another asked on Save: the answer goes with the pick; only saved pipelines are listed", async ({ page }) => {
     const fetchName = unique("Fetch both");
     const digestName = unique("Digest both");
     const source = (name: string) =>
-      `${appSource(name)}pages:\n  - list: Book\n    actions:\n      - { label: Fetch, run: ${fetchName} }\n      - { label: Digest, run: ${digestName} }\n`;
+      `${appSource(name)}pages:\n  - list: book\n    actions:\n      - { label: Fetch, run: ${acronymOf(fetchName)} }\n      - { label: Digest, run: ${acronymOf(digestName)} }\n`;
     const app = await createApp(page, source(unique("Reading both")));
     const fetch = await createPipeline(page, pipelineSource(fetchName));
     const digest = await createPipeline(page, pipelineSource(digestName));
@@ -189,7 +191,7 @@ test.describe("reference pickers", () => {
     expect(dryRun.status(), await dryRun.text()).toBe(202);
 
     await page.goto(`/apps/${app.appId}/edit`);
-    const fetchPick = page.locator(`[data-testid="app-button-run"][data-run="${fetchName}"]`).getByTestId("button-pipeline");
+    const fetchPick = page.locator(`[data-testid="app-button-run"][data-run="${acronymOf(fetchName)}"]`).getByTestId("button-pipeline");
     await expect(fetchPick.locator("option", { hasText: digestName })).toHaveCount(1);
     await expect(fetchPick.locator("option", { hasText: tried })).toHaveCount(0);
     await fetchPick.selectOption({ label: fetchName });
@@ -198,50 +200,51 @@ test.describe("reference pickers", () => {
     await page.getByTestId("save-app").click();
     const asked = page.getByTestId("reference-questions");
     await expect(asked.getByTestId("reference-question")).toHaveCount(1);
-    await expect(asked).toContainText(`"${digestName}" named no pipeline when this was saved`);
-    await asked.getByLabel(`"${digestName}", the pipeline of that name`).check();
+    await expect(asked).toContainText(`"${acronymOf(digestName)}" named no pipeline when this was saved`);
+    await asked.getByLabel(`"${digestName}", the pipeline it names`).check();
     await page.getByTestId("reference-answer").click();
     await page.waitForURL(`/apps/${app.appId}`);
     expect((await page.request.put(`/api/apps/${app.appId}`, { data: { source: source(app.name) } })).status()).toBe(422);
     const check = (await (await page.request.post("/api/apps/check", { data: { source: source(app.name), appId: app.appId } })).json()) as {
       buttons: Record<string, string>;
     };
-    expect(check.buttons).toEqual({ [fetchName]: fetch.pipelineId, [digestName]: digest.pipelineId });
+    expect(check.buttons).toEqual({ [acronymOf(fetchName)]: fetch.pipelineId, [acronymOf(digestName)]: digest.pipelineId });
   });
 
-  test("a new App's button: the pipeline of its name shown; none picked, it is saved bound to none", async ({ page }) => {
+  test("a new App's button: the pipeline of its acronym shown; none picked, it is saved bound to none", async ({ page }) => {
     const fetchName = unique("Fetch new");
+    const fetchRef = acronymOf(fetchName);
     const fetch = await createPipeline(page, pipelineSource(fetchName));
     const name = unique("Reading new");
 
     await page.goto("/apps/new");
     await page.getByTestId("start-empty").click();
     await page.getByTestId("tab-yaml").click();
-    await page.getByTestId("app-source").fill(appSource(name, fetchName));
+    await page.getByTestId("app-source").fill(appSource(name, fetchRef));
     const which = page.getByTestId("button-pipeline");
     await expect(which).toHaveValue(fetch.pipelineId);
-    await which.selectOption({ label: `"${fetchName}": no pipeline` });
+    await which.selectOption({ label: `"${fetchRef}": no pipeline` });
     await page.getByTestId("save-app").click();
     await page.waitForURL(/\/apps\/[0-9a-f-]{36}$/);
     const appId = page.url().split("/").at(-1)!;
 
-    const check = (await (await page.request.post("/api/apps/check", { data: { source: appSource(name, fetchName), appId } })).json()) as {
+    const check = (await (await page.request.post("/api/apps/check", { data: { source: appSource(name, fetchRef), appId } })).json()) as {
       buttons: Record<string, string>;
       asked: string[];
     };
     expect(check.buttons).toEqual({});
-    expect(check.asked).toEqual([`"${fetchName}" named no pipeline when this was saved, and names one now: choose whether it is the one`]);
+    expect(check.asked).toEqual([`"${fetchRef}" named no pipeline when this was saved, and names one now: choose whether it is the one`]);
   });
 
   test("a draft's designer has no button pickers: Save all keeps them as they are held", async ({ page }) => {
     const fetchName = unique("Fetch draft");
     await createPipeline(page, pipelineSource(fetchName));
-    const app = await createApp(page, appSource(unique("Reading draft"), fetchName));
+    const app = await createApp(page, appSource(unique("Reading draft"), acronymOf(fetchName)));
     await page.goto(`/apps/${app.appId}/edit`);
     await expect(page.getByTestId("app-buttons")).toBeVisible();
 
     // A draft of it: the App as it was first saved, opened from Restore.
-    const saved = await page.request.put(`/api/apps/${app.appId}`, { data: { source: `${appSource(app.name, fetchName)}icon: book\n` } });
+    const saved = await page.request.put(`/api/apps/${app.appId}`, { data: { source: `${appSource(app.name, acronymOf(fetchName))}icon: book\n` } });
     expect(saved.status(), await saved.text()).toBe(200);
     const { points } = (await (await page.request.get(`/api/apps/${app.appId}/restore?offset=0&limit=5`)).json()) as { points: { savePointId: string }[] };
     const restored = await page.request.post(`/api/apps/${app.appId}/restore`, { data: { savePointId: points.at(-1)!.savePointId } });

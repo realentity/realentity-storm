@@ -3,7 +3,7 @@
 # side on the request's page. Accept the best one: the acceptance to its supplier and a thank-you to the others wait
 # for your approval too. Emails go only to the addresses you wrote on your Suppliers.
 app:
-  name: Quotes
+  title: Quotes
   description: Quotes asked from your suppliers, compared side by side, one accepted
   icon: tag
   summary: >-
@@ -13,11 +13,11 @@ app:
   setup:
     - { kind: email, label: "An email account, to ask for quotes and read the answers" }
     - { kind: llm, label: "The LLM, to read the answers" }
-    - { kind: entities, type: Supplier, label: "Your suppliers, with their email addresses (Suppliers)" }
+    - { kind: entities, type: supplier, label: "Your suppliers, with their email addresses (Suppliers)" }
     - { kind: telegram, label: "Telegram, for each quote that comes in" }
 types:
   # Who you ask: written by you, so its address is one an email may go to.
-  Supplier:
+  supplier:
     mine: true
     key: name
     fields:
@@ -26,20 +26,20 @@ types:
       what: { type: text, label: Supplies, help: "What you buy from them, e.g. printing, office furniture" }
       notes: { type: longtext }
   # What you need quotes for, and from whom.
-  Request:
+  request:
     mine: true
     key: id
-    title: title
+    titleField: title
     fields:
       id: { type: text, auto: true }
       title: { type: text, required: true, label: What, help: "e.g. 500 business cards, two-sided" }
       details: { type: longtext, help: "Sizes, quantities, quality: what a supplier needs to price it" }
-      needBy: { type: date, label: Needed by }
-      suppliers: { type: list, of: ref, to: Supplier, required: true, label: Ask, help: "Who to ask: each gets the request" }
-  # A supplier's answer to a request: written by quote-ask (asked) and quote-read (quoted), moved by Accept.
-  Quote:
+      need_by: { type: date, label: Needed by }
+      suppliers: { type: list, of: ref, to: supplier, required: true, label: Ask, help: "Who to ask: each gets the request" }
+  # A supplier's answer to a request: written by quote_ask (asked) and quote_read (quoted), moved by Accept.
+  quote:
     key: id
-    title: supplier
+    titleField: supplier
     stages:
       field: status
       initial: asked
@@ -50,66 +50,66 @@ types:
         - { from: [accepted, declined], to: [quoted], by: [me] }
     fields:
       id: { type: text, required: true }
-      request: { type: ref, to: Request }
-      requestTitle: { type: text, label: Request }
-      supplier: { type: ref, to: Supplier }
+      request: { type: ref, to: request }
+      request_title: { type: text, label: Request }
+      supplier: { type: ref, to: supplier }
       price: { type: number }
       currency: { type: text }
-      deliveryDate: { type: date, label: Delivery }
+      delivery_date: { type: date, label: Delivery }
       terms: { type: longtext }
-      askedAt: { type: datetime, label: Asked }
-      answeredAt: { type: datetime, label: Answered }
-      messageId: { type: text }
+      asked_at: { type: datetime, label: Asked }
+      answered_at: { type: datetime, label: Answered }
+      message_id: { type: text }
 pages:
-  - list: Request
+  - list: request
     menu: { label: Requests, icon: tag }
     add: true
-    columns: [title, needBy, suppliers]
-    sort: -needBy
+    columns: [title, need_by, suppliers]
+    sort: -need_by
   # The quotes side by side.
-  - view: Request
-    fields: [details, needBy, suppliers]
+  - view: request
+    fields: [details, need_by, suppliers]
     related:
-      - { type: Quote, by: request, label: Quotes, columns: [supplier, price, currency, deliveryDate, terms, status] }
+      - { type: quote, by: request, label: Quotes, columns: [supplier, price, currency, delivery_date, terms, status] }
     actions:
-      - { label: Ask for quotes, run: quote-ask, confirm: "Send this request to its suppliers? You approve the emails first." }
-  - form: Request
-    fields: [title, details, needBy, suppliers]
-  - list: Quote
+      - { label: Ask for quotes, run: quote_ask, confirm: "Send this request to its suppliers? You approve the emails first." }
+  - form: request
+    fields: [title, details, need_by, suppliers]
+  - list: quote
     menu: { label: Quotes, icon: tag }
-    columns: [requestTitle, supplier, price, currency, deliveryDate, answeredAt, status]
+    columns: [request_title, supplier, price, currency, delivery_date, answered_at, status]
     filters: [request, status]
-    sort: -answeredAt
-  - view: Quote
-    fields: [request, supplier, price, currency, deliveryDate, terms, askedAt, answeredAt]
+    sort: -answered_at
+  - view: quote
+    fields: [request, supplier, price, currency, delivery_date, terms, asked_at, answered_at]
     actions:
-      - { label: Accept, run: quote-accept, when: { status: quoted }, confirm: "Accept this quote? The supplier is told, and the others thanked, after you approve the emails." }
-  - list: Supplier
+      - { label: Accept, run: quote_accept, when: { status: quoted }, confirm: "Accept this quote? The supplier is told, and the others thanked, after you approve the emails." }
+  - list: supplier
     menu: { label: Suppliers, icon: tag }
     add: true
     columns: [name, email, what]
     search: [name, what]
 
 pipelines:
-  quote-ask:
+  quote_ask:
     # From a Request's button (Ask for quotes) in the Quotes App: the request emailed to each of its Suppliers, all
     # waiting at the gate as one batch; each one sent is a Quote waiting for their answer (asked).
-    name: Ask for quotes
+    title: Ask for quotes
     description: A request emailed to its suppliers, approved as one batch.
-    trigger: { on: entity.action, type: Request }
+    trigger: { on: entity.action, type: request }
     limits:
       email.send: 30/day
     steps:
       - id: suppliers
         type: data.read
-        with: { type: Supplier, where: [{ field: name, op: in, value: "{{trigger.item.suppliers}}" }], sort: name, limit: 50 }
+        with: { type: supplier, where: [{ field: name, op: in, value: "{{trigger.item.suppliers}}" }], sort: name, limit: 50 }
       - id: text
         type: data.map
         with:
           from: "{{trigger.item}}"
           expression: |-
             "Could you send me your quote for the following?\n\n" & title & (details ? "\n\n" & details : "")
-              & (needBy ? "\n\nI need it by " & needBy & "." : "")
+              & (need_by ? "\n\nI need it by " & need_by & "." : "")
               & "\n\nPlease include the price, when you could deliver, and your terms.\n\nThank you."
       - id: send
         type: email.send
@@ -127,19 +127,19 @@ pipelines:
               $at := $now();
               [$map(suppliers, function($s, $i) {
                 $exists(sent[$i].messageId) ? {
-                  "id": request.id & ":" & $s.name, "request": request.id, "requestTitle": request.title,
-                  "supplier": $s.name, "askedAt": $at, "messageId": sent[$i].messageId
+                  "id": request.id & ":" & $s.name, "request": request.id, "request_title": request.title,
+                  "supplier": $s.name, "asked_at": $at, "message_id": sent[$i].messageId
                 }
               })]
             )
       - id: save
         type: data.save
-        with: { items: "{{asked.items}}", type: Quote }
+        with: { items: "{{asked.items}}", type: quote }
 
-  quote-read:
+  quote_read:
     # Every 30 minutes, the Quotes App's new emails: an answer in a request's thread is read into its Quote (price,
     # currency, delivery date, terms), which is quoted; you're told on Telegram. Nothing is sent.
-    name: Read quotes
+    title: Read quotes
     description: Suppliers' answers read into their quotes.
     trigger: { schedule: "*/30 * * * *" }
     steps:
@@ -148,7 +148,7 @@ pipelines:
         with: { limit: 50, sinceDays: 2 }
       - id: open
         type: data.read
-        with: { type: Quote, where: [{ field: status, op: eq, value: asked }], limit: 1000 }
+        with: { type: quote, where: [{ field: status, op: eq, value: asked }], limit: 1000 }
       # Each answer with the Quote it answers (by the request email's Message-ID).
       - id: answers
         type: data.map
@@ -156,7 +156,7 @@ pipelines:
           from: { messages: "{{fetch.messages}}", open: "{{open.items}}" }
           expression: |-
             [$map(messages, function($m) {(
-              $q := open[messageId = $m.threadId or messageId = $m.inReplyTo][0];
+              $q := open[message_id = $m.threadId or message_id = $m.inReplyTo][0];
               $q ? { "quote": $q, "message": $m }
             )})]
       - id: read
@@ -168,7 +168,7 @@ pipelines:
           fields:
             price: the total price, as a number only (e.g. 1250.50)
             currency: the currency, as its code (EUR, USD, GBP)
-            deliveryDate: when they can deliver, a date
+            delivery_date: when they can deliver, a date
             terms: their payment and other terms in one or two sentences, and anything they can't do
       - id: quoted
         type: data.map
@@ -183,37 +183,37 @@ pipelines:
                 $merge([$sift($a.quote, function($x, $k) { $k != "status" }), {
                   "price": $p ? $number($p),
                   "currency": $v.currency ? $uppercase($v.currency),
-                  "deliveryDate": $v.deliveryDate ? $v.deliveryDate,
+                  "delivery_date": $v.delivery_date ? $v.delivery_date,
                   "terms": $v.terms ? $v.terms,
-                  "answeredAt": $at
+                  "answered_at": $at
                 }])
               )})]
             )
       - id: save
         type: data.save
-        with: { items: "{{quoted.items}}", type: Quote, stage: quoted }
+        with: { items: "{{quoted.items}}", type: quote, stage: quoted }
       - id: tell
         type: notify.telegram
         forEach: "{{quoted.items}}"
-        with: { text: "A quote for {{item.requestTitle}} from {{item.supplier}}: {{item.price}} {{item.currency}}. Compare them on the request's page." }
+        with: { text: "A quote for {{item.request_title}} from {{item.supplier}}: {{item.price}} {{item.currency}}. Compare them on the request's page." }
 
-  quote-accept:
+  quote_accept:
     # From a quoted Quote's button (Accept) in the Quotes App: its supplier told the quote is accepted, and the other
     # suppliers of the request thanked, each email after you approve it; then the Quote is accepted and the others
     # declined.
-    name: Accept quote
+    title: Accept quote
     description: The accepted supplier told, the others thanked, after you approve.
-    trigger: { on: entity.action, type: Quote }
+    trigger: { on: entity.action, type: quote }
     limits:
       email.send: 30/day
     steps:
       - id: winner
         type: data.read
-        with: { type: Supplier, where: [{ field: name, op: eq, value: "{{trigger.item.supplier}}" }], limit: 1 }
+        with: { type: supplier, where: [{ field: name, op: eq, value: "{{trigger.item.supplier}}" }], limit: 1 }
       - id: rest
         type: data.read
         with:
-          type: Quote
+          type: quote
           where:
             - { field: request, op: eq, value: "{{trigger.item.request}}" }
             - { field: status, op: in, value: [asked, quoted] }
@@ -230,21 +230,21 @@ pipelines:
           expression: '[$.supplier]'
       - id: losers
         type: data.read
-        with: { type: Supplier, where: [{ field: name, op: in, value: "{{names.value}}" }], sort: name, limit: 100 }
+        with: { type: supplier, where: [{ field: name, op: in, value: "{{names.value}}" }], sort: name, limit: 100 }
       - id: accept
         type: email.send
         forEach: "{{winner.items}}"
         with:
           to: "{{item.email}}"
-          subject: "Your quote for {{trigger.item.requestTitle}}: accepted"
-          body: "Hello {{item.name}},\n\nThank you for your quote for {{trigger.item.requestTitle}}: I accept it. Please confirm, and let me know what you need from me to go ahead.\n\nThank you."
+          subject: "Your quote for {{trigger.item.request_title}}: accepted"
+          body: "Hello {{item.name}},\n\nThank you for your quote for {{trigger.item.request_title}}: I accept it. Please confirm, and let me know what you need from me to go ahead.\n\nThank you."
       - id: decline
         type: email.send
         forEach: "{{losers.items}}"
         with:
           to: "{{item.email}}"
-          subject: "Your quote for {{trigger.item.requestTitle}}"
-          body: "Hello {{item.name}},\n\nThank you for your answer about {{trigger.item.requestTitle}}. This time I chose another offer; I hope to work with you another time.\n\nThank you."
+          subject: "Your quote for {{trigger.item.request_title}}"
+          body: "Hello {{item.name}},\n\nThank you for your answer about {{trigger.item.request_title}}. This time I chose another offer; I hope to work with you another time.\n\nThank you."
       - id: accepted
         type: data.map
         with:
@@ -252,7 +252,7 @@ pipelines:
           expression: '$exists(sent[0].messageId) ? [$sift(chosen, function($v, $k) { $k != "status" })] : []'
       - id: saveAccepted
         type: data.save
-        with: { items: "{{accepted.items}}", type: Quote, stage: accepted }
+        with: { items: "{{accepted.items}}", type: quote, stage: accepted }
       - id: declined
         type: data.map
         with:
@@ -264,4 +264,4 @@ pipelines:
             )}).$sift($, function($v, $k) { $k != "status" })]
       - id: saveDeclined
         type: data.save
-        with: { items: "{{declined.items}}", type: Quote, stage: declined }
+        with: { items: "{{declined.items}}", type: quote, stage: declined }

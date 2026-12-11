@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { AcronymSchema } from "./app";
 import { type PipelineSuggestionView } from "./learning-api";
 import { type CompiledDefinition, type CompiledPolicy, type CompileIssue } from "./pipeline";
 import { type DefinitionDiff } from "./pipeline-api";
@@ -43,18 +44,22 @@ export type BuilderMessageRequest = z.infer<typeof BuilderMessageSchema>;
  * matter, its pages, each pipeline: what starts it, what it does, what waits for me, what it sends), for a change what
  * changes and what stays as it is, what I set up after, and what Storm can't do of what I asked. A new idea is built only
  * after I agree to it. Stated again, whole, when I change my mind: the latest is what is current, shown beside the chat.
+ * M74-T7c: its App, types and pipelines each by acronym (what is matched with the parts, never changed) and title (for
+ * people: a rename doesn't change which part it is).
  */
 export const BuilderPlanSchema = z
   .object({
     summary: z.string().trim().min(1).max(500).describe("One or two sentences: what it is for."),
     app: z
       .object({
-        name: z.string().trim().min(1).max(60),
+        acronym: AcronymSchema.describe("Its acronym: a saved App's as it has it; a new one's, the one it will be written with."),
+        title: z.string().trim().min(1).max(60),
         types: z
           .array(
             z
               .object({
-                name: z.string().trim().min(1).max(40),
+                acronym: AcronymSchema.describe("Its key in the App's types."),
+                title: z.string().trim().min(1).max(40),
                 about: z.string().trim().min(1).max(300).describe("What one is, what identifies it, its stages if it has any."),
                 fields: z.array(z.string().trim().min(1).max(120)).max(30).describe("The fields that matter, in words: which ones I type."),
               })
@@ -70,7 +75,8 @@ export const BuilderPlanSchema = z
       .array(
         z
           .object({
-            name: z.string().trim().min(1).max(80),
+            acronym: AcronymSchema.describe("Its acronym: a saved pipeline's as it has it; a new one's, the one it will be written with."),
+            title: z.string().trim().min(1).max(80),
             trigger: z.string().trim().min(1).max(200).describe("What starts it, in words: every day at 7:00, when a Bill is saved, a button."),
             does: z.string().trim().min(1).max(600).describe("What it reads and does, in order."),
             waitsForMe: z.string().trim().max(300).optional().describe("What waits for my approval before it happens."),
@@ -88,7 +94,7 @@ export const BuilderPlanSchema = z
       .array(
         z
           .object({
-            part: z.string().trim().min(1).max(80).describe("The App's name, or a pipeline's."),
+            part: z.string().trim().min(1).max(130).describe("The App's acronym, or a pipeline's (another App's pipeline: app/pipeline)."),
             at: z
               .array(z.string().trim().min(1).max(200))
               .min(1)
@@ -135,7 +141,8 @@ export interface BuilderPlanView {
   /** 1 for the first plan stated in the chat, one more for each time it was stated again. */
   version: number;
   plan: BuilderPlan;
-  parts: { kind: "app" | "pipeline"; name: string; status: BuilderPlanPartStatus }[];
+  /** M74-T7c: by acronym, as the plan names them, with their titles there. */
+  parts: { kind: "app" | "pipeline"; acronym: string; title: string; status: BuilderPlanPartStatus }[];
   /** M72-T5: null: every part is built (or it has none), or the model has no price. */
   estimate: BuilderEstimateView | null;
   dateUpdated: string;

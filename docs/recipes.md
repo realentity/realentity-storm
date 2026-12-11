@@ -30,8 +30,8 @@ never leaves its own site.
 ```text
 the Recipes page                   a pipeline
 ┌──────────────────────────┐       ┌───────────────────────────────────────────────┐
-│ jobs.example.com/search  │       │ search: browser.extract                       │
-│   url: …/jobs/{category}/│◀──────│   recipes: [jobs.example.com/search]          │
+│ jobs_search              │       │ search: browser.extract                       │
+│   url: …/jobs/{category}/│◀──────│   recipes: [jobs_search]                      │
 │   params: category       │       │   params: { category: [net, java] }           │
 │   fields: url, title, …  │──────▶│   → items: [{ url, title, …, source }]        │
 └──────────────────────────┘       │ fresh: data.save, collection: jobs, key: url  │
@@ -39,11 +39,13 @@ the Recipes page                   a pipeline
                                    └───────────────────────────────────────────────┘
 ```
 
-- The recipe has a **name**, `<site>/<what>`, e.g. `jobs.example.com/search`. The site part is the only host it may
-  open (with or without `www.`).
+- The recipe has a **title** for people and an **acronym** pipelines name it by, e.g. `jobs_search` (snake_case, made
+  from the title unless you choose it, never changed). Its **site** is the host of its list's address when it is made
+  (without `www.`): the only host it may open (with or without `www.`), and it never changes. Another site's list is
+  another recipe.
 - The pipeline names the recipe and gives the **params**: the values that change between searches. A list of values
   runs one search per value.
-- Every item comes back with the recipe's **fields** plus `source` (the recipe's name). The pipeline's next steps read
+- Every item comes back with the recipe's **fields** plus `source` (the recipe's acronym). The pipeline's next steps read
   those names: `data.save` with `key: url`, an App type whose fields are `title`, `company`… **Name the fields the way
   the pipeline reads them.** The examples ([job-board.yaml](../examples/apps/job-search.yaml),
   [listings.yaml](../examples/apps/apartments.yaml)) read `url`, `title`, `company`, `location`, `posted` for jobs and `url`,
@@ -59,7 +61,7 @@ On the **Recipes** page, press **Teach**:
 
 1. Choose what the list holds: **Job ads** (url, title, company, location, posted), **Products** (url, title, price),
    or **Something else** (your own field names, comma-separated; include `url`).
-2. Give the recipe's name, the **Search results page** (the address of one search's results, copied from your browser),
+2. Give the recipe's title (and an acronym, or the one made from the title), the **Search results page** (the address of one search's results, copied from your browser),
    and the **params**: the parts of that address that change from one search to the next, as `name=value`. The form
    shows the address the recipe keeps as you type:
 
@@ -87,7 +89,8 @@ pages are added by editing the recipe afterwards.
 
 ### Write or import it (YAML)
 
-Press **Import**, give the name and paste the YAML. It's checked before it's saved; the errors say what to fix.
+Press **Import**, give its title (and an acronym, or the one made from the title) and paste the YAML; its site is the
+host of its `url`, which can't have a placeholder. It's checked before it's saved; the errors say what to fix.
 Starting points: [example-jobs.yaml](../recipes/example-jobs.yaml), [example-listings.yaml](../recipes/example-listings.yaml),
 [example-tenders.yaml](../recipes/example-tenders.yaml). Two for real sites, for the Tenders App:
 [grants-gov-search.yaml](../recipes/grants-gov-search.yaml) (US federal grants on Simpler.Grants.gov) and
@@ -141,11 +144,11 @@ next: { kind: link, selector: a.next }
 maxPages: 5
 ```
 
-Import it as `jobs.example.com/search` and **Try** it with `category` = `net`: the table shows the jobs, with full
+Import it titled "Jobs search" (acronym `jobs_search`) and **Try** it with `category` = `net`: the table shows the jobs, with full
 addresses in `url` (an `href` is made absolute). Then a pipeline:
 
 ```yaml
-name: .NET and Java jobs
+title: .NET and Java jobs
 trigger: { schedule: "0 8 * * 1-5" }
 policy:
   allowedDomains: [jobs.example.com]
@@ -153,7 +156,7 @@ steps:
   - id: search
     type: browser.extract
     with:
-      recipes: [jobs.example.com/search]
+      recipes: [jobs_search]
       params: { category: [net, java] }   # one search per category
       maxItems: 200
   - id: fresh
@@ -232,7 +235,7 @@ opened:
 ```yaml
   - id: more
     type: browser.details
-    with: { recipe: jobs.example.com/search, items: "{{fresh.added}}", maxItems: 30 }
+    with: { recipe: jobs_search, items: "{{fresh.added}}", maxItems: 30 }
 ```
 
 It opens at most `maxItems` pages (20 by default, 100 at most), at the recipe's pace, only on its site. An item whose
@@ -261,7 +264,7 @@ list still reads: edit its `detail` section.
 ## Limits
 
 - **No sign-in.** Recipes read public lists only.
-- **Its own site only**: the host in the name, with or without `www.`. Links to other sites are not followed;
+- **Its own site only**: the host it was made for, with or without `www.`. Links to other sites are not followed;
   `browser.details` skips items whose link is elsewhere.
 - At most 20 pages a read, 500 items a page, 0.5 s between pages at the least.
 - Lists only: a recipe doesn't click into filters, fill forms or press anything but a "Load more" button.
@@ -273,7 +276,7 @@ list still reads: edit its `detail` section.
 | --- | --- |
 | `key "link" is not one of the fields` (on save) | `key` and `detail.link` must name one of `fields`. |
 | `{x} in … is not in params` | Add `x` to `params`, or remove the placeholder. |
-| `… is not on jobs.example.com` | Every address must be on the site in the recipe's name. Rename the recipe or fix the address. |
+| `… is not on jobs.example.com` | Every address must be on the recipe's site, set when it was made. Fix the address, or make another recipe for the other site. |
 | `The recipe needs "category"` (in a run) | The pipeline didn't give that param. Add it to `params`, or give the param a `default`. |
 | `"article.job" matched nothing` | The item selector is wrong, or the page is different for a browser without your cookies (a consent page, another language). **Try** shows the page the recipe saw. |
 | Items without the required fields | A field's selector is wrong for some items (e.g. promoted ads). Make it optional, or narrow `item` (`article.job:not(.promoted)`). |

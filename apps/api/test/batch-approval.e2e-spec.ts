@@ -30,7 +30,7 @@ const TEST_STEPS: StepDefinition[] = [
 ];
 
 const SEND = `
-name: Batch
+title: Batch
 steps:
   - id: search
     type: test.search

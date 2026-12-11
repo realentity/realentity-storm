@@ -1,9 +1,10 @@
 import { caselessFields, type DataType, type FieldKind, type PageSource } from "./app";
 import { matchesAll } from "./conditions";
 import { fieldOf, type ViewRow } from "./view";
+import { titleFromAcronym } from "./storm-signature";
 
 /**
- * M65: a page's sources (DataSource) and its filters by type, as the api evaluates them over an App's own entities:
+ * M65: a page's sources (data sources) and its filters by type, as the api evaluates them over an App's own entities:
  * the distinct values of a field with their counts, or entities as items; equals, contains, a day or a range.
  */
 
@@ -95,6 +96,8 @@ function labelOf(type: DataType, field: string, kind: FieldKind | undefined, val
   if (kind === "yesno") return value === "true" ? "Yes" : "No";
   // A ref by its entity's title, when the row's is known.
   if (kind === "ref") return row.titles?.[field] ?? value;
+  // M74-T4b2: a state by its title.
+  if (type.stages?.field === field && type.stages.states.includes(value)) return type.stages.titles?.[value] ?? titleFromAcronym(value);
   return value;
 }
 

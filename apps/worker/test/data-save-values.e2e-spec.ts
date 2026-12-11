@@ -1,7 +1,7 @@
 import { KeyRing, openField } from "@realentity/storm-crypto";
-import { createPrismaConnection, type PrismaConnection } from "@realentity/storm-db";
+import { ANY_OWNER, createPrismaConnection, type PrismaConnection } from "@realentity/storm-db";
 import { recordFile, storeFile } from "@realentity/storm-files";
-import { isSealed, type SealedValue } from "@realentity/storm-shared";
+import { acronymFromTitle, isSealed, type SealedValue } from "@realentity/storm-shared";
 import { defaultCatalog } from "@realentity/storm-steps";
 import { TestEnvironment } from "@realentity/storm-testing";
 import { randomBytes, randomUUID } from "node:crypto";
@@ -12,13 +12,14 @@ import { NO_ATTENTION, type StepContext } from "../src/runner/step-executor";
 import { CredentialVault } from "../src/secrets/credential-vault";
 import { SaveStep } from "../src/steps/data-steps";
 import { pdfWithText } from "./support/pdf";
+import { fieldIdOf, keepTypes, placeOf, readItem } from "./support/type-ids";
 
 jest.setTimeout(60_000);
 
 const CASES = `
-name: Cases
+title: Cases
 types:
-  Case:
+  case:
     key: id
     fields:
       id: { type: text, required: true }
@@ -29,6 +30,8 @@ types:
       kind: { type: enum, values: [bug, idea] }
       token: { type: text, encrypted: true }
       report: { type: file }
+      reported_on: { type: date }
+      assignee.full_name: { type: text }
 `;
 
 type Saved = { saved: number; invalid: { key: string | null; saved: boolean; problems: string[] }[] };
@@ -49,9 +52,10 @@ describe("data.save over what pipelines wrote before", () => {
   });
 
   beforeEach(async () => {
-    const app = await db.client.app.create({ data: { userId, name: "Cases" } });
+    const app = await db.client.app.create({ data: { userId, name: "Cases", acronym: acronymFromTitle("Cases")! } });
     const version = await db.client.appVersion.create({ data: { appId: app.appId, version: 1, definition: {}, source: CASES } });
     await db.client.app.update({ where: { appId: app.appId }, data: { currentVersionId: version.appVersionId } });
+    await keepTypes(db.client, app.appId);
     appId = app.appId;
   });
 
@@ -72,18 +76,18 @@ describe("data.save over what pipelines wrote before", () => {
     stepKey: "save",
     itemIndex: null,
     dryRun: false,
-    app: "Cases",
+    app: "cases",
     recordUsage: () => undefined,
     attention: NO_ATTENTION,
   });
   const save = (items: Record<string, unknown>[]) =>
     new SaveStep(db.client, root, new CredentialVault(db.client, keys)).execute(
-      catalog.get("data.save")!.input.parse({ type: "Case", items }),
+      catalog.get("data.save")!.input.parse({ type: "case", items }),
       context(),
     ) as Promise<Saved>;
   const value = async (key = "c1") =>
-    (await db.client.dataEntity.findUniqueOrThrow({ where: { appId_type_key: { appId, type: "Case", key } } })).value as Record<string, unknown>;
-  const kept = async () => recordFile(db.client, appId, "Case", "report", await storeFile(root, pdfWithText("Report"), "report.pdf", "file"));
+    (await readItem(db.client, appId, "case", key)).value;
+  const kept = async () => recordFile(db.client, ANY_OWNER, await placeOf(db.client, appId, "case", "report"), await storeFile(root, pdfWithText("Report"), "report.pdf", "file"));
   const onDisk = async () => (await readdir(join(root, "app-files")).catch(() => [])).length;
 
   const whole = async () => {
@@ -128,11 +132,13 @@ describe("data.save over what pipelines wrote before", () => {
 
   it("a value of another kind leaves the one there, and is said; so does a file that isn't this field's", async () => {
     const report = await whole();
-    const other = await recordFile(db.client, appId, "Case", "other", await storeFile(root, pdfWithText("Other"), "other.pdf", "file"));
+    // A field the type had once.
+    await fieldIdOf(db.client, appId, "case", "other");
+    const other = await recordFile(db.client, ANY_OWNER, await placeOf(db.client, appId, "case", "other"), await storeFile(root, pdfWithText("Other"), "other.pdf", "file"));
     const result = await save([{ id: "c1", due: "soon", amount: "a lot", kind: "question", report: other }]);
     expect(result.invalid).toEqual([
       { key: "c1", saved: true, problems: ["due isn't a date (2026-11-03)", "amount isn't a number", "kind isn't one of bug, idea"] },
-      { key: "c1", saved: true, problems: ["report isn't a file file.keep kept for Case.report"] },
+      { key: "c1", saved: true, problems: ["report isn't a file file.keep kept for case.report"] },
     ]);
     expect(await value()).toMatchObject({ due: "2026-12-10", amount: 3, kind: "bug", report });
   });
@@ -143,6 +149,38 @@ describe("data.save over what pipelines wrote before", () => {
     await save([{ id: "c1", title: "" }]);
     expect(await value()).toMatchObject({ title: "Login fails" });
     expect(await save([{ id: "c2", notes: "no title" }])).toMatchObject({ saved: 0, invalid: [{ key: null, saved: false, problems: ["title is missing"] }] });
+  });
+
+  // M74-T4b2: an item's keys fill the fields of exactly those names; one of another shape fills nothing, kept as it
+  // came, and where it would be a field's the problem says to map it first
+  it("matches an item's keys to the fields exactly; a key of another shape fills nothing, and is said", async () => {
+    await whole();
+    const result = await save([{ id: "c1", title: "Login fails", reportedOn: "2026-12-01", assignee: { fullName: "Ana" } }]);
+    expect(result).toMatchObject({ saved: 1 });
+    expect(result.invalid).toEqual([
+      {
+        key: "c1",
+        saved: true,
+        problems: [
+          `reported_on isn't given: the item has "reportedOn"; map it to reported_on before the save (data.map)`,
+          `assignee.full_name isn't given: the item has "assignee.fullName"; map it to assignee.full_name before the save (data.map)`,
+        ],
+      },
+    ]);
+    const after = await value();
+    expect(after).toMatchObject({ reportedOn: "2026-12-01", assignee: { fullName: "Ana" } });
+    expect(after).not.toHaveProperty("reported_on");
+    // Mapped, it is taken; what was kept under the other key is the item's as it came, so it stays until a save drops it.
+    expect(await save([{ id: "c1", title: "Login fails", reported_on: "2026-12-02", assignee: { full_name: "Ana" } }])).toMatchObject({ invalid: [] });
+    expect(await value()).toMatchObject({ reported_on: "2026-12-02", assignee: { full_name: "Ana" } });
+  });
+
+  it("an item whose key is only under another shape isn't saved, and says which key to map", async () => {
+    expect(await save([{ ID: "c9", title: "Lost" }])).toMatchObject({
+      saved: 0,
+      invalid: [{ key: null, saved: false, problems: [`id isn't given: the item has "ID"; map it to id before the save (data.map)`] }],
+    });
+    expect(await db.client.dataEntity.count({ where: { appId, type: { acronym: "case" } } })).toBe(0);
   });
 
   it("an item given twice in one save: the second over the first, each value sealed and attached", async () => {

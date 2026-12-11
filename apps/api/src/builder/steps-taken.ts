@@ -5,8 +5,8 @@ const ABOUT_CHARS = 120;
 
 /**
  * M72-T9: the tools an answer used, in order, each with what it named and whether it failed: shown folded under the
- * answer. What it named is the first of: the part (or the part made, by its name), the App or the example, the step
- * types, the parts built, the run (and its step), and otherwise its one-line summary.
+ * answer. What it named is the first of: the part (or the part made, by its name), the App (by its acronym) or the
+ * example, the step types, the parts built (by their acronyms), the run (and its step), and otherwise its one-line summary.
  */
 export function stepsOf(transcript: ChatMessage[]): BuilderStepView[] {
   const failed = new Set<string>();
@@ -36,11 +36,13 @@ function namedIn(input: unknown): string {
   if (text(input.part)) return text(input.part);
   if (isRecord(input.part) && text(input.part.name)) return text(input.part.name);
   if (text(input.name)) return text(input.name);
+  // M74-T7b: read_app's App, by its acronym.
+  if (text(input.app)) return text(input.app);
   if (text(input.id)) return text(input.id);
   if (Array.isArray(input.types)) return input.types.map(text).filter(Boolean).join(", ");
   if (Array.isArray(input.parts))
     return input.parts
-      .map((p) => (isRecord(p) ? text(p.name) : ""))
+      .map((p) => (isRecord(p) ? text(p.acronym) : ""))
       .filter(Boolean)
       .join(", ");
   if (text(input.runId)) return [text(input.runId), text(input.stepKey)].filter(Boolean).join(", step ");

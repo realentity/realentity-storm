@@ -1,15 +1,15 @@
 import { exampleFiles } from "@realentity/storm-shared/example-files";
 import { createPrismaConnection, type PrismaConnection } from "@realentity/storm-db";
-import { type AppDetailView, type BindingView, type CredentialView, type PipelineDetailView } from "@realentity/storm-shared";
+import { acronymFromTitle, type AppDetailView, type BindingView, type CredentialView, type PipelineDetailView } from "@realentity/storm-shared";
 import { readExamples, type ChecklistView } from "@realentity/storm-shared";
 import type request from "supertest";
 import { PipelinesService } from "../src/pipelines/pipelines.service";
 import { createTestApp, type TestApp } from "./support/test-app";
 
 const OPS = (name: string) => `
-name: ${name}
+title: ${name}
 types:
-  Incident:
+  incident:
     key: id
     fields: { id: { type: text } }
 needs:
@@ -19,8 +19,8 @@ needs:
 `;
 
 const ISSUE = (app: string) => `
-name: Issue ${app}
-app: ${app}
+title: Issue ${app}
+app: ${acronymFromTitle(app)}
 steps:
   - id: issue
     type: http.request
@@ -146,6 +146,15 @@ describe("bindings", () => {
     await agent.put(`/api/apps/${app.appId}/bindings`).send({ github: { credentialId: "1b671a64-40d5-491e-99b0-da01e8a64ba1" } }).expect(400);
   });
 
+  it("never offers or fills a slot with a site's browser session, Storm's own credential", async () => {
+    // As the worker's session store names it (session.<host>), for the host the slot is for.
+    await credential("session.status.example.org", "STORAGE_STATE", ["status.example.org"]);
+    await agent.post("/api/apps").send({ source: OPS("Ops five") }).expect(201);
+    const pipeline = (await agent.post("/api/pipelines").send({ source: ISSUE("Ops five") }).expect(201)).body as PipelineDetailView;
+    const views = (await agent.get(`/api/pipelines/${pipeline.pipelineId}/bindings`).expect(200)).body as BindingView[];
+    expect(views.find((v) => v.slot === "status")).toMatchObject({ credential: null, fits: [] });
+  });
+
   // M50-T6, T13, T14, T15
   describe("what keeps slots filled", () => {
     const serverOps = readExamples(exampleFiles()).find((e) => e.id === "server-ops")!;
@@ -158,18 +167,18 @@ describe("bindings", () => {
       const app = await db.client.app.findFirstOrThrow({ where: { name: "Server ops" } });
       const checklist = async () => (await agent.get(`/api/examples/apps/${app.appId}/checklist`).expect(200)).body as ChecklistView;
       expect((await checklist()).items.filter((i) => i.link === `/apps/${app.appId}#needs`).map((i) => i.label)).toEqual([
-        'Choose the credential for "The database to check (a user that may only read)" (for "Server ops · Database check")',
+        'Choose the credential for "The database to check (a user that may only read)" (for "Database check")',
       ]);
 
       // Only to monitor: Check monitors doesn't read the database, so it neither shows nor waits for it.
-      const monitors = await db.client.pipeline.findFirstOrThrow({ where: { name: "Server ops · Check monitors" } });
+      const monitors = await db.client.pipeline.findFirstOrThrow({ where: { acronym: "check_monitors" } });
       expect((await agent.get(`/api/pipelines/${monitors.pipelineId}/bindings`).expect(200)).body).toEqual([]);
       await agent.patch(`/api/pipelines/${monitors.pipelineId}`).send({ enabled: true }).expect(200);
-      for (const other of await db.client.pipeline.findMany({ where: { name: { startsWith: "Server ops · " }, NOT: { name: "Server ops · Database check" } } })) {
+      for (const other of await db.client.pipeline.findMany({ where: { appId: app.appId, NOT: { acronym: "database_check" } } })) {
         expect({ name: other.name, slots: (await agent.get(`/api/pipelines/${other.pipelineId}/bindings`).expect(200)).body as unknown }).toEqual({ name: other.name, slots: [] });
       }
 
-      const check = await db.client.pipeline.findFirstOrThrow({ where: { name: "Server ops · Database check" } });
+      const check = await db.client.pipeline.findFirstOrThrow({ where: { acronym: "database_check" } });
       expect(slots((await agent.get(`/api/pipelines/${check.pipelineId}/bindings`).expect(200)).body as BindingView[])).toEqual({ database: null });
       const refused = await agent.patch(`/api/pipelines/${check.pipelineId}`).send({ enabled: true }).expect(409);
       expect((refused.body as { message: string }).message).toBe(
@@ -188,7 +197,7 @@ describe("bindings", () => {
     it("an App's pipeline waits only for the App's slots it uses: a credential, a setting deep in a body, or none", async () => {
       const app = (await agent.post("/api/apps").send({ source: OPS("Ops five") }).expect(201)).body as AppDetailView;
       const pipeline = async (name: string, step: object) =>
-        ((await agent.post("/api/pipelines").send({ source: JSON.stringify({ name, app: "Ops five", trigger: { schedule: "0 9 * * *" }, steps: [step] }) }).expect(201)).body as PipelineDetailView)
+        ((await agent.post("/api/pipelines").send({ source: JSON.stringify({ title: name, app: "ops_five", trigger: { schedule: "0 9 * * *" }, steps: [step] }) }).expect(201)).body as PipelineDetailView)
           .pipelineId;
       const issue = await pipeline("Issue", {
         id: "issue",
@@ -219,7 +228,7 @@ describe("bindings", () => {
     it("a slot renamed in a new version keeps its binding when it asks for the same", async () => {
       const token = await credential("gh", "API_KEY", ["api.github.com"]);
       const source = (slot: string) => `
-name: Renamed
+title: Renamed
 needs:
   ${slot}: { kind: credential, type: api_key, for: api.github.com }
 steps:

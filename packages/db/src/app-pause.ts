@@ -1,8 +1,9 @@
 import { type Prisma, type PrismaClient } from "./generated/prisma/client";
+import { apps } from "./resources/apps";
 
 type Db = PrismaClient | Prisma.TransactionClient;
 
-/** What a pipeline's version says of its App: its id since M39, its name before. */
+/** What a pipeline's version says of its App: its id since M39; its acronym (M74-T2c1) as its text names it. */
 export interface RunsIn {
   appId?: string | null;
   app?: string | null;
@@ -27,11 +28,12 @@ export class AppPausedError extends Error {
   }
 }
 
-/** The App a run of this version belongs to, when it is paused: by the id its version names, by name before M39. */
+/** The App a run of this version belongs to, when it is paused: by the id its version names, else by its acronym. */
 export async function pausedApp(prisma: Db, userId: string, names: RunsIn): Promise<{ appId: string; name: string; pausedAt: Date } | null> {
-  const where = names.appId ? { appId: names.appId, userId } : names.app ? { userId, name: names.app } : null;
-  if (!where) return null;
-  const app = await prisma.app.findFirst({ where, select: { appId: true, name: true, pausedAt: true } });
+  const owner = { userId };
+  if (!names.appId && !names.app) return null;
+  const signature = names.appId ? { kind: "app" as const, id: names.appId } : { kind: "app" as const, acronym: names.app!, scope: owner };
+  const app = await apps.tryGet(prisma, owner, signature, { select: { appId: true, name: true, pausedAt: true } });
   return app?.pausedAt ? { appId: app.appId, name: app.name, pausedAt: app.pausedAt } : null;
 }
 
@@ -45,18 +47,23 @@ export async function assertRuns(prisma: Db, userId: string, definition: unknown
 export const UNFINISHED = ["QUEUED", "RUNNING", "WAITING_FOR_USER"] as const;
 
 /** M72-T7e: an App's runs that aren't over, as each run's own version names its App, newest first. */
-export async function unfinishedRuns(prisma: Db, userId: string, app: { appId: string; name: string }) {
+export async function unfinishedRuns(prisma: Db, userId: string, app: { appId: string; acronym?: string }) {
   const runs = await prisma.run.findMany({
     where: {
       userId,
       status: { in: [...UNFINISHED] },
-      pipelineVersion: { OR: [{ definition: { path: ["refs", "appId"], equals: app.appId } }, { definition: { path: ["app"], equals: app.name } }] },
+      pipelineVersion: {
+        OR: [
+          { definition: { path: ["refs", "appId"], equals: app.appId } },
+          ...(app.acronym ? [{ definition: { path: ["app"], equals: app.acronym } }] : []),
+        ],
+      },
     },
     include: { pipelineVersion: { select: { definition: true, pipeline: { select: { pipelineId: true, name: true } } } } },
     orderBy: { startedAt: "desc" },
   });
   return runs.filter((run) => {
     const names = runsIn(run.pipelineVersion.definition);
-    return names.appId ? names.appId === app.appId : names.app === app.name;
+    return names.appId ? names.appId === app.appId : app.acronym !== undefined && names.app === app.acronym;
   });
 }

@@ -1,6 +1,6 @@
 import { expect, test, type Page } from "@playwright/test";
 import type { AppDraftSummaryView, AppDraftView } from "@realentity/storm-shared";
-import { unique } from "./support";
+import { acronymOf, unique } from "./support";
 
 // M72-T2: an App proposed in a chat is its draft until saved: on the Apps page, gone on with in its chat, saved over
 // what changed meanwhile only when the user says so, discarded asking first. The model is scripted (src/test-builder.ts).
@@ -27,14 +27,15 @@ async function draftOf(page: Page, name: string): Promise<AppDraftSummaryView> {
   return draft!;
 }
 
-test("a proposed App is a draft on the Apps page, gone on with in its chat; its name taken meanwhile is refused, saved once free", async ({ page }) => {
+test("a proposed App is a draft on the Apps page, gone on with in its chat; its acronym taken meanwhile is refused, saved once free", async ({ page }) => {
   const name = unique("Draft releases");
   const chatUrl = await proposed(page, name);
 
   await page.goto("/apps");
   const card = page.getByTestId("app-draft-card").filter({ hasText: `Draft: ${name}` });
   await expect(card).toContainText("new App");
-  await expect(card).toContainText(`Pipelines: ${name} · Read feeds`);
+  // M74-T2c3: a pipeline is saved under its own title.
+  await expect(card).toContainText("Pipelines: Read feeds");
   await card.getByTestId("app-draft-continue").click();
   await page.waitForURL(chatUrl);
   const proposal = page.getByTestId("app-proposal");
@@ -49,8 +50,8 @@ test("a proposed App is a draft on the Apps page, gone on with in its chat; its 
   await expect(beside.getByTestId("plan-estimate")).toHaveCount(0);
   await expect(beside.getByTestId("plan-part")).toHaveText([new RegExp(`App\\s*${name}\\s*built`), /Pipeline\s*Read feeds\s*built/]);
 
-  // Meanwhile an App of that name is saved (as an import would): it is another App (M72-T10), so Save all is refused,
-  // and saves once the name is free again.
+  // Meanwhile an App with its acronym is saved (as an import would): it is another App (M72-T10), so Save all is refused,
+  // and saves once the acronym is free again (M74-T2c1: a title may repeat; an acronym never).
   const draft = (await (await page.request.get(`/api/app-drafts/${(await draftOf(page, name)).draftId}`)).json()) as AppDraftView;
   await expect(proposal.getByTestId("app-proposal-changes-what")).toHaveText(`Makes a new App "${name}"`);
   const other = await page.request.post("/api/apps", { data: { source: draft.source } });
@@ -59,7 +60,9 @@ test("a proposed App is a draft on the Apps page, gone on with in its chat; its 
   await page.reload();
   await expect(proposal.getByTestId("app-proposal-changes-what")).toHaveText(`Makes a new App "${name}"`);
   await proposal.getByTestId("save-app-proposal").click();
-  await expect(proposal.getByRole("alert")).toContainText(`"${name}" is another App of yours: give this one another name`);
+  await expect(proposal.getByRole("alert")).toContainText(
+    `"${acronymOf(name)}" is the acronym of another App of yours ("${name}"): give this one another, or leave it out`,
+  );
   await expect(proposal.getByTestId("app-proposal-conflict")).toHaveCount(0);
   const { appId } = (await other.json()) as { appId: string };
   expect((await page.request.post(`/api/apps/${appId}/uninstall`)).ok()).toBe(true);
@@ -79,8 +82,8 @@ test("a proposed App is a draft on the Apps page, gone on with in its chat; its 
   const again = page.getByTestId("app-proposal").last();
   await expect(again.getByTestId("app-proposal-changes-what")).toHaveText(`Changes your App "${name}"`);
   await expect(again.getByTestId("app-proposal-changes-what").getByRole("link")).toHaveAttribute("href", `/apps/${saved.appId}`);
-  const feed = ((await (await page.request.get("/api/pipelines")).json()) as { pipelineId: string; name: string }[]).find((p) => p.name === `${name} · Read feeds`)!;
-  await expect(again.getByTestId("app-proposal-part-changes")).toHaveText(`changes your "${name} · Read feeds"`);
+  const feed = ((await (await page.request.get("/api/pipelines")).json()) as { pipelineId: string; acronym: string }[]).find((p) => p.acronym === acronymOf(name))!;
+  await expect(again.getByTestId("app-proposal-part-changes")).toHaveText('changes your "Read feeds"');
   await expect(again.getByTestId("app-proposal-part-changes").getByRole("link")).toHaveAttribute("href", `/pipelines/${feed.pipelineId}`);
 
   // M72-T10: written whole under another name, it is that App renamed: the card says so, and Save keeps it, by id.
@@ -89,7 +92,7 @@ test("a proposed App is a draft on the Apps page, gone on with in its chat; its 
   const renamed = page.getByTestId("app-proposal").last();
   await expect(renamed.getByTestId("app-proposal-changes-what")).toHaveText(`Changes your App "${name}", renamed "${name} log"`);
   await expect(renamed.getByTestId("app-proposal-changes-what").getByRole("link")).toHaveAttribute("href", `/apps/${saved.appId}`);
-  await expect(renamed.getByTestId("app-proposal-part-changes")).toHaveText(`changes your "${name} · Read feeds"`);
+  await expect(renamed.getByTestId("app-proposal-part-changes")).toHaveText('changes your "Read feeds"');
   await renamed.getByTestId("save-app-proposal").click();
   await expect(renamed).toContainText("Saved");
   const apps = (await (await page.request.get("/api/apps")).json()) as { appId: string; name: string }[];
@@ -100,9 +103,9 @@ test("a proposed App is a draft on the Apps page, gone on with in its chat; its 
 // never another saved App, whatever its name): Restore's, saved from the designer.
 test("a saved App's draft asks on Save about the other Apps that read what it changes, together with what changed meanwhile", async ({ page }) => {
   const name = unique("Read releases");
-  const v1 = `name: ${name}
+  const v1 = `title: ${name}
 types:
-  Release:
+  release:
     key: title
     fields:
       title: { type: text, required: true }
@@ -119,14 +122,14 @@ types:
   const report = unique("Release report");
   const reader = await page.request.post("/api/apps", {
     data: {
-      source: `name: ${report}
+      source: `title: ${report}
 types:
-  Line:
+  line:
     key: id
     fields: { id: { type: text } }
 uses:
-  Release:
-    from: { app: ${name}, type: Release }
+  release:
+    from: { app: ${acronymOf(name)}, type: release }
     fields: [title, size]
 `,
     },
@@ -151,8 +154,8 @@ uses:
   await page.getByTestId("save-draft").click();
   await conflict.getByTestId("save-draft-over-changes").click();
   await page.waitForURL(new RegExp(`/apps/${appId}$`));
-  const app = (await (await page.request.get(`/api/apps/${appId}`)).json()) as { definition: { types: { Release: { fields: object } } } };
-  expect(Object.keys(app.definition.types.Release.fields)).toEqual(["title"]);
+  const app = (await (await page.request.get(`/api/apps/${appId}`)).json()) as { definition: { types: { release: { fields: object } } } };
+  expect(Object.keys(app.definition.types.release.fields)).toEqual(["title"]);
 });
 
 test("a draft opened in the designer: a change made there kept as its version, then saved with its pipelines", async ({ page }) => {
@@ -162,7 +165,7 @@ test("a draft opened in the designer: a change made there kept as its version, t
   await page.getByTestId("app-draft-card").filter({ hasText: `Draft: ${name}` }).getByTestId("app-draft-design").click();
   await page.waitForURL(/\/apps\/new\?draft=[0-9a-f-]{36}$/);
   await expect(page.getByTestId("draft-note")).toContainText(`the draft of the new App "${name}", version 1`);
-  await expect(page.getByTestId("draft-note")).toContainText(`Save all saves its pipelines too: ${name} · Read feeds`);
+  await expect(page.getByTestId("draft-note")).toContainText("Save all saves its pipelines too: Read feeds");
   await expect(page.getByTestId("keep-in-draft")).toBeDisabled();
 
   await page.getByTestId("tab-yaml").click();
@@ -171,9 +174,12 @@ test("a draft opened in the designer: a change made there kept as its version, t
   expect(source).toContain("kept until you have read them");
   await box.fill(source.replace("kept until you have read them", "changed by hand"));
   await page.getByTestId("keep-in-draft").click();
-  await expect(page.getByTestId("keep-in-draft")).toBeDisabled();
-  const kept = (await (await page.request.get(`/api/app-drafts/${(await draftOf(page, name)).draftId}`)).json()) as AppDraftView;
-  expect(kept).toMatchObject({ version: 2, pipelines: [`${name} · Read feeds`] });
+  // The button is disabled while the keep is on its way too: the draft is read until its version 2 is there.
+  const { draftId } = await draftOf(page, name);
+  const draft = async () => (await (await page.request.get(`/api/app-drafts/${draftId}`)).json()) as AppDraftView;
+  await expect.poll(async () => (await draft()).version).toBe(2);
+  const kept = await draft();
+  expect(kept).toMatchObject({ version: 2, pipelines: ["Read feeds"] });
   expect(kept.source).toContain("changed by hand");
 
   await page.getByTestId("save-draft").click();
@@ -181,8 +187,8 @@ test("a draft opened in the designer: a change made there kept as its version, t
   const appId = new URL(page.url()).pathname.split("/").pop()!;
   const app = (await (await page.request.get(`/api/apps/${appId}`)).json()) as { source: string };
   expect(app.source).toContain("changed by hand");
-  const pipelines = (await (await page.request.get("/api/pipelines")).json()) as { name: string }[];
-  expect(pipelines.map((p) => p.name)).toContain(`${name} · Read feeds`);
+  const pipelines = (await (await page.request.get("/api/pipelines")).json()) as { name: string; acronym: string }[];
+  expect(pipelines.find((p) => p.acronym === acronymOf(name))?.name).toBe("Read feeds");
 });
 
 test("a draft discarded, asking first: no longer on the Apps page, nothing of it saved", async ({ page }) => {

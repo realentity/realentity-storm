@@ -1,11 +1,14 @@
-import { type PipelineDetailView, type RunDetailView } from "@realentity/storm-shared";
+import { acronymFromTitle, type PipelineDetailView, type RunDetailView } from "@realentity/storm-shared";
 import { expect, type Page } from "@playwright/test";
 
 /** A name no other test (or earlier run against a reused database) has. */
 export const unique = (prefix: string): string => `${prefix} ${Date.now().toString(36)}`;
 
+/** M74-T2c1: the acronym an App with this title gets when made (a unique title's is free): how a pipeline names it. */
+export const acronymOf = (title: string): string => acronymFromTitle(title)!;
+
 /** Two recruiters from test.search; replying to each is a side effect, so the compiler puts a gate before it. */
-export const REPLIES = (name: string, trigger = "manual") => `name: ${name}
+export const REPLIES = (name: string, trigger = "manual") => `title: ${name}
 trigger: ${trigger}
 steps:
   - id: search

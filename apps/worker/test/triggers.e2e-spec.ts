@@ -12,7 +12,7 @@ import { MAX_CHAIN_DEPTH, Triggers } from "../src/runner/triggers";
 import { catalog, Counting, createVersion, JOBS } from "./support/test-steps";
 
 const SEARCH = `
-name: Search
+title: Search
 steps:
   - id: search
     type: test.search
@@ -20,8 +20,8 @@ steps:
 `;
 
 const AFTER_SEARCH = `
-name: After search
-trigger: { on: run.finished, pipeline: Search }
+title: After search
+trigger: { on: run.finished, pipeline: search }
 steps:
   - id: note
     type: test.note
@@ -29,8 +29,8 @@ steps:
 `;
 
 const LOOP = `
-name: Loop
-trigger: { on: run.finished, pipeline: Loop }
+title: Loop
+trigger: { on: run.finished, pipeline: loop }
 steps:
   - id: note
     type: test.note
@@ -38,7 +38,7 @@ steps:
 `;
 
 const HOOK = (auth: string) => `
-name: Hook
+title: Hook
 trigger: { webhook: ${auth} }
 steps:
   - id: note
@@ -47,7 +47,7 @@ steps:
 `;
 
 const REPLY = `
-name: Replies
+title: Replies
 steps:
   - id: search
     type: test.search
@@ -115,6 +115,7 @@ describe("M12: event and webhook triggers", () => {
     for (const name of Object.values(QUEUES)) await queue.boss.offWork(name);
     await db.client.run.deleteMany();
     await db.client.pipeline.deleteMany();
+    await db.client.app.deleteMany();
     await db.client.userSetting.deleteMany();
   });
 
@@ -128,6 +129,13 @@ describe("M12: event and webhook triggers", () => {
     const versionId = await createVersion(db.client, userId, source);
     const { pipelineId } = await db.client.pipelineVersion.findUniqueOrThrow({ where: { pipelineVersionId: versionId } });
     await db.client.pipeline.update({ where: { pipelineId }, data: { enabled: true } });
+    return versionId;
+  }
+
+  /** M74-T2c2: as the api binds it: what it names, by id (`pipelines`, by acronym). */
+  async function holding(versionId: string, pipelines: Record<string, string>): Promise<string> {
+    await db.client
+      .$executeRaw`UPDATE "PipelineVersions" SET definition = definition || ${JSON.stringify({ refs: { pipelines } })}::jsonb WHERE "pipelineVersionId" = ${versionId}::uuid`;
     return versionId;
   }
 
@@ -150,8 +158,10 @@ describe("M12: event and webhook triggers", () => {
 
   it("M12-I1: Search finishes → After search runs with its outputs in {{trigger}}", async () => {
     await handlers.consume({ concurrency: 1, pollingIntervalSeconds: 0.5 });
+    // M74-T2c2: saved after the one it names, so it is bound to it by its acronym.
+    const searchVersion = await enabled(SEARCH);
     await enabled(AFTER_SEARCH);
-    const runId = await runner.start(await enabled(SEARCH), { trigger: "manual" });
+    const runId = await runner.start(searchVersion, { trigger: "manual" });
     await queue.enqueueRun({ runId, headed: false });
 
     await until(finished("After search"), "After search to finish");
@@ -163,14 +173,9 @@ describe("M12: event and webhook triggers", () => {
   // M72-T10 (references by id): nothing binds itself later
   it("follows the pipeline it holds by id, whatever finishes under its name; one it holds none for follows none", async () => {
     const searchId = randomUUID();
-    const holds = async (source: string, pipelines: Record<string, string>) => {
-      const versionId = await enabled(source);
-      await db.client
-        .$executeRaw`UPDATE "PipelineVersions" SET definition = definition || ${JSON.stringify({ refs: { pipelines } })}::jsonb WHERE "pipelineVersionId" = ${versionId}::uuid`;
-      return versionId;
-    };
-    const bound = await holds(AFTER_SEARCH, { Search: searchId });
-    await holds(AFTER_SEARCH.replace("name: After search", "name: After search too"), {});
+    const holds = async (source: string, pipelines: Record<string, string>) => holding(await enabled(source), pipelines);
+    const bound = await holds(AFTER_SEARCH, { search: searchId });
+    await holds(AFTER_SEARCH.replace("title: After search", "title: After search too"), {});
     const event = (pipelineId: string): EventJob => ({
       userId,
       event: "run.finished",
@@ -184,16 +189,18 @@ describe("M12: event and webhook triggers", () => {
   });
 
   it("starts only enabled pipelines whose filter matches, and nothing with the kill switch on", async () => {
-    const versionId = await createVersion(db.client, userId, AFTER_SEARCH);
     const source = { runId: "00000000-0000-4000-8000-000000000001", pipelineId: "00000000-0000-4000-8000-000000000002", depth: 0 };
-    const event = (data: Record<string, unknown>): EventJob => ({ userId, event: "run.finished", data, source });
+    const versionId = await holding(await createVersion(db.client, userId, AFTER_SEARCH), { search: source.pipelineId });
+    const event = (data: Record<string, unknown>, from = source): EventJob => ({ userId, event: "run.finished", data, source: from });
     // Saved but not enabled.
     expect(await triggers.fire(event({ pipeline: "Search", status: "DONE", outputs: {} }))).toEqual([]);
 
     const { pipelineId } = await db.client.pipelineVersion.findUniqueOrThrow({ where: { pipelineVersionId: versionId } });
     await db.client.pipeline.update({ where: { pipelineId }, data: { enabled: true } });
     expect(await triggers.fire(event({ pipeline: "Search", status: "FAILED", outputs: {} }))).toEqual([]);
-    expect(await triggers.fire(event({ pipeline: "Other", status: "DONE", outputs: {} }))).toEqual([]);
+    // Another pipeline finished, though under the name it follows.
+    const other = { ...source, pipelineId: "00000000-0000-4000-8000-000000000003" };
+    expect(await triggers.fire(event({ pipeline: "Search", status: "DONE", outputs: {} }, other))).toEqual([]);
 
     await db.client.userSetting.create({ data: { userId, paused: true } });
     expect(await triggers.fire(event({ pipeline: "Search", status: "DONE", outputs: {} }))).toEqual([]);
@@ -204,10 +211,8 @@ describe("M12: event and webhook triggers", () => {
   // M39-T3: what an event is about is matched by the ids the version was saved with, so a rename breaks nothing
   it("matches the pipeline and the App by id: renamed, they still start it; another of the old name doesn't", async () => {
     const searchId = "00000000-0000-4000-8000-0000000000a1";
-    const versionId = await enabled(AFTER_SEARCH);
     // As the api saves it (M39-T2): the pipeline it names, by id.
-    await db.client
-      .$executeRaw`UPDATE "PipelineVersions" SET definition = definition || ${JSON.stringify({ refs: { pipelines: { Search: searchId } } })}::jsonb WHERE "pipelineVersionId" = ${versionId}::uuid`;
+    await holding(await enabled(AFTER_SEARCH), { search: searchId });
     const finishedBy = (pipelineId: string, name: string): EventJob => ({
       userId,
       event: "run.finished",
@@ -219,13 +224,13 @@ describe("M12: event and webhook triggers", () => {
 
     const appId = "00000000-0000-4000-8000-0000000000c3";
     const shelf = AppDefinitionSchema.parse({
-      name: "Shelf",
-      types: { Book: { key: "isbn", fields: { isbn: { type: "text", required: true } } } },
+      title: "Shelf",
+      types: { book: { key: "isbn", fields: { isbn: { type: "text", required: true } } } },
     });
     const watcher = await createVersion(
       db.client,
       userId,
-      `name: Watch books\napp: Shelf\ntrigger: { on: entity.changed, type: Book }\nsteps:\n  - id: note\n    type: test.note\n    with: { text: "{{trigger.key}}" }\n`,
+      `title: Watch books\napp: shelf\ntrigger: { on: entity.changed, type: book }\nsteps:\n  - id: note\n    type: test.note\n    with: { text: "{{trigger.key}}" }\n`,
       undefined,
       { app: shelf },
     );
@@ -236,7 +241,7 @@ describe("M12: event and webhook triggers", () => {
     const changed = (app: string, id: string): EventJob => ({
       userId,
       event: "entity.changed",
-      data: { app, appId: id, type: "Book", key: "978-0", changed: ["title"] },
+      data: { app, appId: id, type: "book", key: "978-0", changed: ["title"] },
       source: { depth: 0 },
     });
     expect(await triggers.fire(changed("Library", appId))).toHaveLength(1);
@@ -247,6 +252,9 @@ describe("M12: event and webhook triggers", () => {
     await handlers.consume({ concurrency: 1, pollingIntervalSeconds: 0.5 });
     const loop = await enabled(LOOP);
     const runId = await runner.start(loop, { trigger: "manual" });
+    // Bound to itself (as a save after its first would bind it): still never started by its own run.
+    const { pipelineId: loopId } = await db.client.pipelineVersion.findUniqueOrThrow({ where: { pipelineVersionId: loop } });
+    await holding(loop, { loop: loopId });
     await queue.enqueueRun({ runId, headed: false });
     await until(async () => events.length === 1, "the run.finished event");
     // Let the event be handled: it must start nothing.
@@ -261,7 +269,7 @@ describe("M12: event and webhook triggers", () => {
     );
     expect(await runsOf("Loop")).toHaveLength(1);
 
-    await enabled(AFTER_SEARCH);
+    await holding(await enabled(AFTER_SEARCH), { search: "00000000-0000-4000-8000-000000000002" });
     const deep = (depth: number): EventJob => ({
       userId,
       event: "run.finished",
@@ -344,8 +352,13 @@ describe("M12: event and webhook triggers", () => {
       (call.body.reply_markup as { inline_keyboard: { text: string; callback_data?: string; url?: string }[][] }).inline_keyboard[0];
 
     it("tells a single proposal once, with Approve / Reject / Open bound to its payload", async () => {
-      const one = "name: One reply\nsteps:\n  - id: reply\n    type: test.send\n    with: { to: ana@acme.test, body: Thanks }\n";
-      const runId = await runner.start(await createVersion(db.client, userId, one), { trigger: "manual" });
+      const one = "title: One reply\nsteps:\n  - id: reply\n    type: test.send\n    with: { to: ana@acme.test, body: Thanks }\n";
+      const versionId = await createVersion(db.client, userId, one);
+      // M74-T2d: a pipeline of an App is told with its App's title.
+      const { appId } = await db.client.app.create({ data: { userId, name: "Mail", acronym: "mail" } });
+      const { pipelineId } = await db.client.pipelineVersion.findUniqueOrThrow({ where: { pipelineVersionId: versionId } });
+      await db.client.pipeline.update({ where: { pipelineId }, data: { appId } });
+      const runId = await runner.start(versionId, { trigger: "manual" });
       expect(await handlers.advance(runId)).toBe("WAITING_FOR_USER");
       expect(await handlers.advance(runId)).toBe("WAITING_FOR_USER");
 
@@ -354,6 +367,7 @@ describe("M12: event and webhook triggers", () => {
       const [proposal] = await db.client.proposal.findMany({ where: { runId } });
       expect(proposal.telegramMessageId).toBe(1);
       expect(messages[0].body.text).toContain("approve test.send?\nTarget: ana@acme.test");
+      expect(messages[0].body.text).toContain("Mail · One reply");
       const buttons = buttonsOf(messages[0]);
       expect(buttons.map((b) => b.text)).toEqual(["Approve", "Reject", "Open"]);
       expect(buttons[0].callback_data).toMatch(new RegExp(`^a:${proposal.proposalId}:[0-9a-f]{16}$`));
@@ -396,7 +410,7 @@ describe("M12: event and webhook triggers", () => {
       });
       try {
         const source =
-          "name: Mail reply\nsteps:\n  - id: send\n    type: email.send\n    with: { to: ana@acme.test, subject: Hi, body: Hello }\n";
+          "title: Mail reply\nsteps:\n  - id: send\n    type: email.send\n    with: { to: ana@acme.test, subject: Hi, body: Hello }\n";
         const runId = await runner.start(await createVersion(db.client, userId, source), { trigger: "manual" });
         expect(await handlers.advance(runId)).toBe("WAITING_FOR_USER");
         const [message] = telegram.calls.filter((c) => c.method === "sendMessage");

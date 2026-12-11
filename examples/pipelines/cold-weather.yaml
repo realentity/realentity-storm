@@ -2,7 +2,7 @@
 # drop below 10°, and once more when it is back at 12° or over: data.alert remembers between runs, so a cold
 # evening is one email, not one an hour. Another place: its latitude and longitude in the url, and its name in
 # `place`. The email waits for your approval at its gate like every email Storm sends; set `to` to your address.
-name: Cold weather
+title: Cold weather
 description: An email when the next 12 hours in Sofia drop below 10°, and when they are back over 12°.
 trigger: { schedule: "0 * * * *" }
 policy:

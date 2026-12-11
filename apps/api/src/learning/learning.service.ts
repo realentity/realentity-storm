@@ -1,4 +1,10 @@
-import { Integrations, type Prisma } from "@realentity/storm-db";
+import {
+  examples as exampleResources,
+  Integrations,
+  PIPELINE_SHOWN,
+  pipelines as pipelineResources,
+  type Prisma,
+} from "@realentity/storm-db";
 import { JobQueue } from "@realentity/storm-queue";
 import {
   type CreateRuleRequest,
@@ -6,6 +12,7 @@ import {
   type PipelineSuggestionView,
   type ReflectionView,
   type RuleView,
+  shownPipeline,
   type SuggestionStatusName,
   type UpdateRuleRequest,
 } from "@realentity/storm-shared";
@@ -37,12 +44,12 @@ export class LearningService {
       db.rule.findMany({ where: { userId }, orderBy: [{ dateCreated: "desc" }] }),
       db.pipelineSuggestion.findMany({
         where: { userId, status: "OPEN" },
-        include: { pipeline: { select: { name: true } } },
+        include: { pipeline: { select: PIPELINE_SHOWN } },
         orderBy: { dateCreated: "desc" },
       }),
       db.reflection.findMany({ where: { userId }, orderBy: { startedAt: "desc" }, take: RECENT_REFLECTIONS }),
-      db.example.groupBy({ by: ["stepType"], where: { userId }, _count: { _all: true }, orderBy: { stepType: "asc" } }),
-      db.pipeline.findMany({ where: { userId }, select: { pipelineId: true, name: true } }),
+      exampleResources.countsByStepType(db, { userId }),
+      pipelineResources.list(db, { userId }, { select: { pipelineId: true, name: true } }),
     ]);
     const names = new Map(pipelines.map((p) => [p.pipelineId, p.name]));
     return {
@@ -50,7 +57,7 @@ export class LearningService {
       suggestions: suggestions.map((s): PipelineSuggestionView => ({
         suggestionId: s.suggestionId,
         pipelineId: s.pipelineId,
-        pipelineName: s.pipeline.name,
+        pipelineName: shownPipeline(s.pipeline),
         text: s.text,
         rationale: s.rationale,
         status: s.status,
@@ -116,13 +123,13 @@ export class LearningService {
 
   private async assertPipeline(userId: string, pipelineId: string | null): Promise<void> {
     if (pipelineId === null) return;
-    const pipeline = await this.prisma.client.pipeline.findFirst({ where: { pipelineId, userId } });
+    const pipeline = await pipelineResources.tryGet(this.prisma.client, { userId }, { kind: "pipeline", id: pipelineId });
     if (!pipeline) throw new BadRequestException({ message: "No such pipeline", errors: [{ path: "pipelineId", message: "not found" }] });
   }
 
   private async pipelineNames(userId: string): Promise<Map<string, string>> {
-    const pipelines = await this.prisma.client.pipeline.findMany({ where: { userId }, select: { pipelineId: true, name: true } });
-    return new Map(pipelines.map((p) => [p.pipelineId, p.name]));
+    const named = await pipelineResources.list(this.prisma.client, { userId }, { select: { pipelineId: true, name: true } });
+    return new Map(named.map((p) => [p.pipelineId, p.name]));
   }
 
   private changed(userId: string): Promise<void> {

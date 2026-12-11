@@ -1,4 +1,4 @@
-import { type PrismaClient } from "@realentity/storm-db";
+import { emailAccounts, topics as topicResources, type PrismaClient } from "@realentity/storm-db";
 
 /**
  * M50-T16: which of the user's email accounts their topics read. A topic's MAILBOX sources name its accounts; a topic
@@ -15,15 +15,15 @@ export interface TopicMailboxes {
 
 export async function topicMailboxes(prisma: PrismaClient, userId: string, topicIds?: string[]): Promise<TopicMailboxes> {
   const [fallback, topics] = await Promise.all([
-    prisma.emailAccount.findFirst({
-      where: { userId },
-      orderBy: [{ isDefault: "desc" }, { dateCreated: "asc" }],
-      select: { emailAccountId: true },
-    }),
-    prisma.topic.findMany({
-      where: { userId, status: "ACTIVE", ...(topicIds ? { topicId: { in: topicIds } } : {}) },
-      select: { topicId: true, sources: { where: { kind: "MAILBOX", emailAccountId: { not: null } }, select: { emailAccountId: true } } },
-    }),
+    emailAccounts.tryDefault(prisma, { userId }, { select: { emailAccountId: true } }),
+    topicResources.list(
+      prisma,
+      { userId },
+      {
+        where: { status: "ACTIVE", ...(topicIds ? { topicId: { in: topicIds } } : {}) },
+        select: { topicId: true, sources: { where: { kind: "MAILBOX", emailAccountId: { not: null } }, select: { emailAccountId: true } } },
+      },
+    ),
   ]);
   const defaultAccount = fallback?.emailAccountId ?? null;
   const ofTopic = new Map(topics.map((t) => [t.topicId, t.sources.map((s) => s.emailAccountId!)]));

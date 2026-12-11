@@ -1,6 +1,6 @@
 import { parse } from "yaml";
 import { z } from "zod";
-import { type AppIssue } from "./app";
+import { AcronymSchema, type AppIssue } from "./app";
 import { ExampleNeedSchema } from "./examples";
 
 /**
@@ -14,7 +14,7 @@ export interface BundleDocument {
   kind: "app" | "pipeline" | "unknown";
   /** The document as written. */
   source: string;
-  /** Its name, when it has one. */
+  /** Its title (M74-T2c1: `title:`, else `name:`), when it has one. */
   name?: string;
   /** Its first line in the file: a problem's line in the document is this plus its own, less one. */
   line: number;
@@ -58,7 +58,8 @@ function classify(source: string): Pick<BundleDocument, "kind" | "name"> {
   }
   if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return { kind: "unknown" };
   const value = parsed as Record<string, unknown>;
-  const name = typeof value.name === "string" ? value.name : undefined;
+  const titled = value.title ?? value.name;
+  const name = typeof titled === "string" ? titled : undefined;
   if ("types" in value) return { kind: "app", name };
   if ("steps" in value) return { kind: "pipeline", name };
   return { kind: "unknown", name };
@@ -79,9 +80,15 @@ export const BundleRequestSchema = z
     /** Asked for when some of the file is there already; a save without it is then refused. */
     mode: z.enum(BUNDLE_MODES).optional(),
     /** M40-T2: installed from an example: kept with its App, for its checklist (M40-T3). */
-    example: z.object({ id: z.string().min(1).max(60), needs: z.array(ExampleNeedSchema).max(10) }).strict().optional(),
+    example: z
+      .object({ id: z.string().min(1).max(60), needs: z.array(ExampleNeedSchema).max(10) })
+      .strict()
+      .optional(),
+    /** M74-T3: a copy's App under this acronym, the user's choice (else the one proposed: free among theirs). */
+    acronym: AcronymSchema.optional(),
   })
-  .strict();
+  .strict()
+  .refine((r) => r.acronym === undefined || r.mode === "copy", { path: ["acronym"], message: "an acronym is chosen for a copy" });
 export type BundleRequest = z.infer<typeof BundleRequestSchema>;
 
 /** What an imported document would do: new, a next version (with what changes), nothing (the same), or its problems. */
@@ -91,8 +98,25 @@ export interface BundleItemView {
   /** The App or pipeline of that name already there: its next version; else a new one. */
   id: string | null;
   action: "create" | "update" | "same";
+  /** M74-T3: its acronym as it is saved (a copy's App: the one proposed, or chosen); null: the document has problems. */
+  acronym: string | null;
   changes: string[];
   errors: AppIssue[];
+}
+
+/**
+ * M74-T3: what the file names outside itself, looked up among the user's by acronym: another App's pipeline
+ * (`app/pipeline`), a pipeline of no App, another App's type a use reads (`app/Type`). Saved, each is bound to what it
+ * is shown with, by id; one that names none of the user's is bound to nothing (it starts nothing, it reads nothing).
+ */
+export interface BundleOutsideView {
+  kind: "pipeline" | "type";
+  /** As the file writes it: `bills/pay`, `pay`; a use's: `bills/Bill`. */
+  ref: string;
+  /** Who names it: the App or pipeline of the file, by title. */
+  from: string;
+  /** What it names: its id (a type's: its App's) and how people see it ("Bills · Pay"); null: none of the user's. */
+  found: { id: string; title: string } | null;
 }
 
 export interface BundleCheckView {
@@ -102,6 +126,8 @@ export interface BundleCheckView {
   items: BundleItemView[];
   /** Pipelines already there that name the App and aren't in the file, and that it would break. */
   broken: { pipelineId: string; name: string; errors: AppIssue[] }[];
+  /** M74-T3: what it names outside itself, as found now: shown before Import, bound so by it. */
+  outside: BundleOutsideView[];
 }
 
 export interface BundleExportView {

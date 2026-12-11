@@ -1,4 +1,4 @@
-import { createPrismaConnection, llmSpendSince, type PrismaConnection } from "@realentity/storm-db";
+import { createPrismaConnection, runs, type PrismaConnection } from "@realentity/storm-db";
 import { ModelRouter, type BatchItemResult, type BatchRequest, type LlmBatches, type LlmUsage } from "@realentity/storm-llm";
 import { type EmailMessage, type TopicProposal } from "@realentity/storm-steps";
 import { TestEnvironment } from "@realentity/storm-testing";
@@ -78,7 +78,7 @@ describe("a topic's backfill", () => {
       await db.client.topic.create({
         data: {
           userId,
-          name: "Orion",
+          name: "Orion", acronym: "orion",
           description: "The portal rebuild",
           directions: { create: [{ kind: "DOMAIN", value: "client.example" }] },
         },
@@ -206,9 +206,60 @@ describe("a topic's backfill", () => {
       "Orion: Database: PostgreSQL (me@storm.test, 2026-10-04)",
     ]);
     // Its cost is part of the month's spend (the budget, the Costs page).
-    expect(await llmSpendSince(db.client, userId, new Date(0))).toBeCloseTo(0.007, 5);
+    expect(await runs.spentSince(db.client, { userId }, new Date(0))).toBeCloseTo(0.007, 5);
     // Nothing written before the user picks.
     expect(await db.client.topicFact.count({ where: { topicId: orion } })).toBe(0);
+  });
+
+  // M74-T9e
+  it("its documents: the user's own passages of the topic's repositories, each file's in their order", async () => {
+    const mail: MailConnector = {
+      fetch: () => Promise.reject(new Error("unused")),
+      send: () => Promise.reject(new Error("unused")),
+      attachments: () => Promise.reject(new Error("unused")),
+      recent: () => Promise.resolve([]),
+      thread: () => Promise.resolve([]),
+    };
+    const other = await db.client.user.create({ data: { email: `other-${Date.now()}@storm.test` } });
+    try {
+      const repo = await db.client.topicSource.create({ data: { userId, topicId: orion, kind: "GITHUB", location: "acme/orion" } });
+      const drive = await db.client.topicSource.create({ data: { userId, topicId: orion, kind: "DRIVE", location: "folder-1" } });
+      const beta = await db.client.topic.create({ data: { userId, name: "Beta", acronym: "beta" } });
+      const betaRepo = await db.client.topicSource.create({ data: { userId, topicId: beta.topicId, kind: "GITHUB", location: "acme/beta" } });
+      const passage = (topicSourceId: string, path: string, ordinal: number, heading: string, more: { userId?: string; topicId?: string } = {}) =>
+        db.client.topicPassage.create({
+          data: { userId, topicId: orion, topicSourceId, path, ref: "c0ffee1", refDate: new Date("2026-09-01"), heading, ordinal, text: `${heading} text.`, ...more },
+        });
+      await passage(repo.topicSourceId, "docs/b.md", 1, "Second");
+      await passage(repo.topicSourceId, "docs/b.md", 0, "First");
+      await passage(repo.topicSourceId, "docs/a.md", 0, "Alone");
+      await passage(drive.topicSourceId, "Notes", 0, "Drive");
+      await passage(betaRepo.topicSourceId, "docs/beta.md", 0, "Beta", { topicId: beta.topicId });
+      await passage(repo.topicSourceId, "docs/theirs.md", 0, "Theirs", { userId: other.userId });
+
+      const batches = new FakeBatches(() => ({ results: [] }));
+      const backfills = new TopicBackfills(
+        db.client,
+        mail,
+        batches,
+        new ModelRouter(() => Promise.resolve(null)),
+        { overBudget: () => Promise.resolve(false) },
+        () => Promise.resolve(),
+      );
+      const { topicBackfillId } = await db.client.topicBackfill.create({ data: { userId, topicId: orion, months: 1, documents: true } });
+      await backfills.step(topicBackfillId);
+      expect((await db.client.topicBackfill.findUniqueOrThrow({ where: { topicBackfillId } })).files).toEqual([
+        { topicSourceId: repo.topicSourceId, path: "docs/a.md" },
+        { topicSourceId: repo.topicSourceId, path: "docs/b.md" },
+      ]);
+      await db.client.topicBackfill.update({ where: { topicBackfillId }, data: { status: "SCREENING" } });
+      await backfills.step(topicBackfillId);
+      const prompts = batches.batches.get("batch-1")!.map((r) => r.request.prompt).join("\n");
+      expect(prompts).toContain("## First\n\nFirst text.\n\n## Second\n\nSecond text.");
+      expect(prompts).not.toContain("Theirs");
+    } finally {
+      await db.client.user.delete({ where: { userId: other.userId } });
+    }
   });
 
   it("over the monthly budget it stops; an email gone from the mailbox is left out", async () => {

@@ -1,21 +1,21 @@
 import { expect, test } from "@playwright/test";
 import type { AppDetailView, PipelineDetailView } from "@realentity/storm-shared";
-import { createPipeline, unique } from "./support";
+import { acronymOf, createPipeline, unique } from "./support";
 
 // M72-T7: an App and its pipeline restored to an earlier save: what it would change is shown first, then it is a draft,
 // saved with Save all.
 test("an earlier save of an App is looked at, opened as a draft and saved with its pipeline", async ({ page }) => {
   const name = unique("Restored books");
   const feed = `${name} · Feed`;
-  const source = (fields: string) => `name: ${name}
+  const source = (fields: string) => `title: ${name}
 types:
-  Book:
+  book:
     key: title
     fields:
       title: { type: text, required: true }
 ${fields}`;
   const pipelineSource = (pipeline: string, text: string) =>
-    `name: ${pipeline}\napp: ${name}\nsteps:\n  - id: tell\n    type: notify.telegram\n    with: { text: "${text}" }\n`;
+    `title: ${pipeline}\napp: ${acronymOf(name)}\nsteps:\n  - id: tell\n    type: notify.telegram\n    with: { text: "${text}" }\n`;
   const created = await page.request.post("/api/apps", { data: { source: source("") } });
   expect(created.status(), await created.text()).toBe(201);
   const { appId } = (await created.json()) as AppDetailView;
@@ -30,7 +30,7 @@ ${fields}`;
   await expect(page).toHaveURL(new RegExp(`/apps/${appId}/restore$`));
   const points = page.getByTestId("restore-point");
   await expect(points).toHaveCount(5);
-  await expect(points.nth(0)).toContainText("Book.year added");
+  await expect(points.nth(0)).toContainText("book.year added");
   await expect(points.nth(1)).toContainText(`${feed} v2`);
 
   // As it is now: nothing to restore.
@@ -40,7 +40,7 @@ ${fields}`;
   await page.goBack();
 
   await points.nth(2).click();
-  await expect(page.getByTestId("restore-changes")).toContainText("Book.year removed");
+  await expect(page.getByTestId("restore-changes")).toContainText("book.year removed");
   await expect(page.getByTestId("restore-pipeline")).toHaveCount(1);
   await expect(page.getByTestId("restore-pipeline")).toContainText(feed);
   await expect(page.getByTestId("restore-left")).toContainText(`${name} · Gone: deleted, so it can't be restored`);
@@ -72,7 +72,7 @@ ${fields}`;
   await page.getByTestId("save-draft").click();
   await page.waitForURL(new RegExp(`/apps/${appId}$`));
   const app = (await (await page.request.get(`/api/apps/${appId}`)).json()) as AppDetailView;
-  expect(Object.keys(app.definition.types.Book.fields)).toEqual(["title", "isbn"]);
+  expect(Object.keys(app.definition.types.book.fields)).toEqual(["title", "isbn"]);
   const saved = (await (await page.request.get(`/api/pipelines/${pipelineId}`)).json()) as PipelineDetailView;
   expect([saved.currentVersion, saved.current?.definition.steps[0].with.text]).toEqual([3, "First"]);
 });
@@ -80,7 +80,7 @@ ${fields}`;
 test("a version from before saves were recorded together: what is said when only the App can be restored", async ({ page }) => {
   // The test database has no such version: the server's answers for one (covered in the api's tests) are given here.
   const created = await page.request.post("/api/apps", {
-    data: { source: `name: ${unique("Older books")}\ntypes:\n  Book:\n    key: title\n    fields:\n      title: { type: text, required: true }\n` },
+    data: { source: `title: ${unique("Older books")}\ntypes:\n  book:\n    key: title\n    fields:\n      title: { type: text, required: true }\n` },
   });
   const { appId } = (await created.json()) as AppDetailView;
   const dateCreated = "2026-01-05T10:00:00.000Z";
@@ -90,7 +90,7 @@ test("a version from before saves were recorded together: what is said when only
   await page.route(`**/api/apps/${appId}/restore/preview`, (route) => {
     expect(route.request().postDataJSON()).toEqual({ version: 1 });
     return route.fulfill({
-      json: { savePointId: null, version: 1, dateCreated, app: ["Book.year removed"], data: [{ path: "Book.year", message: "can't be removed: 1 item has a value" }], pipelines: [], deleted: [], moved: [], newer: [], others: [], openDraftId: null },
+      json: { savePointId: null, version: 1, dateCreated, app: ["book.year removed"], data: [{ path: "book.year", message: "can't be removed: 1 item has a value" }], pipelines: [], deleted: [], moved: [], newer: [], others: [], openDraftId: null },
     });
   });
   await page.goto(`/apps/${appId}/restore`);
@@ -99,6 +99,6 @@ test("a version from before saves were recorded together: what is said when only
   await expect(page).toHaveURL(/\/restore\/v1$/);
   await expect(page.getByTestId("restore-app-only")).toContainText("Only the App can be restored.");
   // M72-T7e
-  await expect(page.getByTestId("restore-data-issues").getByRole("listitem")).toHaveText("Book.year can't be removed: 1 item has a value");
+  await expect(page.getByTestId("restore-data-issues").getByRole("listitem")).toHaveText("book.year can't be removed: 1 item has a value");
   await expect(page.getByTestId("restore-open")).toBeEnabled();
 });

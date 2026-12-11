@@ -1,4 +1,4 @@
-import { Integrations, type AppFile } from "@realentity/storm-db";
+import { appFiles, apps as appResources, appTypes, Integrations, type AppFileRow, type AppPartIds } from "@realentity/storm-db";
 import {
   attachFiles,
   dropRows,
@@ -49,47 +49,48 @@ export class AppFilesService {
     // The App as it is now: saved since the upload began, the field may be gone or take something else (M72-T7).
     const ref = await changingData(this.prisma, userId, appId, async () => {
       if ((await this.fileKind(userId, appId, typeName, fieldName)) !== kind) throw new BadRequestException(`${typeName}.${fieldName} has changed: upload it again`);
-      return recordFile(this.prisma.client, appId, typeName, fieldName, stored);
+      const ids = await appTypes.ids(this.prisma.client, { userId }, { kind: "app", id: appId });
+      return recordFile(this.prisma.client, { userId }, ids.field(typeName, fieldName), stored);
     }).catch(async (error: unknown) => {
       await removeFromDisk(this.env.DOCUMENTS_DIR, [stored]);
       throw error;
     });
-    await sweepFiles(this.prisma.client, this.env.DOCUMENTS_DIR, appId);
+    await sweepFiles(this.prisma.client, { userId }, this.env.DOCUMENTS_DIR, appId);
     return ref;
   }
 
   /**
    * The form's file ids swapped for their references, each checked to be an upload to this App, type and field
-   * (unsaved, or already this entity's); the uploads are then the entity's.
+   * (unsaved, or already this entity's); the uploads are then the entity's. `ids`: the App's (M74-T5b1).
    */
-  attach(appId: string, typeName: string, key: string, values: Record<string, unknown>, fileFields: string[]): Promise<Record<string, unknown>> {
-    return attachFiles(this.prisma.client, { appId, type: typeName, key }, values, fileFields, (field) => {
+  attach(userId: string, ids: AppPartIds, typeName: string, key: string, values: Record<string, unknown>, fileFields: string[]): Promise<Record<string, unknown>> {
+    return attachFiles(this.prisma.client, { userId }, { ids, type: typeName, key }, values, fileFields, (field) => {
       throw new BadRequestException({ message: "Some values can't be saved", errors: [{ path: field, message: "isn't a file uploaded to this field" }] });
     });
   }
 
   /** With a save: the entity's files its values no longer name (replaced or cleared on the form) go, from disk after it. */
-  async release(appId: string, typeName: string, key: string, ...held: unknown[]): Promise<void> {
-    const gone = await releaseFiles(this.prisma.client, { appId, type: typeName, key }, ...held);
+  async release(userId: string, typeId: string, key: string, ...held: unknown[]): Promise<void> {
+    const gone = await releaseFiles(this.prisma.client, { userId }, { typeId, key }, ...held);
     await this.prisma.afterCommit(() => removeFromDisk(this.env.DOCUMENTS_DIR, gone));
   }
 
   /** Every file of an entity, gone with it, from disk after it. */
-  async removeEntity(appId: string, typeName: string, key: string): Promise<void> {
-    const gone = await this.prisma.client.appFile.findMany({ where: { appId, type: typeName, key } });
-    await dropRows(this.prisma.client, gone);
+  async removeEntity(userId: string, typeId: string, key: string): Promise<void> {
+    const gone = await appFiles.ofItem(this.prisma.client, { userId }, { typeId, key });
+    await dropRows(this.prisma.client, { userId }, gone);
     await this.prisma.afterCommit(() => removeFromDisk(this.env.DOCUMENTS_DIR, gone));
   }
 
   /** M72-T7e: every file of a type's entities, gone with them, from disk after it; one not attached yet is swept later. */
-  async removeType(appId: string, typeName: string): Promise<void> {
-    const gone = await this.prisma.client.appFile.findMany({ where: { appId, type: typeName, key: { not: null } } });
-    await dropRows(this.prisma.client, gone);
+  async removeType(userId: string, typeId: string): Promise<void> {
+    const gone = await appFiles.ofType(this.prisma.client, { userId }, { typeId });
+    await dropRows(this.prisma.client, { userId }, gone);
     await this.prisma.afterCommit(() => removeFromDisk(this.env.DOCUMENTS_DIR, gone));
   }
 
   /** M72-T7e: whether a file row's file is on disk. */
-  async onDisk(row: Pick<AppFile, "path">): Promise<boolean> {
+  async onDisk(row: Pick<AppFileRow, "path">): Promise<boolean> {
     const info = await stat(insideRoot(this.env.DOCUMENTS_DIR, row.path)).catch(() => null);
     return !!info?.isFile();
   }
@@ -98,10 +99,10 @@ export class AppFilesService {
    * M72-T7e: a copy of an entity's file for another of its fields: its own file on disk (checked again as the field
    * takes it) and its own row, the entity's. `made` gets the copy, for removeMade if what copies it fails.
    */
-  async copy(appId: string, typeName: string, key: string, row: AppFile, field: string, kind: FileKind, made: StoredFile[]): Promise<FileRef> {
+  async copy(userId: string, to: { typeId: string; fieldId: string }, key: string, row: AppFileRow, kind: FileKind, made: StoredFile[]): Promise<FileRef> {
     const stored = await storeFile(this.env.DOCUMENTS_DIR, await readStored(this.env.DOCUMENTS_DIR, row.path), row.filename, kind);
     made.push(stored);
-    return entityFileOf(await this.prisma.client.appFile.create({ data: { ...stored, appId, type: typeName, field, key } }));
+    return entityFileOf(await appFiles.record(this.prisma.client, { userId }, { ...to, key }, stored));
   }
 
   /** The copies of files made by what failed, gone from disk (their rows went with its transaction). */
@@ -110,13 +111,13 @@ export class AppFilesService {
   }
 
   /** With an App's deletion (its rows go with it): every file of it, from disk after it. */
-  async removeApp(appId: string): Promise<void> {
-    const gone = await this.prisma.client.appFile.findMany({ where: { appId }, select: { path: true, thumbPath: true } });
+  async removeApp(userId: string, appId: string): Promise<void> {
+    const gone = await appFiles.ofApp(this.prisma.client, { userId }, appId);
     await this.prisma.afterCommit(() => removeFromDisk(this.env.DOCUMENTS_DIR, gone));
   }
 
   async file(userId: string, appFileId: string, thumb: boolean): Promise<{ stream: ReadStream; mime: string; name: string; size: number; image: boolean }> {
-    const row = await this.prisma.client.appFile.findFirst({ where: { appFileId, app: { userId } } });
+    const row = await appFiles.tryGet(this.prisma.client, { userId }, appFileId);
     const path = thumb ? row?.thumbPath : row?.path;
     if (!row || !path) throw new NotFoundException();
     const full = insideRoot(this.env.DOCUMENTS_DIR, path);
@@ -135,8 +136,7 @@ export class AppFilesService {
   }
 
   private async definition(userId: string, appId: string): Promise<AppDefinition> {
-    const app = await this.prisma.client.app.findFirst({ where: { appId, userId } });
-    const version = app?.currentVersionId ? await this.prisma.client.appVersion.findUnique({ where: { appVersionId: app.currentVersionId } }) : null;
+    const { app, version } = (await appResources.tryCurrent(this.prisma.client, { userId }, { kind: "app", id: appId })) ?? {};
     if (!app || !version) throw new NotFoundException();
     return readAppSource(version.source);
   }

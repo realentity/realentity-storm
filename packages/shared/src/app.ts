@@ -5,6 +5,7 @@ import { HOST_PATTERN } from "./credentials";
 import { CONDITION_OPS } from "./conditions";
 import { holdsSealed, isSealed } from "./sealed";
 import { safeLink, VIEW_ICONS } from "./view";
+import { ACRONYM, ACRONYM_MAX, acronymFromTitle, keyAcronym } from "./storm-signature";
 
 /**
  * An App (M30): what belongs together (Job Search, Bills), with its data types. Its pipelines say `app: <name>` and
@@ -13,10 +14,60 @@ import { safeLink, VIEW_ICONS } from "./view";
 
 /** "Job Search": how pipelines refer to it. */
 export const APP_NAME = /^[A-Za-z0-9][A-Za-z0-9 ._-]{0,59}$/;
-/** "Job": a type's name, by which pipelines write and read it. */
-export const TYPE_NAME = /^[A-Z][A-Za-z0-9]{0,39}$/;
-/** A field of an entity by dotted path ("salary", "company.name"), as M27's columns. */
-export const ENTITY_FIELD = /^[A-Za-z_][\w-]{0,63}(\.[A-Za-z_][\w-]{0,63}){0,3}$/;
+
+/**
+ * M74-T2c1: an App's or pipeline's acronym in its text: its key, `snake_case`, never changed (storm-signature.ts).
+ * Optional when it is made: Storm proposes one from the title and writes it into the saved text.
+ */
+export const AcronymSchema = z
+  .string()
+  .trim()
+  .max(ACRONYM_MAX)
+  .regex(ACRONYM, "snake_case: lowercase letters and digits in words joined by _, starting with a letter (e.g. reading_list)");
+
+/**
+ * M74-T2c2: a pipeline named in a text (a button's `run:`, run.finished's and flow.later's `pipeline`): by its acronym,
+ * its own App's (else one of no App); `app/pipeline`, another App's.
+ */
+export interface PipelineRef {
+  /** The App's acronym when written `app/pipeline`; null: bare. */
+  app: string | null;
+  acronym: string;
+}
+
+
+/** M74-T2c2: what a pipeline reference names; null: it isn't one. */
+export function readPipelineRef(text: string): PipelineRef | null {
+  const parts = text.trim().split("/");
+  if (parts.length > 2 || !parts.every((part) => part.length <= ACRONYM_MAX && ACRONYM.test(part))) return null;
+  return parts.length === 2 ? { app: parts[0], acronym: parts[1] } : { app: null, acronym: parts[0] };
+}
+
+export const PipelineRefSchema = z
+  .string()
+  .trim()
+  .refine((text) => readPipelineRef(text) !== null, 'a pipeline\'s acronym (e.g. "send_reminder"), or another App\'s as app/pipeline');
+
+/** M74-T2c1: a title, what people read: any text on one line. */
+export function titleSchema(max: number) {
+  return z
+    .string()
+    .trim()
+    .min(1)
+    .max(max)
+    .regex(/^[^\n\r\t]*$/, "one line");
+}
+
+/** "job": a type's acronym, by which pipelines write and read it (M74-T4b2: snake_case, as every acronym). */
+export const TYPE_NAME = /^(?=.{1,64}$)[a-z][a-z0-9]*(?:_[a-z0-9]+)*$/;
+/**
+ * A field of an entity by dotted path ("salary", "company.name"), as M27's columns: each part an acronym of at most 64
+ * characters (M74-T4b2).
+ */
+export const ENTITY_FIELD = /^(?!.*[^.]{65})[a-z][a-z0-9]*(?:_[a-z0-9]+)*(?:\.[a-z][a-z0-9]*(?:_[a-z0-9]+)*){0,3}$/;
+/** M74-T4b2: what a check of a type's or a field's name says, for people and the builder. */
+export const TYPE_NAME_HINT = 'a type name, e.g. "bill" or "job_offer": snake_case';
+export const ENTITY_FIELD_HINT = 'a field name, e.g. "due_date" or "company.name": snake_case';
 
 export const FIELD_KINDS = [
   "text",
@@ -68,7 +119,7 @@ const KEY_KINDS: readonly FieldKind[] = ["text", "url", "email", "number"];
 
 /** Field values an entity must have: one, or one of a list (a button's `when`, a total's, a due date's `unless`). */
 const Conditions = z.record(
-  z.string().regex(ENTITY_FIELD).describe("field"),
+  z.string().regex(ENTITY_FIELD, ENTITY_FIELD_HINT).describe("field"),
   z.union([z.string().max(60), z.boolean(), z.array(z.string().max(60)).min(1)]),
 );
 
@@ -81,7 +132,7 @@ export const EntityFieldSchema = z
     type: z
       .enum(FIELD_KINDS)
       .describe(
-        "money: with `currency`; file, image: uploaded on the form or kept by a pipeline's file.keep; ref: an entity of " +
+        "money: with `currency`; file, image: uploaded on the form or kept by a pipeline's file.keep; ref: a data item of " +
           "the type `to` (it holds its key); list: of ref or of text (`of`); credential: one of the user's credentials " +
           "(`for` its host), only on a type of mine",
       ),
@@ -90,9 +141,9 @@ export const EntityFieldSchema = z
     // M32's forms
     mine: z.boolean().default(false).describe("the user's to set, on the form; a pipeline never writes it"),
     values: z.array(z.string().trim().min(1).max(60)).min(1).max(50).optional().describe("enum: the values it may take"),
-    currency: z.string().regex(ENTITY_FIELD).optional().describe("money: the text field holding its currency code"),
+    currency: z.string().regex(ENTITY_FIELD, ENTITY_FIELD_HINT).optional().describe("money: the text field holding its currency code"),
     // M55
-    to: z.string().regex(TYPE_NAME).optional().describe("ref, list of ref: the type it points at"),
+    to: z.string().regex(TYPE_NAME, TYPE_NAME_HINT).optional().describe("ref, list of ref: the type it points at"),
     // M56 (list of ref), M65 (list of text)
     of: z
       .enum(["ref", "text"])
@@ -104,9 +155,9 @@ export const EntityFieldSchema = z
     // M56
     match: z
       .string()
-      .regex(ENTITY_FIELD)
+      .regex(ENTITY_FIELD, ENTITY_FIELD_HINT)
       .optional()
-      .describe("ref: picked only among those whose field of this name is this entity's (an Entry's path among its project's: match: project)"),
+      .describe("ref: picked only among those whose field of this name is this data item's (an Entry's path among its project's: match: project)"),
     /**
      * M57: the field holds one of the user's credentials, by id; a pipeline gets it as a handle, opened only as
      * http.fetch or http.request sends it to a host the credential allows.
@@ -124,7 +175,7 @@ export const EntityFieldSchema = z
     auto: z
       .boolean()
       .optional()
-      .describe("the key only (text): Storm makes it when an entity is added, so a task's or a note's title can change"),
+      .describe("the key only (text): Storm makes it when a data item is added, so a task's or a note's title can change"),
     /**
      * M52: sealed in the database like a credential (docs/design.md §7); a pipeline holds it as a handle that prints
      * `***`, opened only by the worker as an `http.request` sends it.
@@ -276,18 +327,24 @@ export function autoKey(type: Pick<DataType, "key" | "fields">): boolean {
 
 export const STAGE_ACTORS = ["me", "pipeline"] as const;
 export type StageActor = (typeof STAGE_ACTORS)[number];
-const STATE = z.string().trim().min(1).max(40);
+// M74-T4b2: a state is an acronym, as a type and a field; its title is in `titles`.
+const STATE = z.string().regex(TYPE_NAME, 'a state, e.g. "in_review": snake_case');
 
 // An entity's stage (M32). The date it first reached each state is kept.
 export const StagesSchema = z
   .object({
     field: z
       .string()
-      .regex(/^[A-Za-z_][\w-]{0,63}$/, 'a field name, e.g. "status"')
+      .regex(TYPE_NAME, 'a field name, e.g. "status"')
       .describe("the field that holds it, e.g. status: not one of `fields`; pages and pipelines read it as an enum of `states`"),
     label: z.string().trim().min(1).max(40).optional(),
     initial: STATE,
     states: z.array(STATE).min(2).max(20),
+    // M74-T4b1
+    titles: z
+      .record(STATE, titleSchema(40))
+      .optional()
+      .describe("what people read for a state, where its acronym says too little; default made from it (to_read: To read)"),
     moves: z
       .array(
         z
@@ -302,7 +359,7 @@ export const StagesSchema = z
       .max(40),
   })
   .strict()
-  .describe("where an entity is (new, applied, interview…), moved only as `moves` allow and by whom");
+  .describe("where a data item is (new, applied, interview…), moved only as `moves` allow and by whom");
 export type Stages = z.output<typeof StagesSchema>;
 
 /** Can `by` move an entity from `from` to `to`? */
@@ -322,15 +379,17 @@ export const DataTypeSchema = z
     mine: z
       .boolean()
       .default(false)
-      .describe("a type the user writes, on its forms (things to watch, people); pipelines only read it, and an entity of it may be a target"),
+      .describe("a type the user writes, on its forms (things to watch, people); pipelines only read it, and a data item of it may be a target"),
     stages: StagesSchema.optional(),
     key: z
       .string()
-      .regex(ENTITY_FIELD)
-      .describe("the field that identifies an entity (one per key, as data.save's key): text, url, email or number, never mine"),
-    title: z.string().regex(ENTITY_FIELD).optional().describe("the field it is named by on its page; default the key"),
+      .regex(ENTITY_FIELD, ENTITY_FIELD_HINT)
+      .describe("the field that identifies a data item (one per key, as data.save's key): text, url, email or number, never mine"),
+    // M74-T4b1: its title, what people read; the field it is named by is `titleField` (it was `title`).
+    title: titleSchema(60).optional().describe("what people read; default made from its key"),
+    titleField: z.string().regex(ENTITY_FIELD, ENTITY_FIELD_HINT).optional().describe("the field it is named by on its page; default the key"),
     fields: z
-      .record(z.string().regex(ENTITY_FIELD, 'a field name, e.g. "salary" or "company.name"').describe("field"), EntityFieldSchema)
+      .record(z.string().regex(ENTITY_FIELD, 'a field name, e.g. "salary" or "company.name": snake_case').describe("field"), EntityFieldSchema)
       .refine((fields) => Object.keys(fields).length >= 1, "at least one field")
       .refine((fields) => Object.keys(fields).length <= 60, "at most 60 fields"),
   })
@@ -343,19 +402,19 @@ export const DataTypeSchema = z
     else if (!KEY_KINDS.includes(key.type)) issue(["key"], `a key is text, a url, an email or a number, not ${key.type}`);
     else if (key.mine) issue(["key"], "the key is written by pipelines, so it can't be mine");
     else if (key.auto && key.type !== "text") issue(["fields", type.key, "auto"], "a key Storm makes is text");
-    if (type.title && !type.fields[type.title]) issue(["title"], `"${type.title}" is not one of the fields`);
+    if (type.titleField && !type.fields[type.titleField]) issue(["titleField"], `"${type.titleField}" is not one of the fields`);
     for (const [name, field] of Object.entries(type.fields)) {
       const at = ["fields", name];
       if (names.some((other) => other.startsWith(`${name}.`))) issue(at, `"${name}" can't be a field and hold fields too`);
       if (field.type === "enum" && !field.values) issue([...at, "values"], "an enum needs its values");
-      if (isRefField(field) && !field.to) issue([...at, "to"], "a ref says which type it points at: to: Project");
+      if (isRefField(field) && !field.to) issue([...at, "to"], "a ref says which type it points at: to: project");
       if (!isRefField(field) && field.to) issue([...at, "to"], "only a ref (or a list of: ref) points at a type");
       checkFieldOptions(type.fields, name, field, type.key, (path, message) => issue([...at, ...path], message));
       if (field.type !== "enum" && field.values) issue([...at, "values"], "only an enum has values");
       if (field.type === "credential") {
         if (!field.for) issue([...at, "for"], "a credential says the host it is for: for: api.github.com");
         if (!type.mine) issue(at, "a credential is only on a type of mine: pipelines never write which one it is");
-        if (name === type.key || name === type.title) issue(at, "a credential doesn't name the entity");
+        if (name === type.key || name === type.titleField) issue(at, "a credential doesn't name the data item");
         if (field.encrypted) issue([...at, "encrypted"], "a credential is kept as one already");
       } else if (field.for) issue([...at, "for"], "only a credential is for a host");
       if (field.auto && name !== type.key) issue([...at, "auto"], "only the key is made by Storm");
@@ -363,8 +422,8 @@ export const DataTypeSchema = z
         if (name.includes(".")) issue([...at, "encrypted"], "an encrypted field isn't nested: write it as one name");
         if (!ENCRYPTABLE_KINDS.includes(field.type))
           issue([...at, "encrypted"], `only text and longtext can be encrypted, not ${field.type}`);
-        if (name === type.key) issue([...at, "encrypted"], "the key names the entity, so it can't be encrypted");
-        if (name === type.title) issue([...at, "encrypted"], "the title is shown, so it can't be encrypted");
+        if (name === type.key) issue([...at, "encrypted"], "the key names the data item, so it can't be encrypted");
+        if (name === type.titleField) issue([...at, "encrypted"], "the title field is shown, so it can't be encrypted");
         if (Object.values(type.fields).some((other) => other.currency === name))
           issue([...at, "encrypted"], "a currency is shown, so it can't be encrypted");
       }
@@ -375,7 +434,7 @@ export const DataTypeSchema = z
       }
     }
     if (type.stages) {
-      const { field, initial, states, moves } = type.stages;
+      const { field, initial, states, moves, titles } = type.stages;
       const state = (value: string, path: (string | number)[]) => {
         if (!states.includes(value)) issue(["stages", ...path], `"${value}" is not one of the states`);
       };
@@ -385,6 +444,7 @@ export const DataTypeSchema = z
       if (own && !isOwn) issue(["stages", "field"], `"${field}" is already a field: the stage gets its own`);
       if (new Set(states).size !== states.length) issue(["stages", "states"], "each state once");
       state(initial, ["initial"]);
+      for (const titled of Object.keys(titles ?? {})) state(titled, ["titles", titled]);
       moves.forEach((move, i) => {
         (Array.isArray(move.from) ? move.from : [move.from]).forEach((from) => state(from, ["moves", i, "from"]));
         move.to.forEach((to, j) => state(to, ["moves", i, "to", j]));
@@ -420,14 +480,14 @@ const PageMenu = z.object({ label: z.string().trim().min(1).max(30), icon: z.enu
 const PageAction = z
   .object({
     label: z.string().trim().min(1).max(30),
-    run: z.string().trim().min(1).max(100).describe("the pipeline it starts, by name"),
+    run: PipelineRefSchema.describe("the pipeline it starts, by acronym (another App's: app/pipeline)"),
     confirm: z.string().trim().min(1).max(200).optional().describe("asked first"),
   })
   .strict();
 
 // An entity's button (M32).
 const EntityAction = PageAction.extend({
-  run: PageAction.shape.run.describe("the pipeline it starts, by name, triggered by { on: entity.action } with the entity"),
+  run: PageAction.shape.run.describe("the pipeline it starts, by acronym, triggered by { on: entity.action } with the data item"),
   when: Conditions.optional().describe("only while its fields have these values (one, or one of a list): { status: favorite }"),
 }).strict();
 export type EntityActionDef = z.output<typeof EntityAction>;
@@ -438,14 +498,14 @@ const PageSort = z.string().regex(/^-?(@firstSeen|@lastSeen|[A-Za-z_][\w.-]*)$/,
 export const SOURCE_NAME = /^[a-z][A-Za-z0-9]{0,39}$/;
 
 /**
- * M65: a page's query of the App's own data (DataSource): the distinct values of a field with how many have each (the
+ * M65: a data source, a page's query of the App's own data items: the distinct values of a field with how many have each (the
  * tags in use; a date's days with `by: day`), or entities of a type (`where`, `sort`), each with an id and a label.
  * Always a collection; how many may be picked is the control's. Evaluated by the api, over the App's own types and (M66) its uses.
  */
 export const PageSourceSchema = z.union([
   z
     .object({
-      from: z.string().regex(TYPE_NAME),
+      from: z.string().regex(TYPE_NAME, TYPE_NAME_HINT),
       distinct: PageField,
       by: z.literal("day").optional().describe("a date's or a time's day"),
     })
@@ -453,7 +513,7 @@ export const PageSourceSchema = z.union([
     .describe("the distinct values of a field, with how many have each (the tags in use)"),
   z
     .object({
-      from: z.string().regex(TYPE_NAME),
+      from: z.string().regex(TYPE_NAME, TYPE_NAME_HINT),
       where: z
         .array(z.object({ field: PageField, op: z.enum(CONDITION_OPS), value: z.unknown() }).strict())
         .max(10)
@@ -465,7 +525,7 @@ export const PageSourceSchema = z.union([
       limit: z.number().int().min(1).max(500).default(200),
     })
     .strict()
-    .describe("entities of a type, each with an id and a label"),
+    .describe("data items of a type, each with an id and a label"),
 ]);
 export type PageSource = z.output<typeof PageSourceSchema>;
 
@@ -505,7 +565,7 @@ export type PageControl = z.output<typeof PageControlSchema>;
  */
 export const ListPageSchema = z
   .object({
-    list: z.string().regex(TYPE_NAME),
+    list: z.string().regex(TYPE_NAME, TYPE_NAME_HINT),
     menu: z.union([PageMenu, z.literal(false)]).optional().describe("in the menu (default: the type's name); false: reached from the App only"),
     columns: z
       .array(
@@ -522,7 +582,7 @@ export const ListPageSchema = z
                 .object({ days: z.number().int().min(0).max(60).default(3), unless: Conditions.optional() })
                 .strict()
                 .optional()
-                .describe("a date field: a badge when it is past, today or within `days`, unless the entity is as `unless` says"),
+                .describe("a date field: a badge when it is past, today or within `days`, unless the data item is as `unless` says"),
             })
             .strict(),
         ]),
@@ -537,10 +597,10 @@ export const ListPageSchema = z
       .record(z.string().regex(SOURCE_NAME, 'a name, e.g. "tags"').describe("name"), PageSourceSchema)
       .refine((sources) => Object.keys(sources).length <= 6, "6 sources at most")
       .optional()
-      .describe("named queries of the App's data, for the page's controls: { tags: { from: Memo, distinct: tags } }"),
+      .describe("named queries of the App's data, for the page's controls: { tags: { from: memo, distinct: tags } }"),
     // M65
     controls: z.array(PageControlSchema).max(6).optional().describe("filters drawn by a control, besides `filters`"),
-    search: z.array(z.string().regex(ENTITY_FIELD)).min(1).max(10).optional().describe("fields the search box looks in; default the text fields"),
+    search: z.array(z.string().regex(ENTITY_FIELD, ENTITY_FIELD_HINT)).min(1).max(10).optional().describe("fields the search box looks in; default the text fields"),
     sort: PageSort.optional(),
     group: z
       .object({
@@ -550,8 +610,8 @@ export const ListPageSchema = z
         totals: z
           .array(
             z.union([
-              z.string().regex(ENTITY_FIELD),
-              z.object({ field: z.string().regex(ENTITY_FIELD), label: z.string().trim().min(1).max(40).optional(), when: Conditions.optional() }).strict(),
+              z.string().regex(ENTITY_FIELD, ENTITY_FIELD_HINT),
+              z.object({ field: z.string().regex(ENTITY_FIELD, ENTITY_FIELD_HINT), label: z.string().trim().min(1).max(40).optional(), when: Conditions.optional() }).strict(),
             ]),
           )
           .max(4)
@@ -561,7 +621,7 @@ export const ListPageSchema = z
       .strict()
       .optional()
       .describe("rows in groups, with counts and totals"),
-    removed: z.boolean().default(false).describe("a Removed tab: entities a complete save no longer had"),
+    removed: z.boolean().default(false).describe("a Removed tab: data items a complete save no longer had"),
     // M32
     actions: z.array(PageAction).max(4).default([]).describe("buttons above the list, each starting a manual or scheduled pipeline"),
     // M33
@@ -577,13 +637,13 @@ export const ListPageSchema = z
     // M33, as M29-T8's
     chart: z
       .object({
-        history: z.string().regex(/^[a-z][a-z0-9._-]{0,63}$/),
+        history: AcronymSchema.describe("the collection, by its acronym, e.g. table_rows"),
         label: z.string().trim().min(1).max(40).optional(),
         stepped: z.boolean().default(false).describe("for prices"),
       })
       .strict()
       .optional()
-      .describe("a data.history collection keyed by the entities' keys, drawn above the list: the five with the highest latest value"),
+      .describe("a data.history collection keyed by the data items' keys, drawn above the list: the five with the highest latest value"),
   })
   .strict()
   .describe("a type's list page");
@@ -592,7 +652,7 @@ export type ListPage = z.output<typeof ListPageSchema>;
 /** An entity's own page (M31): its fields (in sections), and a data.history collection by its key as a chart. */
 export const ViewPageSchema = z
   .object({
-    view: z.string().regex(TYPE_NAME),
+    view: z.string().regex(TYPE_NAME, TYPE_NAME_HINT),
     fields: z.array(PageField).min(1).max(40).optional().describe("or in `sections`"),
     sections: z
       .array(z.object({ title: z.string().trim().min(1).max(40), fields: z.array(PageField).min(1).max(40) }).strict())
@@ -601,24 +661,24 @@ export const ViewPageSchema = z
       .optional(),
     history: z
       .object({
-        collection: z.string().regex(/^[a-z][a-z0-9._-]{0,63}$/),
+        collection: AcronymSchema.describe("the collection, by its acronym, e.g. bill_amounts"),
         label: z.string().trim().min(1).max(40).optional(),
         stepped: z.boolean().default(false),
       })
       .strict()
       .optional()
-      .describe("a data.history collection by the entity's key, as a chart"),
-    actions: z.array(EntityAction).max(6).default([]).describe("the entity's buttons"),
+      .describe("a data.history collection by the data item's key, as a chart"),
+    actions: z.array(EntityAction).max(6).default([]).describe("the data item's buttons"),
     // M55
     related: z
       .array(
         z
           .object({
-            type: z.string().regex(TYPE_NAME),
-            by: z.string().regex(ENTITY_FIELD).describe("their ref field pointing at this one"),
+            type: z.string().regex(TYPE_NAME, TYPE_NAME_HINT),
+            by: z.string().regex(ENTITY_FIELD, ENTITY_FIELD_HINT).describe("their ref field pointing at this one"),
             label: z.string().trim().min(1).max(40).optional(),
-            columns: z.array(z.string().regex(ENTITY_FIELD)).min(1).max(8).optional(),
-            filters: z.array(z.string().regex(ENTITY_FIELD)).max(4).optional(),
+            columns: z.array(z.string().regex(ENTITY_FIELD, ENTITY_FIELD_HINT)).min(1).max(8).optional(),
+            filters: z.array(z.string().regex(ENTITY_FIELD, ENTITY_FIELD_HINT)).max(4).optional(),
             // M56: a button each
             add: z
               .union([
@@ -628,7 +688,7 @@ export const ViewPageSchema = z
                     z
                       .object({
                         label: z.string().trim().min(1).max(30),
-                        set: z.record(z.string().regex(ENTITY_FIELD), z.union([z.string().max(60), z.boolean()])).default({}),
+                        set: z.record(z.string().regex(ENTITY_FIELD, ENTITY_FIELD_HINT), z.union([z.string().max(60), z.boolean()])).default({}),
                       })
                       .strict(),
                   )
@@ -640,7 +700,7 @@ export const ViewPageSchema = z
             /** M56: a ref's groups: the entities of its type, the ones matching this entity when it matches by `by`. */
             group: z
               .string()
-              .regex(ENTITY_FIELD)
+              .regex(ENTITY_FIELD, ENTITY_FIELD_HINT)
               .optional()
               .describe("rows in groups by an enum or a ref field, a group for each of its values, empty ones too, each with its own Add"),
           })
@@ -648,10 +708,10 @@ export const ViewPageSchema = z
       )
       .max(4)
       .optional()
-      .describe("the entities pointing at this one, listed on its page"),
+      .describe("the data items pointing at this one, listed on its page"),
   })
   .strict()
-  .describe("an entity's own page");
+  .describe("a data item's own page");
 export type ViewPage = z.output<typeof ViewPageSchema>;
 
 /**
@@ -660,16 +720,16 @@ export type ViewPage = z.output<typeof ViewPageSchema>;
  */
 export const FormPageSchema = z
   .object({
-    form: z.string().regex(TYPE_NAME),
+    form: z.string().regex(TYPE_NAME, TYPE_NAME_HINT),
     fields: z
-      .array(z.string().regex(ENTITY_FIELD))
+      .array(z.string().regex(ENTITY_FIELD, ENTITY_FIELD_HINT))
       .min(1)
       .max(40)
       .optional()
       .describe("which, in what order (default the fields of mine): any but the key and the stage"),
   })
   .strict()
-  .describe("the form on an entity's page: what the user sets there stays over what pipelines write");
+  .describe("the form on a data item's page: what the user sets there stays over what pipelines write");
 export type FormPage = z.output<typeof FormPageSchema>;
 
 /**
@@ -679,8 +739,8 @@ export type FormPage = z.output<typeof FormPageSchema>;
 const ReportState = z.string().trim().min(1).max(40);
 const ReportMeasure = {
   label: z.string().trim().min(1).max(30),
-  count: z.literal(true).optional().describe("the entities"),
-  sum: z.string().regex(ENTITY_FIELD).optional().describe("a number or money field"),
+  count: z.literal(true).optional().describe("the data items"),
+  sum: z.string().regex(ENTITY_FIELD, ENTITY_FIELD_HINT).optional().describe("a number or money field"),
   reached: z.union([ReportState, z.array(ReportState).min(1).max(10)]).optional().describe("the ones that reached this state (or any of these)"),
   when: Conditions.optional().describe("only the ones as it says"),
 };
@@ -691,9 +751,9 @@ const ReportMeasure = {
  */
 export const ReportPageSchema = z
   .object({
-    report: z.string().regex(TYPE_NAME),
+    report: z.string().regex(TYPE_NAME, TYPE_NAME_HINT),
     menu: PageMenu.optional().describe('in the menu, after the App\'s lists; default "<type> report"'),
-    date: PageField.default("@firstSeen").describe("what puts an entity in a period: a date field, or when it was first or last seen"),
+    date: PageField.default("@firstSeen").describe("what puts a data item in a period: a date field, or when it was first or last seen"),
     periods: z
       .array(z.number().int().min(1).max(3650))
       .min(1)
@@ -718,7 +778,7 @@ export const ReportPageSchema = z
       .array(
         z
           .object({
-            by: z.string().regex(ENTITY_FIELD),
+            by: z.string().regex(ENTITY_FIELD, ENTITY_FIELD_HINT),
             label: z.string().trim().min(1).max(40).optional(),
             bands: z.array(z.number()).min(1).max(8).optional().describe("a number field in bands, from their lower bounds: [80, 60, 40, 0]"),
             columns: z.array(z.string().trim().min(1).max(30)).min(1).max(6).describe("tiles' labels"),
@@ -730,7 +790,7 @@ export const ReportPageSchema = z
       .describe("the tiles again, a row per value of a field (or per band of a number)"),
   })
   .strict()
-  .describe("a type's report, a page of its own beside the list: of the entities whose `date` falls in the period");
+  .describe("a type's report, a page of its own beside the list: of the data items whose `date` falls in the period");
 export type ReportPage = z.output<typeof ReportPageSchema>;
 
 export const AppPageSchema = z.union([ListPageSchema, ViewPageSchema, FormPageSchema, ReportPageSchema]);
@@ -746,8 +806,8 @@ export const AppUseSchema = z
   .object({
     from: z
       .object({
-        app: z.string().trim().regex(APP_NAME, "an App's name"),
-        type: z.string().regex(TYPE_NAME, 'a type name, e.g. "Bill"'),
+        app: AcronymSchema.describe("the App's acronym"),
+        type: z.string().regex(TYPE_NAME, 'a type name, e.g. "bill"'),
       })
       .strict(),
     fields: z
@@ -768,7 +828,7 @@ export const AppUseSchema = z
       .min(1)
       .max(20)
       .optional()
-      .describe("its fields that are the user's there (a Person's email typed in Contacts), so they may be targets here"),
+      .describe("its fields that are the user's there (a person's email typed in Contacts), so they may be targets here"),
   })
   .strict()
   .superRefine((use, ctx) => {
@@ -799,8 +859,8 @@ export function useProblems(use: Pick<AppUse, "fields" | "mine">, type: DataType
   }
   if (identified) {
     if (!use.fields.includes(type.key)) problems.push(`its key ${type.key} isn't among the fields read (a ref holds it)`);
-    const title = type.title ?? type.key;
-    if (title !== type.key && !use.fields.includes(title)) problems.push(`its title ${title} isn't among the fields read (a ref shows it)`);
+    const title = type.titleField ?? type.key;
+    if (title !== type.key && !use.fields.includes(title)) problems.push(`its title field ${title} isn't among the fields read (a ref shows it)`);
   }
   return problems;
 }
@@ -848,13 +908,14 @@ export function declaredOnly(item: Record<string, unknown>, fields: readonly str
   return out;
 }
 
-export const AppDefinitionSchema = z
+const AppObjectSchema = z
   .object({
-    name: z.string().trim().regex(APP_NAME, "letters, digits, spaces, . _ - (max 60)"),
+    title: titleSchema(60).describe("what people read; changed freely"),
+    acronym: AcronymSchema.optional().describe("its key: how pipelines name it (app: <acronym>); never changed; proposed from the title when left out"),
     description: z.string().max(2000).optional(),
     icon: z.enum(VIEW_ICONS).default("list"),
     types: z
-      .record(z.string().regex(TYPE_NAME, 'a type name, e.g. "Job": a capital letter, then letters and digits').describe("Type"), DataTypeSchema)
+      .record(z.string().regex(TYPE_NAME, 'a type name, e.g. "job" or "job_offer": snake_case').describe("Type"), DataTypeSchema)
       .refine((types) => Object.keys(types).length >= 1, "at least one type")
       .refine((types) => Object.keys(types).length <= 20, "at most 20 types")
       .describe("what it keeps; a type means what the schema.org type of the same name does, with only the fields this App needs"),
@@ -864,7 +925,7 @@ export const AppDefinitionSchema = z
     needs: NeedsSchema.optional().describe("credentials and settings two or more of its pipelines share, by slot; each install fills its own"),
     // M66
     uses: z
-      .record(z.string().regex(TYPE_NAME, 'a name, e.g. "Bill": a capital letter, then letters and digits').describe("Name"), AppUseSchema)
+      .record(z.string().regex(TYPE_NAME, 'a name, e.g. "bill": snake_case').describe("Name"), AppUseSchema)
       .refine((uses) => Object.keys(uses).length <= 10, "at most 10")
       .optional()
       .describe("another App's type this one reads, never writes, under a local name (data.read { type: <Name> }); the user chooses which App fills it"),
@@ -874,11 +935,21 @@ export const AppDefinitionSchema = z
     const issue = (path: (string | number)[], message: string) => ctx.addIssue({ code: "custom", path, message });
     // M66: a use's name is how the App's pipelines and pages call it: never one of its own types.
     for (const name of Object.keys(app.uses ?? {})) {
-      if (Object.hasOwn(app.types, name)) issue(["uses", name], `"${name}" is a type of this App: give the use another name (e.g. ${app.uses![name].from.app.replace(/[^A-Za-z0-9]/g, "")}${name})`);
+      if (Object.hasOwn(app.types, name)) issue(["uses", name], `"${name}" is a type of this App: give the use another name (e.g. ${app.uses![name].from.app}_${name})`);
     }
     checkPages(app, issue);
   });
-export type AppDefinition = z.output<typeof AppDefinitionSchema>;
+// M74-T2d: `title:`, as an App is written (`name:` was read as it until then).
+export const AppDefinitionSchema = AppObjectSchema;
+export type AppDefinition = z.output<typeof AppObjectSchema>;
+
+/**
+ * M74-T2c1: an App's acronym: as its text has it (a saved App's always does: Storm writes it in), else the one its
+ * title proposes, as a new App gets.
+ */
+export function appAcronym(app: Pick<AppDefinition, "title" | "acronym">): string {
+  return app.acronym ?? acronymFromTitle(app.title) ?? "app";
+}
 
 const FILTER_KINDS: readonly FieldKind[] = ["enum", "yesno", "ref"];
 // M56: a ref is searched by what it points at's title.
@@ -928,7 +999,7 @@ function checkPages(
     if (type.mine || addedByHand(app, typeName)) continue;
     for (const [name, field] of Object.entries(type.fields)) {
       if (field.mine && field.required) {
-        issue(["types", typeName, "fields", name, "required"], "a field of mine can't be required unless its type is added by hand (add: true on its list): pipelines write the entity first");
+        issue(["types", typeName, "fields", name, "required"], "a field of mine can't be required unless its type is added by hand (add: true on its list): pipelines write the data item first");
       }
     }
   }
@@ -968,7 +1039,7 @@ function checkPages(
       for (const [j, name] of (page.fields ?? []).entries()) {
         field(name, [...at, "fields", j]);
         if (name === type.stages?.field) issue([...at, "fields", j], `${typeName}.${name} is its stage: it moves by its buttons, not on the form`);
-        else if (name === type.key && !type.mine) issue([...at, "fields", j], `${typeName}.${name} is its key: it names the entity and stays`);
+        else if (name === type.key && !type.mine) issue([...at, "fields", j], `${typeName}.${name} is its key: it names the data item and stays`);
       }
       return;
     }
@@ -1381,6 +1452,29 @@ export function checkEntity(type: DataType, item: Record<string, unknown>): Chec
   return { value, key, problems, rejected };
 }
 
+/**
+ * M74-T4b2: the keys an item gives a field under, in another shape: at the level where the field's path isn't there,
+ * the keys whose acronym is its part (`dueDate` for `due_date`, `issuer.legalName` for `issuer.legal_name`). Only to
+ * say so: data.save matches an item's keys to the fields exactly, never by a guess; a key of another shape is mapped
+ * before the save (data.map). None when the item gives the field, or nothing like it.
+ */
+export function givenAs(item: Record<string, unknown>, path: string): string[] {
+  let current: unknown = item;
+  const done: string[] = [];
+  for (const segment of path.split(".")) {
+    if (current === null || typeof current !== "object" || Array.isArray(current)) return [];
+    const level = current as Record<string, unknown>;
+    if (!Object.hasOwn(level, segment)) {
+      return Object.keys(level)
+        .filter((key) => keyAcronym(key) === segment)
+        .map((key) => [...done, key].join("."));
+    }
+    done.push(segment);
+    current = level[segment];
+  }
+  return [];
+}
+
 /** Kinds whose values are text: "" is one of them, and clears the field. For any other kind it isn't one. */
 function holdsText(field: EntityField): boolean {
   return field.type === "text" || field.type === "longtext" || isTextList(field);
@@ -1426,6 +1520,12 @@ export function nextValue(
       continue;
     }
     if (raw === undefined || raw === "") {
+      // M74-T4b2: given under a key of another shape, it isn't taken; said, so it is mapped before the save.
+      const others = givenAs(item, name);
+      if (others.length > 0) {
+        problems.push(`${name} isn't given: the item has ${others.map((k) => `"${k}"`).join(" and ")}; map it to ${name} before the save (data.map)`);
+        said.add(name);
+      }
       keep();
       continue;
     }
@@ -1509,6 +1609,8 @@ export interface AppPipelineView {
 export interface AppSummaryView {
   appId: string;
   name: string;
+  /** M74-T2c1: how its pipelines name it (`app:`); never changes. */
+  acronym: string;
   icon: (typeof VIEW_ICONS)[number];
   version: number | null;
   types: { name: string; entities: number }[];
@@ -1526,7 +1628,9 @@ export interface AppVersionSummaryView {
 /** M33-T5: a collection a pipeline's data.save kept (M13) that this App can take: "Move the "prices" collection here". */
 export interface AppImportView {
   from: "collection";
+  /** Its title, for people: the "Releases" collection. */
   label: string;
+  /** M74-T6d2: its acronym. */
   collection: string;
   /** How many there are to move (moved ones are skipped). */
   count: number;
@@ -1536,8 +1640,9 @@ export interface AppImportView {
 export const AppImportRequestSchema = z
   .object({
     from: z.literal("collection").default("collection"),
-    collection: z.string().regex(/^[a-z][a-z0-9._-]{0,63}$/),
-    type: z.string().regex(TYPE_NAME),
+    /** M74-T6d2: by its acronym. */
+    collection: AcronymSchema,
+    type: z.string().regex(TYPE_NAME, TYPE_NAME_HINT),
   })
   .strict();
 export type AppImportRequest = z.infer<typeof AppImportRequestSchema>;
@@ -1558,6 +1663,8 @@ export interface AppUseSourceView {
   /** The App's name now. */
   app: string;
   type: string;
+  /** M74-T4c: the type's title, what people read; `type` is its acronym. */
+  typeTitle: string;
 }
 
 /** M66: a use of another App's type, and which of the user's Apps fills it. */
@@ -1571,6 +1678,8 @@ export interface AppUseView {
   /** Its local name in the App. */
   name: string;
   use: AppUse;
+  /** M74-T4c: the type its `from` names, by its title (in the user's App of that acronym; else made from the acronym). */
+  fromTitle: string;
   /** What fills it; null: not chosen yet (its pipelines can't read it). */
   source: AppUseSourceView | null;
   /** Why what fills it no longer fits (a field removed or encrypted since); empty: it fits. */
@@ -1581,8 +1690,8 @@ export interface AppUseView {
 
 /** M66: `{ Bill: { appId, type } }` fills a use; null clears it. */
 export const AppUsesRequestSchema = z.record(
-  z.string().regex(TYPE_NAME),
-  z.object({ appId: z.uuid(), type: z.string().regex(TYPE_NAME) }).strict().nullable(),
+  z.string().regex(TYPE_NAME, TYPE_NAME_HINT),
+  z.object({ appId: z.uuid(), type: z.string().regex(TYPE_NAME, TYPE_NAME_HINT) }).strict().nullable(),
 );
 export type AppUsesRequest = z.infer<typeof AppUsesRequestSchema>;
 
@@ -1595,6 +1704,8 @@ export interface AppUsedByView {
   app: string;
   use: string;
   type: string;
+  /** M74-T4c: the type's title, what people read; `type` is its acronym. */
+  typeTitle: string;
   fields: string[];
   problems?: string[];
 }
@@ -1738,7 +1849,7 @@ export interface AppDriftView {
   examples: string[];
 }
 
-export const AddFieldRequestSchema = z.object({ type: z.string().regex(TYPE_NAME), field: z.string().regex(ENTITY_FIELD) }).strict();
+export const AddFieldRequestSchema = z.object({ type: z.string().regex(TYPE_NAME, TYPE_NAME_HINT), field: z.string().regex(ENTITY_FIELD, ENTITY_FIELD_HINT) }).strict();
 export type AddFieldRequest = z.infer<typeof AddFieldRequestSchema>;
 
 /** M30-T7: a draft type from a run's step output. */

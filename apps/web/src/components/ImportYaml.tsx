@@ -1,4 +1,4 @@
-import { type BundleCheckView, type BundleItemView, type BundleMode } from "@realentity/storm-shared";
+import { type BundleCheckView, type BundleItemView, type BundleMode, type BundleOutsideView } from "@realentity/storm-shared";
 import { IconDownload, IconFileImport, IconUpload } from "@tabler/icons-react";
 import { useEffect, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
@@ -36,6 +36,9 @@ function ImportDialog({ onClose, onImported }: Readonly<{ onClose: () => void; o
   const navigate = useNavigate();
   const [text, setText] = useState("");
   const [mode, setMode] = useState<BundleMode>();
+  // M74-T3: a copy's App's acronym as the user chose it; empty: the one proposed.
+  const [acronym, setAcronym] = useState("");
+  const chosen = mode === "copy" && acronym.trim() ? acronym.trim() : undefined;
   const [check, setCheck] = useState<BundleCheckView | null>(null);
   const [checking, setChecking] = useState(false);
   const checkError = useAction();
@@ -52,20 +55,22 @@ function ImportDialog({ onClose, onImported }: Readonly<{ onClose: () => void; o
     const ticket = ++latest.current;
     setChecking(true);
     const timer = setTimeout(() => {
-      void runCheck(() => api.bundles.check(text, mode)).then((view) => {
+      void runCheck(() => api.bundles.check(text, mode, chosen)).then((view) => {
         if (ticket !== latest.current) return;
         setCheck(view ?? null);
         setChecking(false);
       });
     }, 300);
     return () => clearTimeout(timer);
-  }, [text, mode, runCheck]);
+  }, [text, mode, chosen, runCheck]);
 
   // Another file: asked again.
   const edit = (next: string) => {
     setText(next);
     setMode(undefined);
+    setAcronym("");
   };
+  const appItem = check?.items.find((i) => i.kind === "app");
   const read = async (chosen: File | undefined) => {
     if (!chosen) return;
     edit(await chosen.text());
@@ -74,7 +79,7 @@ function ImportDialog({ onClose, onImported }: Readonly<{ onClose: () => void; o
   const todo = check?.items.filter((i) => i.action !== "same") ?? [];
   const asks = mode !== undefined || (check?.items.some((i) => i.id !== null) ?? false);
   const save = async () => {
-    const saved = await action.run(() => api.bundles.save(text, { mode }));
+    const saved = await action.run(() => api.bundles.save(text, { mode, ...(chosen ? { acronym: chosen } : {}) }));
     if (!saved) return;
     toast.success(
       `Imported: ${saved.items
@@ -168,6 +173,19 @@ function ImportDialog({ onClose, onImported }: Readonly<{ onClose: () => void; o
             </label>
           </fieldset>
         )}
+        {mode === "copy" && appItem && (
+          <label className="d-block">
+            <span className="form-label">The copy's acronym</span>
+            <input
+              className="form-control font-monospace"
+              value={acronym || (appItem.acronym ?? "")}
+              onChange={(e) => setAcronym(e.target.value)}
+              spellCheck={false}
+              data-testid="import-acronym"
+            />
+            <span className="form-hint">How its pipelines and other Apps name it. Never changed after.</span>
+          </label>
+        )}
         {check && <CheckList check={check} />}
       </div>
     </Modal>
@@ -183,8 +201,8 @@ function CheckList({ check }: Readonly<{ check: BundleCheckView }>) {
           {e.message}
         </div>
       ))}
-      {check.items.map((item) => (
-        <div key={`${item.kind}:${item.name}`} className="border rounded p-2" data-testid="import-item">
+      {check.items.map((item, index) => (
+        <div key={index} className="border rounded p-2" data-testid="import-item">
           <div className="d-flex align-items-center gap-2">
             <span className="badge bg-secondary-lt">{item.kind === "app" ? "App" : "pipeline"}</span>
             <strong>{item.name}</strong>
@@ -212,9 +230,34 @@ function CheckList({ check }: Readonly<{ check: BundleCheckView }>) {
           {check.broken.length === 1 ? "it" : "them"} to the file, or keep what {check.broken.length === 1 ? "it uses" : "they use"}.
         </div>
       )}
+      {check.outside.length > 0 && <OutsideList outside={check.outside} />}
       {check.ok && check.items.every((i) => i.action === "same") && (
         <div className="text-secondary small">Everything in it is as you have it already.</div>
       )}
+    </div>
+  );
+}
+
+/**
+ * M74-T3: what the file names outside itself, as Import binds it: one of yours, or none (then it starts nothing, or
+ * reads nothing, until you choose one).
+ */
+function OutsideList({ outside }: Readonly<{ outside: BundleOutsideView[] }>) {
+  return (
+    <div className="border rounded p-2" data-testid="import-outside">
+      <div className="fw-bold small mb-1">Outside this file</div>
+      <ul className="small mb-0 ps-3">
+        {outside.map((o, i) => (
+          <li key={i} data-testid="import-outside-item">
+            <code>{o.ref}</code> in {o.from}:{" "}
+            {o.found ? (
+              <strong>{o.found.title}</strong>
+            ) : (
+              <span className="text-warning">none of yours: {o.kind === "pipeline" ? "it starts nothing" : "it reads nothing"} until you choose one</span>
+            )}
+          </li>
+        ))}
+      </ul>
     </div>
   );
 }

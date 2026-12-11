@@ -3,9 +3,9 @@ import { listPageOf } from "./app-pages";
 
 // M65-T2: controls, how a field is drawn: a column's read control, a filter's control bound to a source.
 const TYPES = {
-  Memo: {
+  memo: {
     key: "id",
-    title: "title",
+    titleField: "title",
     mine: true,
     fields: {
       id: { type: "text", auto: true },
@@ -18,15 +18,15 @@ const TYPES = {
   },
 };
 const SOURCES = {
-  tags: { from: "Memo", distinct: "tags" },
-  days: { from: "Memo", distinct: "@firstSeen", by: "day" },
-  memos: { from: "Memo", sort: "title" },
+  tags: { from: "memo", distinct: "tags" },
+  days: { from: "memo", distinct: "@firstSeen", by: "day" },
+  memos: { from: "memo", sort: "title" },
 };
 
-const app = (pages: unknown[]): AppDefinition => AppDefinitionSchema.parse({ name: "Notes", icon: "bookmark", types: TYPES, pages });
+const app = (pages: unknown[]): AppDefinition => AppDefinitionSchema.parse({ title: "Notes", icon: "bookmark", types: TYPES, pages });
 
 const problems = (page: Record<string, unknown>): string[] => {
-  const result = AppDefinitionSchema.safeParse({ name: "Notes", icon: "bookmark", types: TYPES, pages: [{ list: "Memo", sources: SOURCES, ...page }] });
+  const result = AppDefinitionSchema.safeParse({ title: "Notes", icon: "bookmark", types: TYPES, pages: [{ list: "memo", sources: SOURCES, ...page }] });
   return result.success ? [] : result.error.issues.map((i) => `${i.path.join(".")}: ${i.message}`);
 };
 
@@ -58,7 +58,7 @@ describe("controls (M65)", () => {
     expect(problems({ controls: [{ control: "buttons", filters: "title" }] })).toEqual([
       'pages.0.controls.0.filters: a filter is an enum, a yes/no, a ref, a list or a date field: "title" is text',
     ]);
-    expect(problems({ controls: [{ control: "buttons", filters: "nope" }] })).toEqual(['pages.0.controls.0.filters: Memo has no field "nope"']);
+    expect(problems({ controls: [{ control: "buttons", filters: "nope" }] })).toEqual(['pages.0.controls.0.filters: memo has no field "nope"']);
   });
 
   it("binds a calendar to a source of days, the others to values or items; a field filtered once", () => {
@@ -83,7 +83,7 @@ describe("controls (M65)", () => {
     const page = listPageOf(
       app([
         {
-          list: "Memo",
+          list: "memo",
           sources: SOURCES,
           columns: ["title", { field: "tags", control: "chips" }],
           controls: [
@@ -93,7 +93,7 @@ describe("controls (M65)", () => {
           ],
         },
       ]),
-      "Memo",
+      "memo",
     );
     expect(page.columns.map((c) => [c.field, c.control])).toEqual([
       ["title", undefined],
@@ -108,7 +108,7 @@ describe("controls (M65)", () => {
     ]);
     // A list of text matches without case unless it is caseSensitive.
     expect(page.filters.filter((f) => f.caseless).map((f) => f.field)).toEqual(["tags"]);
-    const plain = listPageOf(app([{ list: "Memo", filters: ["due", "kind"] }]), "Memo");
+    const plain = listPageOf(app([{ list: "memo", filters: ["due", "kind"] }]), "memo");
     expect(plain.filters.map((f) => [f.field, f.control])).toEqual([
       ["due", "date"],
       ["kind", "dropdown"],

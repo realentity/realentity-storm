@@ -41,7 +41,8 @@ describe("the steps an answer took (M72-T9)", () => {
     expect(named({ summary: "A part", kind: "pipeline", part: { name: "News", steps: [] } })).toBe("News");
     expect(named({ name: "Papers" })).toBe("Papers");
     expect(named({ id: "bills" })).toBe("bills");
-    expect(named({ summary: "Both", parts: [{ name: "Papers" }, { name: "Read paper" }] })).toBe("Papers, Read paper");
+    expect(named({ app: "papers" })).toBe("papers");
+    expect(named({ summary: "Both", parts: [{ acronym: "papers" }, { acronym: "read_paper" }] })).toBe("papers, read_paper");
     expect(named({ summary: "The plan.", pipelines: [] })).toBe("The plan.");
     expect(named({ summary: "x".repeat(200) })).toBe(`${"x".repeat(119)}…`);
     expect(named("not an object")).toBe("");

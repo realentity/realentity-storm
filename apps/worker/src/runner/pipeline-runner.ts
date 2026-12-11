@@ -1,6 +1,15 @@
 import { payloadHash } from "@realentity/storm-crypto";
 import { addUsage, type LlmUsage } from "@realentity/storm-llm";
-import { assertRuns, type Prisma, type PrismaClient, type Proposal, type RunStatus, type Step } from "@realentity/storm-db";
+import {
+  ANY_OWNER,
+  assertRuns,
+  pipelines,
+  type Prisma,
+  type PrismaClient,
+  type Proposal,
+  type RunStatus,
+  type Step,
+} from "@realentity/storm-db";
 import {
   AUTO_APPROVED,
   canonicalJson,
@@ -154,7 +163,8 @@ export class PipelineRunner {
   ) {}
 
   async start(pipelineVersionId: string, options: StartOptions): Promise<string> {
-    const version = await this.prisma.pipelineVersion.findUniqueOrThrow({ where: { pipelineVersionId }, include: { pipeline: true } });
+    // Storm starts it by the version's id (a trigger, a schedule, the api's request): whoever's pipeline it is.
+    const version = await pipelines.versions.get(this.prisma, ANY_OWNER, pipelineVersionId, { include: { pipeline: true } });
     const definition = version.definition as unknown as CompiledDefinition;
     // M72-T7e: however it would start; a dry run does (it changes no data).
     if (!options.dryRun) await assertRuns(this.prisma, version.pipeline.userId, definition);
@@ -769,6 +779,11 @@ export class PipelineRunner {
       ...(state.definition.refs?.appId ? { appId: state.definition.refs.appId } : {}),
       // M72-T10: undefined for a version from before M39, which held names.
       ...(state.definition.refs ? { pipelineIds: state.definition.refs.pipelines } : {}),
+      ...(state.definition.refs?.types ? { typeIds: state.definition.refs.types } : {}),
+      ...(state.definition.refs?.topics ? { topicIds: state.definition.refs.topics } : {}),
+      ...(state.definition.refs?.documents ? { documentIds: state.definition.refs.documents } : {}),
+      ...(state.definition.refs?.recipes ? { recipeIds: state.definition.refs.recipes } : {}),
+      ...(state.definition.refs?.collections ? { collectionIds: state.definition.refs.collections } : {}),
       recordUsage,
       budgetStops: () => this.controls.budgetStops(state.controlled),
       allowedDomains: [...state.policy.allowedDomains, ...approvedDomains],

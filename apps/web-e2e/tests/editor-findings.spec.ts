@@ -13,7 +13,7 @@ async function addStep(page: Page, type: string) {
 }
 
 async function createApp(page: Page, name: string): Promise<AppDetailView> {
-  const source = `name: ${name}\ntypes:\n  Post:\n    key: url\n    title: title\n    fields:\n      url: { type: text, required: true }\n      title: { type: text }\npages:\n  - list: Post\n`;
+  const source = `title: ${name}\ntypes:\n  post:\n    key: url\n    titleField: title\n    fields:\n      url: { type: text, required: true }\n      title: { type: text }\npages:\n  - list: post\n`;
   const response = await page.request.post("/api/apps", { data: { source } });
   expect(response.status(), await response.text()).toBe(201);
   return (await response.json()) as AppDetailView;
@@ -51,10 +51,10 @@ test("an address kept as text is a short link; a pipeline deleted, then the App 
   const app = await createApp(page, unique("Posts"));
   const saver = await createPipeline(
     page,
-    `name: ${unique("Posts in")}\napp: ${app.name}\nsteps:\n  - id: save\n    type: data.save\n    with:\n      type: Post\n      items:\n        - { url: "https://www.postgresql.org/about/news/a-very-long-address-of-a-news-item-3430/", title: Autobase }\n`,
+    `title: ${unique("Posts in")}\napp: ${app.acronym}\nsteps:\n  - id: save\n    type: data.save\n    with:\n      type: post\n      items:\n        - { url: "https://www.postgresql.org/about/news/a-very-long-address-of-a-news-item-3430/", title: Autobase }\n`,
   );
   await startRun(page, saver.pipelineId);
-  await page.goto(`/a/${app.appId}/Post`);
+  await page.goto(`/a/${app.appId}/post`);
   const link = page
     .getByTestId("entity-row")
     .first()
@@ -66,7 +66,7 @@ test("an address kept as text is a short link; a pipeline deleted, then the App 
   // The pipeline alone.
   const other = await createPipeline(
     page,
-    `name: ${unique("Posts too")}\napp: ${app.name}\nsteps:\n  - id: save\n    type: data.save\n    with:\n      type: Post\n      items:\n        - { url: "https://example.com/a", title: A }\n`,
+    `title: ${unique("Posts too")}\napp: ${app.acronym}\nsteps:\n  - id: save\n    type: data.save\n    with:\n      type: post\n      items:\n        - { url: "https://example.com/a", title: A }\n`,
   );
   await page.goto(`/pipelines/${other.pipelineId}`);
   await page.getByTestId("delete-pipeline").click();

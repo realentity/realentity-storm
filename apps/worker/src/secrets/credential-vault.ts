@@ -1,5 +1,5 @@
 import { type KeyRing, open, openField, sameField, sealField } from "@realentity/storm-crypto";
-import { type PrismaClient } from "@realentity/storm-db";
+import { credentials, type PrismaClient } from "@realentity/storm-db";
 import { databaseHost, hostMatches, isSealed, type SealedValue } from "@realentity/storm-shared";
 
 /** M50: a slot no credential is bound to (or one that is gone). */
@@ -49,21 +49,21 @@ export class CredentialVault {
    * pipeline's: those go through slots (revealFor).
    */
   async revealOwn(userId: string, name: string, host: string): Promise<RevealedCredential> {
-    const row = await this.prisma.credential.findUnique({ where: { userId_name: { userId, name } } });
+    const row = await credentials.byName(this.prisma, { userId }, name);
     if (!row) throw new OwnCredentialMissingError(name);
     if (!hostMatches(host, row.allowedHosts)) throw new CredentialHostMismatchError(name, host);
     const secret = open(this.keys, row.credentialId, row);
-    await this.prisma.credential.update({ where: { credentialId: row.credentialId }, data: { lastUsedAt: new Date() } });
+    await credentials.markUsed(this.prisma, { userId: row.userId }, row.credentialId);
     return { username: row.username, secret };
   }
 
   /** M50-T9: one of the user's credentials chosen by id outside a pipeline (a topic's GitHub source), for `host` only. */
   async revealById(userId: string, credentialId: string, host: string): Promise<RevealedCredential> {
-    const row = await this.prisma.credential.findFirst({ where: { credentialId, userId } });
+    const row = await credentials.tryGet(this.prisma, { userId }, credentialId);
     if (!row) throw new Error("Its credential is no longer there: choose another");
     if (!hostMatches(host, row.allowedHosts)) throw new CredentialHostMismatchError(row.name, host);
     const secret = open(this.keys, row.credentialId, row);
-    await this.prisma.credential.update({ where: { credentialId: row.credentialId }, data: { lastUsedAt: new Date() } });
+    await credentials.markUsed(this.prisma, { userId: row.userId }, row.credentialId);
     return { username: row.username, secret };
   }
 
@@ -73,7 +73,7 @@ export class CredentialVault {
     if (!hostMatches(host, row.allowedHosts)) throw new CredentialHostMismatchError(row.name, host);
 
     const secret = open(this.keys, row.credentialId, row);
-    await this.prisma.credential.update({ where: { credentialId: row.credentialId }, data: { lastUsedAt: new Date() } });
+    await credentials.markUsed(this.prisma, { userId: row.userId }, row.credentialId);
     return { username: row.username, secret };
   }
 
@@ -90,7 +90,7 @@ export class CredentialVault {
     const host = databaseHost(secret);
     if (!host) throw new Error(`Credential "${name}" isn't a postgresql:// connection URL`);
     if (!hostMatches(host, row.allowedHosts)) throw new CredentialHostMismatchError(name, host);
-    await this.prisma.credential.update({ where: { credentialId: row.credentialId }, data: { lastUsedAt: new Date() } });
+    await credentials.markUsed(this.prisma, { userId: row.userId }, row.credentialId);
     return { username: row.username, secret };
   }
 
@@ -116,7 +116,7 @@ export class CredentialVault {
 
   private async bound(asker: CredentialAsker, slot: string) {
     const credentialId = asker.credentials?.[slot];
-    const row = credentialId ? await this.prisma.credential.findFirst({ where: { credentialId, userId: asker.userId } }) : null;
+    const row = credentialId ? await credentials.tryGet(this.prisma, { userId: asker.userId }, credentialId) : null;
     if (!row) throw new CredentialNotFoundError(slot);
     return row;
   }

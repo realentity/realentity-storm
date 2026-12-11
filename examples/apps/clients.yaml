@@ -1,10 +1,10 @@
-# The Clients App, for freelance work: inquiries from email become Leads (client-inquiries), scored against the
+# The Clients App, for freelance work: inquiries from email become Leads (client_inquiries), scored against the
 # work you take; a qualified one gets a proposal on its button (proposal), sent to a Client you added; a won one
-# gets an invoice draft (lead-won); a sent invoice past its due date turns overdue (overdue-invoices), with a
-# payment reminder on its button (payment-reminder). Emails only ever go to a Client's address, which you wrote:
+# gets an invoice draft (lead_won); a sent invoice past its due date turns overdue (overdue_invoices), with a
+# payment reminder on its button (payment_reminder). Emails only ever go to a Client's address, which you wrote:
 # never to one a pipeline read.
 app:
-  name: Clients
+  title: Clients
   description: Leads from email, proposals and invoices
   icon: briefcase
   summary: >-
@@ -12,12 +12,12 @@ app:
     button, sent only to clients you added, and an invoice draft for each lead you win, watched until it
     is paid.
   setup:
-    - { kind: entities, type: Client, label: "Your clients, added on its page" }
+    - { kind: entities, type: client, label: "Your clients, added on its page" }
     - { kind: email, label: "An email account, to read inquiries and send proposals" }
     - { kind: llm, label: "The LLM, to read inquiries and draft emails" }
     - { kind: telegram, label: "Telegram, for new leads and overdue invoices" }
 types:
-  Client:
+  client:
     mine: true                     # you add your clients: their address is the only one Storm writes to
     key: name
     fields:
@@ -27,9 +27,9 @@ types:
       rate: { type: money, currency: currency }
       currency: { type: text }
       notes: { type: longtext }
-  Lead:
+  lead:
     key: thread                    # the email thread: a reply in it updates the same Lead
-    title: title
+    titleField: title
     stages:
       field: status
       initial: new
@@ -44,20 +44,20 @@ types:
       thread: { type: text, required: true }
       title: { type: text, required: true }
       from: { type: email }
-      fromName: { type: text, label: From }
+      from_name: { type: text, label: From }
       summary: { type: longtext }
       budget: { type: money, currency: currency }
       currency: { type: text }
       deadline: { type: date }
-      knownClient: { type: text, label: Looks like }  # the LLM's guess of which Client it is
+      known_client: { type: text, label: Looks like }  # the LLM's guess of which Client it is
       score: { type: number }
-      scoreReason: { type: longtext, label: Why }
-      messageId: { type: text }
+      score_reason: { type: longtext, label: Why }
+      message_id: { type: text }
       client: { type: text, mine: true }               # the Client's name, set by you: proposals go to their address
       notes: { type: longtext, mine: true }
-  Invoice:
+  invoice:
     key: lead                      # one invoice per won lead
-    title: number
+    titleField: number
     stages:
       field: status
       initial: draft
@@ -78,47 +78,47 @@ types:
       issued: { type: date }
       due: { type: date }
 pages:
-  - list: Lead
+  - list: lead
     menu: { label: Leads, icon: briefcase }
-    columns: [title, fromName, budget, deadline, score, client, status]
+    columns: [title, from_name, budget, deadline, score, client, status]
     filters: [status]
     sort: -score
     group: { by: status }
     moves: true
-  - view: Lead
+  - view: lead
     sections:
-      - { title: Lead, fields: [title, fromName, from, budget, deadline, knownClient] }
-      - { title: Score, fields: [score, scoreReason] }
+      - { title: Lead, fields: [title, from_name, from, budget, deadline, known_client] }
+      - { title: Score, fields: [score, score_reason] }
       - { title: Summary, fields: [summary] }
     actions:
       - { label: Send proposal, run: proposal, when: { status: qualified }, confirm: "Draft a proposal to this lead's client? You see it before it goes." }
-  - form: Lead
+  - form: lead
     fields: [client, notes]
-  - list: Invoice
+  - list: invoice
     menu: { label: Invoices, icon: receipt }
     columns: [number, client, amount, issued, { field: due, due: { days: 3, unless: { status: paid } } }, status]
     filters: [status]
     sort: -issued
     group: { by: issued, period: month, totals: [amount, { field: amount, label: Unpaid, when: { status: overdue } }] }
     moves: true
-  - view: Invoice
+  - view: invoice
     sections:
       - { title: Invoice, fields: [number, client, title, amount, quoted, issued, due] }
     actions:
-      - { label: Payment reminder, run: payment-reminder, when: { status: overdue }, confirm: "Draft a payment reminder to this client? You see it before it goes." }
-  - form: Invoice
+      - { label: Payment reminder, run: payment_reminder, when: { status: overdue }, confirm: "Draft a payment reminder to this client? You see it before it goes." }
+  - form: invoice
     fields: [amount]
-  - list: Client
+  - list: client
     menu: { label: Clients, icon: bookmark }
     columns: [name, company, email, rate]
     sort: name
 
 pipelines:
-  client-inquiries:
+  client_inquiries:
     # Inquiries from email, in the Clients App: someone asking you for work
     # becomes a Lead, by its email thread, with what they need, their budget and deadline, and a score against the work you
     # take (edit it in the read step's instruction). A reply in the same thread updates its Lead. Nothing is sent.
-    name: Inquiries
+    title: Inquiries
     description: Inquiries from email become scored Leads.
     trigger: { schedule: "*/15 * * * *" }
     steps:
@@ -136,7 +136,7 @@ pipelines:
           keep: [inquiry]
       - id: clients
         type: data.read
-        with: { type: Client, limit: 200 }
+        with: { type: client, limit: 200 }
       - id: read
         type: llm.extract
         forEach: "{{triage.kept}}"
@@ -151,9 +151,9 @@ pipelines:
             budget: the budget they name, a number
             currency: the budget's currency code, like EUR
             deadline: when they need it done, a date
-            knownClient: the name of the client in my list who writes (by email address or company), exactly as written there; empty when none fits
+            known_client: the name of the client in my list who writes (by email address or company), exactly as written there; empty when none fits
             score: how well it fits the work I take, a number from 0 to 100
-            scoreReason: why that score, in one sentence
+            score_reason: why that score, in one sentence
       - id: leads
         type: data.map
         with:
@@ -165,26 +165,26 @@ pipelines:
                 "thread": emails[$i].threadId ? emails[$i].threadId : emails[$i].messageId,
                 "title": emails[$i].subject,
                 "from": emails[$i].from,
-                "fromName": emails[$i].fromName,
-                "messageId": emails[$i].messageId
+                "from_name": emails[$i].fromName,
+                "message_id": emails[$i].messageId
               }])
             })
       - id: save
         type: data.save
-        with: { items: "{{leads.items}}", type: Lead }
+        with: { items: "{{leads.items}}", type: lead }
       - id: tell
         type: notify.telegram
         forEach: "{{save.added}}"
-        with: { text: "New lead ({{item.score}}): {{item.title}}, from {{item.fromName}}.\n{{item.scoreReason}}" }
+        with: { text: "New lead ({{item.score}}): {{item.title}}, from {{item.from_name}}.\n{{item.score_reason}}" }
 
   proposal:
     # From a qualified Lead's button in the Clients App: a proposal, sent to the Client you
     # set on the Lead (its form), after you Act at the gate, where you can edit it; then the Lead moves to proposal. A Lead
     # without a Client of that name sends nothing: add the Client first. The address is the Client's, which you wrote,
     # never the one the inquiry came from.
-    name: Proposal
+    title: Proposal
     description: A proposal to a lead's client, from its button, sent after you approve it.
-    trigger: { on: entity.action, type: Lead }
+    trigger: { on: entity.action, type: lead }
     limits:
       email.send: 10/day
     steps:
@@ -196,7 +196,7 @@ pipelines:
           expression: '$sift($, function($v, $k) { $not($k in ["status", "client", "notes"]) })'
       - id: clients
         type: data.read
-        with: { type: Client, where: [{ field: name, op: eq, value: "{{trigger.item.client}}" }], limit: 1 }
+        with: { type: client, where: [{ field: name, op: eq, value: "{{trigger.item.client}}" }], limit: 1 }
       - id: draft
         type: llm.generate
         forEach: "{{clients.items}}"
@@ -213,18 +213,18 @@ pipelines:
           to: "{{item.email}}"
           subject: "Proposal: {{trigger.item.title}}"
           body: "{{draft.text}}"
-          inReplyTo: "{{trigger.item.messageId}}"
+          inReplyTo: "{{trigger.item.message_id}}"
       - id: moved
         type: data.save
         forEach: "{{clients.items}}"
-        with: { items: "{{lead.items}}", type: Lead, stage: proposal }
+        with: { items: "{{lead.items}}", type: lead, stage: proposal }
 
-  lead-won:
+  lead_won:
     # When a Lead of the Clients App moves to won: an Invoice draft for it, due in 14 days, with the lead's budget as what
-    # was quoted. You set its amount on its page and mark it sent; overdue-invoices watches it from there.
-    name: Lead won
+    # was quoted. You set its amount on its page and mark it sent; overdue_invoices watches it from there.
+    title: Lead won
     description: A won lead gets an invoice draft.
-    trigger: { on: entity.changed, type: Lead, stage: won }
+    trigger: { on: entity.changed, type: lead, stage: won }
     steps:
       - id: invoice
         type: data.map
@@ -246,23 +246,23 @@ pipelines:
             )
       - id: save
         type: data.save
-        with: { items: "{{invoice.items}}", type: Invoice }
+        with: { items: "{{invoice.items}}", type: invoice }
       - id: tell
         type: notify.telegram
         forEach: "{{save.added}}"
         with: { text: "Won: {{trigger.item.title}}. Invoice {{item.number}} drafted, due {{item.due}}: set its amount on its page." }
 
-  overdue-invoices:
+  overdue_invoices:
     # Every weekday morning, the sent Invoices of the Clients App past their due date move to overdue, and you are told
     # once: an overdue one isn't sent any more, so it isn't read again. The reminder to the client is on its button
-    # (payment-reminder).
-    name: Overdue invoices
+    # (payment_reminder).
+    title: Overdue invoices
     description: Sent invoices past their due date move to overdue.
     trigger: { schedule: "0 9 * * 1-5" }
     steps:
       - id: open
         type: data.read
-        with: { type: Invoice, where: [{ field: status, op: eq, value: sent }] }
+        with: { type: invoice, where: [{ field: status, op: eq, value: sent }] }
       - id: late
         type: data.map
         with:
@@ -272,24 +272,24 @@ pipelines:
             $filter($, function($i) { $exists($i.due) and $toMillis($i.due) < $toMillis($now()) }).$sift($, function($v, $k) { $not($k in ["status", "amount"]) })
       - id: save
         type: data.save
-        with: { items: "{{late.items}}", type: Invoice, stage: overdue }
+        with: { items: "{{late.items}}", type: invoice, stage: overdue }
       - id: tell
         type: notify.telegram
         forEach: "{{late.items}}"
         with: { text: "Overdue: invoice {{item.number}} to {{item.client}}, due {{item.due}}. Payment reminder is on its page." }
 
-  payment-reminder:
+  payment_reminder:
     # From an overdue Invoice's button in the Clients App: a polite payment reminder to its
     # Client's address (which you wrote), sent after you Act at the gate, where you can edit it.
-    name: Payment reminder
+    title: Payment reminder
     description: A payment reminder for an overdue invoice, from its button, sent after you approve it.
-    trigger: { on: entity.action, type: Invoice }
+    trigger: { on: entity.action, type: invoice }
     limits:
       email.send: 10/day
     steps:
       - id: clients
         type: data.read
-        with: { type: Client, where: [{ field: name, op: eq, value: "{{trigger.item.client}}" }], limit: 1 }
+        with: { type: client, where: [{ field: name, op: eq, value: "{{trigger.item.client}}" }], limit: 1 }
       - id: draft
         type: llm.generate
         forEach: "{{clients.items}}"

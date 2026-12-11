@@ -1,3 +1,4 @@
+import { acronymFromTitle } from "@realentity/storm-shared";
 import { createPrismaConnection, type PrismaConnection } from "@realentity/storm-db";
 import { emptyUsage, ModelRouter, type LlmClient, type LlmFile, type LlmUsage, type StructuredRequest } from "@realentity/storm-llm";
 import { type EmailMessage } from "@realentity/storm-steps";
@@ -16,13 +17,14 @@ import { SaveStep } from "../src/steps/data-steps";
 import { FileReadStep } from "../src/steps/file-steps";
 import { ExtractStep } from "../src/steps/llm-steps";
 import { pdfWithText } from "./support/pdf";
+import { keepTypes, readItem } from "./support/type-ids";
 
 jest.setTimeout(60_000);
 
 const PAPERS = `
-name: Papers
+title: Papers
 types:
-  Paper:
+  paper:
     key: title
     fields:
       title: { type: text, required: true }
@@ -30,7 +32,7 @@ types:
       scan: { type: image }
       receipt: { type: file }
 pages:
-  - list: Paper
+  - list: paper
     add: true
 `;
 
@@ -70,9 +72,10 @@ describe("an App's files in pipelines", () => {
   });
 
   beforeEach(async () => {
-    const app = await db.client.app.create({ data: { userId, name: "Papers" } });
+    const app = await db.client.app.create({ data: { userId, name: "Papers", acronym: acronymFromTitle("Papers")! } });
     const version = await db.client.appVersion.create({ data: { appId: app.appId, version: 1, definition: {}, source: PAPERS } });
     await db.client.app.update({ where: { appId: app.appId }, data: { currentVersionId: version.appVersionId } });
+    await keepTypes(db.client, app.appId);
     appId = app.appId;
   });
 
@@ -87,7 +90,7 @@ describe("an App's files in pipelines", () => {
     await rm(artifactsDir, { recursive: true, force: true });
   });
 
-  const context = (dryRun = false, app = "Papers"): StepContext => ({
+  const context = (dryRun = false, app = "papers"): StepContext => ({
     runId: randomUUID(),
     userId,
     pipelineId: randomUUID(),
@@ -116,15 +119,15 @@ describe("an App's files in pipelines", () => {
     attachments: names.map((filename) => ({ filename, contentType: "application/octet-stream", size: 1 })),
   });
   const keep = (field: string, input: Record<string, unknown>, dryRun = false) =>
-    new FileKeepStep(db.client, store, mail, new ArtifactStore(artifactsDir)).execute({ type: "Paper", field, mailbox: "INBOX", max: 5, ...input }, context(dryRun)) as Promise<{
+    new FileKeepStep(db.client, store, mail, new ArtifactStore(artifactsDir)).execute({ type: "paper", field, mailbox: "INBOX", max: 5, ...input }, context(dryRun)) as Promise<{
       files: { id: string; name: string; mime: string }[];
       first: { id: string; name: string } | null;
       found: number;
       skipped: { name: string; reason: string }[];
     }>;
   const save = (items: unknown[]) =>
-    new SaveStep(db.client, root).execute({ type: "Paper", items, complete: false }, context()) as Promise<{ invalid: { key: string; problems: string[] }[] }>;
-  const paper = (title: string) => db.client.dataEntity.findUniqueOrThrow({ where: { appId_type_key: { appId, type: "Paper", key: title } } });
+    new SaveStep(db.client, root).execute({ type: "paper", items, complete: false }, context()) as Promise<{ invalid: { key: string; problems: string[] }[] }>;
+  const paper = async (title: string) => readItem(db.client, appId, "paper", title);
   const stored = async () => (await readdir(join(root, "app-files")).catch(() => [])).filter((f) => !f.endsWith(".thumb.webp")).length;
 
   it("keeps an email's attachments by content, attaches them on save, keeps them on a save without them, and releases a replaced one", async () => {
@@ -150,8 +153,8 @@ describe("an App's files in pipelines", () => {
       { title: "Oven", scan: scans.first, receipt: scans.first },
     ]);
     expect(result.invalid).toEqual([
-      { key: "Oven", saved: true, problems: ["scan isn't a file file.keep kept for Paper.scan"] },
-      { key: "Oven", saved: true, problems: ["receipt isn't a file file.keep kept for Paper.receipt"] },
+      { key: "Oven", saved: true, problems: ["scan isn't a file file.keep kept for paper.scan"] },
+      { key: "Oven", saved: true, problems: ["receipt isn't a file file.keep kept for paper.receipt"] },
     ]);
     expect((await paper("Washing machine")).value).toEqual({ title: "Washing machine", scan: scans.files[0], receipt: receipts.files[0] });
     expect((await paper("Oven")).value).toEqual({ title: "Oven" });
@@ -196,7 +199,7 @@ describe("an App's files in pipelines", () => {
     expect(document).toMatchObject({ name: "invoice.pdf", mime: "application/pdf" });
 
     // Another App's pipeline can't read them; nor can a made-up id.
-    const other = await db.client.app.create({ data: { userId, name: "Other" } });
+    const other = await db.client.app.create({ data: { userId, name: "Other", acronym: acronymFromTitle("Other")! } });
     await expect(extract.execute({ files: [item.scan], fields: { merchant: "the shop" }, timeZone: "Europe/Sofia" }, { ...context(false, "Other"), appId: other.appId })).rejects.toThrow(
       /No file .* in this pipeline's App/,
     );

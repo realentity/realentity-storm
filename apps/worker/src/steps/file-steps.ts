@@ -107,7 +107,7 @@ export class BrowserUploadStep implements StepExecutor {
       await settle(page);
       await unblock(page, attention);
 
-      const content = await this.deps.documents.approvedFile(this.deps.prisma, context.userId, { ...file, key: field });
+      const content = await this.deps.documents.approvedFile(this.deps.prisma, context, { ...file, key: field });
       let input = page.locator(field);
       if (!(await isFileInput(page, field))) {
         await attention.needMe(`"${field}" isn't a file field on this page; nothing was uploaded`, page.url());
@@ -156,7 +156,7 @@ interface ReadInput {
 
 /**
  * file.read (docs/design.md §2.3, M11-T5): the text of a stored document of the user's or of a kept download: text files as they
- * are, PDFs' text layer. Its output names the document by id and SHA-256, so browser.upload sends exactly that file.
+ * are, PDFs' text layer. Its output names the document's file by id (M74-T6b2) and SHA-256, so browser.upload sends exactly that file.
  */
 export class FileReadStep implements StepExecutor {
   readonly type = "file.read";
@@ -174,21 +174,21 @@ export class FileReadStep implements StepExecutor {
     if ([document, artifact, entityFile].filter((v) => v !== undefined).length !== 1) {
       throw new Error("file.read reads one file: give document, artifact or file");
     }
-    let file: { filename: string; mime: string; sha256: string; content: Buffer; document: string | null; documentId: string | null; artifactId: string | null };
+    let file: { filename: string; mime: string; sha256: string; content: Buffer; document: string | null; documentFileId: string | null; artifactId: string | null };
     if (entityFile !== undefined) {
       if (!this.appFiles) throw new Error("An App's files aren't available here");
       if (entityFile === null) throw new Error("The entity has no file there");
       const { row, content } = await this.appFiles.read(this.prisma, context, entityFile);
       if (row.mime.startsWith("image/")) throw new Error(`${row.filename} is an image: llm.extract's files reads what it shows`);
-      file = { filename: row.filename, mime: row.mime, sha256: row.sha256, content, document: null, documentId: null, artifactId: null };
+      file = { filename: row.filename, mime: row.mime, sha256: row.sha256, content, document: null, documentFileId: null, artifactId: null };
     } else if (document) {
       if (!this.documents) throw new Error("The user's documents aren't available here");
-      const read = await this.documents.read(this.prisma, context.userId, document);
-      file = { filename: read.file.filename, mime: read.mimeType, sha256: read.file.sha256, content: read.buffer, document, documentId: read.file.documentId, artifactId: null };
+      const read = await this.documents.read(this.prisma, context, document);
+      file = { filename: read.file.filename, mime: read.mimeType, sha256: read.file.sha256, content: read.buffer, document, documentFileId: read.file.documentFileId, artifactId: null };
     } else {
       if (!this.artifacts) throw new Error("Downloads aren't available here");
       const read = await this.artifacts.readDownload(this.prisma, context.userId, artifact!);
-      file = { filename: read.name, mime: read.mime, sha256: read.sha256, content: read.content, document: null, documentId: null, artifactId: artifact! };
+      file = { filename: read.name, mime: read.mime, sha256: read.sha256, content: read.content, document: null, documentFileId: null, artifactId: artifact! };
     }
     const text = (await textOf(file.mime, file.content, file.filename)).replace(/\r\n/g, "\n").trim();
     const { content: _, ...rest } = file;

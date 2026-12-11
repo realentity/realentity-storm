@@ -1,4 +1,4 @@
-import { fieldOf, type AppEntityView } from "@realentity/storm-shared";
+import { fieldOf, titleFromAcronym, type AppEntityView } from "@realentity/storm-shared";
 import { IconTrash } from "@tabler/icons-react";
 import { useState, type ReactNode } from "react";
 import { useNavigate, useParams } from "react-router-dom";
@@ -43,6 +43,8 @@ export function AppEntityPage() {
   const title = fieldOf(row, page.title);
   const shownTitle = title === undefined || title === null || title === "" ? row.key : asText(title);
   const listUrl = `/a/${appId}/${encodeURIComponent(type)}`;
+  // M74-T4b2: a state as people read it; moves send its acronym.
+  const stateTitle = (state: string) => page.stages?.titles[state] ?? titleFromAcronym(state);
 
   const save = async (values: Record<string, unknown>, done = "Saved") => {
     if (Object.keys(values).length === 0) return void toast.info("Nothing changed");
@@ -98,13 +100,13 @@ export function AppEntityPage() {
             <div className="card" data-testid="entity-stage">
               <div className="card-body d-flex flex-wrap align-items-center gap-2">
                 <span className="text-secondary">{page.stages.label}</span>
-                <span className="badge bg-blue-lt fs-4" data-testid="stage-value">
-                  {stage.value}
+                <span className="badge bg-blue-lt fs-4" data-testid="stage-value" data-state={stage.value ?? undefined}>
+                  {stage.value === null ? "" : stateTitle(stage.value)}
                 </span>
                 {stage.moves.length > 0 && <span className="text-secondary ms-2">Move to</span>}
                 {stage.moves.map((to) => (
-                  <button key={to} type="button" className="btn btn-sm" disabled={action.busy} onClick={() => void move(to)} data-testid="stage-move">
-                    {to}
+                  <button key={to} type="button" className="btn btn-sm" disabled={action.busy} onClick={() => void move(to)} data-testid="stage-move" data-state={to}>
+                    {stateTitle(to)}
                   </button>
                 ))}
               </div>
@@ -193,7 +195,7 @@ export function AppEntityPage() {
                   page.stages?.states
                     .filter((s) => stage.dates[s])
                     .map((s) => (
-                      <Field key={s} label={s}>
+                      <Field key={s} label={stateTitle(s)}>
                         {formatDateTime(stage.dates[s])}
                       </Field>
                     ))}
@@ -207,7 +209,7 @@ export function AppEntityPage() {
       </div>
       {deleting && (
         <Modal
-          title={`Delete this ${type}?`}
+          title={`Delete this ${page.typeTitle}?`}
           onClose={() => setDeleting(false)}
           footer={
             <>

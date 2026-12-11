@@ -19,7 +19,7 @@ export class ExampleLookups {
       if (documents.length === 0) return `${id}: (doesn't read)`;
       const app = readAppSource(documents[0].source);
       const pipelines = documents.slice(1).map((d) => String(d.key));
-      return `${id}: ${app.name}${app.description ? `: ${app.description}` : ""} (types: ${Object.keys(app.types).join(", ")}; pipelines: ${pipelines.join(", ") || "none"})`;
+      return `${id}: ${app.title}${app.description ? `: ${app.description}` : ""} (types: ${Object.keys(app.types).join(", ")}; pipelines: ${pipelines.join(", ") || "none"})`;
     });
     return lines.length > 0 ? lines.join("\n") : "No examples here.";
   }

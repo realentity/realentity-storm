@@ -1,5 +1,6 @@
 import {
   ACCOUNT_STEPS,
+  appAcronym,
   type AppDefinition,
   type AppUse,
   addedByHand,
@@ -103,8 +104,9 @@ export class PipelineCompiler {
     };
     const privateHosts: string[] = [];
     const ownHosts: string[] = [];
-    const app = definition.app && context.app?.name === definition.app ? context.app : undefined;
-    if (definition.app && !app) errors.push({ path: "app", message: `there is no App named "${definition.app}"` });
+    // M74-T2c1: by its acronym.
+    const app = definition.app && context.app && appAcronym(context.app) === definition.app ? context.app : undefined;
+    if (definition.app && !app) errors.push({ path: "app", message: `there is no App "${definition.app}" (by its acronym)` });
     checkAppTrigger(definition.trigger, app, Boolean(definition.app), errors);
 
     definition.steps.forEach((step, index) => {
@@ -297,7 +299,7 @@ export class PipelineCompiler {
     if (typeof typeName !== "string") return {};
     const at = `${path}.with`;
     if (!inApp) {
-      errors.push({ path: `${at}.type`, message: "entity types belong to an App: say which with `app:` at the top of the pipeline" });
+      errors.push({ path: `${at}.type`, message: "data types belong to an App: say which with `app:` at the top of the pipeline" });
       return {};
     }
     if (!scope.app) return {}; // the missing App is already said
@@ -310,7 +312,7 @@ export class PipelineCompiler {
       const listed = uses.length ? "; uses: " + uses.join(", ") : "";
       errors.push({
         path: `${at}.type`,
-        message: `"${scope.app.name}" has no type "${typeName}" (types: ${Object.keys(scope.app.types).join(", ")}${listed})`,
+        message: `"${scope.app.title}" has no type "${typeName}" (types: ${Object.keys(scope.app.types).join(", ")}${listed})`,
       });
       return {};
     }
@@ -363,7 +365,7 @@ export class PipelineCompiler {
       if (step.with.collection !== undefined)
         errors.push({ path: `${at}.collection`, message: "saves into a type or a collection, not both" });
       if (step.with.key !== undefined)
-        errors.push({ path: `${at}.key`, message: `${typeName}'s key (${type.key}) identifies its entities` });
+        errors.push({ path: `${at}.key`, message: `${typeName}'s key (${type.key}) identifies its data items` });
       if (Array.isArray(step.with.fields)) step.with.fields.forEach((field, i) => fieldIssue(field, `${at}.fields[${i}]`));
       const items = typeof step.with.items === "string" ? WHOLE_REFERENCE.exec(step.with.items)?.[1]?.trim() : undefined;
       const resolved = items ? this.resolve(items, scope, known) : undefined;
@@ -418,7 +420,7 @@ export class PipelineCompiler {
     const at = `${scope.path}.with.${field}`;
     const whole = WHOLE_REFERENCE.exec(value)?.[1]?.trim();
     const why =
-      "a check's address is written in the pipeline, or is exactly a field of mine of an App entity (a Monitor's url you " +
+      "a check's address is written in the pipeline, or is exactly a field of mine of an App's data item (a Monitor's url you " +
       "typed: {{item.url}} over data.read's items, or {{trigger.item.url}}), never from emails, pages or other steps";
     if (!whole) {
       if (referencesIn(value).length > 0) errors.push({ path: at, message: why });
@@ -476,7 +478,7 @@ export class PipelineCompiler {
     if (!type) {
       errors.push({
         path: `${at}.type`,
-        message: `"${scope.app.name}" has no type "${typeName}" (types: ${Object.keys(scope.app.types).join(", ")})`,
+        message: `"${scope.app.title}" has no type "${typeName}" (types: ${Object.keys(scope.app.types).join(", ")})`,
       });
       return;
     }
@@ -657,7 +659,7 @@ function checkUseRead(
   const at = `${path}.with`;
   if (step.type !== "data.read") {
     const where = step.type === "data.dedupe" ? `${at}.againstType` : `${at}.type`;
-    errors.push({ path: where, message: `${typeName} is ${use.from.app}'s ${use.from.type} (uses:): this App only reads it, with data.read` });
+    errors.push({ path: where, message: `${typeName} is ${use.from.app} › ${use.from.type} (uses:): this App only reads it, with data.read` });
     return {};
   }
   const declared = (field: unknown, where: string, extra: string[] = []) => {
@@ -706,7 +708,7 @@ function checkAppTrigger(trigger: Trigger, app: AppDefinition | undefined, inApp
   if (!type) {
     errors.push({
       path: "trigger.type",
-      message: `"${app.name}" has no type "${trigger.type}" (types: ${Object.keys(app.types).join(", ")})`,
+      message: `"${app.title}" has no type "${trigger.type}" (types: ${Object.keys(app.types).join(", ")})`,
     });
     return;
   }

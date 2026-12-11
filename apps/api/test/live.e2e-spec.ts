@@ -1,5 +1,5 @@
 import { createPrismaConnection, type PrismaConnection } from "@realentity/storm-db";
-import { type LiveView, type RunDetailView } from "@realentity/storm-shared";
+import { acronymFromTitle, type LiveView, type RunDetailView } from "@realentity/storm-shared";
 import { TestEnvironment } from "@realentity/storm-testing";
 import { mkdtemp, mkdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -28,10 +28,10 @@ describe("live view and takeover", () => {
     agent = await api.signedIn();
     db = createPrismaConnection();
     userId = (await db.client.user.findUniqueOrThrow({ where: { email: TestEnvironment.ADMIN_EMAIL } })).userId;
-    const pipeline = await db.client.pipeline.create({ data: { userId, name: "Account" } });
+    const pipeline = await db.client.pipeline.create({ data: { userId, name: "Account", acronym: acronymFromTitle("Account")! } });
     versionId = (
       await db.client.pipelineVersion.create({
-        data: { pipelineId: pipeline.pipelineId, version: 1, definition: { name: "Account", steps: [] }, policy: {}, savedAt: new Date() },
+        data: { pipelineId: pipeline.pipelineId, version: 1, definition: { title: "Account", steps: [] }, policy: {}, savedAt: new Date() },
       })
     ).pipelineVersionId;
   });
@@ -81,14 +81,14 @@ describe("live view and takeover", () => {
   });
 
   it("says whether a browser window is on the display: a headed step, or waiting for the user; else the latest screenshot", async () => {
-    const pipeline = await db.client.pipeline.create({ data: { userId, name: "Watch" } });
+    const pipeline = await db.client.pipeline.create({ data: { userId, name: "Watch", acronym: acronymFromTitle("Watch")! } });
     const steps = [
-      { id: "search", type: "browser.extract", with: { recipes: ["jobs.bg/search"] } },
+      { id: "search", type: "browser.extract", with: { recipes: ["jobs_bg_search"] } },
       { id: "look", type: "browser.open", with: { url: "https://jobs.bg/", headed: true } },
       { id: "quiet", type: "browser.open", with: { url: "https://jobs.bg/" } },
     ];
     const version = await db.client.pipelineVersion.create({
-      data: { pipelineId: pipeline.pipelineId, version: 1, definition: { name: "Watch", steps }, policy: {}, savedAt: new Date() },
+      data: { pipelineId: pipeline.pipelineId, version: 1, definition: { title: "Watch", steps }, policy: {}, savedAt: new Date() },
     });
     const { runId } = await db.client.run.create({ data: { userId, pipelineVersionId: version.pipelineVersionId, trigger: "manual", status: "RUNNING", headed: true } });
     const step = (stepKey: string, type: string) => db.client.step.create({ data: { runId, stepKey, type, status: "RUNNING", startedAt: new Date() } });

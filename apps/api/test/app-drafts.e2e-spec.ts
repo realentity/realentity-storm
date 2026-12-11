@@ -1,5 +1,5 @@
 import { createPrismaConnection, lockAppAlone, type PrismaConnection } from "@realentity/storm-db";
-import { type AppDraftConflictView, type AppSaveRefusal, type AppDraftSummaryView, type AppDraftView, type BuilderChatView } from "@realentity/storm-shared";
+import { acronymFromTitle, type AppDraftConflictView, type AppSaveRefusal, type AppDraftSummaryView, type AppDraftView, type BuilderChatView } from "@realentity/storm-shared";
 import { TestEnvironment } from "@realentity/storm-testing";
 import { ConflictException } from "@nestjs/common";
 import { readFileSync } from "node:fs";
@@ -8,37 +8,46 @@ import type request from "supertest";
 import { PrismaService } from "../src/database/prisma.service";
 import { PipelinesService } from "../src/pipelines/pipelines.service";
 import { holding, waiting } from "./support/holding";
-import { callTools, planFor, say, ScriptedChat, statePlan } from "./support/scripted-chat";
+import { callTools, createAppWith, planFor, say, ScriptedChat, statePlan, toolResults } from "./support/scripted-chat";
 import { createTestApp, type TestApp } from "./support/test-app";
+import { saveRow } from "./support/type-ids";
 
 const MIGRATION = join(__dirname, "../../../packages/db/prisma/migrations/20270607000000_app_drafts/migration.sql");
 const BY_ID = join(__dirname, "../../../packages/db/prisma/migrations/20270613000000_app_drafts_by_id/migration.sql");
 
 const BOOK = {
   key: "url",
-  title: "title",
+  titleField: "title",
   fields: {
     url: { type: "url", required: true },
     title: { type: "text", required: true },
     author: { type: "text" },
   },
 };
-const READING = { name: "Reading list", icon: "book", types: { Book: BOOK } };
+const READING = { title: "Reading list", icon: "book", types: { book: BOOK } };
 /** The App with one field more. */
-const withField = (field: string, app = READING) => ({ ...app, types: { Book: { ...app.types.Book, fields: { ...app.types.Book.fields, [field]: { type: "text" } } } } });
+const withField = (field: string, app = READING) => ({ ...app, types: { book: { ...app.types.book, fields: { ...app.types.book.fields, [field]: { type: "text" } } } } });
 const COLLECT = {
-  name: "Book feed",
-  app: "Reading list",
+  title: "Book feed",
+  app: "reading_list",
   policy: { allowedDomains: ["books.example.org"] },
   steps: [
     { id: "feed", type: "http.fetch", with: { url: "https://books.example.org/new.atom" } },
-    { id: "save", type: "data.save", with: { items: "{{feed.items}}", type: "Book" } },
+    { id: "save", type: "data.save", with: { items: "{{feed.items}}", type: "book" } },
   ],
 };
-const proposeApp = (app: unknown, pipelines: unknown[], summary = "A reading list", changes: string | null = null) =>
-  callTools({ name: "propose_app", input: { summary, changes, app, pipelines } });
-/** M72-T10: the App "Reading list" written again (its name maybe changed). */
-const changeApp = (app: unknown, pipelines: unknown[], summary?: string) => proposeApp(app, pipelines, summary, "Reading list");
+/** M74-T7a: a new App and its pipelines, written with the part tools in one call. */
+const proposeApp = (app: unknown, pipelines: unknown[], summary = "A reading list") => createAppWith(app, pipelines, summary);
+/**
+ * M72-T10: the App "Reading list" written again (its name maybe changed), with pipelines of it that are there written
+ * again too: M74-T7a: each a part of its own, in one call, the pipelines first, then the App. M74-T7b: each by its
+ * acronym.
+ */
+const changeApp = <P extends { title: string }>(app: unknown, pipelines: P[], summary = "A reading list") =>
+  callTools(
+    ...pipelines.map((part) => ({ name: "create_part", input: { summary, kind: "pipeline", changes: acronymFromTitle(part.title), part } })),
+    { name: "create_part", input: { summary, kind: "app", changes: "reading_list", part: app } },
+  );
 
 // M72-T2: an App's draft, stored: one per App, every change a version, Save applies it whole
 describe("App drafts (M72-T2)", () => {
@@ -79,7 +88,7 @@ describe("App drafts (M72-T2)", () => {
   /** A new chat whose brief was agreed: it may propose. */
   const briefedChat = async () => {
     const chat = await newChat();
-    llm.first(...statePlan(planFor({ name: "Reading list", types: ["Book"] }, "Book feed", "By author")));
+    llm.first(...statePlan(planFor({ name: "Reading list", types: ["book"] }, "Book feed", "By author")));
     await send(chat.chatId, "I have an idea.");
     return chat;
   };
@@ -92,19 +101,20 @@ describe("App drafts (M72-T2)", () => {
     return (await db.client.app.findFirstOrThrow({ where: { userId, name: "Reading list" } })).appId;
   };
 
-  // M72-T10 (references by id): the App is saved ahead of its pipelines; what they name of each other is bound among them
+  // M72-T10 (references by id): the App is saved ahead of its pipelines; what they name of each other is bound among them.
+  // M74-T2c2: by their acronyms.
   it("Save all binds the App's buttons and its pipelines' triggers to the pipelines it saves, by id", async () => {
-    const withButton = { ...READING, pages: [{ list: "Book", actions: [{ label: "Fetch", run: "Book feed" }] }] };
-    const after = { name: "After the feed", app: "Reading list", trigger: { on: "run.finished", pipeline: "Book feed" }, steps: [{ id: "read", type: "data.read", with: { type: "Book" } }] };
+    const withButton = { ...READING, pages: [{ list: "book", actions: [{ label: "Fetch", run: "book_feed" }] }] };
+    const after = { title: "After the feed", app: "reading_list", trigger: { on: "run.finished", pipeline: "book_feed" }, steps: [{ id: "read", type: "data.read", with: { type: "book" } }] };
     llm.answer(proposeApp(withButton, [after, COLLECT]), say("Here it is."));
     const chat = await send((await briefedChat()).chatId, "Keep my books.");
     await saveApp(chat).expect(201);
     const app = await db.client.app.findFirstOrThrow({ where: { userId, name: "Reading list" } });
     const feed = await db.client.pipeline.findFirstOrThrow({ where: { name: "Book feed" } });
-    expect((await db.client.appVersion.findUniqueOrThrow({ where: { appVersionId: app.currentVersionId! } })).refs).toEqual({ pipelines: { "Book feed": feed.pipelineId } });
+    expect((await db.client.appVersion.findUniqueOrThrow({ where: { appVersionId: app.currentVersionId! } })).refs).toEqual({ pipelines: { book_feed: feed.pipelineId } });
     const follower = await db.client.pipeline.findFirstOrThrow({ where: { name: "After the feed" } });
     const version = await db.client.pipelineVersion.findUniqueOrThrow({ where: { pipelineVersionId: follower.currentVersionId! } });
-    expect((version.definition as { refs?: { pipelines: Record<string, string> } }).refs?.pipelines).toEqual({ "Book feed": feed.pipelineId });
+    expect((version.definition as { refs?: { pipelines: Record<string, string> } }).refs?.pipelines).toEqual({ book_feed: feed.pipelineId });
   });
 
   it("saved from the chat or the Apps page, it has a save's 10 minutes: the first transaction's limit counts (M72-T7)", async () => {
@@ -208,9 +218,9 @@ describe("App drafts (M72-T2)", () => {
 
     // M72-T7e: the field added meanwhile goes, but not once it has data.
     const key = "https://books.example.org/1";
-    await db.client.dataEntity.create({ data: { appId, type: "Book", key, value: { url: key, title: "T", isbn: "1" } } });
+    await saveRow(db.client, appId, "book", { key, value: { url: key, title: "T", isbn: "1" } });
     const isbn = (await saveApp(proposed, { overChanges: true }).expect(409)).body as AppSaveRefusal;
-    expect(isbn.errors).toEqual([{ path: "Book.isbn", message: "can't be removed: 1 item has a value" }]);
+    expect(isbn.errors).toEqual([{ path: "book.isbn", message: "can't be removed: 1 item has a value" }]);
     expect(await drafts()).toHaveLength(1);
     await db.client.dataEntity.deleteMany({ where: { appId } });
     await saveApp(proposed, { overChanges: true }).expect(201);
@@ -226,9 +236,9 @@ describe("App drafts (M72-T2)", () => {
     const [open] = await drafts();
 
     // Refused: an App that doesn't hold, and one under another name (a new App's draft is found by its name).
-    const broken = await agent.post(`/api/app-drafts/${open.draftId}/versions`).send({ source: "name: Reading list\ntypes: {}\n" }).expect(400);
+    const broken = await agent.post(`/api/app-drafts/${open.draftId}/versions`).send({ source: "title: Reading list\ntypes: {}\n" }).expect(400);
     expect((broken.body as { message: string }).message).toBe("The App doesn't hold together");
-    const renamed = await agent.post(`/api/app-drafts/${open.draftId}/versions`).send({ source: JSON.stringify({ ...READING, name: "Books" }) }).expect(400);
+    const renamed = await agent.post(`/api/app-drafts/${open.draftId}/versions`).send({ source: JSON.stringify({ ...READING, title: "Books" }) }).expect(400);
     expect((renamed.body as { message: string }).message).toContain(`A draft keeps its App's name ("Reading list")`);
 
     const byHand = (await agent.post(`/api/app-drafts/${open.draftId}/versions`).send({ source: JSON.stringify(withField("isbn")) }).expect(201)).body as AppDraftView;
@@ -273,16 +283,24 @@ describe("App drafts (M72-T2)", () => {
   });
 
   it("a field renamed with the pipeline that uses it: saved together, though the saved pipeline alone would break", async () => {
-    const list = { name: "By author", app: "Reading list", steps: [{ id: "books", type: "data.read", with: { type: "Book", sort: "author" } }] };
+    const list = { title: "By author", app: "reading_list", steps: [{ id: "books", type: "data.read", with: { type: "book", sort: "author" } }] };
     llm.answer(proposeApp(READING, [list]), say("Here it is."));
     await saveApp(await send((await briefedChat()).chatId, "List my books.")).expect(201);
     const { appId } = await db.client.app.findFirstOrThrow({ where: { userId, name: "Reading list" } });
 
-    const { author, ...fields } = BOOK.fields;
-    const renamed = { ...READING, types: { Book: { ...BOOK, fields: { ...fields, writer: author } } } };
+    // M74-T7a: with the part tools, in steps that each hold: the new field, the pipeline moved to it, the old one taken out.
+    const edit = (part: string, edits: object[]) => ({ name: "edit_part", input: { summary: "The writer", part, edits } });
     llm.reset();
-    llm.answer(changeApp(renamed, [{ ...list, steps: [{ ...list.steps[0], with: { type: "Book", sort: "writer" } }] }]), say("Renamed."));
+    llm.answer(
+      callTools(
+        edit("reading_list", [{ op: "add", at: "types.book.fields.writer", value: BOOK.fields.author }]),
+        edit("by_author", [{ op: "set", at: "steps.books.with.sort", value: "writer" }]),
+        edit("reading_list", [{ op: "remove", at: "types.book.fields.author" }]),
+      ),
+      say("Renamed."),
+    );
     const changed = await send((await newChat({ appId })).chatId, "Call the author the writer.");
+    expect(toolResults(llm.requests[1]).map((r) => r.is_error ?? false)).toEqual([false, false, false]);
     expect(changed.messages.at(-1)!.appProposal).not.toBeNull();
     const saved = await saveApp(changed);
     expect({ status: saved.status, message: (saved.body as { message?: string }).message }).toEqual({ status: 201, message: undefined });
@@ -312,7 +330,7 @@ describe("App drafts (M72-T2)", () => {
 
   // M72-T6: the comparison didn't see these: the App's change was skipped, and the draft was saved without it.
   it("a change of a type's moves alone is saved, and one of its mine alone is checked: refused when a pipeline writes it", async () => {
-    const staged = (moves: object[]) => ({ ...READING, types: { Book: { ...BOOK, stages: { field: "status", initial: "new", states: ["new", "read"], moves } } } });
+    const staged = (moves: object[]) => ({ ...READING, types: { book: { ...BOOK, stages: { field: "status", initial: "new", states: ["new", "read"], moves } } } });
     const moves = [{ from: "new", to: ["read"] }];
     llm.answer(proposeApp(staged(moves), [COLLECT]), say("Here it is."));
     await saveApp(await send((await briefedChat()).chatId, "Keep my books.")).expect(201);
@@ -324,16 +342,16 @@ describe("App drafts (M72-T2)", () => {
     const changed = await send((await newChat({ appId })).chatId, "Let me move a book back.");
     await saveApp(changed).expect(201);
     const version = await db.client.appVersion.findFirstOrThrow({ where: { appId }, orderBy: { version: "desc" } });
-    expect(version).toMatchObject({ version: 2, changeSummary: "Book moves between stages changed" });
-    expect(changed.messages.at(-1)!.appProposal!.app.changes).toEqual(["Book moves between stages changed"]);
+    expect(version).toMatchObject({ version: 2, changeSummary: "book moves between stages changed" });
+    expect(changed.messages.at(-1)!.appProposal!.app.changes).toEqual(["book moves between stages changed"]);
 
     // Its feed, deleted while the change is made and saved again after, writes what is now mine.
     llm.reset();
     const feed = await db.client.pipeline.findFirstOrThrow({ where: { userId, name: "Book feed" } });
     await agent.delete(`/api/pipelines/${feed.pipelineId}`).expect(204);
-    llm.answer(changeApp({ ...back, types: { Book: { ...back.types.Book, mine: true } } }, []), say("Only you add books."));
+    llm.answer(changeApp({ ...back, types: { book: { ...back.types.book, mine: true } } }, []), say("Only you add books."));
     const mine = await send((await newChat({ appId })).chatId, "Only I add books.");
-    expect(mine.messages.at(-1)!.appProposal!.app.changes).toEqual(["Book mine: false → true"]);
+    expect(mine.messages.at(-1)!.appProposal!.app.changes).toEqual(["book mine: false → true"]);
     await agent.post("/api/pipelines").send({ source: JSON.stringify(COLLECT) }).expect(201);
     expect(((await saveApp(mine).expect(409)).body as { message: string }).message).toContain('It would break "Book feed"');
     expect(await db.client.appVersion.count({ where: { appId } })).toBe(2);
@@ -343,11 +361,11 @@ describe("App drafts (M72-T2)", () => {
   // M72-T7e
   describe("a change the saved data doesn't allow", () => {
     const { author: _author, ...fields } = BOOK.fields;
-    const noAuthor = { ...READING, types: { Book: { ...BOOK, fields } } };
-    const issue = { path: "Book.author", message: "can't be removed: 1 item has a value" };
-    const book = (appId: string) => {
+    const noAuthor = { ...READING, types: { book: { ...BOOK, fields } } };
+    const issue = { path: "book.author", message: "can't be removed: 1 item has a value" };
+    const book = async (appId: string) => {
       const key = "https://books.example.org/1";
-      return db.client.dataEntity.create({ data: { appId, type: "Book", key, value: { url: key, title: "T", author: "A" } } });
+      return saveRow(db.client, appId, "book", { key, value: { url: key, title: "T", author: "A" } });
     };
 
     it("is an error of its check, sent back to the builder; Save all refuses it the same, whatever is agreed to, and nothing changes", async () => {
@@ -414,28 +432,29 @@ describe("App drafts (M72-T2)", () => {
     expect((await drafts()).map((d) => d.status)).toEqual(["open"]);
   });
 
-  it("never replaces another App's pipeline of the same name: refused, nothing saved", async () => {
-    await agent.post("/api/apps").send({ source: JSON.stringify({ ...READING, name: "Other list" }) }).expect(201);
-    await agent.post("/api/pipelines").send({ source: JSON.stringify({ ...COLLECT, app: "Other list" }) }).expect(201);
+  // M74-T2c1: titles may repeat; what is replaced is decided by id only.
+  it("never replaces another App's pipeline of the same title: this App's is a new one beside it", async () => {
+    await agent.post("/api/apps").send({ source: JSON.stringify({ ...READING, title: "Other list" }) }).expect(201);
+    const theirs = (await agent.post("/api/pipelines").send({ source: JSON.stringify({ ...COLLECT, app: "other_list" }) }).expect(201)).body as { pipelineId: string };
     llm.answer(proposeApp(READING, [COLLECT]), say("Here it is."));
     const proposed = await send((await briefedChat()).chatId, "Keep my books.");
-    const refused = await saveApp(proposed);
-    expect({ status: refused.status, message: (refused.body as { message?: string }).message }).toEqual({
-      status: 409,
-      message: expect.stringContaining('"Book feed" is another pipeline, in "Other list"') as unknown,
-    });
-    expect(await db.client.app.count()).toBe(1);
-    expect(await db.client.pipelineVersion.count()).toBe(1);
-    expect(await drafts()).toHaveLength(1);
+    await saveApp(proposed).expect(201);
+    const pipelines = await db.client.pipeline.findMany({ where: { userId }, include: { versions: true, app: true }, orderBy: { dateCreated: "asc" } });
+    expect(pipelines.map((p) => [p.name, p.app?.name, p.versions.length])).toEqual([
+      ["Book feed", "Other list", 1],
+      ["Book feed", "Reading list", 1],
+    ]);
+    expect(pipelines[0].pipelineId).toBe(theirs.pipelineId);
+    expect(await db.client.app.count()).toBe(2);
   });
 
   it("a pipeline of the App outside the draft that it would break: refused, nothing saved", async () => {
     const appId = await savedApp();
     const { author, ...fields } = BOOK.fields;
-    llm.answer(changeApp({ ...READING, types: { Book: { ...BOOK, fields: { ...fields, writer: author } } } }, [{ ...COLLECT, description: "New books" }]), say("Renamed."));
+    llm.answer(changeApp({ ...READING, types: { book: { ...BOOK, fields: { ...fields, writer: author } } } }, [{ ...COLLECT, description: "New books" }]), say("Renamed."));
     const changed = await send((await newChat({ appId })).chatId, "Call the author the writer.");
     // Saved by hand since, and it uses the field.
-    const list = { name: "By author", app: "Reading list", steps: [{ id: "books", type: "data.read", with: { type: "Book", sort: "author" } }] };
+    const list = { title: "By author", app: "reading_list", steps: [{ id: "books", type: "data.read", with: { type: "book", sort: "author" } }] };
     await agent.post("/api/pipelines").send({ source: JSON.stringify(list) }).expect(201);
     const refused = await saveApp(changed).expect(409);
     expect((refused.body as { message: string }).message).toContain('It would break "By author"');
@@ -446,7 +465,7 @@ describe("App drafts (M72-T2)", () => {
 
   describe("an App renamed while its draft is open", () => {
     const rename = (appId: string, app: object = READING) =>
-      agent.put(`/api/apps/${appId}`).send({ source: JSON.stringify({ ...app, name: "My books" }) }).expect(200);
+      agent.put(`/api/apps/${appId}`).send({ source: JSON.stringify({ ...app, title: "My books" }) }).expect(200);
     const apps = async () => (await db.client.app.findMany({ where: { userId } })).map((a) => [a.appId, a.name]);
     const outcome = (response: { status: number; body: unknown }) => ({ status: response.status, message: (response.body as { message?: string }).message });
 
@@ -466,7 +485,7 @@ describe("App drafts (M72-T2)", () => {
 
     it("saved from the Apps page with a pipeline changed: still that App's pipeline; one the draft didn't change gets no version", async () => {
       const appId = await savedApp();
-      const other = { ...COLLECT, name: "Book feed 2" };
+      const other = { ...COLLECT, title: "Book feed 2" };
       await agent.post("/api/pipelines").send({ source: JSON.stringify(other) }).expect(201);
       llm.answer(changeApp(withField("year"), [{ ...COLLECT, description: "New books" }, other]), say("Added."));
       await send((await newChat({ appId })).chatId, "Add the year.");
@@ -478,7 +497,8 @@ describe("App drafts (M72-T2)", () => {
       const versions = await db.client.pipelineVersion.findMany({ include: { pipeline: true }, orderBy: { version: "asc" } });
       expect(versions.map((v) => [v.pipeline.name, v.version]).sort()).toEqual([["Book feed 2", 1], ["Book feed", 1], ["Book feed", 2]]);
       const latest = versions.find((v) => v.pipeline.name === "Book feed" && v.version === 2)!;
-      expect(latest.definition).toMatchObject({ app: "My books", refs: { appId } });
+      // M74-T2c1: by the App's acronym, which its rename doesn't change.
+      expect(latest.definition).toMatchObject({ app: "reading_list", refs: { appId } });
     });
 
     it("changed besides its name: Save asks about that only, and saving over it keeps the new name", async () => {
@@ -506,7 +526,7 @@ describe("App drafts (M72-T2)", () => {
       const [open] = await drafts();
       const versions = `/api/app-drafts/${open.draftId}/versions`;
       await agent.post(versions).send({ source: JSON.stringify(withField("isbn")) }).expect(400);
-      await agent.post(versions).send({ source: JSON.stringify({ ...withField("isbn"), name: "My books" }) }).expect(201);
+      await agent.post(versions).send({ source: JSON.stringify({ ...withField("isbn"), title: "My books" }) }).expect(201);
     });
   });
 
@@ -521,13 +541,18 @@ describe("App drafts (M72-T2)", () => {
     const later = await newChat({ appId });
     llm.answer(changeApp(withField("pages"), [{ ...COLLECT, description: "New books" }], "The pages"), say("Added."));
     await send(later.chatId, "Add the pages.");
-    llm.answer(proposeApp({ ...READING, name: "Films", types: { Film: BOOK } }, [], "Films"), say("Here."));
+    llm.answer(proposeApp({ ...READING, title: "Films", types: { film: BOOK } }, [], "Films"), say("Here."));
     const films = await send((await briefedChat()).chatId, "And my films.");
 
     // As it was before drafts: the proposals on the messages only.
     await db.client.builderChat.updateMany({ data: { appDraftId: null } });
     await db.client.appDraft.deleteMany();
     await db.client.$executeRawUnsafe(`DROP INDEX "AppDrafts_appId_open_key"`);
+    // Their pipelines as proposals had them then: under "name" (M74-T2c1 made it "title").
+    await db.client.$executeRawUnsafe(`
+      UPDATE "BuilderMessages" SET proposal = jsonb_set(proposal, '{pipelines}',
+        (SELECT jsonb_agg((p - 'title') || jsonb_build_object('name', p->'title')) FROM jsonb_array_elements(proposal->'pipelines') p))
+      WHERE proposal->>'kind' = 'app' AND jsonb_array_length(proposal->'pipelines') > 0`);
     const sql = readFileSync(MIGRATION, "utf8").replace(/^--.*$/gm, "");
     const from = sql.indexOf('CREATE UNIQUE INDEX "AppDrafts_appId_open_key"');
     for (const statement of sql.slice(from).split(/;\s*\n/).filter((s) => s.trim())) await db.client.$executeRawUnsafe(statement);
