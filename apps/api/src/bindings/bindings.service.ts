@@ -191,13 +191,13 @@ export class BindingsService {
     });
   }
 
-  /** The user's credentials a slot may take: not Storm's own (a site's browser session). */
+  /** The user's credentials a slot may take: not Storm's own, a site's browser session (`session.<host>`, the worker's `sessionName`). */
   private mine(userId: string) {
     return credentialResources.list(
       this.prisma.client,
       { userId },
       {
-        where: { name: { not: { startsWith: "session:" } } },
+        where: { name: { not: { startsWith: "session." } } },
         select: { credentialId: true, name: true, kind: true, allowedHosts: true },
         orderBy: { name: "asc" },
       },
