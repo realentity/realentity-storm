@@ -144,12 +144,12 @@ export async function topicCards(
   const cards = new Map<string, TopicCard>();
   for (const topic of topics) {
     const [facts, wrong] = await Promise.all([
-      prisma.topicFact.findMany({
-        where: { userId, topicId: topic.topicId, status: { in: ["CURRENT", "DISPUTED"] } },
+      topicResources.facts.list(prisma, { userId }, {
+        where: { topicId: topic.topicId, status: { in: ["CURRENT", "DISPUTED"] } },
         orderBy: [{ about: "asc" }, { sourceDate: "desc" }],
         take: FACTS,
       }),
-      prisma.topicFact.findMany({ where: { userId, topicId: topic.topicId, status: "WRONG" }, orderBy: { dateUpdated: "desc" }, take: WRONG }),
+      topicResources.facts.list(prisma, { userId }, { where: { topicId: topic.topicId, status: "WRONG" }, orderBy: { dateUpdated: "desc" }, take: WRONG }),
     ]);
     cards.set(topic.topicId, { ...topic, facts, wrong });
   }

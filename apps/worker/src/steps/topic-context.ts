@@ -70,8 +70,8 @@ export async function topicMemory(
     budget -= description.length;
     return description;
   });
-  const facts = await prisma.topicFact.findMany({
-    where: { userId, topicId: { in: topics.map((t) => t.topicId) }, status: "CURRENT" },
+  const facts = await topicResources.facts.list(prisma, { userId }, {
+    where: { topicId: { in: topics.map((t) => t.topicId) }, status: "CURRENT" },
     orderBy: [{ sourceDate: "desc" }, { topicFactId: "asc" }],
   });
   const email = emailVector(message, options);
@@ -243,7 +243,7 @@ async function closestPassages(
   const named = (rows: FoundPassageRow[]) => rows.map((r) => ({ ...r, topic: name.get(r.topicId) ?? "" }));
   const model = options.embeddings?.model;
   if (options.embeddings && model) {
-    const embedded = await prisma.topicPassage.count({ where: { userId, topicId: { in: ids }, embeddingModel: model } });
+    const embedded = await topicResources.passages.count(prisma, owner, { topicId: { in: ids }, embeddingModel: model });
     const made = embedded > 0 ? await email() : null;
     if (made) {
       try {

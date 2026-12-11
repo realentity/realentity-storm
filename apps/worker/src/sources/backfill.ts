@@ -285,7 +285,7 @@ export class TopicBackfills {
 
   /** A topic's documents, from its index (the passages joined again): no call to GitHub. */
   private async documents(backfill: TopicBackfill) {
-    const passages = await this.prisma.topicPassage.findMany({
+    const passages = await topicResources.passages.list(this.prisma, { userId: backfill.userId }, {
       where: { topicId: backfill.topicId, source: { kind: "GITHUB" } },
       include: { source: true },
       orderBy: [{ topicSourceId: "asc" }, { path: "asc" }, { ordinal: "asc" }],

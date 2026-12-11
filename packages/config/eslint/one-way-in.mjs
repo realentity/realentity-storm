@@ -31,6 +31,8 @@ export const RESOURCE_TABLES = [
   "dataPoint",
   "topic",
   "topicSource",
+  "topicFact",
+  "topicPassage",
   "recipe",
   "recipeVersion",
   "document",

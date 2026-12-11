@@ -224,6 +224,54 @@ describe("drive.changes and topic.index", () => {
     expect(await passages()).toEqual([]);
   });
 
+  // M74-T9e
+  it("the index of a folder is the user's own passages of it: another user's are never read, replaced or removed", async () => {
+    const other = await db.client.user.create({ data: { email: `other-${Date.now()}@storm.test` } });
+    try {
+      const plant = (owner: string, path: string, documentId: string | null, text: string, topicSourceId = source) =>
+        db.client.topicPassage.create({
+          data: { userId: owner, topicId: orion, topicSourceId, path, documentId, ref: "1", refDate: new Date(), ordinal: 0, text },
+        });
+      const rows = async (owner: string) =>
+        (await db.client.topicPassage.findMany({ where: { topicSourceId: source, userId: owner } })).map((p) => `${p.path}: ${p.text}`).sort();
+      // Before the first read (which removes what is no longer in the folder): another user's, and one of before
+      // documents had ids, at the path of a file that is indexed.
+      await plant(other.userId, "Theirs", "theirs-doc", "theirs, not in the folder");
+      await plant(userId, "Kickoff", null, "from before ids");
+      const kickoff = drive.put({ name: "Kickoff", mimeType: DOC, parents: [folder], content: "# Kickoff\n\nLaunch in March.\n" });
+      await read();
+      expect(await rows(userId)).toEqual(["Kickoff: Launch in March."]);
+      expect(await rows(other.userId)).toEqual(["Theirs: theirs, not in the folder"]);
+
+      // Files outside the folder that only another user's passage, or another source's, says are indexed: no change.
+      const elsewhere = drive.put({ name: "Elsewhere", mimeType: FOLDER });
+      const ghost = drive.put({ name: "ghost.md", parents: [elsewhere], content: "# Ghost\n" });
+      const besides = drive.put({ name: "besides.md", parents: [elsewhere], content: "# Besides\n" });
+      await plant(other.userId, "ghost.md", ghost, "theirs, of a file elsewhere");
+      const repo = await db.client.topicSource.create({ data: { userId, topicId: orion, kind: "GITHUB", location: "acme/orion" } });
+      await plant(userId, "besides.md", besides, "another source's", repo.topicSourceId);
+      expect((await read()).changed.changes).toEqual([]);
+
+      // Kickoff edited, then binned: only the user's passages of it go; another user's at its path and id stay, and so
+      // does the user's of another file at the same path.
+      await plant(other.userId, "Kickoff", kickoff, "theirs, of Kickoff");
+      drive.put({ id: kickoff, name: "Kickoff", content: "# Kickoff\n\nLaunch in April.\n" });
+      await read();
+      expect(await rows(userId)).toEqual(["Kickoff: Launch in April."]);
+      await plant(userId, "Kickoff", "another-doc", "another file named Kickoff");
+      drive.put({ id: kickoff, name: "Kickoff", trashed: true });
+      expect((await read()).changed.changes.map((c) => [c.path, c.status])).toEqual([["Kickoff", "removed"]]);
+      expect(await rows(userId)).toEqual(["Kickoff: another file named Kickoff"]);
+      expect(await rows(other.userId)).toEqual([
+        "Kickoff: theirs, of Kickoff",
+        "Theirs: theirs, not in the folder",
+        "ghost.md: theirs, of a file elsewhere",
+      ]);
+    } finally {
+      await db.client.user.delete({ where: { userId: other.userId } });
+    }
+  });
+
   // M43-I4
   it("Drive not allowed at the sign-in: the source says so, nothing is read, the connection still works", async () => {
     await connect(["openid", "email", CALENDAR_SCOPE]);
