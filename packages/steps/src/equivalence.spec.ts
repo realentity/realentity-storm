@@ -1,5 +1,5 @@
 import { AppDefinitionSchema, readAppPackage, readAppSource, systemAppDefinition, systemAppOfAcronym, type CompiledDefinition } from "@realentity/storm-shared";
-import { examplePipelineFiles, exampleFiles, exampleYaml } from "@realentity/storm-shared/example-files";
+import { examplePipelineFiles, exampleFiles, exampleYaml, testFixture } from "@realentity/storm-shared/example-files";
 import { defaultCatalog } from "./catalog";
 import { PipelineCompiler } from "./compiler";
 import { appDifferences, capabilities, capabilitiesUsed, pipelineDifferences, type AppWithPipelines } from "./equivalence";
@@ -59,7 +59,9 @@ describe("the builder's eval: equivalent to an example (M67)", () => {
   });
 
   it("a pipeline: its wording, order and shaping steps may differ; its trigger, kinds of steps, side effects, slots and limits may not", () => {
-    const replies = standalone("recruiter-replies.yaml");
+    const fixture = compiler.compileText(testFixture("recruiter-replies.yaml"));
+    if (!fixture.ok) throw new Error("recruiter-replies.yaml");
+    const replies = fixture.definition;
     const reworded = structuredClone(replies);
     reworded.title = "Answer recruiters";
     for (const step of reworded.steps) if (typeof step.with.instruction === "string") step.with.instruction = "Write a reply.";

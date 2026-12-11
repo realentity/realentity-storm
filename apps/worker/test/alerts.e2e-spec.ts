@@ -1,5 +1,5 @@
 import { acronymFromTitle } from "@realentity/storm-shared";
-import { exampleYaml } from "@realentity/storm-shared/example-files";
+import { testFixture } from "@realentity/storm-shared/example-files";
 import { createPrismaConnection, type PrismaConnection } from "@realentity/storm-db";
 import { defaultCatalog, PipelineCompiler } from "@realentity/storm-steps";
 import { TestEnvironment } from "@realentity/storm-testing";
@@ -36,9 +36,9 @@ class Sources {
   }
 }
 
-/** A template from /pipelines, its https address pointed at the local stand-in. */
+/** A test fixture (M77-T5), its https address pointed at the local stand-in. */
 const template = (file: string, host: string, port: number) =>
-  exampleYaml(file).replace(`https://${host}/`, `http://${host}:${port}/`);
+  testFixture(file).replace(`https://${host}/`, `http://${host}:${port}/`);
 
 describe("M29: data.map and data.alert", () => {
   let db: PrismaConnection;
@@ -140,7 +140,7 @@ describe("M29: data.map and data.alert", () => {
     });
   });
 
-  it("M29-I2: examples/pipelines/cold-weather.yaml: one email when the next 12 hours go below 10°, one when back over 12°", async () => {
+  it("M29-I2: test-fixtures/cold-weather.yaml: one email when the next 12 hours go below 10°, one when back over 12°", async () => {
     const versionId = await createVersion(db.client, userId, template("cold-weather.yaml", "api.open-meteo.com", sources.port), new PipelineCompiler(defaultCatalog()));
     const run = async () => {
       const runId = await runner.start(versionId, { trigger: "manual" });

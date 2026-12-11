@@ -144,50 +144,9 @@
     "notes": "The Trip list page has no add flag although Trip is mine and setup says trips are added on its page. Bookings list groups by trip with price totals. The briefing only reaches Open-Meteo's geocoding and forecast hosts. The calendar approval is the calendar step's built-in gate (every side effect waits), not a separate gate step."
   },
   {
-    "name": "Cold weather",
-    "file": "pipelines/cold-weather.yaml",
-    "description": "Every hour, on the hour, get the forecast for Sofia for the next 12 hours from Open-Meteo (it's free, no key) and find the lowest temperature and the hour it happens. Email me at me@example.com once when it will drop below 10°, and once more when it's back at 12° or over. While it stays cold, don't send one every hour. The email should give the lowest temperature in the next 12 hours and its hour. As always, the email waits for my approval before it goes out.",
-    "notes": "Only api.open-meteo.com is allowed (policy.allowedDomains); the exact Open-Meteo URL with Sofia's coordinates and the email subject wording are details a person wouldn't spell out."
-  },
-  {
     "name": "Daily digest",
     "file": "system/daily-digest/daily-digest.yaml",
     "description": "Every evening at 7, send me a Telegram digest of the last 24 hours: what ran, what waits for me and what failed."
-  },
-  {
-    "name": "Email follow-ups",
-    "file": "pipelines/email-follow-ups.yaml",
-    "description": "On weekdays at 9:00, look through the emails I sent in the last 30 days and find the ones nobody answered in 5 days, the five waiting longest at a time. Each email gets a nudge proposed only once, even when I reject it: keep the ones proposed in a list of mine. For each, draft a short, friendly nudge of two or three sentences and send it as a reply in the same thread, to the person I wrote to and from the account I sent the original from. Each follow-up waits for my approval. No more than 10 follow-ups a day.",
-    "notes": "email.awaiting remembers nothing (M71): the pipeline keeps the proposed emails in a collection (data.save) and leaves them out with data.dedupe against it. Writing in a thread again is a new email, so it can be nudged again."
-  },
-  {
-    "name": "Interview invites",
-    "file": "pipelines/interview-invite.yaml",
-    "description": "Every 15 minutes, check my inbox for mail from the last two days that invites me to an interview, a call or a meeting about a job or project at a time they name. Mail that just asks when I'm free doesn't count. From each invitation, pick out when it starts, the company, the role and the address or video link. Look at my Google Calendar for what else is on in that hour, and write me short prep notes (who's inviting me, the role, what to prepare and ask, plus any clash). Then propose a calendar event \"Interview: <company> (<role>)\" at that time, with the place and the notes. Each event waits for my approval.",
-    "notes": "Needs an email account and Google Calendar connected. Up to 50 messages per fetch; the event length used for the clash check is 60 minutes; the description also ends with the sender and subject of the email."
-  },
-  {
-    "name": "Live view check",
-    "file": "pipelines/live-view-check.yaml",
-    "description": "A pipeline I start by hand to check that the live browser works: it opens Google's public reCAPTCHA demo page (https://www.google.com/recaptcha/api2/demo) in the visible browser and hands the page over to me. I solve the CAPTCHA in the run's live view, press Submit, and then Continue. It doesn't sign in anywhere.",
-    "notes": "One step only: it opens the page headed with a 60-second timeout; the handover to the person happens because the CAPTCHA is detected, not because of a separate step."
-  },
-  {
-    "name": "Price watch",
-    "file": "pipelines/price-watch.yaml",
-    "description": "Every day at 10:00, read a shop's product list with my recipe shop_hdd (for shop.example; up to 100 products, each with its link, title and price). Remember every product's price by its link, day by day. When any product got cheaper, send me a Telegram message starting with \"Cheaper today:\", one line per product: its title, the old price → the new price, \"lowest so far\" if it is, and its link. If nothing got cheaper, don't do anything.",
-    "notes": "Prices are kept in a history collection named prices. Nothing is sent on a day with nothing cheaper: the message uses the LLM's lines, which are skipped then."
-  },
-  {
-    "name": "Product watch",
-    "file": "pipelines/product-watch.yaml",
-    "description": "Every day at 9:00, check the price of products I chose on their own shop pages, in my size and color. For now, the Fjällräven Skogsö padded jacket at https://www.bergfreunde.eu/fjaellraeven-skogsoe-padded-jacket-casual-jacket/ in size M, color Black. It should only be allowed to reach www.bergfreunde.eu. Remember each product's price. When one got cheaper, send me a Telegram message \"Cheaper today:\" with one line each: title and size/color, old → new price with currency, \"lowest so far\" if so, \"sold out\" if it's out of stock, and the link. If a page can't be read, send me a separate Telegram message saying which.",
-    "notes": "No recipe: it reads the page's product data, falling back to the browser and a cheap model. Prices are kept per product id in a history collection named product_prices."
-  },
-  {
-    "name": "Recruiter replies (M4)",
-    "file": "pipelines/recruiter-replies.yaml",
-    "description": "Every 15 minutes, read my new emails. Keep only those where a recruiter, hiring manager or client writes to me personally about a role, a project, an interview or a contract and expects an answer; skip job alerts, newsletters, notifications and mass mail, and leave any email that belongs to one of my topics to Topic replies, so nothing is answered twice. For each one, draft a short, warm reply as me: if it could fit, show interest and ask for what is missing (rate, remote or on-site, start date, duration) and propose a short call; if it clearly doesn't, decline politely in a sentence or two. I approve every reply before it goes out, as a reply in the same thread. At most 20 replies a day."
   },
   {
     "name": "Topic replies",

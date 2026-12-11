@@ -1,5 +1,5 @@
 import { acronymFromTitle } from "@realentity/storm-shared";
-import { exampleYaml } from "@realentity/storm-shared/example-files";
+import { testFixture } from "@realentity/storm-shared/example-files";
 import { applyProposal, createPrismaConnection, type Prisma, type PrismaConnection } from "@realentity/storm-db";
 import {
   EMBEDDING_DIMENSIONS,
@@ -22,7 +22,7 @@ import { emailBlock } from "../src/steps/email-block";
 import { createVersion } from "./support/test-steps";
 
 const catalog = defaultCatalog();
-const RECRUITER_REPLIES = exampleYaml("recruiter-replies.yaml");
+const RECRUITER_REPLIES = testFixture("recruiter-replies.yaml");
 
 /** Bag of words hashed into 1024 dimensions: texts sharing words are close, as with a real model (cosine). */
 class FakeEmbeddings implements Embeddings {

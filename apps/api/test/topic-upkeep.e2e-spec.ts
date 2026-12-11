@@ -1,4 +1,4 @@
-import { exampleYaml } from "@realentity/storm-shared/example-files";
+import { exampleYaml, testFixture } from "@realentity/storm-shared/example-files";
 import { createPrismaConnection, type PrismaConnection } from "@realentity/storm-db";
 import { type TopicUpkeepView, type TopicView } from "@realentity/storm-shared";
 import type request from "supertest";
@@ -7,7 +7,7 @@ import { createTestApp, type TestApp } from "./support/test-app";
 const UPKEEP = exampleYaml("topic-upkeep.yaml");
 const TOPIC_REPLIES = exampleYaml("topic-replies.yaml");
 const TIDY = exampleYaml("topic-tidy.yaml");
-const RECRUITER_REPLIES = exampleYaml("recruiter-replies.yaml");
+const RECRUITER_REPLIES = testFixture("recruiter-replies.yaml");
 
 // M42: the Topics page's card: is a pipeline keeping the topics' memory up to date, and what does it still need
 describe("topic upkeep", () => {

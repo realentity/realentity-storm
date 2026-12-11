@@ -504,8 +504,8 @@ steps:
       const system = systemAppOfAcronym(named);
       const app = system ? systemAppDefinition(system) : apps.find((a) => named === appAcronym(a));
       const result = ok(compiler.compileText(text, app ? { app } : {}));
-      // M44: both reply pipelines sort by topic first, and gate the send.
-      if (file === "recruiter-replies.yaml" || file === "topic-replies.yaml") {
+      // M44: the reply pipeline sorts by topic first, and gates the send.
+      if (file === "topic-replies.yaml") {
         expect(ids(result.definition)).toEqual(["fetch", "triage", "topics", "draft", "sendGate", "send"]);
         expect(result.policy).toEqual({
           allowedDomains: [],

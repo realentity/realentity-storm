@@ -15,7 +15,7 @@ const cases = JSON.parse(readFileSync(resolve(__dirname, "../../evals/builder-ca
 
 // M67-T1: the builder's eval has a case per example App and pipeline, each a description as a person would say it
 describe("the builder's eval cases (M67)", () => {
-  it("has one case per example App and per standalone pipeline, each named once", () => {
+  it("has one case per example App and per pipeline of Storm's own Apps, each named once", () => {
     const apps = Object.keys(exampleFiles()).map((id) => `apps/${id}.yaml`);
     const yamls = (folder: string) =>
       readdirSync(resolve(__dirname, "../../../../examples", folder))
@@ -23,7 +23,7 @@ describe("the builder's eval cases (M67)", () => {
         .map((f) => `${folder}/${f}`);
     // M77-T2: and the pipelines Storm's own Apps set up (examples/system/<folder>).
     const system = SYSTEM_APP_KEYS.flatMap((key) => (SYSTEM_APPS[key].folder ? yamls(`system/${SYSTEM_APPS[key].folder}`) : []));
-    expect(cases.map((c) => c.file).sort()).toEqual([...apps, ...yamls("pipelines"), ...system].sort());
+    expect(cases.map((c) => c.file).sort()).toEqual([...apps, ...system].sort());
     expect(new Set(cases.map((c) => c.name)).size).toBe(cases.length);
   });
 
