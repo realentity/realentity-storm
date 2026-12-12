@@ -493,7 +493,8 @@ export class AppsService {
 
   /** The user's Apps, by name, Storm's own (M77-T2b) among them: no text, no version, no types; theirs is their page. */
   async list(userId: string): Promise<AppSummaryView[]> {
-    const apps = await appResources.list(this.prisma.client, { userId }, { orderBy: { name: "asc" } });
+    // By title; two of one title (the user's "Topics" beside Storm's) always in one order, by acronym.
+    const apps = await appResources.list(this.prisma.client, { userId }, { orderBy: [{ name: "asc" }, { acronym: "asc" }] });
     const pipelines = await pipelinesByApp(this.prisma.client, userId);
     const versions = await appResources.versions.list(this.prisma.client, { userId }, {
       where: { appVersionId: { in: apps.flatMap((a) => (a.currentVersionId ? [a.currentVersionId] : [])) } },

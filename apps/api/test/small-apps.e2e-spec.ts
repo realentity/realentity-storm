@@ -31,6 +31,13 @@ describe("small Apps (M77-T3a)", () => {
     await db.client.app.deleteMany({ where: { kind: "USER" } });
   });
 
+  // And after: the next suite finds none of them.
+  afterEach(async () => {
+    await db.client.run.deleteMany();
+    await db.client.pipeline.deleteMany();
+    await db.client.app.deleteMany({ where: { kind: "USER" } });
+  });
+
   afterAll(async () => {
     await db.close();
     await api.close();
@@ -40,7 +47,7 @@ describe("small Apps (M77-T3a)", () => {
     db.client.app.findMany({
       where: { userId, kind: "USER" },
       select: { appId: true, name: true, acronym: true },
-      orderBy: { name: "asc" },
+      orderBy: [{ name: "asc" }, { acronym: "asc" }],
     });
 
   it("an App may have no types: a title is enough", async () => {
