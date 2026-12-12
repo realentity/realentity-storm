@@ -163,6 +163,7 @@ export function AppEntityPage() {
                   reset={(field) => void save({ [field]: null }, "Reset to what the pipeline wrote")}
                   upload={(field, file) => action.run(() => api.apps.upload(appId, type, field, file))}
                   appId={appId}
+                  type={type}
                   submit={(values) => void save(values)}
                   busy={action.busy}
                   testId="entity-form"

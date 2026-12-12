@@ -115,6 +115,7 @@ export function AppListPage() {
             fields={page.create}
             values={{}}
             appId={appId}
+            type={type}
             busy={adder.busy}
             label="Add"
             testId="add-form"

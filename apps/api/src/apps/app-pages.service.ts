@@ -35,6 +35,7 @@ import {
   filterMatches,
   filterValues,
   sourceItems,
+  selectSourceOf,
   type SourceView,
   type AppDefinition,
   type AppUseChoiceView,
@@ -247,6 +248,41 @@ export class AppPagesService {
     if (!definition.uses || !Object.hasOwn(definition.uses, name)) throw new NotFoundException(`"${definition.title}" has no use "${name}"`);
     const use = (await this.uses.chosen(userId, appId, definition)).get(name);
     return use ? choicesOf(await this.useRows(userId, use), use.title) : [];
+  }
+
+  /**
+   * M76-T3: a select's choices on a form: its source's data items (of the App's type or a use's chosen App, none until
+   * chosen), narrowed by its `where` and, with the field's `match`, by the form's value of that field; in its `sort`, else
+   * by label; each by the value it holds (a ref: the key; a text: its `value`, default the key), named by its `display`.
+   */
+  async fieldChoices(userId: string, appId: string, typeName: string, fieldName: string, matching: string | undefined): Promise<AppUseChoiceView[]> {
+    const { definition } = await this.current(userId, appId);
+    const field = Object.hasOwn(definition.types, typeName) ? definition.types[typeName].fields[fieldName] : undefined;
+    const select = field ? selectSourceOf(field) : null;
+    if (!field || !select?.from) throw new NotFoundException(`"${definition.title}" has no select "${fieldName}" on "${typeName}"`);
+    const from = select.from;
+    let of: SourceOf | undefined;
+    let rows: ViewRow[] = [];
+    if (Object.hasOwn(definition.types, from)) {
+      of = { type: definition.types[from], title: listPageOf(definition, from).title };
+      rows = await this.withTitles(userId, appId, definition, from, await this.rows(userId, appId, definition, from));
+    } else {
+      const use = (await this.uses.chosen(userId, appId, definition)).get(from);
+      if (use) {
+        of = { type: use.type, title: use.title };
+        rows = await this.useRows(userId, use);
+      }
+    }
+    if (!of) return [];
+    // M56: only the ones whose field of the match's name is the form's (none until it is set).
+    if (field.match !== undefined) {
+      if (!matching) return [];
+      rows = rows.filter((r) => text(fieldOf(r, field.match!)) === matching);
+    }
+    const items = sourceItems(of.type, { ...select, from, ...(select.value ? { id: select.value } : {}) }, rows.filter((r) => !r.removedAt), { title: of.title });
+    const seen = new Set<string>();
+    const choices = items.filter((i) => !seen.has(i.id) && seen.add(i.id)).map((i) => ({ value: i.id, label: i.label }));
+    return select.sort ? choices : choices.sort((a, b) => a.label.localeCompare(b.label));
   }
 
   /** M33 (M29-T8's, for an App): every key's values, the CHART_SERIES with the highest latest value, named by their entity. */

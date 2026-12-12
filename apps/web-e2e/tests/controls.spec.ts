@@ -216,7 +216,8 @@ pages:
     await form.getByRole("button", { name: "Add" }).click();
     await expect(page.getByRole("heading", { name: title })).toBeVisible();
   };
-  await add("Buy milk", "errands\n Home \n\nhome");
+  // M76-T3: typed as chips, a comma after each; the same tag in another case kept once (the api's).
+  await add("Buy milk", "errands, Home ,,home");
   await expect(page.getByTestId("entity-fields")).toContainText(/errands.*Home/);
   await add("Call the plumber", "home");
   await add("Read", "");
@@ -286,6 +287,9 @@ steps:
 `,
   );
   await startRun(page, pipeline.pipelineId);
+  await expect
+    .poll(async () => ((await (await page.request.get(`/api/apps/${appId}/pages/task`)).json()) as { rows: unknown[] }).rows.length)
+    .toBe(1);
 
   await page.goto(`/a/${appId}/task`);
   const row = page.getByTestId("entity-row").first();
@@ -305,4 +309,119 @@ steps:
   await expect(related).toHaveCount(1);
   await expect(related.getByTestId("value-chips")).toHaveCount(2);
   await expect(related.getByTestId("value-chips").nth(1)).toHaveText(/go\s*sql/);
+});
+
+// M76-T3: a field is entered by its control: buttons, a switch, chips, checks, toggles, a select from its source.
+test("a form enters each field by its control, a select's choices from its source", async ({ page }) => {
+  const name = unique("Gear");
+  const created = await page.request.post("/api/apps", {
+    data: {
+      source: `title: ${name}
+types:
+  maker:
+    key: id
+    titleField: name
+    fields:
+      id: { type: text, required: true }
+      name: { type: text }
+      active: { type: yesno }
+      country: { type: text }
+  item:
+    key: id
+    titleField: title
+    mine: true
+    fields:
+      id: { type: text, auto: true }
+      title: { type: text, required: true }
+      size: { type: enum, values: [s, m, l], control: buttons }
+      packed: { type: yesno, control: switch }
+      tags: { type: list, of: text, control: chips }
+      seasons: { type: list, of: text, values: [spring, summer, winter] }
+      uses: { type: list, of: text, values: [hike, camp, ski], control: buttons }
+      maker: { type: ref, to: maker, control: { select: { where: [{ field: active, op: eq, value: true }], sort: -name } } }
+      origin: { type: text, control: { select: { from: maker, value: country, display: country } } }
+pages:
+  - list: item
+    add: true
+    columns: [title, size, packed, tags, seasons, uses, maker, origin]
+`,
+    },
+  });
+  expect(created.status(), await created.text()).toBe(201);
+  const appId = ((await created.json()) as { appId: string }).appId;
+  const pipeline = await createPipeline(
+    page,
+    `title: ${unique("Gear makers")}
+app: ${acronymOf(name)}
+steps:
+  - id: makers
+    type: data.save
+    with:
+      type: maker
+      items:
+        - { id: m1, name: Zeta, active: true, country: Norway }
+        - { id: m2, name: Alpha, active: true, country: Italy }
+        - { id: m3, name: Gone Co, active: false, country: Peru }
+        - { id: m4, name: Beta, active: false, country: Italy }
+`,
+  );
+  await startRun(page, pipeline.pipelineId);
+  await expect
+    .poll(async () => ((await (await page.request.get(`/api/apps/${appId}/pages/maker`)).json()) as { rows: unknown[] }).rows.length)
+    .toBe(4);
+
+  await page.goto(`/a/${appId}/item`);
+  await page.getByTestId("add-entity").click();
+  const form = page.getByTestId("add-form");
+  await form.getByLabel("Title").fill("Tent");
+  // An enum's buttons: one pressed.
+  const size = form.getByTestId("buttons-size");
+  await size.getByRole("button", { name: "m" }).click();
+  await size.getByRole("button", { name: "l" }).click();
+  await expect(size.getByRole("button", { name: "l" })).toHaveAttribute("aria-pressed", "true");
+  await expect(size.getByRole("button", { name: "m" })).toHaveAttribute("aria-pressed", "false");
+  // A yes/no's switch.
+  await form.getByTestId("switch-packed").getByRole("switch").check();
+  await expect(form.getByTestId("switch-packed")).toContainText("Yes");
+  // Chips: typed, Enter after each, the same once; one removed with ×.
+  const tags = form.getByLabel("Tags");
+  for (const tag of ["light", "green", "light", "old"]) {
+    await tags.fill(tag);
+    await tags.press("Enter");
+  }
+  await form.getByRole("button", { name: "Remove old" }).click();
+  await expect(form.getByTestId("chips-tags").getByTestId("chip")).toHaveText(["light", "green"]);
+  // Several typed at once, a comma after each; the last added when the input is left.
+  await tags.fill("blue,red");
+  await form.getByLabel("Title").click();
+  await expect(form.getByTestId("chips-tags").getByTestId("chip")).toHaveText(["light", "green", "blue", "red"]);
+  // A list's values: checks by default, toggles with buttons.
+  await form.getByTestId("checks-seasons").getByLabel("winter").check();
+  await form.getByTestId("checks-seasons").getByLabel("summer").check();
+  const uses = form.getByTestId("toggles-uses");
+  await uses.getByRole("button", { name: "camp" }).click();
+  await uses.getByRole("button", { name: "ski" }).click();
+  // Pressed again: off.
+  await uses.getByRole("button", { name: "ski" }).click();
+  await expect(uses.getByRole("button", { name: "ski" })).toHaveAttribute("aria-pressed", "false");
+  // A select: its source's, narrowed (only the active makers) and in its sort; a text's holding another field.
+  const maker = form.getByTestId("ref-maker");
+  await expect(maker.locator("option")).toHaveText(["Choose one…", "Zeta", "Alpha"]);
+  await maker.selectOption({ label: "Zeta" });
+  const origin = form.getByTestId("ref-origin");
+  // Each value once (two makers are Italian), by label when the select has no sort.
+  await expect(origin.locator("option")).toHaveText(["Choose one…", "Italy", "Norway", "Peru"]);
+  await origin.selectOption("Norway");
+  await form.getByRole("button", { name: "Add" }).click();
+
+  await expect(page.getByRole("heading", { name: "Tent" })).toBeVisible();
+  const fields = page.getByTestId("entity-fields");
+  await expect(fields).toContainText("l");
+  await expect(fields).toContainText("yes");
+  await expect(fields.getByTestId("value-chips").nth(0)).toHaveText(/light\s*green\s*blue\s*red/);
+  // In the values' order, as picked.
+  await expect(fields.getByTestId("value-chips").nth(1)).toHaveText(/summer\s*winter/);
+  await expect(fields.getByTestId("value-chips").nth(2)).toHaveText("camp");
+  await expect(fields).toContainText("Zeta");
+  await expect(fields).toContainText("Norway");
 });
