@@ -302,6 +302,68 @@ pages:
     expect(view.total).toBe(4);
   });
 
+  // M76-T3: a form's select draws its choices from its source.
+  it("gives a select's choices on a form: its source's data items, narrowed and sorted, each by the value it holds", async () => {
+    await saveItems(db.client, appId, "payee", [
+      { key: "Water Co", value: { name: "Water Co" } },
+      { key: "Power", value: { name: "Power" } },
+      { key: "Gone", value: { name: "Gone" }, removedAt: new Date() },
+    ]);
+    const choices = async (field: string) => (await agent.get(`/api/apps/${appId}/choices/bill/${field}`).expect(200)).body as unknown;
+    // A ref's: its type's data items, in the select's sort, by key; the removed left out.
+    expect(await choices("biller")).toEqual([
+      { value: "Power", label: "Power" },
+      { value: "Water Co", label: "Water Co" },
+    ]);
+    // A text field's: another type's (here its own) data items its where leaves, named by display, holding the key.
+    expect(await choices("follows")).toEqual([
+      { value: "e1", label: "Electricity" },
+      { value: "n1", label: "Netflix" },
+    ]);
+    await agent.get(`/api/apps/${appId}/choices/bill/payee`).expect(404);
+    await agent.get(`/api/apps/${appId}/choices/bill/nothing`).expect(404);
+    await agent.get(`/api/apps/${appId}/choices/nothing/biller`).expect(404);
+
+    // With the field's match: only the ones whose field of that name is the form's; none until it is set.
+    const paths = ((await agent
+      .post("/api/apps")
+      .send({
+        source: `title: Paths
+icon: list
+types:
+  project:
+    key: name
+    fields:
+      name: { type: text, required: true }
+  path:
+    key: id
+    titleField: at
+    fields:
+      id: { type: text, required: true }
+      at: { type: text }
+      project: { type: ref, to: project }
+  entry:
+    key: id
+    fields:
+      id: { type: text, required: true }
+      project: { type: ref, to: project }
+      path: { type: ref, to: path, match: project, control: { select: { sort: -at } } }
+`,
+      })
+      .expect(201)).body as AppDetailView).appId;
+    await saveItems(db.client, paths, "path", [
+      { key: "p1", value: { id: "p1", at: "docs", project: "storm" } },
+      { key: "p2", value: { id: "p2", at: "apps", project: "storm" } },
+      { key: "p3", value: { id: "p3", at: "src", project: "other" } },
+    ]);
+    const matching = async (match: string) => (await agent.get(`/api/apps/${paths}/choices/entry/path${match}`).expect(200)).body as unknown;
+    expect(await matching("?match=storm")).toEqual([
+      { value: "p1", label: "docs" },
+      { value: "p2", label: "apps" },
+    ]);
+    expect(await matching("")).toEqual([]);
+  });
+
   it("an entity's page: its fields as the view says, its history by its key", async () => {
     const view = (await agent.get(`/api/apps/${appId}/pages/bill/e1`).expect(200)).body as AppEntityView;
     expect(view).toMatchObject({ app: "Bills", type: "bill", list: { label: "My bills", title: "payee" }, row: { key: "e1" } });

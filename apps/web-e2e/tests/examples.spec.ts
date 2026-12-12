@@ -147,8 +147,8 @@ test("Tasks, Memos and Papers: installed from the gallery, one of each added on 
     async (form) => {
       await form.getByLabel("Title").fill("Renew the passport");
       await form.getByLabel("Due").fill("2026-12-01");
-      // M65-T8: tags typed, one per line.
-      await form.getByLabel("Tag").fill("errands\ntravel");
+      // M76-T3: tags typed as chips, a comma (or Enter) after each.
+      await form.getByLabel("Tag").fill("errands,travel");
     },
     "Renew the passport",
   );

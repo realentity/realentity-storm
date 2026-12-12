@@ -319,6 +319,12 @@ export const api = {
     setUses: (appId: string, body: AppUsesRequest) => request<AppUseView[]>("PUT", `/apps/${appId}/uses`, body),
     /** M66: a ref's choices through a use: the chosen App's entities. */
     useChoices: (appId: string, name: string) => request<AppUseChoiceView[]>("GET", `/apps/${appId}/uses/${encodeURIComponent(name)}/choices`),
+    /** M76-T3: a select's choices on a form (`match`: the form's value of the field it matches). */
+    fieldChoices: (appId: string, type: string, field: string, match?: string) =>
+      request<AppUseChoiceView[]>(
+        "GET",
+        `/apps/${appId}/choices/${encodeURIComponent(type)}/${encodeURIComponent(field)}${match ? `?match=${encodeURIComponent(match)}` : ""}`,
+      ),
     /** The App itself (`remove` is an entity's); refused while pipelines belong to it. */
     removeApp: (appId: string) => request<void>("DELETE", `/apps/${appId}`),
     /** The App with its pipelines. */

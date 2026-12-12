@@ -164,6 +164,7 @@ export function RelatedList({
             fields={related.create}
             values={{}}
             appId={appId}
+            type={related.type}
             fixed={adding.set}
             submit={(values) => void add(values)}
             busy={action.busy}
