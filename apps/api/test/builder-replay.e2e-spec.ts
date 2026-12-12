@@ -68,8 +68,8 @@ describe("the builder's recorded answers, on the engine (M72-T10)", () => {
     expect(told()).toContain("<apps>");
     expect(told()).not.toContain("<current_app");
 
-    await db.client.app.deleteMany();
     await db.client.pipeline.deleteMany();
+    await db.client.app.deleteMany();
     llm.sent.length = 0;
     await run("designer and chat");
     expect(told()).toContain("<current_app");

@@ -90,7 +90,8 @@ or a title that exactly one resource has: none or several is an error, never a g
 
 ## Pipelines and runs
 
-- **Pipeline**: steps that run in order, started by a trigger: of an App (`app:`) or of no App. Saved in versions.
+- **Pipeline**: steps that run in order, started by a trigger, always in an App (`app:`; M77: a small App of its own when
+  it connects to nothing). Saved in versions.
 - **Step**: one action of a pipeline (`id`, `type`, `with`): its **step type** (`http.get`, `llm.extract`,
   `data.save`, ...) from the step catalog (capabilities.md §4). A step's **output** is read by later steps through
   **references** (`{{fetch.items}}`).
@@ -101,9 +102,9 @@ or a title that exactly one resource has: none or several is an error, never a g
   pipeline's end, the user.
 - **Run**: one execution of a pipeline version: its steps' results, its status, its files.
 - **Gate** and **proposal**: a step that waits for the user; a proposal is what it asks them to approve.
-- **Collection**: a pipeline's own list, outside any App (`data.save` with `collection:`), one record per key; and its
-  numbers over time (`data.history`), for charts and alerts. One kind for both, named by its acronym (`listing_prices`)
-  and made by the first run that writes into it.
+- **Collection**: the numbers a pipeline keeps over time (`data.history`), for charts and alerts, named by its acronym
+  (`listing_prices`) and made by the first run that writes into it. (M77: a pipeline's items are kept in a type of its
+  App; data.save's own lists are retired.)
 
 ## Shared by every App
 

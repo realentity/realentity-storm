@@ -128,8 +128,9 @@ export class LearningService {
   }
 
   private async pipelineNames(userId: string): Promise<Map<string, string>> {
-    const named = await pipelineResources.list(this.prisma.client, { userId }, { select: { pipelineId: true, name: true } });
-    return new Map(named.map((p) => [p.pipelineId, p.name]));
+    // M77-T6: shown as everywhere else, under its App's title too.
+    const named = await pipelineResources.list(this.prisma.client, { userId }, { select: { pipelineId: true, ...PIPELINE_SHOWN } });
+    return new Map(named.map((p) => [p.pipelineId, shownPipeline(p)]));
   }
 
   private changed(userId: string): Promise<void> {

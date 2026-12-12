@@ -102,7 +102,8 @@ describe("the migration to data by type id (M74-T5b1)", () => {
     // A type removed: its files and the uses that read it go.
     await db.client.appType.delete({ where: { typeId: ids.film } });
     expect(await db.client.appUse.count()).toBe(0);
-    await db.client.app.delete({ where: { appId: ids.app } });
+    // deleteMany: it returns no row, so no column a later migration adds (M77: Apps.kind) is read.
+    await db.client.app.deleteMany({ where: { appId: ids.app } });
     expect([await db.client.dataEntity.count(), await db.client.appFile.count(), await db.client.appType.count({ where: { appId: ids.app } })]).toEqual([0, 0, 0]);
   });
 });

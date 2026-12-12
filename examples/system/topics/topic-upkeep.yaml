@@ -7,6 +7,7 @@
 # drafts (email.draftReply, email.draftFollowUp: topic auto) then use what the memory says is true now, and the passages
 # closest to the email. The Topics page sets it up for you (Keep topics up to date).
 title: Topic upkeep
+app: topics
 description: New email and changed documents sorted into your topics, and what they state proposed for their memory.
 trigger: { schedule: "*/15 * * * *" }
 steps:

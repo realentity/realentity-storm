@@ -7,7 +7,7 @@ export interface PipelineRow {
   /** Its title, what people read. */
   name: string;
   acronym: string;
-  appId: string | null;
+  appId: string;
 }
 
 /** What the version before held: the references its text gave, and the ids they were bound to. */
@@ -33,17 +33,13 @@ export interface ResolvedPipelineRefs {
 
 /**
  * M74-T2c2: the pipeline a reference names: `app/pipeline` by the App's acronym and its own; bare, its App's (in `scope`)
- * of that acronym, else one of no App's. Null: none.
+ * of that acronym (M77-T3c2: only, as every pipeline is in an App; a new App's names none yet). Null: none.
  */
 export function pipelineNamed(text: string, scope: RefScope, pipelines: readonly PipelineRow[]): PipelineRow | null {
   const ref = readPipelineRef(text);
   if (!ref) return null;
-  const inApp = (appId: string | null) => pipelines.find((p) => p.appId === appId && p.acronym === ref.acronym) ?? null;
-  if (ref.app !== null) {
-    const appId = scope.apps.get(ref.app);
-    return appId ? inApp(appId) : null;
-  }
-  return (scope.appId ? inApp(scope.appId) : null) ?? inApp(null);
+  const appId = ref.app !== null ? scope.apps.get(ref.app) : scope.appId;
+  return appId ? (pipelines.find((p) => p.appId === appId && p.acronym === ref.acronym) ?? null) : null;
 }
 
 /**

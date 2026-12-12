@@ -7,6 +7,7 @@ import {
   pipelines as pipelineResources,
   Prisma,
   recipes as recipeResources,
+  StormSystemAppError,
   topics as topicResources,
   unfinishedRuns,
 } from "@realentity/storm-db";
@@ -37,6 +38,12 @@ import {
   isAcronym,
   readAppSource,
   setAppProperty,
+  isSystemAppKey,
+  SYSTEM_APPS,
+  systemAppDefinition,
+  systemAppOfAcronym,
+  type SystemAppKey,
+  type SystemAppView,
   type AddFieldRequest,
   type AppCheckRequest,
   type AppCheckView,
@@ -75,7 +82,6 @@ import {
   type RefScope,
   type ResolvedPipelineRefs,
 } from "./pipeline-refs";
-import { AppImportsService } from "./app-imports.service";
 
 type Item = Record<string, unknown>;
 
@@ -97,7 +103,6 @@ export class AppsService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly compiler: PipelineCompiler,
-    private readonly imports: AppImportsService,
     private readonly files: AppFilesService,
     private readonly bindings: BindingsService,
     private readonly uses: AppUsesService,
@@ -216,9 +221,12 @@ export class AppsService {
 
   /**
    * M34, M74-T2c1: the App with that acronym, with its id and current version's definition (with its acronym, as the
-   * compiler matches it); null when there is none, or it isn't saved.
+   * compiler matches it); null when there is none, or it isn't saved. M77-T2: one of Storm's own, with the definition
+   * its pipelines compile against (no types), made if the user hasn't got it.
    */
   async byAcronym(userId: string, acronym: string): Promise<{ appId: string; definition: AppDefinition } | null> {
+    const system = systemAppOfAcronym(acronym);
+    if (system) return { appId: (await appResources.system(this.prisma.client, { userId }, system)).appId, definition: systemAppDefinition(system) };
     const found = isAcronym(acronym) ? await appResources.tryCurrent(this.prisma.client, { userId }, { kind: "app", acronym, scope: { userId } }) : null;
     return found?.version ? { appId: found.app.appId, definition: { ...readAppSource(found.version.source), acronym: found.app.acronym } } : null;
   }
@@ -243,10 +251,12 @@ export class AppsService {
     if (own) scopeApps.set(own, FILE_APP);
     const inFile = (i: number) => `\u0000file:${i}`;
     const rows: PipelineRow[] = [
-      ...file.pipelines.map((p, i) => ({ pipelineId: inFile(i), name: p.title, acronym: p.acronym, appId: p.inApp ? FILE_APP : null })),
+      // M77-T3c2: one of another App of the user's is in that one (every pipeline is in an App).
+      ...file.pipelines.map((p, i) => ({ pipelineId: inFile(i), name: p.title, acronym: p.acronym, appId: p.inApp ? FILE_APP : (p.definition.refs?.appId ?? "\u0000none") })),
       ...(await this.savedPipelines(userId)),
     ];
-    const titleOf = (row: PipelineRow) => shownPipeline({ name: row.name, app: apps.find((a) => a.appId === row.appId) ?? null });
+    // Only a saved pipeline is outside the file (its own are skipped), and a saved one's App is always the user's.
+    const titleOf = (row: PipelineRow) => shownPipeline({ name: row.name, app: apps.find((a) => a.appId === row.appId)! });
     const outside: BundleOutsideView[] = [];
     const look = (refs: readonly string[], from: string, appId: string | null) => {
       for (const ref of refs) {
@@ -480,8 +490,10 @@ export class AppsService {
     }
   }
 
+  /** The user's Apps, by name, Storm's own (M77-T2b) among them: no text, no version, no types; theirs is their page. */
   async list(userId: string): Promise<AppSummaryView[]> {
-    const apps = await appResources.list(this.prisma.client, { userId }, { orderBy: { name: "asc" } });
+    // By title; two of one title (the user's "Topics" beside Storm's) always in one order, by acronym.
+    const apps = await appResources.list(this.prisma.client, { userId }, { orderBy: [{ name: "asc" }, { acronym: "asc" }] });
     const pipelines = await pipelinesByApp(this.prisma.client, userId);
     const versions = await appResources.versions.list(this.prisma.client, { userId }, {
       where: { appVersionId: { in: apps.flatMap((a) => (a.currentVersionId ? [a.currentVersionId] : [])) } },
@@ -490,11 +502,12 @@ export class AppsService {
     return apps.map((app) => {
       const version = versions.find((v) => v.appVersionId === app.currentVersionId);
       const definition = version ? readAppSource(version.source) : undefined;
+      const system = app.systemKey && isSystemAppKey(app.systemKey) ? app.systemKey : null;
       return {
         appId: app.appId,
         name: app.name,
         acronym: app.acronym,
-        icon: definition?.icon ?? "list",
+        icon: system ? SYSTEM_APPS[system].icon : (definition?.icon ?? "list"),
         version: version?.version ?? null,
         types: Object.keys(definition?.types ?? {}).map((name) => ({
           name,
@@ -502,8 +515,16 @@ export class AppsService {
         })),
         pipelines: pipelines.get(app.appId) ?? [],
         example: (app.example as { id?: string } | null)?.id ?? null,
+        system,
       };
     });
+  }
+
+  /** M77-T2b: one of Storm's own Apps, for its page, with its pipelines; made if the user hasn't got it. */
+  async system(userId: string, key: SystemAppKey): Promise<SystemAppView> {
+    const app = await appResources.system(this.prisma.client, { userId }, key);
+    const { title, description, icon } = SYSTEM_APPS[key];
+    return { appId: app.appId, key, title, description, icon, pipelines: (await pipelinesByApp(this.prisma.client, userId)).get(app.appId) ?? [] };
   }
 
   async get(userId: string, appId: string): Promise<AppDetailView> {
@@ -527,7 +548,6 @@ export class AppsService {
       })),
       definition,
       usedBy: await this.uses.usedBy(userId, appId),
-      imports: await this.imports.available(userId, definition),
       source,
       versions: app.versions.map((v) => ({ version: v.version, changeSummary: v.changeSummary, dateCreated: v.dateCreated.toISOString() })),
     };
@@ -624,6 +644,8 @@ export class AppsService {
 
   private async saveNow(userId: string, appId: string, written: string, { savedWith = [], pipelines = {}, keep = false }: SavedApp): Promise<AppDetailView> {
     const { app, version: current } = (await appResources.tryCurrent(this.prisma.client, { userId }, { kind: "app", id: appId })) ?? {};
+    // M77: Storm's own have no text to save over.
+    if (app?.kind === "SYSTEM") throw new StormSystemAppError(app.name, "edited");
     if (!app || !current) throw new NotFoundException();
     // M74-T2c1: its acronym never changes: a text without one gets it, one with another is refused.
     const { definition, text: source } = withAcronym(keptAcronym(parseApp(written), app.acronym), written, app.acronym);

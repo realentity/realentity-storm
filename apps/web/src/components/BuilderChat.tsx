@@ -306,6 +306,12 @@ function Proposal({
       </div>
       <div className="card-body d-flex flex-column gap-3">
         <div className="fw-bold">{proposal.summary}</div>
+        {/* M77-T3b: a new pipeline that names no App is saved in a small App of its own. */}
+        {open && !chat.pipelineId && !proposal.definition.app && (
+          <div className="small text-secondary" data-testid="builder-new-app">
+            Saved in a new App of its own, named after it.
+          </div>
+        )}
         {proposal.diff && chat.currentVersion !== null && <DiffList changes={proposal.diff.changes} against={chat.currentVersion} />}
         {proposal.warnings.length > 0 && (
           <ul className="small text-secondary mb-0">

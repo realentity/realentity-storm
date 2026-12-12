@@ -28,6 +28,8 @@ describe("a chat continued", () => {
     await db.client.builderChat.deleteMany();
     await db.client.appDraft.deleteMany();
     await db.client.pipeline.deleteMany();
+    // M77-T3c1: the small Apps its pipelines were saved in.
+    await db.client.app.deleteMany({ where: { kind: "USER" } });
   });
 
   afterAll(async () => {

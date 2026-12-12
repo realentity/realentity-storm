@@ -70,7 +70,7 @@ export const BuilderPlanSchema = z
       })
       .strict()
       .optional()
-      .describe("Left out for a pipeline without an App."),
+      .describe("Left out for a pipeline in a small App of its own."),
     pipelines: z
       .array(
         z

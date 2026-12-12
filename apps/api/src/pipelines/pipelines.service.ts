@@ -5,6 +5,7 @@ import {
   googleAccounts as googleAccountResources,
   pipelines as pipelineResources,
   Prisma,
+  StormSystemAppError,
   type PipelineVersion,
 } from "@realentity/storm-db";
 import { JobQueue } from "@realentity/storm-queue";
@@ -98,6 +99,37 @@ export class PipelinesService {
     if (pipeline && result.definition.acronym === undefined) result.definition.acronym = pipeline.acronym;
     // M74-T2c2: what refers to it does so by its acronym: a new title changes nothing there.
     return { result, diff: diffDefinitions(current.definition as unknown as CompiledDefinition, result.definition) };
+  }
+
+  /**
+   * M77-T3a: a new pipeline in a new App of its own, titled as it (an App's title is at most 60 characters), made with it
+   * in one transaction: neither is saved without the other. Its text names no App: it is bound to the new one by id.
+   */
+  async createInNewApp(userId: string, source: string, options: SaveOptions = {}): Promise<PipelineDetailView> {
+    const appText = newAppText(source);
+    const pipelineId = await this.prisma.transaction(async () => {
+      const app = await this.apps.create(userId, appText);
+      // Bound by its id: the saved version names it (app:) by its acronym.
+      return (await this.create(userId, source, { ...options, app: app.appId })).pipelineId;
+    });
+    return this.get(userId, pipelineId);
+  }
+
+  /**
+   * M77-T3a: the first dry run of a new pipeline in a new App of its own: the App is made with its draft (a pipeline is
+   * in an App from when it is first kept). One whose draft isn't kept (a text that doesn't compile, a dry run that can't
+   * start) takes it away again. A draft discarded later leaves the App, the user's to delete.
+   */
+  async dryRunInNewApp(userId: string, source: string, stopAfter?: string, bindings: ReferenceBindings = {}): Promise<DryRunPipelineResponse> {
+    const appText = newAppText(source);
+    const app = await this.apps.create(userId, appText);
+    try {
+      return await this.dryRun(userId, source, undefined, stopAfter, { ...bindings, app: app.appId });
+    } catch (error) {
+      // Its draft wasn't kept: nothing is in the App. (Kept, and the run not started: the draft is in it, and it stays.)
+      await this.apps.remove(userId, app.appId).catch(() => undefined);
+      throw error;
+    }
   }
 
   async create(userId: string, source: string, options: SaveOptions = {}): Promise<PipelineDetailView> {
@@ -220,7 +252,7 @@ export class PipelinesService {
         await pipelineResources.update(tx, { userId }, { kind: "pipeline", id: pipelineId }, {
           currentVersionId: saved.pipelineVersionId,
           name: compiled.definition.title,
-          appId: compiled.definition.refs?.appId ?? null,
+          appId: appIdOf(compiled.definition),
         });
       }),
     );
@@ -240,7 +272,7 @@ export class PipelinesService {
    * user's pipelines; never changed after, M74-T2c1: written into its definition) and the App its first version is in.
    */
   private async newPipeline(tx: Prisma.TransactionClient, userId: string, { definition }: Compiled) {
-    const created = await pipelineResources.create(tx, { userId }, { name: definition.title, appId: definition.refs?.appId ?? null }, definition.acronym);
+    const created = await pipelineResources.create(tx, { userId }, { name: definition.title, appId: appIdOf(definition) }, definition.acronym);
     definition.acronym = created.acronym;
     return created;
   }
@@ -344,6 +376,8 @@ export class PipelinesService {
   private async uninstallNow(userId: string, appId: string): Promise<void> {
     const app = await appResources.tryGet(this.prisma.client, { userId }, { kind: "app", id: appId });
     if (!app) throw new NotFoundException();
+    // M77: before anything goes, not when the App would.
+    if (app.kind === "SYSTEM") throw new StormSystemAppError(app.name, "uninstalled");
     const pipelines = (await pipelinesByApp(this.prisma.client, userId)).get(app.appId) ?? [];
     const pipelineIds = pipelines.map((p) => p.pipelineId);
     const going = await this.prisma.client.run.findFirst({
@@ -425,8 +459,7 @@ export class PipelinesService {
     const latest = await lastRuns(this.prisma, userId);
     return pipelines.map((p) => {
       const version = byId.get(p.currentVersionId ?? "");
-      const definition = (version?.definition ?? p.versions[0]?.definition) as unknown as CompiledDefinition | undefined;
-      return { ...summary(p, version?.version ?? null, p.versions.length > 0, appOf(definition, apps)), lastRun: latest.get(p.pipelineId) ?? null };
+      return { ...summary(p, version?.version ?? null, p.versions.length > 0, itsApp(p.appId, apps)), lastRun: latest.get(p.pipelineId) ?? null };
     });
   }
 
@@ -439,12 +472,7 @@ export class PipelinesService {
     const draft = pipeline.versions.find((v) => !v.savedAt) ?? null;
     const apps = await appResources.list(this.prisma.client, { userId }, { select: { appId: true, name: true, acronym: true } });
     return {
-      ...summary(
-        pipeline,
-        current?.version ?? null,
-        draft !== null,
-        appOf((current ?? draft)?.definition as CompiledDefinition | undefined, apps),
-      ),
+      ...summary(pipeline, current?.version ?? null, draft !== null, itsApp(pipeline.appId, apps)),
       current: current ? versionView(current) : null,
       draft: draft ? versionView(draft) : null,
       versions: pipeline.versions.filter((v) => v.savedAt).map(versionSummary),
@@ -479,6 +507,8 @@ export class PipelinesService {
       } satisfies ReferenceConflictView);
     }
     if (!result.ok) throw new BadRequestException({ message: "The pipeline doesn't compile", errors: result.errors });
+    // M77-T3c1: every pipeline is in an App: a text that names none, with none chosen, isn't saved or run.
+    if (!result.definition.app) throw new BadRequestException({ message: "The pipeline names no App", errors: [NO_APP] });
     return Object.assign(result, { kept });
   }
 
@@ -646,7 +676,7 @@ function summary(
   },
   currentVersion: number | null,
   hasDraft: boolean,
-  app: { appId: string; name: string; acronym: string } | null,
+  app: { appId: string; name: string; acronym: string },
 ): PipelineSummaryView {
   return {
     pipelineId: p.pipelineId,
@@ -730,4 +760,39 @@ function appNamed(source: string): string | undefined {
   } catch {
     return undefined;
   }
+}
+
+/**
+ * M77-T3a: the text of the new App of its own a new pipeline asks for: titled as it (an App's title is at most 60
+ * characters). Refused: one that names its App already, or has no title.
+ */
+/** M77-T3c2: the App a pipeline is in, of the user's Apps: there is always one (an App with pipelines isn't deleted). */
+function itsApp<A extends { appId: string }>(appId: string, apps: readonly A[]): A {
+  const app = apps.find((a) => a.appId === appId);
+  if (!app) throw new Error(`The pipeline's App ${appId} is gone`);
+  return app;
+}
+
+/** M77-T3c2: the App a compiled pipeline is in: every one is (`compileHeld` refuses a text that names none). */
+function appIdOf(definition: CompiledDefinition): string {
+  const appId = definition.refs?.appId;
+  if (!appId) throw new BadRequestException({ message: "The pipeline names no App", errors: [NO_APP] });
+  return appId;
+}
+
+/** M77-T3c1: why a text that names no App is refused. */
+export const NO_APP: CompileIssue = { path: "app", message: "say which App it is in (app: <its acronym>), or save it in a new App of its own" };
+
+function newAppText(source: string): string {
+  const parsed: unknown = (() => {
+    try {
+      return parseYaml(source) as unknown;
+    } catch {
+      return null;
+    }
+  })();
+  const written = (parsed && typeof parsed === "object" ? parsed : {}) as { title?: unknown; app?: unknown };
+  if (written.app !== undefined) throw new BadRequestException("It names its App (app:): save it there, or leave app: out for a new App of its own");
+  if (typeof written.title !== "string") throw new BadRequestException("It has no title: a new App is titled as its pipeline");
+  return `title: ${JSON.stringify(written.title.slice(0, 60).trim())}\n`;
 }

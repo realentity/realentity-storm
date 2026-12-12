@@ -17,7 +17,7 @@ describe("StormLookupsInterceptor", () => {
   });
 
   it("several: 409, naming their acronyms", async () => {
-    const several = new StormLookupError({ kind: "pipeline", title: "Draft", scope: { userId: "u", appId: null } }, "several", [
+    const several = new StormLookupError({ kind: "pipeline", title: "Draft", scope: { appId: "a" } }, "several", [
       { id: "1", acronym: "draft", title: "Draft" },
       { id: "2", acronym: "draft_2", title: "Draft" },
     ]);

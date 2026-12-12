@@ -6,6 +6,7 @@ import { CONDITION_OPS } from "./conditions";
 import { holdsSealed, isSealed } from "./sealed";
 import { safeLink, VIEW_ICONS } from "./view";
 import { ACRONYM, ACRONYM_MAX, acronymFromTitle, keyAcronym } from "./storm-signature";
+import type { SystemAppKey } from "./system-apps";
 
 /**
  * An App (M30): what belongs together (Job Search, Bills), with its data types. Its pipelines say `app: <name>` and
@@ -27,7 +28,7 @@ export const AcronymSchema = z
 
 /**
  * M74-T2c2: a pipeline named in a text (a button's `run:`, run.finished's and flow.later's `pipeline`): by its acronym,
- * its own App's (else one of no App); `app/pipeline`, another App's.
+ * its own App's (M77-T3c2: only); `app/pipeline`, another App's.
  */
 export interface PipelineRef {
   /** The App's acronym when written `app/pipeline`; null: bare. */
@@ -916,8 +917,9 @@ const AppObjectSchema = z
     icon: z.enum(VIEW_ICONS).default("list"),
     types: z
       .record(z.string().regex(TYPE_NAME, 'a type name, e.g. "job" or "job_offer": snake_case').describe("Type"), DataTypeSchema)
-      .refine((types) => Object.keys(types).length >= 1, "at least one type")
+      // M77-T3a: none is fine (left out: none): a small App, of a pipeline that keeps nothing (every pipeline is in an App).
       .refine((types) => Object.keys(types).length <= 20, "at most 20 types")
+      .default({})
       .describe("what it keeps; a type means what the schema.org type of the same name does, with only the fields this App needs"),
     // M31
     pages: z.array(AppPageSchema).max(40).default([]).describe("a type without a list or view page gets one from its fields"),
@@ -1617,39 +1619,14 @@ export interface AppSummaryView {
   pipelines: AppPipelineView[];
   /** M40: the example it was installed from, if any: the gallery says it is installed. */
   example: string | null;
+  /** M77-T2b: which of Storm's own Apps it is (it opens its own page, has no text and no version); null: the user's. */
+  system: SystemAppKey | null;
 }
 
 export interface AppVersionSummaryView {
   version: number;
   changeSummary: string | null;
   dateCreated: string;
-}
-
-/** M33-T5: a collection a pipeline's data.save kept (M13) that this App can take: "Move the "prices" collection here". */
-export interface AppImportView {
-  from: "collection";
-  /** Its title, for people: the "Releases" collection. */
-  label: string;
-  /** M74-T6d2: its acronym. */
-  collection: string;
-  /** How many there are to move (moved ones are skipped). */
-  count: number;
-}
-
-/** A collection, into one of the App's types. */
-export const AppImportRequestSchema = z
-  .object({
-    from: z.literal("collection").default("collection"),
-    /** M74-T6d2: by its acronym. */
-    collection: AcronymSchema,
-    type: z.string().regex(TYPE_NAME, TYPE_NAME_HINT),
-  })
-  .strict();
-export type AppImportRequest = z.infer<typeof AppImportRequestSchema>;
-
-export interface AppImportResult {
-  moved: number;
-  skipped: number;
 }
 
 /** M39-T2: the pipelines an App version's buttons run (`run:` of its pages' actions), by id: resolved when it is saved, or when they are. */
@@ -1777,7 +1754,6 @@ export interface AppDetailView extends AppSummaryView {
   definition: AppDefinition;
   /** M66-T4: the other Apps that read its types (`uses:`, this App chosen for them). */
   usedBy: AppUsedByView[];
-  imports: AppImportView[];
   /** The definition as YAML, for the editor. */
   source: string;
   versions: AppVersionSummaryView[];

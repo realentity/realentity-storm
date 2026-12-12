@@ -39,6 +39,19 @@ export async function itemKey(db: Db, appId: string, type: string, key: string):
 }
 
 /**
+ * M77-T4: an App saved from its YAML, its types kept: for a pipeline of a test that saves into its type (data.save's
+ * collections are retired). Its definition, to compile the pipeline against (`createVersion`'s `context.app`).
+ */
+export async function appWithTypes(db: PrismaClient, userId: string, source: string): Promise<AppDefinition> {
+  const definition = readAppSource(source);
+  const app = await db.app.create({ data: { userId, name: definition.title, acronym: definition.acronym! } });
+  const version = await db.appVersion.create({ data: { appId: app.appId, version: 1, definition: definition as never, source } });
+  await db.app.update({ where: { appId: app.appId }, data: { currentVersionId: version.appVersionId } });
+  await keepTypes(db, app.appId);
+  return definition;
+}
+
+/**
  * An App's types, fields and states as its current version has them, kept as an App's save keeps them: for a test that
  * writes an App's versions itself. A version that doesn't read keeps none. A type the version no longer has, but whose
  * data items are still there, stays with what it had: a save through Storm would have been refused (M72-T7e); a test

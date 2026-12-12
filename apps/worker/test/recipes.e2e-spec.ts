@@ -3,7 +3,7 @@ import { createPrismaConnection, type PrismaConnection } from "@realentity/storm
 import { emptyUsage, ModelRouter, type LlmClient, type StructuredRequest } from "@realentity/storm-llm";
 import { TestEnvironment } from "@realentity/storm-testing";
 import { type TelegramMessage } from "@realentity/storm-shared";
-import { defaultCatalog, type Recipe } from "@realentity/storm-steps";
+import { defaultCatalog, type CompileContext, type Recipe } from "@realentity/storm-steps";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -24,6 +24,7 @@ import { BrowserTeachStep, RecipeWriter } from "../src/steps/teach-step";
 import { JOBS, startFixtureSites, type FixtureSites } from "./support/fixture-sites";
 import { click, ScriptedChat } from "./support/scripted-chat";
 import { createVersion } from "./support/test-steps";
+import { appWithTypes, readRows } from "./support/type-ids";
 
 jest.setTimeout(60_000);
 
@@ -112,6 +113,7 @@ describe("recipes and job postings", () => {
   afterEach(async () => {
     await db.client.run.deleteMany();
     await db.client.pipeline.deleteMany();
+    await db.client.app.deleteMany({ where: { kind: "USER" } });
     await db.client.recipe.deleteMany();
     await db.client.collection.deleteMany();
     notified.length = 0;
@@ -134,8 +136,8 @@ describe("recipes and job postings", () => {
     });
     return db.client.recipeVersion.create({ data: { recipeId, userId, version, steps: recipe } });
   };
-  const run = async (source: string) => {
-    const runId = await runner.start(await createVersion(db.client, userId, source), { trigger: "manual" });
+  const run = async (source: string, context: CompileContext = {}) => {
+    const runId = await runner.start(await createVersion(db.client, userId, source, undefined, context), { trigger: "manual" });
     return { runId, status: await runner.advance(runId) };
   };
   const output = async (runId: string, stepKey: string) =>
@@ -158,9 +160,22 @@ steps:
       params: { query: ${query} }
       timeoutSeconds: ${timeoutSeconds}
 `;
-  const DAILY = `${SEARCH()}  - id: save
+  // M77-T4: saved into the Jobs App's type (collections are retired).
+  const JOBS_APP = `title: Jobs
+acronym: jobs
+types:
+  job:
+    key: url
+    fields:
+      url: { type: text, required: true }
+      title: { type: text }
+      company: { type: text }
+      location: { type: text }
+      source: { type: text }
+`;
+  const DAILY = `${SEARCH().replace("title: Jobs\n", "title: Jobs\napp: jobs\n")}  - id: save
     type: data.save
-    with: { items: "{{search.items}}", collection: jobs, key: url }
+    with: { items: "{{search.items}}", type: job }
 `;
 
   it("M9-I1: reads every item of the list across its pages, by next link or by page number, without the ad", async () => {
@@ -313,17 +328,18 @@ steps:
 
   it("M9-I2: a second run over the same list adds nothing new", async () => {
     await saveRecipe(boardRecipe());
-    const first = await run(DAILY);
+    const app = await appWithTypes(db.client, userId, JOBS_APP);
+    const first = await run(DAILY, { app });
     expect(first.status).toBe("DONE");
     expect(await output(first.runId, "save")).toMatchObject({ saved: 12, created: 12, changed: [], removed: [] });
-    const saved = await db.client.dataRecord.findMany({ where: { collection: { acronym: "jobs" } }, orderBy: { key: "asc" } });
+    const saved = await readRows(db.client, { orderBy: { key: "asc" } });
     expect(saved).toHaveLength(12);
     expect(saved[0].value).toMatchObject({ source: "jobs_search", company: expect.any(String) as unknown });
 
-    const second = await run(DAILY);
+    const second = await run(DAILY, { app });
     expect(second.status).toBe("DONE");
     expect(await output(second.runId, "save")).toMatchObject({ saved: 12, created: 0, added: [], changed: [], removed: [] });
-    expect(await db.client.dataRecord.count({ where: { collection: { acronym: "jobs" } } })).toBe(12);
+    expect(await db.client.dataEntity.count()).toBe(12);
   });
 
   it("M9-I3: a redesigned page fails the step clearly, marks the recipe broken and tells the user once", async () => {

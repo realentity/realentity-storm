@@ -6,6 +6,7 @@
 # topic is left alone: Recruiter and client replies, if you use it, answers that. The Topics page sets it up for you
 # (Answer your topics' email).
 title: Topic replies
+app: topics
 description: Drafts replies to the email of your topics, with what Storm knows about them; you review, edit and Act on each.
 trigger: { schedule: "*/15 * * * *" }
 steps:

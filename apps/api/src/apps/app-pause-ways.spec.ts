@@ -20,7 +20,6 @@ const WAYS: Record<string, string> = {
   "apps/api/src/apps/app-files.service.ts attachFiles(": "a form's files, with its save: changingData",
   "apps/api/src/apps/app-files.service.ts recordFile(": "an upload: changingData",
   "apps/api/src/apps/app-files.service.ts sweepFiles(": "after an upload: only uploads no item has",
-  "apps/api/src/apps/app-imports.service.ts dataItems.createMany(": "a list moved into a type: changingData",
   // Runs: assertRuns refuses a new one of its pipelines (app-pause.e2e: by hand, a button, a retry; the worker's: an
   // event, a webhook, a schedule, flow.later). A dry run starts.
   "apps/api/src/runs/runs.service.ts .run.create(": "assertRuns",

@@ -237,7 +237,7 @@ const BuildInput = z.object({
       z.object({
         kind: z.enum(["app", "pipeline"]),
         acronym: z.string().trim().min(1).describe("The part's acronym: the one it has, or, for a new part, the one it will be written with."),
-        app: z.string().trim().min(1).optional().describe("For a pipeline of an App: the App's acronym. Left out: it is in no App."),
+        app: z.string().trim().min(1).optional().describe("For a pipeline of an App: the App's acronym. Left out: a new pipeline saved in a small App of its own."),
         needs: z
           .string()
           .trim()
@@ -312,7 +312,7 @@ export class Builder {
         "Build parts, each in calls of its own that see the plan, the App, that part as it is and what you say it needs, " +
         "not this conversation: an App first, then its pipelines, one after another without stopping. Each part by its " +
         "acronym (a new one's: the one it will be written with), a pipeline's App by its acronym. All the parts are " +
-        "one App's; a pipeline of no App is built alone. Give every part of the plan that is left. For a new App or " +
+        "one App's; a pipeline of an App of its own is built alone. Give every part of the plan that is left. For a new App or " +
         "pipeline, or most of one changed; make a small change yourself with edit_part. You get what was built and what " +
         "wasn't, with why.",
       input: BuildInput,
@@ -680,7 +680,7 @@ export class Builder {
     };
     // An App of the user's that this chat isn't about, as read_app gives it: by its acronym.
     const saved = async (acronym: string) => (request.apps.some((a) => appAcronym(a) === acronym) ? ((await request.lookups?.app(acronym)) ?? null) : null);
-    const what = part.kind === "app" ? `the App "${part.acronym}"` : `the pipeline "${part.acronym}"${part.app ? ` of the App "${part.app}"` : ", of no App"}`;
+    const what = part.kind === "app" ? `the App "${part.acronym}"` : `the pipeline "${part.acronym}"${part.app ? ` of the App "${part.app}"` : ", in an App of its own"}`;
     const now = here(part.acronym, part.kind);
     const whole = !now && part.kind === "app" ? await saved(part.acronym) : null;
     const blocks = [
@@ -745,8 +745,10 @@ export class Builder {
       if (typeof joins === "string") return { ok: false, message: joins };
       const target = joins !== null ? pipelineInApp(changes, given.pipeline, joins.app, joins.base) : pipelineHere(changes, request, workspace);
       if (typeof target === "string") return { ok: false, message: target };
-      const written = keepingAcronym(given.pipeline, target.keeps);
-      if (typeof written === "string") return { ok: false, message: written };
+      const kept = keepingAcronym(given.pipeline, target.keeps);
+      if (typeof kept === "string") return { ok: false, message: kept };
+      // M77-T3c1: a pipeline written again that leaves its App out stays in it, as it keeps its acronym.
+      const written = "app" in target && target.app !== undefined && kept.app === undefined ? { ...kept, app: target.app } : kept;
       if (joins !== null) {
         const joined = app({ summary: given.summary, app: joins.source, pipelines: [written] }, joins.base);
         if (joined.ok) workspace.changed.add(partKey("pipeline", writtenAcronym(written)));
@@ -1212,7 +1214,7 @@ What Storm is made of:
 - A pipeline: steps from the catalog below, run in order, started by its trigger (a schedule, an email, a data item's
   change). Items are the JSON passed between steps; data.save makes them data items of a type.
 - Outside any App, shared by all: recipes (a website's saved browser steps), documents (the user's files: a CV),
-  collections (a pipeline's own list or numbers over time, made by the first run that writes into one), credentials.
+  collections (a pipeline's numbers over time, data.history's, made by the first run that writes into one), credentials.
 - Each has three names. An id, Storm's own, which you never see or write (a step's "id" is only its key in its
   pipeline). An acronym, which names it everywhere: snake_case (job_search, due_date), unique in its scope, never
   changed: another acronym is another thing. A title, for people, changed freely: a rename is a new title on the same
@@ -1291,7 +1293,7 @@ How a pipeline's parts work together:
 - References: "{{stepId.field}}" is an earlier step's output field ("{{fetch.messages}}"). A value that is exactly one
   reference passes the value itself (a list stays a list); inside text it is inserted as text.
 - forEach: steps with the same forEach are aligned per item: in them, "{{draft.body}}" is the current item's value.
-- when: use it so a watch tells the user only about changes: data.save into a collection, then a summary with when:
+- when: use it so a watch tells the user only about changes: data.save into a type of its App, then a summary with when:
   "{{save.added}}".
 - Credentials and settings are slots, never names: you don't know the user's credentials and never ask for one by
   name. Declare each under needs and refer to it as "{{cred:<slot>}}" or "{{setting.<slot>}}"; name a slot for what it
@@ -1314,6 +1316,8 @@ How a pipeline's parts work together:
 
 Apps: when what the user describes is about keeping and acting on things (jobs, bills, products, people, books), not
 only telling them once, make an App (create_part, kind app): its types, their pages, and the pipelines that fill them.
+Every pipeline is in an App: one that only tells once and connects to nothing is proposed alone, without "app", and is
+saved in a small App of its own, titled as it.
 An App definition (its needs as a pipeline's):
 
 ${app}
@@ -1325,7 +1329,7 @@ How an App and its pipelines work together:
   data.save { "type": "<type>", "items", "stage"? }, read with data.read, start on entity.changed or a data item's
   button (entity.action). A data item a pipeline wrote is never a target; one of a "mine" type may be.
 - One pipeline names another by its acronym, never by its title: run.finished's and flow.later's "pipeline", a button's
-  "run". Bare, it is one of the same App (else one of no App); "<app>/<pipeline>" is another App's. A use names the App
+  "run". Bare, it is one of the same App; "<app>/<pipeline>" is another App's. A use names the App
   it reads by its acronym ("from": { "app": "bills", "type": "bill" }).
 - A credential or a setting two or more of its pipelines use goes in the App's needs, filled once per install, not in
   each pipeline.
@@ -1457,11 +1461,11 @@ function pipelineInApp(changes: string | null, written: Record<string, unknown>,
 }
 
 /**
- * M72-T10: why a pipeline of no App (or of an App this chat isn't about) can't be written so: a chat holds one such
+ * M72-T10: why a pipeline in a small App of its own (or of an App this chat isn't about) can't be written so: a chat holds one such
  * pipeline (the one it is about, or proposed in it), changed by its acronym (M74-T7b); a new one is made in a chat of its
  * own. Else the acronym it keeps (null: a new one).
  */
-function pipelineHere(changes: string | null, request: TurnRequest, workspace: Workspace): { keeps: string | null } | string {
+function pipelineHere(changes: string | null, request: TurnRequest, workspace: Workspace): { keeps: string | null; app?: string } | string {
   const editor = request.editor ? editorPart(request.editor) : null;
   const named = (p: CompiledDefinition) => ({ acronym: pipelineAcronym(p), title: p.title, app: p.app });
   const here = [
@@ -1477,7 +1481,8 @@ function pipelineHere(changes: string | null, request: TurnRequest, workspace: W
   }
   const wanted = targetOf(changes);
   const found = here.find((p) => p.acronym === wanted.acronym && (wanted.app === undefined || p.app === wanted.app));
-  if (found) return { keeps: found.acronym };
+  // M77-T3c1: written again, it keeps its App too.
+  if (found) return { keeps: found.acronym, ...(found.app ? { app: found.app } : {}) };
   return first === undefined
     ? `No pipeline "${changes.trim()}" here. null makes a new one.`
     : `No pipeline "${changes.trim()}" here: this chat is about "${first.acronym}" ("${first.title}").`;
@@ -1520,7 +1525,7 @@ function unbuildable(parts: BuildPart[], request: TurnRequest, workspace: Worksp
   if (new Set(keys).size < keys.length) return "a part is given twice.";
   if (parts.some((p) => p.kind === "app" && p.app)) return "an App isn't in another App: leave out its \"app\".";
   const apps = new Set(parts.map((p) => (p.kind === "app" ? p.acronym : (p.app ?? null))));
-  if (apps.size > 1) return "all the parts must be one App's, and a pipeline of no App is built alone. Build the rest in the next message.";
+  if (apps.size > 1) return "all the parts must be one App's, and a pipeline of an App of its own is built alone. Build the rest in the next message.";
   const [app] = [...apps];
   const made = parts.some((p) => p.kind === "app");
   // M74-T7b: its App by its acronym.
@@ -1531,7 +1536,7 @@ function unbuildable(parts: BuildPart[], request: TurnRequest, workspace: Worksp
   const joins = made || (found !== null && typeof found !== "string");
   if (!joins && parts.length > 1) {
     return app === null
-      ? "a pipeline of no App is built alone. Build the rest in the next message."
+      ? "a pipeline of an App of its own is built alone. Build the rest in the next message."
       : `this chat isn't about the App "${app}", so its pipelines are proposed one at a time. Build the rest in the next message.`;
   }
   const other = joins ? workspace.proposal !== null || (workspace.appProposal !== null && appAcronym(workspace.appProposal.app) !== app) : workspace.appProposal !== null;
@@ -1590,7 +1595,7 @@ function notForPart(part: BuildPart, use: { name: string; input: unknown }): str
   if (named.acronym !== part.acronym || (named.kind && named.kind !== part.kind)) return `Only the ${part.kind} "${part.acronym}" is built here, under exactly that acronym.`;
   const inPartApp = part.app ? named.app === part.app : named.app === undefined;
   if (use.name === "create_part" && part.kind === "pipeline" && !inPartApp) {
-    return part.app ? `It is in the App "${part.app}": say "app": "${part.app}".` : `It is in no App: leave out "app".`;
+    return part.app ? `It is in the App "${part.app}": say "app": "${part.app}".` : `It is in an App of its own: leave out "app".`;
   }
   const moved = use.name === "edit_part" && EditPartInput.parse(use.input).edits.some((e) => ["title", "acronym", "app"].includes(e.at.trim()));
   return moved ? "Its name and its App stay as they are." : null;
@@ -1761,7 +1766,7 @@ function shownName(part: BuildPart, request: TurnRequest, workspace: Workspace):
 
 /**
  * M72-T4: the App a pipeline joins, when the chat works on that App: its source as partOf gives it (the editor's, the
- * draft's, as saved) and (M72-T10) what the change is a version of. Null for a pipeline of no App, or of another one.
+ * draft's, as saved) and (M72-T10) what the change is a version of. Null for a pipeline in a small App of its own, or of another App.
  * M74-T7b: by the acronym its `app:` writes.
  */
 function joinedApp(given: { pipeline: Record<string, unknown> }, request: TurnRequest, workspace: Workspace): { app: string; source: string; base: AppBase } | string | null {

@@ -20,6 +20,10 @@ export type ReferenceBindings = z.infer<typeof ReferenceBindingsSchema>;
 export const PipelineSourceSchema = z.object({ source: z.string().min(1).max(200_000), bindings: ReferenceBindingsSchema.optional() });
 export type PipelineSourceRequest = z.infer<typeof PipelineSourceSchema>;
 
+/** M77-T3a: a new pipeline; `newApp`: in a new App of its own, made with it and titled as it (its text names none). */
+export const CreatePipelineSchema = PipelineSourceSchema.extend({ newApp: z.boolean().optional() });
+export type CreatePipelineRequest = z.infer<typeof CreatePipelineSchema>;
+
 export const CompilePipelineSchema = PipelineSourceSchema.extend({
   /** When set, the response includes the diff against this pipeline's current version. */
   pipelineId: z.uuid().optional(),
@@ -33,6 +37,8 @@ export type CompilePipelineRequest = z.infer<typeof CompilePipelineSchema>;
 export const DryRunPipelineSchema = CompilePipelineSchema.extend({
   /** M37-T3: try up to this step: the run stops after it. */
   stopAfter: z.string().min(1).max(64).optional(),
+  /** M77-T3a: a new pipeline's (no pipelineId): in a new App of its own, made with its draft. */
+  newApp: z.boolean().optional(),
 });
 export type DryRunPipelineRequest = z.infer<typeof DryRunPipelineSchema>;
 
@@ -176,8 +182,8 @@ export interface PipelineSummaryView {
   /** null: never saved (only a draft so far). */
   currentVersion: number | null;
   hasDraft: boolean;
-  /** The App it belongs to (its current version's, else its draft's), under the App's name now; null: none. */
-  app: { appId: string; name: string; acronym: string } | null;
+  /** The App it belongs to, under the App's name now (M77-T3c2: every pipeline is in one). */
+  app: { appId: string; name: string; acronym: string };
   /** In the list of pipelines only; null: it has no real run yet. */
   lastRun?: LastRunView | null;
   dateCreated: string;

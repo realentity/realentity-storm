@@ -236,7 +236,7 @@ describe("App drafts (M72-T2)", () => {
     const [open] = await drafts();
 
     // Refused: an App that doesn't hold, and one under another name (a new App's draft is found by its name).
-    const broken = await agent.post(`/api/app-drafts/${open.draftId}/versions`).send({ source: "title: Reading list\ntypes: {}\n" }).expect(400);
+    const broken = await agent.post(`/api/app-drafts/${open.draftId}/versions`).send({ source: "title: Reading list\ntypes: { book: { fields: {} } }\n" }).expect(400);
     expect((broken.body as { message: string }).message).toBe("The App doesn't hold together");
     const renamed = await agent.post(`/api/app-drafts/${open.draftId}/versions`).send({ source: JSON.stringify({ ...READING, title: "Books" }) }).expect(400);
     expect((renamed.body as { message: string }).message).toContain(`A draft keeps its App's name ("Reading list")`);
@@ -445,7 +445,7 @@ describe("App drafts (M72-T2)", () => {
       ["Book feed", "Reading list", 1],
     ]);
     expect(pipelines[0].pipelineId).toBe(theirs.pipelineId);
-    expect(await db.client.app.count()).toBe(2);
+    expect(await db.client.app.count({ where: { kind: "USER" } })).toBe(2);
   });
 
   it("a pipeline of the App outside the draft that it would break: refused, nothing saved", async () => {

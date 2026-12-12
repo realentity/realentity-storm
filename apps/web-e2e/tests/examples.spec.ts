@@ -113,6 +113,7 @@ test("the starter: installed, tried, switched on and run; its releases on its pa
   await page.goto("/pipelines");
   await page.getByTestId("pipelines-search").fill(appName);
   const heading = page.locator(`[data-testid="pipelines-group"]:has(a[href="/apps/${appId}"])`);
+  await expect(heading).toBeVisible();
   await expect(heading).toContainText("1");
   await expect(page.getByTestId("pipeline-row").first()).toBeVisible();
   await page.getByTestId("pipelines-search").fill("no pipeline is called like this");

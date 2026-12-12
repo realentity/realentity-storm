@@ -126,7 +126,8 @@ describe("the migration to values by field id (M74-T5b2)", () => {
     await expect(db.client.appState.delete({ where: { stateId: ids.due } })).rejects.toThrow();
     const helper = await run(`SELECT count(*)::int AS n FROM pg_proc WHERE proname = 'storm_t5b2_stored'`);
     expect(helper.rows).toEqual([{ n: 0 }]);
-    await db.client.app.delete({ where: { appId: ids.app } });
+    // deleteMany: it returns no row, so no column a later migration adds (M77: Apps.kind) is read.
+    await db.client.app.deleteMany({ where: { appId: ids.app } });
     expect([await db.client.dataEntity.count(), await db.client.appState.count({ where: { typeId: ids.bill } })]).toEqual([0, 0]);
   });
 });

@@ -1,4 +1,4 @@
-import { exampleYaml } from "@realentity/storm-shared/example-files";
+import { exampleYaml, testFixture } from "@realentity/storm-shared/example-files";
 import { KeyRing, payloadHash } from "@realentity/storm-crypto";
 import { createPrismaConnection, type Prisma, type PrismaConnection, type Proposal } from "@realentity/storm-db";
 import { emptyUsage, ModelRouter, type LlmClient, type LlmUsage, type StructuredRequest } from "@realentity/storm-llm";
@@ -69,13 +69,12 @@ describe("mail (IMAP/SMTP against GreenMail)", () => {
   let db: PrismaConnection;
   let userId: string;
   let connector: ImapSmtpConnector;
-  let accountId: string;
 
   beforeAll(async () => {
     server = await startMailServer();
     db = createPrismaConnection();
     userId = (await db.client.user.findUniqueOrThrow({ where: { email: TestEnvironment.ADMIN_EMAIL } })).userId;
-    accountId = await addEmailAccount(db.client, userId, server);
+    await addEmailAccount(db.client, userId, server);
     connector = new ImapSmtpConnector(db.client, KeyRing.fromEnv(process.env));
   }, 120_000);
 
@@ -263,7 +262,7 @@ describe("mail (IMAP/SMTP against GreenMail)", () => {
       });
       try {
         const topicReplies = await freshPipeline(shipped("topic-replies.yaml"));
-        const recruiterReplies = await freshPipeline(shipped("recruiter-replies.yaml"));
+        const recruiterReplies = await freshPipeline(testFixture("recruiter-replies.yaml"));
         await server.deliver({ from: "ana@acme.test", subject: "The project plan", text: "Can we move the review?" });
         await server.deliver({ from: "bob@hiring.test", subject: "A role", text: "Are you open to a new role?" });
         const proposed = async (pipelineVersionId: string) => {
@@ -497,7 +496,7 @@ describe("mail (IMAP/SMTP against GreenMail)", () => {
       expect(dry.threads.map((t) => [t.to, t.subject, t.daysWaiting, t.followUps])).toEqual([["ana@acme.test", "Contract proposal", 6, 0]]);
       expect(dry.threads[0]?.references).toEqual(["<a1@storm.test>"]);
 
-      // Listed again each run: keeping track is the pipeline's (email-follow-ups.yaml, an App's rows).
+      // Listed again each run: keeping track is the pipeline's (the Follow-ups App's, in its items).
       expect((await awaiting()).threads.map((t) => t.message.messageId)).toEqual(["<a1@storm.test>"]);
       expect((await awaiting()).threads.map((t) => t.message.messageId)).toEqual(["<a1@storm.test>"]);
 
@@ -541,36 +540,6 @@ describe("mail (IMAP/SMTP against GreenMail)", () => {
       expect(llm.requests[0]?.prompt).toMatch(
         /^<thread>\n<email mine="true">\nFrom: me@storm.test\n[\s\S]*Subject: Quote\n[\s\S]*<\/thread>\n\n<email>\n/,
       );
-    });
-
-    it("the follow-ups pipeline: a draft in the thread, to whom the user's email went, waiting at the gate", async () => {
-      const source = exampleYaml("email-follow-ups.yaml");
-      const pipelineVersionId = await createVersion(db.client, userId, source);
-      const llm = new FakeLlm(() => "Hi Ana, did you have a chance to look at my proposal? Best");
-      const steps = coreSteps({
-        llm,
-        router: new ModelRouter(() => Promise.resolve(null)),
-        telegram: {},
-        mail: connector,
-        prisma: db.client,
-      });
-      const runner = new PipelineRunner(db.client, defaultCatalog(), new ExecutorRegistry(steps));
-      const runId = await runner.start(pipelineVersionId, { trigger: "manual" });
-      await expect(runner.advance(runId)).resolves.toBe("WAITING_FOR_USER");
-
-      const proposals = await db.client.proposal.findMany({ where: { runId } });
-      expect(proposals.map((p) => p.originalPayload)).toEqual([
-        {
-          to: "ana@acme.test",
-          subject: "Re: Contract proposal",
-          body: "Hi Ana, did you have a chance to look at my proposal? Best",
-          inReplyTo: "<a1@storm.test>",
-          references: ["<a1@storm.test>"],
-          // M50-T7: sent from the account the user's email was sent from.
-          account: accountId,
-        },
-      ]);
-      expect(llm.requests[0]?.system).toContain("an email they sent that got no answer");
     });
   });
 

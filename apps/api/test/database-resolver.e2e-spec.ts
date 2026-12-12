@@ -2,6 +2,7 @@ import { AppBusyError, createPrismaConnection, database, lockAppAlone, lockAppSh
 import { EVENTS_CHANNEL, EventListener, publishEvent, type UserEvent } from "@realentity/storm-queue";
 import { randomUUID } from "node:crypto";
 import { holding } from "./support/holding";
+import { testsApp } from "./support/in-app";
 
 /** PostgreSQL's lock_not_available, what lock_timeout gives. */
 const BUSY = /55P03|lock timeout/;
@@ -97,7 +98,7 @@ describe("the database's plumbing (M74)", () => {
       const stamp = `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
       mine = { userId: (await db.client.user.create({ data: { email: `mine-${stamp}@storm.test` } })).userId };
       theirs = { userId: (await db.client.user.create({ data: { email: `theirs-${stamp}@storm.test` } })).userId };
-      pipelineId = (await db.client.pipeline.create({ data: { userId: mine.userId, name: "Feed", acronym: "feed" } })).pipelineId;
+      pipelineId = (await db.client.pipeline.create({ data: { userId: mine.userId, name: "Feed", acronym: "feed", appId: (await testsApp(db.client, mine.userId)).appId } })).pipelineId;
     });
 
     afterEach(async () => {
@@ -111,7 +112,7 @@ describe("the database's plumbing (M74)", () => {
       // As another user: not theirs, so nothing to wait for.
       await waitingBriefly((tx) => pipelines.lock(tx, theirs, pipelineId));
       // Another pipeline of the user's isn't held.
-      const other = (await db.client.pipeline.create({ data: { userId: mine.userId, name: "Other", acronym: "other" } })).pipelineId;
+      const other = (await db.client.pipeline.create({ data: { userId: mine.userId, name: "Other", acronym: "other", appId: (await testsApp(db.client, mine.userId)).appId } })).pipelineId;
       await waitingBriefly((tx) => pipelines.lock(tx, mine, other));
       // What only refers to it doesn't wait (FOR NO KEY UPDATE).
       await db.client.$transaction(async (tx) => {

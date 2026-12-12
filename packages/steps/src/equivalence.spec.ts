@@ -1,5 +1,5 @@
-import { AppDefinitionSchema, readAppPackage, readAppSource, type CompiledDefinition } from "@realentity/storm-shared";
-import { examplePipelineFiles, exampleFiles, exampleYaml } from "@realentity/storm-shared/example-files";
+import { AppDefinitionSchema, readAppPackage, readAppSource, systemAppDefinition, systemAppOfAcronym, type CompiledDefinition } from "@realentity/storm-shared";
+import { examplePipelineFiles, exampleFiles, exampleYaml, testFixture } from "@realentity/storm-shared/example-files";
 import { defaultCatalog } from "./catalog";
 import { PipelineCompiler } from "./compiler";
 import { appDifferences, capabilities, capabilitiesUsed, pipelineDifferences, type AppWithPipelines } from "./equivalence";
@@ -20,7 +20,10 @@ function exampleApp(id: string): AppWithPipelines {
 }
 
 const standalone = (file: string): CompiledDefinition => {
-  const result = compiler.compileText(exampleYaml(file));
+  const text = exampleYaml(file);
+  // M77-T2: one of Storm's own Apps' compiles against its definition.
+  const system = systemAppOfAcronym(/^app: (.+)$/m.exec(text)?.[1]?.trim() ?? "");
+  const result = compiler.compileText(text, system ? { app: systemAppDefinition(system) } : {});
   if (!result.ok) throw new Error(file);
   return result.definition;
 };
@@ -56,7 +59,9 @@ describe("the builder's eval: equivalent to an example (M67)", () => {
   });
 
   it("a pipeline: its wording, order and shaping steps may differ; its trigger, kinds of steps, side effects, slots and limits may not", () => {
-    const replies = standalone("recruiter-replies.yaml");
+    const fixture = compiler.compileText(testFixture("recruiter-replies.yaml"));
+    if (!fixture.ok) throw new Error("recruiter-replies.yaml");
+    const replies = fixture.definition;
     const reworded = structuredClone(replies);
     reworded.title = "Answer recruiters";
     for (const step of reworded.steps) if (typeof step.with.instruction === "string") step.with.instruction = "Write a reply.";

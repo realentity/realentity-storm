@@ -18,6 +18,7 @@ import { ProfilePage } from "./pages/ProfilePage";
 import { TopicPage } from "./pages/TopicPage";
 import { ProposalPage } from "./pages/ProposalPage";
 import { RecipePage, RecipesPage } from "./pages/RecipesPage";
+import { DailyDigestPage } from "./pages/DailyDigestPage";
 import { AppEditorPage } from "./pages/AppEditorPage";
 import { AppEntityPage } from "./pages/AppEntityPage";
 import { AppListPage } from "./pages/AppListPage";
@@ -61,6 +62,7 @@ export function App() {
             <Route path="topics/:topicId" element={<TopicPage />} />
             <Route path="recipes" element={<RecipesPage />} />
             <Route path="recipes/:acronym" element={<RecipePage />} />
+            <Route path="daily-digest" element={<DailyDigestPage />} />
             <Route path="profile" element={<ProfilePage />} />
             <Route path="credentials" element={<CredentialsPage />} />
             <Route path="costs" element={<CostsPage />} />

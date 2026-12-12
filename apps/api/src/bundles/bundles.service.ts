@@ -28,7 +28,7 @@ import { parse as parseYaml } from "yaml";
 import { AppsService } from "../apps/apps.service";
 import { PrismaService } from "../database/prisma.service";
 import { SAVE_MS } from "../apps/app-lock";
-import { PipelinesService } from "../pipelines/pipelines.service";
+import { NO_APP, PipelinesService } from "../pipelines/pipelines.service";
 
 /**
  * M35-T5: Apps and pipelines in and out as YAML files: an App with its pipelines in one structured file (app-package.ts),
@@ -125,9 +125,9 @@ export class BundlesService {
   private async documentsOf(userId: string, text: string, mode?: BundleMode, acronym?: string) {
     const read = await this.writtenDocumentsOf(userId, text, mode, acronym);
     const saved = await pipelineResources.list(this.prisma.client, { userId }, { select: { acronym: true, appId: true } });
-    // M74-T2c3: one of the file's replaces the user's of that acronym in the same App (or of no App), and keeps it.
+    // M74-T2c3: one of the file's replaces the user's of that acronym in the same App, and keeps it.
     const apps = await this.appAcronyms(userId);
-    const kept = new Set(mode === "copy" ? [] : saved.map((p) => `${p.appId ? (apps.get(p.appId) ?? "") : ""}/${p.acronym}`));
+    const kept = new Set(mode === "copy" ? [] : saved.map((p) => `${apps.get(p.appId) ?? ""}/${p.acronym}`));
     const sources = freePipelineAcronyms(read.documents, saved.map((p) => p.acronym), kept);
     const documents = read.documents.map((document, i) =>
       sources[i] === document.source ? document : { ...document, ...splitBundle(sources[i])[0], line: document.line, ...(document.lineOf ? { lineOf: document.lineOf } : {}) },
@@ -223,6 +223,8 @@ export class BundlesService {
       const issues = result.ok ? [] : result.errors.map((e) => ({ path: e.path, message: e.message, line: document.line }));
       if (appDocument && !app && named === fileApp)
         issues.push({ path: "app", message: "Its App in this file has problems", line: document.line });
+      // M77-T3c1: every pipeline is in an App: this file's, or one of the user's.
+      if (result.ok && !result.definition.app) issues.push({ ...NO_APP, line: document.line });
       // The one it replaces: of that acronym, which `freePipelineAcronyms` kept only for the same App's (or one of no
       // App's): one in another App is never replaced, the file's has a free acronym instead. No two of a file share one.
       const existing = userPipelines.find((p) => p.acronym === acronym);

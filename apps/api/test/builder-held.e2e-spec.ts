@@ -3,6 +3,7 @@ import { type BuilderChatView, type PipelineDetailView } from "@realentity/storm
 import type request from "supertest";
 import { callTools, planFor, say, ScriptedChat, statePlan, toolResults, userText } from "./support/scripted-chat";
 import { createTestApp, type TestApp } from "./support/test-app";
+import { inApp } from "./support/in-app";
 
 // M72-T6: what the builder changes is held to its plan, in code: the places its changes may touch in the parts that are
 // there, the new parts and a new App's types by name (M74-T7c: by acronym, a type by its key). What is beyond it goes
@@ -89,7 +90,7 @@ describe("the builder held to its plan", () => {
   const send = async (chatId: string, text: string, more: object = {}) =>
     (await agent.post(`/api/builder/chats/${chatId}/messages`).send({ text, ...more }).expect(200)).body as BuilderChatView;
   const pipeline = async (definition: object) =>
-    (await agent.post("/api/pipelines").send({ source: JSON.stringify(definition) }).expect(201)).body as PipelineDetailView;
+    (await agent.post("/api/pipelines").send(inApp(JSON.stringify(definition))).expect(201)).body as PipelineDetailView;
   /** The saved App with its feed, and a chat about it. */
   const aboutReading = async () => {
     const { appId } = (await agent.post("/api/apps").send({ source: READING }).expect(201)).body as { appId: string };
@@ -269,7 +270,8 @@ describe("the builder held to its plan", () => {
 
     it("a type, a pipeline or an App it doesn't name is said; a failed attempt leaves the plan to build", async () => {
       const chatId = await planned();
-      llm.answer(create("app", "title: Reading list"), say("I couldn't."));
+      // A failed attempt: an App that doesn't hold (M77-T3a: a title alone is one now, a small App).
+      llm.answer(create("app", "title: Reading list\ntypes: { book: { fields: {} } }\n"), say("I couldn't."));
       await send(chatId, "Agreed.");
       const more = READING.replace("pages:\n", "  author:\n    key: name\n    fields: { name: { type: text } }\npages:\n");
       llm.answer(create("app", more), create("pipeline", { ...COLLECT, title: "Second feed" }), say("Built."), say("Built."));

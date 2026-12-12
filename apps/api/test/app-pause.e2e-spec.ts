@@ -3,6 +3,7 @@ import { type AppDetailView, type AppEntityView, type PipelineDetailView, type R
 import type request from "supertest";
 import { createTestApp, type TestApp } from "./support/test-app";
 import { readItem, readItems, saveItem } from "./support/type-ids";
+import { inApp } from "./support/in-app";
 
 const APP = `
 title: Job Search
@@ -89,8 +90,8 @@ describe("pausing an App", () => {
   });
 
   it("starts no new run of its pipelines, however asked, but a dry run; lists its runs not over; resuming turns nothing on", async () => {
-    const submit = (await agent.post("/api/pipelines").send({ source: SUBMIT }).expect(201)).body as PipelineDetailView;
-    const plain = (await agent.post("/api/pipelines").send({ source: PLAIN }).expect(201)).body as PipelineDetailView;
+    const submit = (await agent.post("/api/pipelines").send(inApp(SUBMIT)).expect(201)).body as PipelineDetailView;
+    const plain = (await agent.post("/api/pipelines").send(inApp(PLAIN)).expect(201)).body as PipelineDetailView;
     // M72-T10: saved after the App, it is chosen for its button.
     await agent.put(`/api/apps/${appId}`).send({ source: APP, bindings: { pipelines: { job_submit: submit.pipelineId } } }).expect(200);
     const before = (await agent.post(`/api/pipelines/${submit.pipelineId}/runs`).send({}).expect(202)).body as RunDetailView;
@@ -121,7 +122,7 @@ describe("pausing an App", () => {
     await agent.post(`/api/runs/${before.runId}/retry`).expect(202);
   });
 
-  it("its data can't be changed on its pages, which say since when, nor a file uploaded, nor a list moved into it; the App and its pipelines can still be saved", async () => {
+  it("its data can't be changed on its pages, which say since when, nor a file uploaded; the App and its pipelines can still be saved", async () => {
     await pause(true);
     const entity = (await agent.get(page()).expect(200)).body as AppEntityView;
     expect(entity.paused).toEqual(expect.any(String));
@@ -147,7 +148,6 @@ describe("pausing an App", () => {
         .attach("file", Buffer.from("%PDF-1.4\n%%EOF\n"), "cv.pdf")
         .expect(409),
     );
-    refused(await agent.post(`/api/apps/${appId}/import`).send({ collection: "jobs", type: "job" }).expect(409));
     expect(await db.client.appFile.count({ where: { appId } })).toBe(0);
     expect(await readItems(db.client, appId, "company")).toEqual([]);
     expect(await readItem(db.client, appId, "job", url)).toMatchObject({
@@ -157,7 +157,7 @@ describe("pausing an App", () => {
 
     const changed = APP.replace("comments: { type: longtext, mine: true }", "comments: { type: longtext, mine: true, label: Notes }");
     expect(((await agent.put(`/api/apps/${appId}`).send({ source: changed }).expect(200)).body as AppDetailView).version).toBe(2);
-    await agent.post("/api/pipelines").send({ source: SUBMIT }).expect(201);
+    await agent.post("/api/pipelines").send(inApp(SUBMIT)).expect(201);
 
     await pause(false);
     expect(((await agent.get(page()).expect(200)).body as AppEntityView).paused).toBeNull();

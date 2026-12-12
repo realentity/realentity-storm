@@ -307,14 +307,19 @@ export class BuilderService {
     }
   }
 
-  /** Saves a proposal as the pipeline's next version (or v1 of a new pipeline, which the chat then belongs to). */
+  /**
+   * Saves a proposal as the pipeline's next version (or v1 of a new pipeline, which the chat then belongs to). M77-T3b:
+   * a new one that names no App is saved in a small App of its own.
+   */
   async save(userId: string, chatId: string, messageId: string): Promise<BuilderChatView> {
     const chat = await this.findChat(userId, chatId);
     const { message, proposal } = await this.openProposal(chatId, messageId);
-    const source = definitionToSource(proposal.definition);
+    const source = await this.proposalSource(userId, chat.pipelineId, proposal.definition);
     const pipeline = chat.pipelineId
       ? await this.pipelines.addVersion(userId, chat.pipelineId, source, { builderChatId: chatId })
-      : await this.pipelines.create(userId, source, { builderChatId: chatId });
+      : proposal.definition.app
+        ? await this.pipelines.create(userId, source, { builderChatId: chatId })
+        : await this.pipelines.createInNewApp(userId, source, { builderChatId: chatId });
     await this.prisma.client.$transaction(async (tx) => {
       await tx.builderMessage.update({
         where: { builderMessageId: message.builderMessageId },
@@ -374,12 +379,27 @@ export class BuilderService {
   async dryRun(userId: string, chatId: string, messageId: string): Promise<BuilderDryRunResponse> {
     const chat = await this.findChat(userId, chatId);
     const { proposal } = await this.openProposal(chatId, messageId);
-    const { pipeline, run } = await this.pipelines.dryRun(userId, definitionToSource(proposal.definition), chat.pipelineId ?? undefined);
+    const source = await this.proposalSource(userId, chat.pipelineId, proposal.definition);
+    // M77-T3b: a new pipeline of no App gets a small App of its own, made with its draft.
+    const { pipeline, run } =
+      chat.pipelineId || proposal.definition.app
+        ? await this.pipelines.dryRun(userId, source, chat.pipelineId ?? undefined)
+        : await this.pipelines.dryRunInNewApp(userId, source);
     if (!chat.pipelineId) {
       await this.prisma.client.builderChat.update({ where: { builderChatId: chatId }, data: { pipelineId: pipeline.pipelineId } });
     }
     await this.changed(userId, chatId, false);
     return { chat: await this.get(userId, chatId), run };
+  }
+
+  /**
+   * M77-T3b: the text a proposal is saved or run as: one that names no App, of a pipeline that is in one (its first dry
+   * run made it), stays in it.
+   */
+  private async proposalSource(userId: string, pipelineId: string | null, definition: CompiledDefinition): Promise<string> {
+    if (definition.app || !pipelineId) return definitionToSource(definition);
+    const { app } = await this.pipelines.get(userId, pipelineId);
+    return definitionToSource(app ? { ...definition, app: app.acronym } : definition);
   }
 
   private async turn(

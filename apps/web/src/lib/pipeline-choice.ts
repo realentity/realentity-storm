@@ -8,10 +8,10 @@ export interface PipelineChoice {
 }
 
 /**
- * M74-T2c2: a saved pipeline as a text in App `appId` (null: none) names it: by its acronym when it is of the same App
- * (or both of none), else `app/pipeline`.
+ * M74-T2c2: a saved pipeline as a text in App `appId` (null: none yet, a new App's) names it: by its acronym when it is
+ * of the same App, else `app/pipeline` (M77-T3c2: every saved pipeline is in an App).
  */
 export function pipelineChoice(p: PipelineSummaryView, appId: string | null): PipelineChoice {
-  const ref = !p.app || p.app.appId === appId ? p.acronym : `${p.app.acronym}/${p.acronym}`;
+  const ref = p.app.appId === appId ? p.acronym : `${p.app.acronym}/${p.acronym}`;
   return { id: p.pipelineId, name: p.name, ref };
 }

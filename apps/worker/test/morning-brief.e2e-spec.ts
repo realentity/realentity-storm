@@ -103,7 +103,7 @@ describe("morning brief", () => {
       "Waiting for you: 2 to approve (Mail · Recruiter replies: 2); 1 run(s) need you in the live view",
       "Failed in the last day:",
       "• Mail · Recruiter replies: 1 item failed: note #1",
-      "• Job search: dev_bg_search no longer matches the page",
+      "• Tests · Job search: dev_bg_search no longer matches the page",
     ]);
     // Today in Sofia: from its midnight (22:00 UTC the day before) to the next.
     expect(asked).toEqual([[new Date("2026-11-02T22:00:00Z"), new Date("2026-11-03T22:00:00Z")]]);

@@ -281,7 +281,7 @@ describe("the builder's build", () => {
     const other = (acronym: string) => ({ ...NEW, acronym, app: "other_list" });
     const refused: [object[], string][] = [
       [[NEW, NEW], "a part is given twice."],
-      [[FEED, { ...FEED, acronym: "another" }], "a pipeline of no App is built alone."],
+      [[FEED, { ...FEED, acronym: "another" }], "a pipeline of an App of its own is built alone."],
       [[APP, FEED], "all the parts must be one App's"],
       [[APP, { ...APP, acronym: "another" }], "all the parts must be one App's"],
       [[NEW], 'there is no App "reading_list"'],
@@ -304,7 +304,7 @@ describe("the builder's build", () => {
     expect(answer(kept)).toMatchObject({ proposal: null, appProposal: { summary: "A part", app: { name: "Reading list" } } });
   });
 
-  it("a pipeline of no App, built alone; a new idea's plan comes before any build", async () => {
+  it("a pipeline of an App of its own, built alone; a new idea's plan comes before any build", async () => {
     const fresh = await newChat();
     llm.answer(build(FEED), say("First, the plan."));
     await send(fresh.chatId, "Follow releases.");
@@ -313,7 +313,7 @@ describe("the builder's build", () => {
     const chat = await plannedChat();
     llm.answer(build(FEED), create("pipeline", ALONE), say("It reads the feed."), say("There it is."));
     const done = await send(chat.chatId, "Just the feed.");
-    expect(told(1)).toContain('the pipeline "release_feed", of no App');
+    expect(told(1)).toContain('the pipeline "release_feed", in an App of its own');
     expect(told(1)).toContain('Write it whole with create_part ("changes": null).');
     expect(answer(done)).toMatchObject({ appProposal: null, proposal: { summary: "The reading list", definition: { title: "Release feed" }, check: { errors: [] } } });
   });

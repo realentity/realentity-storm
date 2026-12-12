@@ -1,5 +1,6 @@
 import { ANY_OWNER, apps, createPrismaConnection, pipelines, StormNotFoundError, type PrismaConnection } from "@realentity/storm-db";
 import { StormLookupError } from "@realentity/storm-shared";
+import { testsApp } from "./support/in-app";
 
 // M74-T2b, one way in: what the resolvers of Apps and pipelines do besides finding one (acronyms.e2e-spec.ts): every
 // list, count, version and write stays within the owner's, whatever the filters say; writes go by signature and never
@@ -38,8 +39,9 @@ describe("the resolvers of Apps and pipelines: only the owner's (M74)", () => {
     );
     return apps.update(db.client, owner, { kind: "app", id: app.id }, { currentVersionId: version.appVersionId });
   };
-  const savedPipeline = async (owner: { userId: string }, name: string, appId: string | null = null) => {
-    const pipeline = await pipelines.create(db.client, owner, { name, appId });
+  /** M77-T3c2: in the App given, else in the owner's Tests App. */
+  const savedPipeline = async (owner: { userId: string }, name: string, appId?: string) => {
+    const pipeline = await pipelines.create(db.client, owner, { name, appId: appId ?? (await testsApp(db.client, owner.userId)).appId });
     const version = await pipelines.versions.create(
       db.client,
       owner,
@@ -82,16 +84,18 @@ describe("the resolvers of Apps and pipelines: only the owner's (M74)", () => {
     const app = await savedApp(mine, "Reading list");
     await savedPipeline(mine, "Zebra feed", app.id);
     await savedPipeline(mine, "Alpha feed");
-    await pipelines.create(db.client, mine, { name: "Draft only" });
+    const tests = await testsApp(db.client, mine.userId);
+    await pipelines.create(db.client, mine, { name: "Draft only", appId: tests.appId });
     await savedPipeline(theirs, "Their feed");
     const current = await pipelines.listCurrent(db.client, mine, { orderBy: { name: "asc" } });
     expect(current.map(({ pipeline, version }) => [pipeline.title, version.version])).toEqual([
       ["Alpha feed", 1],
       ["Zebra feed", 1],
     ]);
-    expect((await apps.listCurrent(db.client, mine)).map(({ app: a, version }) => [a.id, version.appVersionId])).toEqual([
-      [app.id, app.currentVersionId],
-    ]);
+    // The Tests App the pipelines without one of their own are kept in is saved too.
+    const appsNow = (await apps.listCurrent(db.client, mine)).map(({ app: a, version }) => [a.id, version.appVersionId]);
+    expect(appsNow).toHaveLength(2);
+    expect(appsNow).toEqual(expect.arrayContaining([[app.id, app.currentVersionId], [tests.appId, expect.any(String)]]));
     expect(await apps.tryCurrent(db.client, theirs, { kind: "app", id: app.id })).toBeNull();
   });
 
@@ -161,18 +165,19 @@ describe("the resolvers of Apps and pipelines: only the owner's (M74)", () => {
     expect(await pipelines.versions.get(db.client, ANY_OWNER, pipeline.currentVersionId!)).toMatchObject({ pipelineId: pipeline.id });
     // By acronym, in a user's scope: that user's.
     expect(
-      await pipelines.get(db.client, ANY_OWNER, { kind: "pipeline", acronym: "their_feed", scope: { userId: theirs.userId, appId: null } }),
+      await pipelines.get(db.client, ANY_OWNER, { kind: "pipeline", acronym: "their_feed", scope: { appId: pipeline.appId } }),
     ).toMatchObject({
       id: pipeline.id,
     });
   });
 
   it("a title two have finds neither, also as a try", async () => {
-    await pipelines.create(db.client, mine, { name: "Draft" });
-    await pipelines.create(db.client, mine, { name: "Draft" });
-    await expect(pipelines.tryFind(db.client, mine, { kind: "pipeline", title: "Draft", scope: { ...mine, appId: null } })).rejects.toThrow(
+    const { appId } = await testsApp(db.client, mine.userId);
+    await pipelines.create(db.client, mine, { name: "Draft", appId });
+    await pipelines.create(db.client, mine, { name: "Draft", appId });
+    await expect(pipelines.tryFind(db.client, mine, { kind: "pipeline", title: "Draft", scope: { appId } })).rejects.toThrow(
       'More than one pipeline titled "Draft": "draft", "draft_2"',
     );
-    expect(await pipelines.tryFind(db.client, mine, { kind: "pipeline", title: "Nothing", scope: { ...mine, appId: null } })).toBeNull();
+    expect(await pipelines.tryFind(db.client, mine, { kind: "pipeline", title: "Nothing", scope: { appId } })).toBeNull();
   });
 });

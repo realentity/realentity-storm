@@ -131,16 +131,15 @@ transformed only as `http.request` sends it, after its gate. A credential (`{{cr
   last real run got, else for `flow.later` a start scheduled for it, for `entity.changed` and `entity.action` the
   newest item of the type in its App, else a made-up example of the event (example.com addresses, an empty item).
 
-### 2.4 A pipeline's own list (`collection`)
+### 2.4 Numbers over time (`collection`)
 
-A pipeline outside an App keeps what it saw in a named list of yours: `data.save` with `collection` and `key` keeps
-each item once and says which are `added` (new since the last run), `changed` and, with `complete: true`, `removed`;
-`data.history` with a `collection` keeps a number per item over time. M74-T6d2: a collection is named by its acronym
-(snake_case, e.g. `listing_prices`), and the first run that writes into it makes it, titled from its acronym (Listing
-prices); a dry run makes none, and what only reads one (`data.dedupe`'s `againstCollection`, an App's history charts)
-sees nothing until it is made. A saved pipeline holds the collections it names that are there by id: one removed and
-made again since stops its run until the pipeline is saved again. The list has no page of its own: when you want
-one, make an App (§2.5), and *Move it here* on the App's page moves the list into one of its types.
+`data.history` with a `collection` keeps a number per item over time (a price, a count), for an App's charts and for
+alerts. M74-T6d2: a collection is named by its acronym (snake_case, e.g. `listing_prices`), and the first run that
+writes into it makes it, titled from its acronym (Listing prices); a dry run makes none, and what only reads one (an
+App's history charts) sees nothing until it is made. A saved pipeline holds the collections it names that are there by
+id: one removed and made again since stops its run until the pipeline is saved again. What a pipeline saw, item by
+item, is kept in a type of its App (`data.save` with `type`, §2.5): M77-T4 retired `data.save`'s own lists
+(`collection`, `key`) and `data.dedupe`'s `againstCollection`, and a text that still gives one is refused saying so.
 
 ### 2.5 Apps and data types
 
@@ -148,6 +147,11 @@ An **App** (the Apps page) groups what belongs together, Job Search or Bills, an
 **types**. A pipeline joins an App with `app:` and the App's acronym (`app: job_search`); its `data.save { type }` writes data items of a type (by the type's acronym), `data.read`
 reads them back and `{ on: entity.changed }` starts it when one changes. The compiler checks every field they name
 against the App, so `{{item.salery}}` is refused when the pipeline is saved, not found out on a page.
+
+An App may also keep nothing (M77): `title:` alone is a small App, the home of a pipeline that connects to nothing (a
+new pipeline's editor offers "in a new App of its own", and the builder saves a new pipeline that names no App so). Storm's own Apps (Topics, Site recipes, Daily digest) are named
+the same way (`app: topics`) and keep their data in Storm's own tables. Every pipeline is in an App: a text that names
+none is refused ("say which App it is in"), unless it is saved into a new App of its own.
 
 ```yaml
 title: Job Search
@@ -417,8 +421,7 @@ A target (an address to send to) never comes from a type pipelines write, even a
 from a `mine` type it may.
 
 A list can also draw a `data.history` collection keyed by its data items above it (`chart: { history, label?, stepped? }`,
-the collection by its acronym; the five with the highest latest value), and *Move it here* on an App's page brings a
-pipeline's collection (§2.4, by its acronym, shown by its title) into one of its types.
+the collection by its acronym; the five with the highest latest value).
 
 **Reports.** A `report:` page counts a type's data items over a period, picked on the page from `periods` (in days; the
 first is shown first, *All time* is always offered). A data item is in the period by its `date`: a date field, or
@@ -490,12 +493,11 @@ its title) is written into the App, and its pipelines belong to it by it; a copy
 may change before Import (one of yours already has it: refused). A pipeline's
 acronym is free among all of your pipelines, so one taken already gets a free one (`sync_2`) and what in the file names
 it follows; one that replaces a pipeline of yours keeps that one's. A pipeline is saved under its own `title` (titles may repeat).
-Before Import, the check lists what the file names outside itself (another App's pipeline, one of no App, another App's
-type a use reads) and what of yours each is: Import binds it so, by id. One that is none of yours starts nothing, or
+Before Import, the check lists what the file names outside itself (another App's pipeline, another App's type a use reads) and what of yours each is: Import binds it so, by id. One that is none of yours starts nothing, or
 reads nothing, until you choose one.
 
 **Naming another pipeline.** A reference (a button's `run:`, `run.finished`'s and `flow.later`'s `pipeline`) is a
-pipeline's acronym: bare, it is one of the same App (else one of no App; a pipeline of no App names only those); `app/pipeline` names another App's (`bills/due_soon`). Acronyms never change, so a new
+pipeline's acronym: bare, it is one of the same App (every pipeline is in one); `app/pipeline` names another App's (`bills/due_soon`). Acronyms never change, so a new
 title changes no reference. Once saved, each is held by its id (M72-T10); one that was no pipeline when it was saved
 starts none until you choose one, and a save that would bind it to one that is there now asks first. An App without
 `setup` (one made in the chat or by hand) still gets a checklist, from what its
@@ -503,7 +505,8 @@ pipelines' steps need: an email account, Google Calendar, Telegram, the LLM, eac
 says it before the App is saved. Files with an App and its pipelines as documents with `---` between them still import.
 
 Pipelines that depend on each other belong in the same App file, linked by their keys. A link to another App's pipeline
-is `app/pipeline`, and Storm holds it by id once both exist. A standalone pipeline is one that connects to nothing.
+is `app/pipeline`, and Storm holds it by id once both exist. A pipeline that connects to nothing is in a small App of
+its own (M77).
 
 **Another App's data (M66).** A type belongs to the App that defines it: only that App changes its fields and stages,
 and only its pipelines write it. Another App may read it by declaring it under `uses:`, at the top of its file, under an
@@ -636,10 +639,9 @@ Each step lists what it does, its main inputs (defaults in brackets) and its out
 
 #### `data.dedupe`
 Removes items whose `key` repeats, keeping the first. With `againstType: job` (a type of the pipeline's App, by its acronym, M33) it
-also drops the items already kept as data items of it, so each comes through once. With `againstCollection` (M71), the
-items already saved in that collection of yours by `data.save` (the same `key`), removed ones too; by its acronym, and
-one not made yet has nothing saved (reading it never makes it).
-- In: `from` (list), `key`, `againstType` (optional), `againstCollection` (optional).
+also drops the items already kept as data items of it, so each comes through once (`againstCollection` is retired,
+§2.4).
+- In: `from` (list), `key`, `againstType` (optional).
 - Out: `items`, `duplicates` (how many were removed).
 
 ```yaml
@@ -666,12 +668,10 @@ a list of text's value without case, unless the field is `caseSensitive`).
 ```
 
 #### `data.save`
-Saves items and says what changed since the last save, with `collection` or `type` (one of them).
-- **With `collection`**: a list of your own, by its acronym (§2.4: the first run that saves into it makes it), one item
-  per `key`. `changed` compares `fields` (default: all).
-  `complete: true` means the items are the whole list, so saved items missing from it go to `removed`.
-- **With `type`** (a type of the pipeline's App, by its acronym, §2.5): as data items, by the type's key; each field as its kind, your
-  (`mine`) fields never written. `fields` and `complete` as with a collection; `key` and `collection` aren't taken.
+Saves items as data items of `type` (a type of the pipeline's App, by its acronym, §2.5), by the type's key, and says
+what changed since the last save; each field as its kind, your (`mine`) fields never written. `changed` compares
+`fields` (default: all); `complete: true` means the items are the whole list, so saved items missing from it go to
+`removed`. `collection` and `key` are retired (§2.4).
   An item's keys fill the fields of exactly those names (M74-T4b2); a key of another shape fills nothing and is kept
   as it came, and where it would be a field's (`dueDate` for `due_date`) the item's `invalid` problems say so:
   `due_date isn't given: the item has "dueDate"; map it to due_date before the save (data.map)`. The key field given
@@ -680,16 +680,16 @@ Saves items and says what changed since the last save, with `collection` or `typ
   All its items or none (M72). It never runs during a save of the App: one waits for the other, and it saves by the
   App as it is then; after a wait of 11 minutes it fails, with nothing saved (a save of an App takes 10 at most).
   Meanwhile its run is one of the few that run at once, so others may start later. An edit of yours isn't lost.
-- In: `items`, `collection`, `key`, `fields`, `complete` [false], `type`, `stage`.
-- Out: `saved`, `created`, `skipped`, `added` (new), `changed` (with `before`/`after`), `removed`, `invalid` (with
-  `type`: `key`, `saved`, `problems`). In a dry run nothing is saved: `preview` says so first, and the counts are what
+- In: `items`, `type`, `fields`, `complete` [false], `stage`.
+- Out: `saved`, `created`, `skipped`, `added` (new), `changed` (with `before`/`after`), `removed`, `invalid` (`key`,
+  `saved`, `problems`). In a dry run nothing is saved: `preview` says so first, and the counts are what
   a run would save.
 
 ```yaml
-# Only new releases continue to the LLM and to you
+# Only new releases continue to the LLM and to you (the Releases App's release type, keyed by id)
 - id: seen
   type: data.save
-  with: { items: "{{feeds.items}}", collection: releases, key: id, fields: [title] }
+  with: { items: "{{feeds.items}}", type: release, fields: [title] }
 - id: summary
   type: llm.summarize
   when: "{{seen.added}}"
@@ -1149,9 +1149,8 @@ limits: { email.send: 20/day }
 
 #### `email.awaiting`
 Your sent emails that got no answer: threads whose last message is yours, older than `afterDays`, with nothing from the
-other side since: every such thread, each run. It remembers nothing (M71): the pipeline keeps track, in an App's rows
-(snoozed, dropped: the Follow-ups App) or in a list of yours (`data.save` into a collection, then `data.dedupe` with
-`againstCollection`: email-follow-ups.yaml, which proposes each email once).
+other side since: every such thread, each run. It remembers nothing (M71): the pipeline keeps track, in an App's data items
+(snoozed, dropped: the Follow-ups App).
 - In: `afterDays` [5], `lookbackDays` [30], `mailbox` [INBOX], `sentMailbox` (default: the server's Sent folder),
   `maxFollowUps` [1], `limit` [5], `account` (an email slot; default: the default account).
 - Out: `threads` (threadId, to, subject, sentAt, daysWaiting, followUps, message, references).
@@ -1431,7 +1430,7 @@ fails saying so (edit the recipe's `detail`). A recipe's **Try** opens the first
   with: { recipes: [jobs_search], params: { category: net } }
 - id: fresh
   type: data.save
-  with: { items: "{{search.items}}", collection: jobs, key: url }
+  with: { items: "{{search.items}}", type: job }
 - id: more
   type: browser.details
   with: { recipe: jobs_search, items: "{{fresh.added}}", maxItems: 30 }
@@ -1712,13 +1711,11 @@ What the steps add up to, with the pipeline that does it:
 
 | Goal | Steps | Example |
 | --- | --- | --- |
-| Draft replies to recruiters and clients, send after you approve | `email.fetch` → `email.classify` → `topic.match` (the email of your topics is left to Topic replies) → `email.draftReply` → `email.send` | [recruiter-replies.yaml](../examples/pipelines/recruiter-replies.yaml) |
-| Draft replies to the email of your topics with what Storm knows about them, send after you approve | `email.fetch` → `email.classify` → `topic.match` → `email.draftReply` (`topic: auto`, on `linked`) → `email.send` | [topic-replies.yaml](../examples/pipelines/topic-replies.yaml) |
+| Draft replies to the email of your topics with what Storm knows about them, send after you approve | `email.fetch` → `email.classify` → `topic.match` → `email.draftReply` (`topic: auto`, on `linked`) → `email.send` | [topic-replies.yaml](../examples/system/topics/topic-replies.yaml) |
 | Find new jobs, score them, let you pick, fill the forms | `browser.extract` → `data.dedupe` → `llm.classify` → `llm.score` (`examples`: your Jobs' outcomes, by `data.read` and `data.map`) → `data.save` → `gate.review` → `browser.mapForm` → `browser.fillAndSubmit` | the Job Search App ([job-search.yaml](../examples/apps/job-search.yaml)) with a job-board recipe ([example-jobs.yaml](../recipes/example-jobs.yaml)) and [job_board](../examples/apps/job-search.yaml) up to `data.save` |
 | Track answers to your applications | `data.read` (the open ones) → `email.fetch` → `email.classify` → `llm.extract` (which Job, what it says) → `data.map` → `data.save` (its stage) → `notify.telegram` | [application_replies](../examples/apps/job-search.yaml) |
-| Keep what is true about your topics (a project, a customer) from your email, with your approval, for your drafts to use | `email.fetch` (INBOX, and Sent: what you wrote) → `email.classify` → `topic.match` → `topic.attachments`; `git.changes`, `drive.changes` → `topic.index`; → `topic.extract` → `gate.review` → `topic.apply` (drafts: `email.draftReply` with `topic: auto`) | [topic-upkeep.yaml](../examples/pipelines/topic-upkeep.yaml) |
-| Each week, merge your topics' overlapping facts and retire stale ones, with your approval | `topic.tidy` → `gate.review` → `topic.apply` | [topic-tidy.yaml](../examples/pipelines/topic-tidy.yaml) |
-| Nudge people who didn't answer your emails, each email once | `email.awaiting` → `data.dedupe` (`againstCollection`) → `data.map` → `data.save` (a collection) → `email.draftFollowUp` → `email.send` | [email-follow-ups.yaml](../examples/pipelines/email-follow-ups.yaml) |
+| Keep what is true about your topics (a project, a customer) from your email, with your approval, for your drafts to use | `email.fetch` (INBOX, and Sent: what you wrote) → `email.classify` → `topic.match` → `topic.attachments`; `git.changes`, `drive.changes` → `topic.index`; → `topic.extract` → `gate.review` → `topic.apply` (drafts: `email.draftReply` with `topic: auto`) | [topic-upkeep.yaml](../examples/system/topics/topic-upkeep.yaml) |
+| Each week, merge your topics' overlapping facts and retire stale ones, with your approval | `topic.tidy` → `gate.review` → `topic.apply` | [topic-tidy.yaml](../examples/system/topics/topic-tidy.yaml) |
 | Your emails nobody answered, listed; every Monday a nudge for each, approved as one batch (the ones you untick snoozed for two weeks); Snooze or Drop a row, at most two nudges a thread | `schedule` → `email.awaiting` → `data.read` → `data.map` → `data.save` → `email.draftFollowUp` → `email.send` (one batch at the gate) → `data.save { stage }`; `entity.changed { stage: snoozed }` → `flow.later`; `{ on: flow.later }` → `data.read` → `data.save { stage }` | the Follow-ups App ([follow_ups](../examples/apps/follow-ups.yaml)) with [follow_ups](../examples/apps/follow-ups.yaml), [snooze.yaml](../examples/apps/follow-ups.yaml), [wake.yaml](../examples/apps/follow-ups.yaml) |
 | Emails asking to meet answered with three times your calendar has free; the time they choose booked as an event with them invited (a Meet link); one nudge when they don't answer in 3 days; each reply, event and nudge approved first | `schedule` → `email.fetch` → `data.read` → `data.map` → `email.classify` → `calendar.find` → `email.draftReply` → `email.send` → `data.save`; their answer → `llm.extract` → `calendar.create` (attendees from the email) → `data.save { stage }`, `notify.telegram` without a time; `schedule` → `email.awaiting` → `data.read` → `data.map` → `email.draftFollowUp` → `email.send` | the Meetings App ([meetings.yaml](../examples/apps/meetings.yaml)) with [meetings.yaml](../examples/apps/meetings.yaml), [meeting_nudge](../examples/apps/meetings.yaml) |
 | A request for quotes sent to the suppliers you pick (one batch); their answers read into quotes (price, delivery, terms), side by side on the request's page; the one you accept told and the others thanked, each email approved first and only to your suppliers' addresses | `entity.action` → `data.read` (a `mine` type: the addresses) → `data.map` → `email.send` (one batch) → `data.save`; `schedule` → `email.fetch` → `data.read` → `data.map` (an answer by its thread) → `llm.extract` → `data.save { stage }` → `notify.telegram`; `entity.action` → `data.read` → `email.send` (accept), `email.send` (the others) → `data.save { stage }` | the Quotes App ([quotes.yaml](../examples/apps/quotes.yaml)) with [quote_ask](../examples/apps/quotes.yaml), [quote_read](../examples/apps/quotes.yaml), [quote_accept](../examples/apps/quotes.yaml) |
@@ -1726,7 +1723,6 @@ What the steps add up to, with the pipeline that does it:
 | Open tenders and grant calls from a portal (a recipe) and a feed, the new ones scored against your profile; you pick the ones to apply to, each form found and filled from your profile and your company document, and you press the final button | `schedule` → `browser.extract` (a recipe), `http.fetch` (a feed) → `data.map` → `data.dedupe` → `data.read` (your profile) → `llm.extract` → `llm.score` (against your profile) → `data.save` → `data.filter` → `gate.review` → `browser.mapForm` (`about` the call, `document`) → `browser.fillAndSubmit { stopBeforeSubmit }` → `data.save { stage }` | the Tenders App ([tenders.yaml](../examples/apps/tenders.yaml)) with [tenders.yaml](../examples/apps/tenders.yaml) and a portal's recipe ([example-tenders.yaml](../recipes/example-tenders.yaml)) |
 | Your repositories' new releases (their public release feeds), a short post drafted for each, edited and approved at the gate, then posted to your Mastodon account (its address and encrypted token are yours) | `schedule` → `data.read` → `http.fetch` (forEach: a literal host, the repository in the path) → `data.map` → `data.dedupe` → `llm.generate` → `data.save` → `http.request` (a `mine` address, its encrypted token in a header) → `data.save { stage }` | the Announcements App ([announcements.yaml](../examples/apps/announcements.yaml)) with [announce.yaml](../examples/apps/announcements.yaml) |
 | Links you forward to yourself with #link and your feeds' items, collected over the week; on Friday the ones you pick written up as the issue, one email per Subscriber (not the ones who replied "unsubscribe") approved as one batch | `schedule` → `email.fetch` + `data.read` (your Feeds) → `http.fetch` (forEach, each Feed's url) → `data.map` → `data.dedupe` → `data.save`; then `schedule` → `data.read` → `gate.review` → `llm.generate` → `data.save` → `data.read { where: email nin … }` (a `mine` address) → `email.send` (forEach, one batch) → `data.save { stage }` | the Newsletter App ([newsletter.yaml](../examples/apps/newsletter.yaml)) with [collect_links](../examples/apps/newsletter.yaml) and [newsletter_issue](../examples/apps/newsletter.yaml) |
-| Turn interview invitations into calendar events with prep notes | `email.fetch` → `email.classify` → `llm.extract` → `calendar.find` → `llm.generate` → `calendar.create` | [interview-invite.yaml](../examples/pipelines/interview-invite.yaml) |
 | Keep your bills, with a reminder before they're due, a message when one is well above the sender's usual, and the ones due soon every morning | `email.fetch` → `email.classify` → `email.attachments` → `llm.extract` → `data.map` (its key and month) → `data.save` → `data.map` → `calendar.create`; `data.history` (`vsMedian`) → `data.filter` → `notify.telegram`; `schedule` → `data.read` → `data.map` → `notify.telegram` | the Bills App ([bills.yaml](../examples/apps/bills.yaml)) with [bills.yaml](../examples/apps/bills.yaml), [due_soon](../examples/apps/bills.yaml) |
 | Keep your trips' bookings from email, with a reminder the day before each, a weather briefing three days before a trip and a packing list on a button | `email.fetch` → `email.classify` → `llm.extract` → `data.map` → `data.save` → `calendar.create`; `entity.changed` → `data.map` → `flow.later` / `flow.cancel`; `http.fetch` (Open-Meteo) → `data.read` → `llm.generate` → `notify.telegram` | the Trips App ([trips.yaml](../examples/apps/trips.yaml)) with [trip_bookings](../examples/apps/trips.yaml), [trip_booking_reminders](../examples/apps/trips.yaml), [trip_countdown](../examples/apps/trips.yaml), [trip_briefing](../examples/apps/trips.yaml), [packing_list](../examples/apps/trips.yaml) |
 | Freelance work: inquiries become scored leads, a proposal and a payment reminder to a client you added, an invoice draft for a won lead, watched until paid | `email.fetch` → `email.classify` → `data.read` → `llm.extract` → `data.map` → `data.save`; `entity.action` → `data.read` (a `mine` type: its address may be a target) → `llm.generate` → `email.send` → `data.save { stage }`; `entity.changed { stage: won }` → `data.map` → `data.save`; `data.read` → `data.map` → `data.save { stage: overdue }` | the Clients App ([clients.yaml](../examples/apps/clients.yaml)) with [client_inquiries](../examples/apps/clients.yaml), [proposal.yaml](../examples/apps/clients.yaml), [lead_won](../examples/apps/clients.yaml), [overdue_invoices](../examples/apps/clients.yaml), [payment_reminder](../examples/apps/clients.yaml) |
@@ -1740,13 +1736,10 @@ What the steps add up to, with the pipeline that does it:
 | Your projects' GitHub variables and secrets kept here (secrets encrypted) by path and environment, sent to a repository, one of its environments, an organisation or Dependabot when you press Sync, with the token of its GitHub owner (a credential field); a later path overrides an earlier one; never deletes | `entity.action` → `data.read` → `data.map` → `http.fetch` (the public key, the variables there) → `http.request` with `{{item.secret \| sealedBox: key.json.key}}`, `onError: continue`, auto-approved (§2.3) | the Lockbox App ([lockbox.yaml](../examples/apps/lockbox.yaml)) with [lockbox_sync](../examples/apps/lockbox.yaml) |
 | Your monitors (web addresses, ports, ping; on your network too) checked every five minutes, with their response times; incidents on what you run, each resolved when its cause is gone: a monitor down, a database check above 0, the database out of reach; a monitor's runbooks (your restart or redeploy webhook) proposed when it goes down; a GitHub issue after you approve it, in the monitor's repository (or the default one) with its GitHub owner's token, and the week in numbers | `schedule` → `data.read` → `http.check`, `net.check` → `data.map` → `data.save`, `data.history`; `{ webhook: token }` → `data.read` → `data.map` → `data.save`; `db.query` → `data.alert` → `data.map` → `data.save`; `run.finished { status: [FAILED] }` → `data.save`; `entity.action` → `data.read` (repositories, GitHub owners with a credential field) → `data.map` → `http.request` → `data.save { stage }`, `notify.telegram` when there is none; `entity.changed { stage: open }`, `entity.action` → `data.read` (a `mine` type, its encrypted token in a header) → `http.request` → `notify.telegram` → `data.save { stage }` | the Server ops App ([server-ops.yaml](../examples/apps/server-ops.yaml)) with [check_monitors](../examples/apps/server-ops.yaml), [monitor_alerts](../examples/apps/server-ops.yaml), [database_check](../examples/apps/server-ops.yaml), [database_down](../examples/apps/server-ops.yaml), [incident_issue](../examples/apps/server-ops.yaml), [ops_week](../examples/apps/server-ops.yaml), [fix_offer](../examples/apps/server-ops.yaml), [fix](../examples/apps/server-ops.yaml) |
 | Tell you when a watched product is worth buying: a shop at or under your target, the lowest in 90 days, back in stock, with the cheapest shop named | `data.read` (your Products and Shops, `mine` types) → `shop.product` (forEach, a Shop's page: no `allowedDomains`) → `data.map` → `data.save` → `data.history` → `data.alert` → `data.map` → `notify.telegram` | the Prices App ([prices.yaml](../examples/apps/prices.yaml)) with [prices.yaml](../examples/apps/prices.yaml) |
-| Prices of a shop's list, or of specific products | `browser.extract` or `shop.product` → `data.history` → `data.filter` → `llm.generate` → `notify.telegram` | [price-watch.yaml](../examples/pipelines/price-watch.yaml), [product-watch.yaml](../examples/pipelines/product-watch.yaml) |
 | New releases of your stack, with a page and buttons | `http.fetch` → `data.save` → `llm.summarize` → `notify.telegram` | [release_watch](../examples/apps/releases.yaml), [release_notes](../examples/apps/releases.yaml) |
-| Email you when it will be colder than 10° in the next 12 hours, and when it's back | `http.fetch` → `data.map` → `data.alert` → `email.send` | [cold-weather.yaml](../examples/pipelines/cold-weather.yaml) |
 | Open a GitHub issue when a pipeline fails, after you approve it | `http.request` on a `run.finished` trigger | the Releases App ([releases.yaml](../examples/apps/releases.yaml)) |
 | Tell you when a table grows much faster than usual | `db.query` → `data.history` → `data.alert` → `notify.telegram` | [table_growth](../examples/apps/tables.yaml) |
-| An evening summary of everything | `notify.digest` | [daily-digest.yaml](../examples/pipelines/daily-digest.yaml) |
-| Check the live browser handover | `browser.open` (headed) | [live-view-check.yaml](../examples/pipelines/live-view-check.yaml) |
+| An evening summary of everything | `notify.digest` | [daily-digest.yaml](../examples/system/daily-digest/daily-digest.yaml) |
 
 ### What it can't do
 

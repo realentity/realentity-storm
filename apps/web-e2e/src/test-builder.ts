@@ -21,7 +21,8 @@ function chatApp(name = CHAT_APP, first = name): { summary: string; app: string;
  * The builder's model in the browser tests (the shape of @realentity/storm-llm's LlmChat): nothing goes to Claude. Asked to
  * "also include <place>", it adds the place to the search query of the pipeline it was shown and proposes that;
  * after a tool result it answers in one sentence; "a new idea: …" gets a plan back (M70-T2, M72-T3), and "weekly, not
- * daily" that plan changed; anything else gets a question back. "A new idea to run: …" gets the brief of an App to run, and "Agreed" then that App (M67-T5). An editor's draft (M38-T5) wins
+ * daily" that plan changed; "a lone pipeline as <name>: …" a plan of one pipeline of no App, and "agreed: build it
+ * alone" (or "in <App's acronym>") then that pipeline (M77-T3b); anything else gets a question back. "A new idea to run: …" gets the brief of an App to run, and "Agreed" then that App (M67-T5). An editor's draft (M38-T5) wins
  * over the saved version. "Also include <place>, as planned" states a plan of that change first, and changes the
  * description besides, which it doesn't take out when the check says so (M72-T6). A message ending ", slowly" is
  * answered after a while, so the turn's progress can be seen, and one ending "in Markdown" gets MARKDOWN_ANSWER (M72-T9).
@@ -134,6 +135,31 @@ function answer(request: SentRequest) {
     }));
     const content = again ? [...pipelineUses, appUse] : [appUse, ...pipelineUses];
     return Promise.resolve({ content, stopReason: "tool_use", usage });
+  }
+  // M77-T3b: "a lone pipeline as <name>: …": a plan of one pipeline of no App; "agreed: build it alone", that pipeline.
+  const lone = texts.map((t) => /a lone pipeline as ([^:]+):/i.exec(t)).filter(Boolean).at(-1)?.[1]?.trim();
+  if (lone && /a lone pipeline as [^:]+:/i.test(texts.at(-1) ?? "")) {
+    const brief = {
+      summary: "Thanks each recruiter who writes about a dotnet job.",
+      pipelines: [{ acronym: acronymFromTitle(lone), title: lone, trigger: "by hand", does: "finds the recruiters' messages", sends: "a thank-you to each" }],
+      setup: [],
+      cannot: [],
+    };
+    return Promise.resolve({ content: [{ type: "tool_use", id: "toolu_lone_brief", name: "state_plan", input: brief }], stopReason: "tool_use", usage });
+  }
+  const build = /\bagreed: build it (?:alone|in (\w+))/i.exec(texts.at(-1) ?? "");
+  if (lone && build) {
+    const part = {
+      title: lone,
+      ...(build[1] ? { app: build[1] } : {}),
+      trigger: "manual",
+      steps: [
+        { id: "search", type: "test.search", with: { query: "dotnet" } },
+        { id: "reply", type: "test.send", forEach: "{{search.items}}", with: { to: "{{item.recruiter}}", body: "Thanks for {{item.title}}" } },
+      ],
+    };
+    const input = { summary: `Thanks recruiters (${lone})`, kind: "pipeline", changes: null, part };
+    return Promise.resolve({ content: [{ type: "tool_use", id: "toolu_lone", name: "create_part", input }], stopReason: "tool_use", usage });
   }
   // M70-T2: a new idea is said back as a plan first; M72-T3: "weekly, not daily" changes it.
   const weekly = /weekly, not daily/i.test(texts.at(-1) ?? "");

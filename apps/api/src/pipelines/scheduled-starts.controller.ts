@@ -37,7 +37,7 @@ export class ScheduledStartsController {
   }
 }
 
-function view(row: ScheduledStart & { pipeline: { name: string } }): ScheduledStartView {
+function view(row: ScheduledStart & { pipeline: { name: string; app: { name: string } } }): ScheduledStartView {
   return {
     scheduledStartId: row.scheduledStartId,
     pipelineId: row.pipelineId,

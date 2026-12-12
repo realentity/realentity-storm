@@ -1,6 +1,6 @@
 import { type PrismaClient, type TopicFact } from "@realentity/storm-db";
 import { addUsage, emptyUsage, llmFromConfig, ModelRouter, toolResult, toolUses, type ChatMessage, type LlmUsage } from "@realentity/storm-llm";
-import { exampleYaml } from "@realentity/storm-shared/example-files";
+import { testFixture } from "@realentity/storm-shared/example-files";
 import { defaultCatalog, PipelineCompiler, type EmailMessage } from "@realentity/storm-steps";
 import { config } from "dotenv";
 import { mkdirSync, writeFileSync } from "node:fs";
@@ -187,8 +187,8 @@ const CHECKS: Check[] = [
     task: "email.classify",
     what: "12 labelled emails (en, bg), a real triage instruction: at least 10 right",
     async run(context) {
-      const compiled = new PipelineCompiler(defaultCatalog()).compileText(exampleYaml("recruiter-replies.yaml"));
-      if (!compiled.ok) throw new Error("examples/pipelines/recruiter-replies.yaml doesn't compile");
+      const compiled = new PipelineCompiler(defaultCatalog()).compileText(testFixture("recruiter-replies.yaml"));
+      if (!compiled.ok) throw new Error("test-fixtures/recruiter-replies.yaml doesn't compile");
       const triage = compiled.definition.steps.find((s) => s.id === "triage")!.with;
       const sample = [...EMAILS.filter((e) => e.label === "reply").slice(0, 6), ...EMAILS.filter((e) => e.label === "skip").slice(0, 6)];
       const out = (await new EmailClassifyStep(llm.client, router).execute({ ...triage, messages: sample.map(toMessage) }, context)) as {

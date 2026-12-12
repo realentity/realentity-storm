@@ -444,6 +444,8 @@ export interface AppMenuItem {
   pending: number;
   /** Pinned to the sidebar by the user. */
   pinned: boolean;
+  /** M77-T2b: one of Storm's own Apps opens its own page (`/topics`); null: the user's, which opens its first page. */
+  opens: string | null;
 }
 
 export const PinAppRequestSchema = z.object({ pinned: z.boolean() }).strict();

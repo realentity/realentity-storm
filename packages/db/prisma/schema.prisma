@@ -117,7 +117,6 @@ model User {
   suggestions      PipelineSuggestion[]
   webhooks         Webhook[]
   collections      Collection[]
-  dataRecords      DataRecord[]
   apps             App[]
   appDrafts        AppDraft[]
   dataPoints       DataPoint[]
@@ -220,12 +219,12 @@ model Pipeline {
   /// Unique per user among saved pipelines (M39-T1): a partial unique index in its migration, which Prisma can't express.
   /// M74: what people read (its title).
   name                 String
-  /// M74 (everything by id): the text's key, never changed: unique in its App, or among the user's pipelines of no App
-  /// (a partial unique index in its migration).
+  /// M74 (everything by id): the text's key, never changed: unique in its App (M77-T3c2: every pipeline is in one).
   acronym              String
-  /// M74: the App its current version is in (its `refs.appId`), kept by every save; null: none.
-  appId                String?  @db.Uuid
-  app                  App?     @relation(fields: [appId], references: [appId], onDelete: SetNull)
+  /// M74: the App its current version is in (its `refs.appId`), kept by every save. M77-T3c2: every pipeline is in
+  /// one; an App with pipelines isn't deleted.
+  appId                String   @db.Uuid
+  app                  App      @relation(fields: [appId], references: [appId], onDelete: NoAction)
   enabled              Boolean  @default(false) // runs on its schedule
   /// Keeps running when the monthly LLM budget is exhausted (docs/design.md §5).
   essential            Boolean  @default(false)
@@ -816,42 +815,30 @@ model ServiceHeartbeat {
 
 // #region Data (M13)
 
-/// A collection of the user's (M13): the rows data.save keeps by key and the numbers data.history keeps over time. M74-T6d2:
+/// A collection of the user's (M13): the numbers data.history keeps over time (M77-T4: data.save's rows, DataRecords, are
+/// retired; a pipeline's items are an App's type). M74-T6d2:
 /// its identity: a pipeline names it by its acronym (snake_case, unique among the user's collections, never changed) and
 /// holds its id; its title is for people. Made by the first run that writes into it.
 model Collection {
-  collectionId String       @id @default(uuid()) @db.Uuid
-  userId       String       @db.Uuid
-  user         User         @relation(fields: [userId], references: [userId], onDelete: Cascade)
+  collectionId String      @id @default(uuid()) @db.Uuid
+  userId       String      @db.Uuid
+  user         User        @relation(fields: [userId], references: [userId], onDelete: Cascade)
   acronym      String // e.g. "listing_prices"
   title        String
-  records      DataRecord[]
   points       DataPoint[]
-  dateCreated  DateTime     @default(now())
+  dateCreated  DateTime    @default(now())
 
   @@unique([userId, acronym])
   @@map("Collections")
 }
 
-/// An item data.save keeps in a collection of the user's, by its key: what it looked like last, for added / changed /
-/// removed next time.
-model DataRecord {
-  dataRecordId String     @id @default(uuid()) @db.Uuid
-  userId       String     @db.Uuid
-  user         User       @relation(fields: [userId], references: [userId], onDelete: Cascade)
-  collectionId String     @db.Uuid
-  collection   Collection @relation(fields: [collectionId], references: [collectionId], onDelete: Cascade)
-  key          String
-  value        Json
-  firstSeenAt  DateTime   @default(now())
-  lastSeenAt   DateTime   @default(now())
-  /// Missing from a complete save; back when it appears again.
-  removedAt    DateTime?
-  /// The user's (M27): mark id → when they set it on the row's page. data.save never writes it.
-  marks        Json       @default("{}")
-
-  @@unique([collectionId, key])
-  @@map("DataRecords")
+/// M77: what an App is. More kinds may come.
+enum AppKind {
+  /// The user's own: made in the designer, by the builder or from an example.
+  USER
+  /// Storm's own (Topics, Site recipes, Daily digest): one per user, made with the user; a shell whose screens and steps
+  /// are Storm's code. Never deleted, renamed or edited; its pipelines are the user's.
+  SYSTEM
 }
 
 /// An App (M30): what belongs together (Job Search, Bills), with its data types. Its pipelines name it (`app:`).
@@ -871,6 +858,10 @@ model App {
   /// M72-T7e: paused by the user, since then: no new run of its pipelines starts, and its data changes only by runs
   /// that started before it. Null: it runs.
   pausedAt         DateTime?
+  /// M77: the user's, or Storm's own.
+  kind             AppKind   @default(USER)
+  /// M77: which of Storm's own Apps it is (SYSTEM_APPS in storm-shared): set for SYSTEM, null for USER (a check).
+  systemKey        String?
   dateCreated      DateTime  @default(now())
   dateUpdated      DateTime  @updatedAt
 
@@ -893,6 +884,7 @@ model App {
   types        AppType[]
 
   @@unique([userId, acronym])
+  @@unique([userId, systemKey])
   @@map("Apps")
 }
 

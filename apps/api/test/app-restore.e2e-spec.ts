@@ -15,6 +15,7 @@ import { holding, waiting } from "./support/holding";
 import { say, ScriptedChat } from "./support/scripted-chat";
 import { createTestApp, type TestApp } from "./support/test-app";
 import { readItem, saveRow, updateItem } from "./support/type-ids";
+import { inApp } from "./support/in-app";
 
 const YEAR = "      year: { type: number }\n";
 const AUTHOR = "      author: { type: text }\n";
@@ -69,7 +70,7 @@ describe("Restore", () => {
   const sent = (call: request.Test): Promise<request.Response> => call.then((response) => response);
   const newApp = async (source: string) => ((await agent.post("/api/apps").send({ source }).expect(201)).body as AppDetailView).appId;
   const saveApp = (source: string, body: object = {}) => agent.put(`/api/apps/${appId}`).send({ source, ...body }).expect(200);
-  const newPipeline = async (source: string) => ((await agent.post("/api/pipelines").send({ source }).expect(201)).body as PipelineDetailView).pipelineId;
+  const newPipeline = async (source: string) => ((await agent.post("/api/pipelines").send(inApp(source)).expect(201)).body as PipelineDetailView).pipelineId;
   /** `app`: its App as chosen, by id (M72-T10: moved only when the user says so). */
   const addVersion = (pipelineId: string, source: string, app?: string | null) =>
     agent.post(`/api/pipelines/${pipelineId}/versions`).send({ source, ...(app !== undefined ? { bindings: { app } } : {}) }).expect(201);
@@ -179,7 +180,8 @@ describe("Restore", () => {
     const then = await point(4);
     await agent.delete(`/api/pipelines/${gone}`).expect(204);
     await addVersion(moved, pipelineSource("Moved away", "Films", "Second"), films);
-    await addVersion(out, pipelineSource("Out", null, "Second"), null);
+    // M77-T3c1: out of any App is refused; into another one, it is no longer in this one.
+    await addVersion(out, pipelineSource("Out", "Films", "Second"), films);
     const newer = await newPipeline(pipelineSource("Newer", "Books"));
     await saveApp(appSource("Books", YEAR));
 
@@ -187,7 +189,7 @@ describe("Restore", () => {
       app: ["book.year removed"],
       pipelines: [],
       deleted: ["Gone"],
-      moved: [{ name: "Moved away", app: "Films" }, { name: "Out", app: null }],
+      moved: [{ name: "Moved away", app: "Films" }, { name: "Out", app: "Films" }],
       newer: ["Newer"],
     });
     const draft = await restore(then);
@@ -218,7 +220,7 @@ describe("Restore", () => {
     await saveApp(appSource("Books", "", "after"));
     await agent.delete(`/api/pipelines/${feed}`).expect(204);
     expect((await preview(then)).others).toEqual([]);
-    await newPipeline(pipelineSource("Feed", null));
+    await newPipeline(pipelineSource("Feed", "Books"));
 
     const others = ["A button of the App", '"After"'].map(
       (who) => `${who} refers to "feed", which was deleted: another pipeline has that acronym now, and would be used instead`,
@@ -250,12 +252,13 @@ describe("Restore", () => {
   });
 
   it("lists them a page at a time, each once, with what was saved and what left", async () => {
+    const films = await newApp(appSource("Films"));
     const feed = await newPipeline(pipelineSource("Feed", "Books"));
     await saveApp(appSource("Books", YEAR));
     await saveApp(appSource("Books", YEAR + AUTHOR));
     await asBefore();
     await addVersion(feed, pipelineSource("Feed", "Books", "Second"));
-    await addVersion(feed, pipelineSource("Feed", null, "Second"), null);
+    await addVersion(feed, pipelineSource("Feed", "Films", "Second"), films);
     const all = (await list()).points;
     expect(all.map((p) => p.changes[0])).toEqual(["Feed no longer in it", "Feed v2", "App v3", "App v2", "App v1"]);
     for (const limit of [1, 2, 3]) {

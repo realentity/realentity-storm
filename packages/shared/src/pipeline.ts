@@ -371,11 +371,9 @@ export function namedRecipes(definition: Pick<PipelineDefinition, "steps">): { a
   return named;
 }
 
-/** M74-T6d2: the steps that name a collection of the user's (data.save, data.history, data.dedupe), and in which input. */
+/** M74-T6d2: the steps that name a collection of the user's (M77-T4: data.history only), and in which input. */
 const COLLECTION_ONE: Record<string, string[]> = {
-  "data.save": ["collection"],
   "data.history": ["collection"],
-  "data.dedupe": ["againstCollection"],
 };
 
 /** M74-T6d2: the collections a definition names, by acronym, each with where (a template names none yet). */
@@ -465,9 +463,10 @@ export type CompileResult =
   { ok: true; definition: CompiledDefinition; policy: CompiledPolicy; warnings: CompileIssue[] } | { ok: false; errors: CompileIssue[] };
 
 /**
- * M74-T2d: a pipeline as people see it outside its App: under its App's title, then its own ("Tables · Growth"); one of
- * no App by its own. Its title alone may repeat (in two Apps): shown so, it doesn't.
+ * M74-T2d: a pipeline as people see it outside its App: under its App's title, then its own ("Tables · Growth"). Its
+ * title alone may repeat (in two Apps): shown so, it doesn't. M77-T3c1: one titled as its App (a small App of its own)
+ * by that title once. M77-T6: every pipeline is in an App, so it is always given.
  */
-export function shownPipeline(pipeline: { name: string; app?: { name: string } | null }): string {
-  return pipeline.app ? `${pipeline.app.name} · ${pipeline.name}` : pipeline.name;
+export function shownPipeline(pipeline: { name: string; app: { name: string } }): string {
+  return pipeline.app && pipeline.app.name !== pipeline.name ? `${pipeline.app.name} · ${pipeline.name}` : pipeline.name;
 }

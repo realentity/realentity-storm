@@ -18,7 +18,10 @@ export interface ReferenceChoice {
   label: string;
 }
 
-/** What a question can be answered with: the one held, the one the text names now, or none. */
+/**
+ * What a question can be answered with: the one held, the one the text names now, or, for a pipeline, none (M77-T3c2:
+ * every pipeline is in an App, so an App is never none).
+ */
 export function choicesOf(question: ReferenceQuestionView): ReferenceChoice[] {
   const what = question.reference === "app" ? "App" : "pipeline";
   const choices: ReferenceChoice[] = [];
@@ -28,7 +31,7 @@ export function choicesOf(question: ReferenceQuestionView): ReferenceChoice[] {
   if (question.match && question.match.id !== question.held?.id) {
     choices.push({ value: question.match.id, label: `"${question.match.name}", the ${what} it names` });
   }
-  choices.push({ value: null, label: question.reference === "app" ? "No App" : "No pipeline: it starts none until one is chosen" });
+  if (question.reference !== "app") choices.push({ value: null, label: "No pipeline: it starts none until one is chosen" });
   return choices;
 }
 

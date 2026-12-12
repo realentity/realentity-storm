@@ -5,6 +5,7 @@ import { readExamples, type ChecklistView } from "@realentity/storm-shared";
 import type request from "supertest";
 import { PipelinesService } from "../src/pipelines/pipelines.service";
 import { createTestApp, type TestApp } from "./support/test-app";
+import { inApp, inItsApp } from "./support/in-app";
 
 const OPS = (name: string) => `
 title: ${name}
@@ -81,7 +82,7 @@ describe("bindings", () => {
     expect(slots((await agent.get(`/api/apps/${second.appId}/bindings`).expect(200)).body as BindingView[])).toEqual({ github: "my-token", database: "staging-db", repository: "me/web" });
 
     // A pipeline of the App: its own slot (status), and its App's.
-    const pipeline = (await agent.post("/api/pipelines").send({ source: ISSUE("Ops one") }).expect(201)).body as PipelineDetailView;
+    const pipeline = (await agent.post("/api/pipelines").send(inApp(ISSUE("Ops one"))).expect(201)).body as PipelineDetailView;
     const views = (await agent.get(`/api/pipelines/${pipeline.pipelineId}/bindings`).expect(200)).body as BindingView[];
     expect(views.map((v) => [v.slot, v.owner, v.credential?.name ?? v.text ?? null])).toEqual([
       ["status", "pipeline", null],
@@ -111,7 +112,7 @@ describe("bindings", () => {
   it("moves a pipeline's own slot up to its App, with its credential, as the next version of each", async () => {
     const feed = await credential("status-key", "API_KEY", ["status.example.org"]);
     const app = (await agent.post("/api/apps").send({ source: OPS("Ops four") }).expect(201)).body as AppDetailView;
-    const pipeline = (await agent.post("/api/pipelines").send({ source: ISSUE("Ops four") }).expect(201)).body as PipelineDetailView;
+    const pipeline = (await agent.post("/api/pipelines").send(inApp(ISSUE("Ops four"))).expect(201)).body as PipelineDetailView;
     expect(((await agent.get(`/api/pipelines/${pipeline.pipelineId}/bindings`).expect(200)).body as BindingView[])[0]).toMatchObject({
       slot: "status",
       owner: "pipeline",
@@ -150,7 +151,7 @@ describe("bindings", () => {
     // As the worker's session store names it (session.<host>), for the host the slot is for.
     await credential("session.status.example.org", "STORAGE_STATE", ["status.example.org"]);
     await agent.post("/api/apps").send({ source: OPS("Ops five") }).expect(201);
-    const pipeline = (await agent.post("/api/pipelines").send({ source: ISSUE("Ops five") }).expect(201)).body as PipelineDetailView;
+    const pipeline = (await agent.post("/api/pipelines").send(inApp(ISSUE("Ops five"))).expect(201)).body as PipelineDetailView;
     const views = (await agent.get(`/api/pipelines/${pipeline.pipelineId}/bindings`).expect(200)).body as BindingView[];
     expect(views.find((v) => v.slot === "status")).toMatchObject({ credential: null, fits: [] });
   });
@@ -197,7 +198,7 @@ describe("bindings", () => {
     it("an App's pipeline waits only for the App's slots it uses: a credential, a setting deep in a body, or none", async () => {
       const app = (await agent.post("/api/apps").send({ source: OPS("Ops five") }).expect(201)).body as AppDetailView;
       const pipeline = async (name: string, step: object) =>
-        ((await agent.post("/api/pipelines").send({ source: JSON.stringify({ title: name, app: "ops_five", trigger: { schedule: "0 9 * * *" }, steps: [step] }) }).expect(201)).body as PipelineDetailView)
+        ((await agent.post("/api/pipelines").send(inApp(JSON.stringify({ title: name, app: "ops_five", trigger: { schedule: "0 9 * * *" }, steps: [step] }))).expect(201)).body as PipelineDetailView)
           .pipelineId;
       const issue = await pipeline("Issue", {
         id: "issue",
@@ -236,9 +237,9 @@ steps:
     type: http.request
     with: { method: POST, url: "https://api.github.com/user/repos", headers: { Authorization: "Bearer {{cred:${slot}}}" }, body: {} }
 `;
-      const created = (await agent.post("/api/pipelines").send({ source: source("token") }).expect(201)).body as PipelineDetailView;
+      const created = (await agent.post("/api/pipelines").send(inApp(source("token"))).expect(201)).body as PipelineDetailView;
       expect(slots((await agent.get(`/api/pipelines/${created.pipelineId}/bindings`).expect(200)).body as BindingView[])).toEqual({ token: "gh" });
-      await agent.post(`/api/pipelines/${created.pipelineId}/versions`).send({ source: source("github") }).expect(201);
+      await agent.post(`/api/pipelines/${created.pipelineId}/versions`).send(inItsApp(created, source("github"))).expect(201);
       expect(slots((await agent.get(`/api/pipelines/${created.pipelineId}/bindings`).expect(200)).body as BindingView[])).toEqual({ github: "gh" });
       expect(token.usedBy).toEqual([]);
     });

@@ -22,11 +22,16 @@ steps:
 `;
   expect((await page.request.post("/api/bundles", { data: { text: billsFile } })).ok()).toBe(true);
 
+  // M77-T3c1: every pipeline is in an App: this one in another of the user's.
+  const payments = await page.request.post("/api/apps", { data: { source: `title: ${unique("Payments")}\n` } });
+  expect(payments.status(), await payments.text()).toBe(201);
+  const paymentsApp = ((await payments.json()) as { acronym: string }).acronym;
   const after = unique("After paying");
   const ghost = `ghost_${Date.now().toString(36)}`;
   await page.goto("/pipelines");
   await page.getByTestId("import-yaml").click();
   await page.getByTestId("import-text").fill(`title: ${after}
+app: ${paymentsApp}
 trigger: { on: run.finished, pipeline: ${acronymOf(bills)}/${pay} }
 steps:
   - id: later

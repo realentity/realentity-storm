@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { acronymFromTitle } from "@realentity/storm-shared";
+import { acronymFromTitle, type PipelineSummaryView } from "@realentity/storm-shared";
 import { createPipeline, REPLIES, startRun, unique } from "./support";
 
 // M7-E1 (the builder's model is a stand-in, src/test-builder.ts)
@@ -202,4 +202,35 @@ test("an answer is shown as Markdown, its HTML as text and a script link dropped
   await expect(answer.locator("#raw")).toHaveCount(0);
   await expect(answer).toContainText('<b id="raw">raw</b>');
   await expect(chat.getByTestId("builder-steps")).toHaveCount(1);
+});
+
+// M77-T3b: every pipeline is in an App: one proposed alone, of no App, is saved in a small App of its own, named after it
+test("a new pipeline the builder proposes alone is saved in a small App of its own", async ({ page }) => {
+  const name = unique("Lone thanks");
+  await page.goto("/builder");
+  await page.getByTestId("builder-input").fill(`A lone pipeline as ${name}: thank the recruiters who write to me.`);
+  await page.getByTestId("builder-send").click();
+  await expect(page.getByTestId("builder-answer").last()).toContainText("agreed?");
+  await page.getByTestId("builder-input").fill("Agreed: build it alone.");
+  await page.getByTestId("builder-send").click();
+
+  const proposal = page.getByTestId("builder-proposal");
+  await expect(proposal.getByTestId("builder-new-app")).toContainText("Saved in a new App of its own");
+  await proposal.getByTestId("builder-save").click();
+  await expect(proposal).toContainText("saved as v1");
+  await expect(proposal.getByTestId("builder-new-app")).toHaveCount(0);
+
+  const pipelines = (await (await page.request.get("/api/pipelines")).json()) as PipelineSummaryView[];
+  const saved = pipelines.find((p) => p.acronym === acronymFromTitle(name));
+  expect(saved?.app).toMatchObject({ name, acronym: acronymFromTitle(name) });
+
+  // One that names its App is saved there: nothing says otherwise.
+  await page.goto("/builder");
+  await page.getByTestId("builder-input").fill(`A lone pipeline as ${unique("Second thanks")}: thank them again.`);
+  await page.getByTestId("builder-send").click();
+  await expect(page.getByTestId("builder-answer").last()).toContainText("agreed?");
+  await page.getByTestId("builder-input").fill(`Agreed: build it in ${acronymFromTitle(name)}.`);
+  await page.getByTestId("builder-send").click();
+  await expect(page.getByTestId("builder-proposal").getByTestId("builder-save")).toBeVisible();
+  await expect(page.getByTestId("builder-new-app")).toHaveCount(0);
 });

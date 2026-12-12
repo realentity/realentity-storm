@@ -6,6 +6,7 @@ import { MAX_CALLS_PER_TURN } from "../src/builder/builder";
 import { callTools, createAppWith, planFor, propose, say, ScriptedChat, statePlan, toolResults, userText } from "./support/scripted-chat";
 import { createTestApp, type TestApp } from "./support/test-app";
 import { createRows, typeIdOf } from "./support/type-ids";
+import { inApp } from "./support/in-app";
 
 /** A reading list, as the builder would propose it: the App, and the pipeline that fills it. */
 const READING = {
@@ -146,7 +147,7 @@ describe("the builder and Apps", () => {
     const pipeline = (
       await agent
         .post("/api/pipelines")
-        .send({ source: JSON.stringify(COLLECT) })
+        .send(inApp(JSON.stringify(COLLECT)))
         .expect(201)
     ).body as PipelineDetailView;
     const renamed = { ...READING, types: { novel: READING.types.book } };
@@ -245,7 +246,7 @@ describe("the builder and Apps", () => {
   // M70-T3: the builder looks up the examples and the user's Apps, whole, instead of guessing or making a second one
   it("looks up the examples (a list, one whole) and one of my Apps whole, with its pipelines; an unknown one is said so", async () => {
     await agent.post("/api/apps").send({ source: JSON.stringify(READING) }).expect(201);
-    await agent.post("/api/pipelines").send({ source: JSON.stringify(COLLECT) }).expect(201);
+    await agent.post("/api/pipelines").send(inApp(JSON.stringify(COLLECT))).expect(201);
     llm.answer(
       callTools(
         { name: "list_examples", input: {} },
@@ -271,7 +272,7 @@ describe("the builder and Apps", () => {
     const pipeline = (
       await agent
         .post("/api/pipelines")
-        .send({ source: JSON.stringify({ ...COLLECT, app: undefined, steps: [COLLECT.steps[0]] }) })
+        .send(inApp(JSON.stringify({ ...COLLECT, app: undefined, steps: [COLLECT.steps[0]] })))
         .expect(201)
     ).body as PipelineDetailView;
     const run = await db.client.run.create({

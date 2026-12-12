@@ -1,4 +1,13 @@
-import { resolveIn, StormLookupError, type StormLookup, type StormSignature } from "@realentity/storm-shared";
+import {
+  RESERVED_APP_ACRONYMS,
+  resolveIn,
+  StormLookupError,
+  SYSTEM_APP_KEYS,
+  SYSTEM_APPS,
+  type StormLookup,
+  type StormSignature,
+  type SystemAppKey,
+} from "@realentity/storm-shared";
 import { type AppVersion, type Prisma } from "../generated/prisma/client";
 import {
   chosenAcronym,
@@ -6,6 +15,7 @@ import {
   ownerWhere,
   ownsScope,
   StormNotFoundError,
+  StormSystemAppError,
   without,
   type Db,
   type NoArgs,
@@ -96,15 +106,35 @@ async function current(db: Db, owner: Owner, signature: StormSignature<"app">): 
   return { app, version };
 }
 
-/** The acronym a new App with this title gets: made from it, free among the user's Apps. */
+/**
+ * The acronym a new App with this title gets: made from it, free among the user's Apps and not one Storm's own Apps
+ * hold (M77), even before the user has them.
+ */
 async function freeAcronymFor(db: Db, owner: UserOwner, title: string, wanted?: string): Promise<string> {
   const taken = await db.app.findMany({ where: { userId: owner.userId }, select: { acronym: true } });
-  return chosenAcronym(wanted, title, "app", new Set(taken.map((row) => row.acronym)));
+  return chosenAcronym(wanted, title, "app", new Set([...RESERVED_APP_ACRONYMS, ...taken.map((row) => row.acronym)]));
 }
 
-/** What a write may set: never the id, the owner or the acronym. */
-export type AppData = Omit<Prisma.AppUncheckedUpdateInput, "appId" | "userId" | "acronym">;
-const FIXED = ["appId", "userId", "acronym"] as const;
+/** What a write may set: never the id, the owner, the acronym or (M77) what kind of App it is. */
+export type AppData = Omit<Prisma.AppUncheckedUpdateInput, "appId" | "userId" | "acronym" | "kind" | "systemKey">;
+const FIXED = ["appId", "userId", "acronym", "kind", "systemKey"] as const;
+
+/**
+ * M77: the user's row of one of Storm's own Apps, made when it isn't there (with the user, by the migration, or here:
+ * a test that cleared the Apps). An App of the user's holding its acronym (from before M77) is an error, not a pick.
+ */
+async function systemApp(db: Db, owner: UserOwner, key: SystemAppKey): Promise<AppResource> {
+  const found = await db.app.findUnique({ where: { userId_systemKey: { userId: owner.userId, systemKey: key } } });
+  if (found) return asResource(found);
+  const { acronym, title } = SYSTEM_APPS[key];
+  const holder = await db.app.findUnique({ where: { userId_acronym: { userId: owner.userId, acronym } }, select: { name: true } });
+  if (holder) throw new Error(`The App "${holder.name}" holds "${acronym}", the acronym of Storm's own "${title}" App: delete it first`);
+  const made = await db.app.createManyAndReturn({
+    data: [{ userId: owner.userId, kind: "SYSTEM", systemKey: key, acronym, name: title }],
+    skipDuplicates: true,
+  });
+  return made[0] ? asResource(made[0]) : asResource(await db.app.findUniqueOrThrow({ where: { userId_systemKey: { userId: owner.userId, systemKey: key } } }));
+}
 
 /** An App's versions, by their ids, within the owner's Apps. */
 export type AppVersionShape = { select?: Prisma.AppVersionSelect | null; include?: Prisma.AppVersionInclude | null };
@@ -181,27 +211,40 @@ export const apps = {
 
   freeAcronym: freeAcronymFor,
 
-  /** A new App of the owner's; its acronym made from its title (its name), free among the user's Apps. */
+  /** A new App of the owner's (never one of Storm's own); its acronym made from its title (its name), free among the user's Apps. */
   async create(
     db: Db,
     owner: UserOwner,
-    data: Omit<Prisma.AppUncheckedCreateInput, "appId" | "userId" | "acronym">,
+    data: Omit<Prisma.AppUncheckedCreateInput, "appId" | "userId" | "acronym" | "kind" | "systemKey">,
     acronym?: string,
   ): Promise<AppResource> {
     const free = await freeAcronymFor(db, owner, data.name, acronym);
     return asResource(await db.app.create({ data: { ...without(data, FIXED), userId: owner.userId, acronym: free } }));
   },
 
-  /** Changes the App a signature names (by its id). */
-  async update(db: Db, owner: Owner, signature: StormSignature<"app">, data: AppData): Promise<AppResource> {
-    const { appId } = await get(db, owner, signature, { select: { appId: true } });
-    return asResource(await db.app.update({ where: { appId }, data: without(data, FIXED) }));
+  /** M77: the user's row of one of Storm's own Apps; made if it isn't there. */
+  system: systemApp,
+
+  /** M77: the user's rows of all Storm's own Apps, made where missing (the seed, for each user). */
+  async ensureSystem(db: Db, owner: UserOwner): Promise<AppResource[]> {
+    const made: AppResource[] = [];
+    for (const key of SYSTEM_APP_KEYS) made.push(await systemApp(db, owner, key));
+    return made;
   },
 
-  /** Deletes the App a signature names (by its id): its versions, data and files go with it. */
+  /** Changes the App a signature names (by its id). Storm's own (M77) keep their title: their `name` is refused. */
+  async update(db: Db, owner: Owner, signature: StormSignature<"app">, data: AppData): Promise<AppResource> {
+    const app = await get(db, owner, signature, { select: { appId: true, name: true, kind: true } });
+    const changed = without(data, FIXED);
+    if (app.kind === "SYSTEM" && changed.name !== undefined && changed.name !== app.name) throw new StormSystemAppError(app.name, "renamed");
+    return asResource(await db.app.update({ where: { appId: app.appId }, data: changed }));
+  },
+
+  /** Deletes the App a signature names (by its id): its versions, data and files go with it. Never Storm's own (M77). */
   async delete(db: Db, owner: Owner, signature: StormSignature<"app">): Promise<void> {
-    const { appId } = await get(db, owner, signature, { select: { appId: true } });
-    await db.app.delete({ where: { appId } });
+    const app = await get(db, owner, signature, { select: { appId: true, name: true, kind: true } });
+    if (app.kind === "SYSTEM") throw new StormSystemAppError(app.name, "deleted");
+    await db.app.delete({ where: { appId: app.appId } });
   },
 
   versions: {
@@ -235,7 +278,10 @@ export const apps = {
       signature: StormSignature<"app">,
       data: Omit<Prisma.AppVersionUncheckedCreateInput, "appVersionId" | "appId">,
     ): Promise<AppVersion> {
-      const { appId } = await get(db, owner, signature, { select: { appId: true } });
+      const app = await get(db, owner, signature, { select: { appId: true, name: true, kind: true } });
+      // M77: Storm's own Apps have no text: nothing to save, so nothing to edit.
+      if (app.kind === "SYSTEM") throw new StormSystemAppError(app.name, "edited");
+      const appId = app.appId;
       return db.appVersion.create({ data: { ...without(data, ["appVersionId", "appId"] as const), appId } });
     },
 

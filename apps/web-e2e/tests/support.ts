@@ -20,9 +20,13 @@ steps:
     with: { to: "{{item.recruiter}}", body: "Thanks for {{item.title}}" }
 `;
 
-/** Through the web app's /api proxy, with the browser's session cookie. */
+/**
+ * Through the web app's /api proxy, with the browser's session cookie. M77-T3c1: every pipeline is in an App: one whose
+ * text names none is saved in a new App of its own, as the editor offers.
+ */
 export async function createPipeline(page: Page, source: string): Promise<PipelineDetailView> {
-  const response = await page.request.post("/api/pipelines", { data: { source } });
+  const newApp = !/^app:/m.test(source);
+  const response = await page.request.post("/api/pipelines", { data: { source, ...(newApp ? { newApp } : {}) } });
   expect(response.status(), await response.text()).toBe(201);
   return (await response.json()) as PipelineDetailView;
 }

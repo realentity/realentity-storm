@@ -2,6 +2,7 @@ import { createPrismaConnection, type PrismaConnection } from "@realentity/storm
 import { type BindingView, type EmailAccountView, type PipelineDetailView, type ProposalView } from "@realentity/storm-shared";
 import type request from "supertest";
 import { createTestApp, type TestApp } from "./support/test-app";
+import { inApp } from "./support/in-app";
 
 const READER = `
 title: Work mail
@@ -33,6 +34,8 @@ describe("email accounts", () => {
 
   afterEach(async () => {
     await db.client.pipeline.deleteMany();
+    // M77-T3c1: the small Apps its pipelines were saved in.
+    await db.client.app.deleteMany({ where: { kind: "USER" } });
     await db.client.emailAccount.deleteMany();
   });
 
@@ -88,7 +91,7 @@ describe("email accounts", () => {
   it("an email slot: offered the user's accounts, filled by id, the default until then; never empty; a credential refused", async () => {
     const home = await add("me@example.com");
     const work = await add("me@work.example");
-    const pipeline = (await agent.post("/api/pipelines").send({ source: READER }).expect(201)).body as PipelineDetailView;
+    const pipeline = (await agent.post("/api/pipelines").send(inApp(READER)).expect(201)).body as PipelineDetailView;
     const bindings = `/api/pipelines/${pipeline.pipelineId}/bindings`;
 
     const [slot] = (await agent.get(bindings).expect(200)).body as BindingView[];
@@ -124,7 +127,7 @@ describe("email accounts", () => {
   it("an email waiting for Act says whom it goes from: the account it names, by id or slot, else the default", async () => {
     const home = await add("me@example.com");
     const work = await add("me@work.example", { label: "Work" });
-    const pipeline = (await agent.post("/api/pipelines").send({ source: SENDER }).expect(201)).body as PipelineDetailView;
+    const pipeline = (await agent.post("/api/pipelines").send(inApp(SENDER)).expect(201)).body as PipelineDetailView;
     await agent
       .put(`/api/pipelines/${pipeline.pipelineId}/bindings`)
       .send({ work: { emailAccountId: work.emailAccountId } })

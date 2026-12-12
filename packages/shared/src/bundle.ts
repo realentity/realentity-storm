@@ -106,7 +106,7 @@ export interface BundleItemView {
 
 /**
  * M74-T3: what the file names outside itself, looked up among the user's by acronym: another App's pipeline
- * (`app/pipeline`), a pipeline of no App, another App's type a use reads (`app/Type`). Saved, each is bound to what it
+ * (`app/pipeline`), another App's type a use reads (`app/Type`). Saved, each is bound to what it
  * is shown with, by id; one that names none of the user's is bound to nothing (it starts nothing, it reads nothing).
  */
 export interface BundleOutsideView {

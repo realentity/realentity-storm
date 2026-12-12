@@ -9,6 +9,7 @@ import {
 import type request from "supertest";
 import { PipelinesService } from "../src/pipelines/pipelines.service";
 import { createTestApp, type TestApp } from "./support/test-app";
+import { inApp as toSave } from "./support/in-app";
 
 const appSource = (name: string, type = "book") => `title: ${name}
 icon: book
@@ -48,7 +49,7 @@ describe("a pipeline's App, by id", () => {
   });
 
   const newApp = async (source: string) => (await agent.post("/api/apps").send({ source }).expect(201)).body as AppDetailView;
-  const newPipeline = async (source: string) => (await agent.post("/api/pipelines").send({ source }).expect(201)).body as PipelineDetailView;
+  const newPipeline = async (source: string) => (await agent.post("/api/pipelines").send(toSave(source)).expect(201)).body as PipelineDetailView;
   const save = (pipelineId: string, source: string, bindings?: { app?: string | null }) =>
     agent.post(`/api/pipelines/${pipelineId}/versions`).send({ source, ...(bindings ? { bindings } : {}) });
   /** The App its current version is in, by id, and the text it was saved with. */
@@ -96,41 +97,42 @@ describe("a pipeline's App, by id", () => {
     expect(((await agent.get(`/api/apps/${films.appId}`).expect(200)).body as AppDetailView).pipelines.map((p) => p.name)).toEqual(["Book feed"]);
   });
 
-  it("taken out of its App by its text: asked; out when chosen", async () => {
+  it("taken out of its App by its text: asked; out of any, refused when chosen (M77)", async () => {
     const reading = await newApp(appSource("Reading list"));
     const feed = await newPipeline(pipelineSource("reading_list"));
     const asked = (await save(feed.pipelineId, pipelineSource(null, "Second")).expect(409)).body as ReferenceConflictView;
     expect(asked.questions).toEqual([{ reference: "app", text: null, held: { id: reading.appId, name: "Reading list" }, match: null }]);
     expect(asked.message).toBe('It is in "Reading list", and the text names no App: choose its App. Nothing was saved');
 
-    await save(feed.pipelineId, pipelineSource(null, "Second"), { app: null }).expect(201);
-    expect(await inApp(feed.pipelineId)).toEqual({ version: 2, appId: null, app: null });
+    await save(feed.pipelineId, pipelineSource(null, "Second"), { app: null }).expect(400);
+    expect(await inApp(feed.pipelineId)).toEqual({ version: 1, appId: reading.appId, app: "reading_list" });
   });
 
-  it("chosen in a selector, whatever its text says; an App that isn't there is refused", async () => {
+  it("chosen in a selector, whatever its text says; none, or an App that isn't there, is refused", async () => {
     const reading = await newApp(appSource("Reading list"));
-    const created = (await agent.post("/api/pipelines").send({ source: pipelineSource(null), bindings: { app: reading.appId } }).expect(201))
+    const created = (await agent.post("/api/pipelines").send(toSave(pipelineSource(null), { bindings: { app: reading.appId } })).expect(201))
       .body as PipelineDetailView;
     expect(await inApp(created.pipelineId)).toEqual({ version: 1, appId: reading.appId, app: "reading_list" });
 
-    const loose = (await agent.post("/api/pipelines").send({ source: pipelineSource("reading_list", "x", "Loose"), bindings: { app: null } }).expect(201))
-      .body as PipelineDetailView;
-    expect(await inApp(loose.pipelineId)).toEqual({ version: 1, appId: null, app: null });
+    // M77-T3c1: every pipeline is in an App.
+    await agent.post("/api/pipelines").send(toSave(pipelineSource("reading_list", "x", "Loose"), { bindings: { app: null } })).expect(400);
+    expect(await db.client.pipeline.count({ where: { name: "Loose" } })).toBe(0);
 
     const gone = "00000000-0000-4000-8000-000000000000";
-    await agent.post("/api/pipelines").send({ source: pipelineSource(null, "x", "Other"), bindings: { app: gone } }).expect(404);
+    await agent.post("/api/pipelines").send(toSave(pipelineSource(null, "x", "Other"), { bindings: { app: gone } })).expect(404);
     await save(created.pipelineId, pipelineSource("reading_list", "Second"), { app: gone }).expect(404);
     expect(await inApp(created.pipelineId)).toMatchObject({ version: 1 });
   });
 
-  it("with nothing held, the App its text names: a new pipeline, or one in no App", async () => {
+  it("with nothing held, the App its text names; a new one that names none is refused (M77)", async () => {
     const reading = await newApp(appSource("Reading list"));
     const feed = await newPipeline(pipelineSource("reading_list"));
     expect(await inApp(feed.pipelineId)).toMatchObject({ appId: reading.appId });
 
-    const loose = await newPipeline(pipelineSource(null, "First", "Loose"));
-    await save(loose.pipelineId, pipelineSource("reading_list", "Second", "Loose")).expect(201);
-    expect(await inApp(loose.pipelineId)).toMatchObject({ version: 2, appId: reading.appId });
+    const refused = await agent.post("/api/pipelines").send({ source: pipelineSource(null, "First", "Loose") }).expect(400);
+    expect(refused.body).toMatchObject({ errors: [{ path: "app" }] });
+    await agent.post("/api/pipelines/dry-run").send({ source: pipelineSource(null, "First", "Loose") }).expect(400);
+    expect(await db.client.pipeline.count({ where: { name: "Loose" } })).toBe(0);
   });
 
   it("the review screen, the builder's check and a dry run ask as a save does", async () => {
@@ -152,14 +154,14 @@ describe("a pipeline's App, by id", () => {
     const userId = (await db.client.user.findFirstOrThrow({ orderBy: { dateCreated: "asc" } })).userId;
     expect(await api.app.get(PipelinesService).problems(userId, pipelineSource("films", "Second"), feed.pipelineId)).toContainEqual({ path: "app", message });
 
-    const dry = await agent.post("/api/pipelines/dry-run").send({ source: pipelineSource("films", "Second"), pipelineId: feed.pipelineId }).expect(409);
+    const dry = await agent.post("/api/pipelines/dry-run").send(toSave(pipelineSource("films", "Second"), { pipelineId: feed.pipelineId })).expect(409);
     expect((dry.body as ReferenceConflictView).questions[0]).toMatchObject({ text: "films", held: { id: reading.appId } });
   });
 
   it("one only dry-run holds its draft's App; a saved one its version's, not its draft's", async () => {
     const reading = await newApp(appSource("Reading list"));
     await newApp(appSource("Films"));
-    const tried = (await agent.post("/api/pipelines/dry-run").send({ source: pipelineSource("reading_list") }).expect(202)).body as {
+    const tried = (await agent.post("/api/pipelines/dry-run").send(toSave(pipelineSource("reading_list"))).expect(202)).body as {
       pipeline: PipelineDetailView;
     };
     const asked = (await save(tried.pipeline.pipelineId, pipelineSource("films")).expect(409)).body as ReferenceConflictView;
@@ -168,8 +170,8 @@ describe("a pipeline's App, by id", () => {
     const feed = await newPipeline(pipelineSource("reading_list", "First", "Saved feed"));
     await agent
       .post("/api/pipelines/dry-run")
-      .send({ source: pipelineSource(null, "Tried", "Saved feed"), pipelineId: feed.pipelineId, bindings: { app: null } })
-      .expect(202);
+      .send(toSave(pipelineSource(null, "Tried", "Saved feed"), { pipelineId: feed.pipelineId, bindings: { app: null } }))
+      .expect(400);
     await save(feed.pipelineId, pipelineSource(null, "Second", "Saved feed")).expect(409);
     await save(feed.pipelineId, pipelineSource("reading_list", "Second", "Saved feed")).expect(201);
   });

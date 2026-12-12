@@ -39,6 +39,11 @@ export interface StepDefinition {
   /** Usable in a multi-user product: no stored site passwords, no restricted scopes. */
   saasSafe: boolean;
   /**
+   * M77-T4: inputs it had and has no more, each with what to write instead: a text that still gives one is refused with
+   * that, rather than as an unknown parameter.
+   */
+  retired?: Readonly<Record<string, string>>;
+  /**
    * Drives the headed browser: runs containing it are serialized (one virtual display, docs/design.md §6). "input": only when
    * the step's `headed` parameter is true.
    */
@@ -453,10 +458,10 @@ export const CORE_STEPS: StepDefinition[] = [
     type: "data.dedupe",
     description:
       "Removes items whose `key` field repeats, keeping the first; with `againstType` (a type of the pipeline's App), " +
-      "also the items whose key is already a data item of it, so each comes through once; with `againstCollection`, " +
-      "the items already saved in that list of yours (data.save's `collection`, the same `key`).",
+      "also the items whose key is already a data item of it, so each comes through once.",
     sideEffect: false,
     saasSafe: true,
+    retired: { againstCollection: "collections are retired: dedupe against a type of the pipeline's App (againstType: <its type>)" },
     input: z.object({
       from: Items,
       key: z.string().min(1),
@@ -465,9 +470,6 @@ export const CORE_STEPS: StepDefinition[] = [
         .regex(TYPE_NAME)
         .optional()
         .describe("also drop items whose key is already a data item of this type of the pipeline's App"),
-      againstCollection: CollectionAcronym.optional().describe(
-        'also drop items already saved in this collection of yours (data.save with collection), by its acronym, e.g. "follow_ups"',
-      ),
     }),
     output: z.object({ items: Items, duplicates: z.number().int() }),
   },
@@ -482,26 +484,26 @@ export const CORE_STEPS: StepDefinition[] = [
   {
     type: "data.save",
     description:
-      "Saves items and says what changed since the last save. With " +
-      "`collection` (an acronym, e.g. releases; the first run that saves makes it): into that list of yours, one item per `key`; `changed` compares `fields` (default every field); " +
-      "`complete: true` means the items are the whole list, so missing ones are `removed`. With `type` (a type of the " +
-      "pipeline's App): as data items of that type, by its key; each field read as its kind, a wrong one left out " +
-      "and said in `invalid`, an item without a required field not saved.",
+      "Saves items as data items of `type` (a type of the pipeline's App), by its key, and says what changed since the " +
+      "last save; `changed` compares `fields` (default every field); `complete: true` means the items are the whole " +
+      "list, so missing ones are `removed`. Each field is read as its kind, a wrong one left out and said in `invalid`, " +
+      "an item without a required field not saved.",
     sideEffect: false,
     // M52: an encrypted field's value stays sealed into an encrypted field of the App (sealed again for its entity).
     keepsSealed: ["items"],
     saasSafe: true,
+    retired: {
+      collection: "collections are retired: save into a type of the pipeline's App (type: <its type>)",
+      key: "an item's key is its type's (key: in the App's type)",
+    },
     input: z.object({
       items: Items,
-      collection: CollectionAcronym.optional().describe('a list of the user\'s own (a pipeline outside an App), by its acronym, e.g. "releases"'),
-      key: z.string().min(1).optional().describe("the field that identifies an item in the collection, e.g. url or id"),
       fields: z.array(z.string().min(1)).min(1).optional().describe("the fields whose change counts (default: all)"),
       complete: z.boolean().default(false).describe("the items are the whole list: saved ones missing from it are removed"),
       type: z
         .string()
         .regex(TYPE_NAME, "a type of the pipeline's App, e.g. job")
-        .optional()
-        .describe("a data type of the pipeline's App instead of a collection"),
+        .describe("a data type of the pipeline's App"),
       stage: z
         .string()
         .trim()
@@ -509,7 +511,7 @@ export const CORE_STEPS: StepDefinition[] = [
         .max(40)
         .optional()
         .describe("with type: move each item to this stage, as its type's moves allow a pipeline"),
-    }).refine((i) => i.collection !== undefined || i.type !== undefined, "data.save needs `collection` (a list of yours) or `type` (a type of the pipeline's App)"),
+    }),
     output: z.object({
       /** A dry run: that nothing was saved, and what a run would save (the counts are that). */
       preview: z.string().optional(),
@@ -1243,7 +1245,7 @@ export const CORE_STEPS: StepDefinition[] = [
     description:
       "The user's sent emails that got no answer: threads whose last message is the user's (the Sent folder), older than " +
       "`afterDays`, with nothing from the other side in `mailbox` since. Every such thread, each run: keeping track is the " +
-      "pipeline's (an App's rows; data.dedupe against a collection). Draft the nudge with email.draftFollowUp (message: " +
+      "pipeline's (an App's type; data.dedupe against it). Draft the nudge with email.draftFollowUp (message: " +
       "{{item.message}}) and send it with email.send to {{item.to}}, inReplyTo {{item.message.messageId}}, " +
       "references {{item.references}}. Read-only.",
     sideEffect: false,

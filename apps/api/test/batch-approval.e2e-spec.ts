@@ -8,6 +8,7 @@ import type request from "supertest";
 import { z } from "zod";
 import { freeName } from "./support/names";
 import { createTestApp, type TestApp } from "./support/test-app";
+import { inApp } from "./support/in-app";
 
 const TEST_STEPS: StepDefinition[] = [
   {
@@ -63,6 +64,8 @@ describe("a batch of proposals", () => {
   afterEach(async () => {
     await db.client.run.deleteMany();
     await db.client.pipeline.deleteMany();
+    // M77-T3c1: the small Apps its pipelines were saved in.
+    await db.client.app.deleteMany({ where: { kind: "USER" } });
     await db.client.$executeRaw`DELETE FROM pgboss.job`;
   });
 
@@ -76,7 +79,7 @@ describe("a batch of proposals", () => {
     const pipeline = (
       await agent
         .post("/api/pipelines")
-        .send({ source: await freeName(db, SEND) })
+        .send(inApp(await freeName(db, SEND)))
         .expect(201)
     ).body as PipelineDetailView;
     const run = await db.client.run.create({

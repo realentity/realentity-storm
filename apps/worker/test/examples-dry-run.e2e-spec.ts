@@ -5,7 +5,7 @@ import { DryRuns, EMPTY_EVENT, problemsOf, type SavedPipeline } from "./support/
 jest.setTimeout(120_000);
 
 interface Installed {
-  /** "Bills", or the file of a standalone pipeline. */
+  /** "Bills", or the file of a pipeline of Storm's own Apps. */
   example: string;
   pipelines: SavedPipeline[];
 }
@@ -18,7 +18,7 @@ describe("every example runs as a dry run", () => {
 
   const packages = Object.entries(exampleFiles()).map(([id, text]) => ({ id, documents: readAppPackage(text).documents }));
   const inApps = new Set(packages.flatMap((p) => p.documents.flatMap((d) => (d.key ? [`${d.key}.yaml`] : []))));
-  const standalone = examplePipelineFiles().filter((file) => !inApps.has(file));
+  const ofSystemApps = examplePipelineFiles().filter((file) => !inApps.has(file));
 
   beforeAll(async () => {
     await runs.start();
@@ -28,17 +28,17 @@ describe("every example runs as a dry run", () => {
       apps.push({ id, app: await runs.installApp(documents[0].source), sources: documents.slice(1).map((d) => d.source) });
     }
     for (const { id, app, sources } of apps) installed.push({ example: id, pipelines: await runs.save(sources, app) });
-    for (const file of standalone) installed.push({ example: file, pipelines: await runs.save([exampleYaml(file)]) });
+    for (const file of ofSystemApps) installed.push({ example: file, pipelines: await runs.save([exampleYaml(file)]) });
   });
 
   afterAll(() => runs.stop());
 
-  it("has every example App and standalone pipeline", () => {
+  it("has every example App and the pipelines of Storm's own Apps", () => {
     expect(packages.length).toBeGreaterThanOrEqual(24);
-    expect(standalone).toEqual(expect.arrayContaining(["email-follow-ups.yaml", "price-watch.yaml", "topic-upkeep.yaml"]));
+    expect(ofSystemApps).toEqual(expect.arrayContaining(["daily-digest.yaml", "topic-upkeep.yaml"]));
   });
 
-  const examples = [...packages.map((p) => p.id), ...standalone];
+  const examples = [...packages.map((p) => p.id), ...ofSystemApps];
   it.each(examples)("%s: each pipeline's dry run is DONE, no step failed", async (example) => {
     const { pipelines } = installed.find((i) => i.example === example)!;
     expect(pipelines.length).toBeGreaterThan(0);

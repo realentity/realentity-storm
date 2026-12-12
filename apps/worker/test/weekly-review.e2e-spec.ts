@@ -97,7 +97,7 @@ describe("weekly review", () => {
     const lines = text.split("\n");
     expect(lines[0]).toBe("Storm · weekly review, 25 Oct – 1 Nov");
     expect(lines).toContain("Runs: 4 (3 done, 1 failed)");
-    expect(lines).toContain("• Job search: jobs_bg_search no longer matches the page");
+    expect(lines).toContain("• Tests · Job search: jobs_bg_search no longer matches the page");
     expect(lines).toContain("LLM: $2.9500 (this month $0.50)");
     expect(lines).toContain("Budget: $0.50 of $20.00 this month (3%)");
     expect(lines).toContain(

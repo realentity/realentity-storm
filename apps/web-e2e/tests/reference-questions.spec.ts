@@ -81,7 +81,7 @@ test.describe("reference questions", () => {
 
     const fetchName = unique("Fetch changed");
     const app = await createApp(page, appSource(unique("Reading changed"), acronymOf(fetchName)));
-    await createPipeline(page, pipelineSource(fetchName));
+    await createPipeline(page, pipelineSource(fetchName, `app: ${app.acronym}\n`));
     await page.goto(`/apps/${app.appId}/edit`);
     await page.getByTestId("tab-yaml").click();
     await page.getByTestId("app-source").fill(`${appSource(app.name, acronymOf(fetchName))}icon: book\n`);
@@ -92,9 +92,11 @@ test.describe("reference questions", () => {
   });
 
   test("a dry run asks for a reference that named no pipeline when it was saved; the save after it goes with the answer", async ({ page }) => {
+    // M77-T3c1: in one App, naming each other bare.
+    const work = `app: ${(await createApp(page, `title: ${unique("Work digest")}\n`)).acronym}\n`;
     const digestName = unique("Digest");
-    const after = await createPipeline(page, pipelineSource(unique("After digest"), `trigger: { on: run.finished, pipeline: ${acronymOf(digestName)} }\n`));
-    const digest = await createPipeline(page, pipelineSource(digestName));
+    const after = await createPipeline(page, pipelineSource(unique("After digest"), `${work}trigger: { on: run.finished, pipeline: ${acronymOf(digestName)} }\n`));
+    const digest = await createPipeline(page, pipelineSource(digestName, work));
 
     await page.goto(`/pipelines/${after.pipelineId}/edit`);
     await expect(page.getByTestId("dry-run")).toBeEnabled();
@@ -116,9 +118,10 @@ test.describe("reference questions", () => {
   });
 
   test("trying up to a step asks the same, and tries with the answer", async ({ page }) => {
+    const work = `app: ${(await createApp(page, `title: ${unique("Work tried")}\n`)).acronym}\n`;
     const digestName = unique("Digest tried");
-    const after = await createPipeline(page, pipelineSource(unique("After tried"), `trigger: { on: run.finished, pipeline: ${acronymOf(digestName)} }\n`));
-    await createPipeline(page, pipelineSource(digestName));
+    const after = await createPipeline(page, pipelineSource(unique("After tried"), `${work}trigger: { on: run.finished, pipeline: ${acronymOf(digestName)} }\n`));
+    await createPipeline(page, pipelineSource(digestName, work));
 
     await page.goto(`/pipelines/${after.pipelineId}/edit`);
     await page.getByTestId("try-here").first().click();
@@ -134,7 +137,7 @@ test.describe("reference questions", () => {
   test("the designer's save asks which pipeline a button runs; no pipeline keeps it starting none", async ({ page }) => {
     const fetchName = unique("Fetch");
     const app = await createApp(page, appSource(unique("Reading"), acronymOf(fetchName)));
-    await createPipeline(page, pipelineSource(fetchName));
+    await createPipeline(page, pipelineSource(fetchName, `app: ${app.acronym}\n`));
 
     // A change: one with none asks nothing to save.
     await page.goto(`/apps/${app.appId}/edit`);

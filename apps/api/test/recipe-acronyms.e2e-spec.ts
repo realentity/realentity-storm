@@ -10,6 +10,7 @@ import {
 import { TestEnvironment } from "@realentity/storm-testing";
 import type request from "supertest";
 import { createTestApp, type TestApp } from "./support/test-app";
+import { inApp } from "./support/in-app";
 
 const RECIPE = (url = "https://jobs.example/search?q={query}") => `
 url: "${url}"
@@ -49,6 +50,8 @@ describe("recipes by acronym", () => {
   afterEach(async () => {
     await db.client.run.deleteMany();
     await db.client.pipeline.deleteMany();
+    // M77-T3c1: the small Apps its pipelines were saved in.
+    await db.client.app.deleteMany({ where: { kind: "USER" } });
     await db.client.recipe.deleteMany();
   });
 
@@ -136,7 +139,7 @@ describe("recipes by acronym", () => {
   it("a saved version holds the recipes it names by id", async () => {
     const jobs = await db.client.recipe.create({ data: { userId, acronym: "jobs_search", title: "Jobs", site: "jobs.example" } });
     const board = await db.client.recipe.create({ data: { userId, acronym: "board", title: "Board", site: "board.example" } });
-    const saved = (await agent.post("/api/pipelines").send({ source: READ("jobs_search, board", "board") }).expect(201)).body as PipelineDetailView;
+    const saved = (await agent.post("/api/pipelines").send(inApp(READ("jobs_search, board", "board"))).expect(201)).body as PipelineDetailView;
     expect(await held(saved.pipelineId)).toEqual({ jobs_search: jobs.recipeId, board: board.recipeId });
   });
 
@@ -150,7 +153,7 @@ describe("recipes by acronym", () => {
         { path: "steps[0].with.recipes[1]", message: 'You have no recipe "board" yet: teach it or import it on the Recipes page before a run uses it' },
         { path: "steps[1].with.recipe", message: 'You have no recipe "nope" yet: teach it or import it on the Recipes page before a run uses it' },
       ]);
-      const saved = (await agent.post("/api/pipelines").send({ source: READ("jobs_search, board", "nope") }).expect(201)).body as PipelineDetailView;
+      const saved = (await agent.post("/api/pipelines").send(inApp(READ("jobs_search, board", "nope"))).expect(201)).body as PipelineDetailView;
       expect(await held(saved.pipelineId)).toEqual({ jobs_search: jobs.recipeId });
     } finally {
       await db.client.user.delete({ where: { userId: other.userId } });

@@ -14,7 +14,7 @@ export function byPinned(apps: readonly AppMenuItem[]): AppMenuItem[] {
 
 /**
  * Every installed App, over whatever page is open: found by typing, opened with a click or Enter, pinned to the
- * sidebar from here; the pipelines' own pages under them. Escape or a click beside it closes it, and you are where
+ * sidebar from here. Escape or a click beside it closes it, and you are where
  * you were.
  */
 export function StartMenu({

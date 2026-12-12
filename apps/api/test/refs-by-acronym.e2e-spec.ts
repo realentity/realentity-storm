@@ -2,6 +2,7 @@ import { createPrismaConnection, type PrismaConnection } from "@realentity/storm
 import { type AppDetailView, type AppUseView, type BundleCheckView, type CompiledDefinition, type PipelineDetailView } from "@realentity/storm-shared";
 import type request from "supertest";
 import { createTestApp, type TestApp } from "./support/test-app";
+import { inApp } from "./support/in-app";
 
 /** An App; `run`: its list's button. */
 const APP = (title: string, run = "", more = "") => `title: ${title}
@@ -43,7 +44,7 @@ describe("references by acronym", () => {
   });
 
   const newApp = async (source: string) => (await agent.post("/api/apps").send({ source }).expect(201)).body as AppDetailView;
-  const newPipeline = async (source: string) => (await agent.post("/api/pipelines").send({ source }).expect(201)).body as PipelineDetailView;
+  const newPipeline = async (source: string) => (await agent.post("/api/pipelines").send(inApp(source)).expect(201)).body as PipelineDetailView;
   const refsOf = async (pipelineId: string) => {
     const { currentVersionId } = await db.client.pipeline.findUniqueOrThrow({ where: { pipelineId } });
     return (await db.client.pipelineVersion.findUniqueOrThrow({ where: { pipelineVersionId: currentVersionId! } })).definition as unknown as CompiledDefinition;
@@ -51,25 +52,22 @@ describe("references by acronym", () => {
   const compile = async (source: string) =>
     ((await agent.post("/api/pipelines/compile").send({ source }).expect(200)).body as { result: { ok: boolean; warnings?: { message: string }[]; errors?: { path: string; message: string }[] } }).result;
 
-  it("bare: its own App's pipeline; with none there, one of no App's; never another App's", async () => {
+  it("bare: its own App's pipeline; never another App's", async () => {
     await newApp(APP("Books"));
     await newApp(APP("Films"));
     const feed = await newPipeline(PIPELINE("Feed", "books"));
-    const loose = await newPipeline(PIPELINE("Loose", null));
     const filmFeed = await newPipeline(PIPELINE("Film feed", "films"));
-    expect([feed.acronym, loose.acronym, filmFeed.acronym]).toEqual(["feed", "loose", "film_feed"]);
+    expect([feed.acronym, filmFeed.acronym]).toEqual(["feed", "film_feed"]);
 
     const own = await newPipeline(PIPELINE("After feed", "books", follows("feed")));
     expect((await refsOf(own.pipelineId)).refs).toMatchObject({ pipelines: { feed: feed.pipelineId } });
-    const toLoose = await newPipeline(PIPELINE("After loose", "books", follows("loose")));
-    expect((await refsOf(toLoose.pipelineId)).refs).toMatchObject({ pipelines: { loose: loose.pipelineId } });
     // Another App's, bare: none, and said so.
     expect((await compile(PIPELINE("After film feed", "books", follows("film_feed")))).warnings?.map((w) => w.message)).toContain(
       'There is no pipeline "film_feed" chosen: it starts none until one is',
     );
     const notTheirs = await newPipeline(PIPELINE("After film feed", "books", follows("film_feed")));
     expect((await refsOf(notTheirs.pipelineId)).refs?.pipelines).toEqual({});
-    // One of no App never names an App's bare either.
+    // M77-T3c1: one in a small App of its own never names another App's bare either.
     const outside = await newPipeline(PIPELINE("Outside", null, follows("feed")));
     expect((await refsOf(outside.pipelineId)).refs?.pipelines).toEqual({});
   });

@@ -102,7 +102,7 @@ describe("deleting Apps and pipelines", () => {
 
     await agent.delete(`/api/pipelines/${pipeline.pipelineId}`).expect(204);
     await agent.delete(`/api/apps/${app.appId}`).expect(204);
-    expect(await db.client.app.count()).toBe(0);
+    expect(await db.client.app.count({ where: { kind: "USER" } })).toBe(0);
     expect(await db.client.appVersion.count({ where: { appId: app.appId } })).toBe(0);
     expect(await db.client.dataEntity.count({ where: { appId: app.appId } })).toBe(0);
     await agent.get(`/api/apps/${app.appId}`).expect(404);

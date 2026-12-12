@@ -8,8 +8,8 @@
 /** The kinds of resource, and the scope each one's acronym is unique in. */
 export interface StormScopes {
   app: { userId: string };
-  /** One of an App's (unique in it), or one of no App (unique among the user's of no App). */
-  pipeline: { appId: string } | { userId: string; appId: null };
+  /** One of an App's, unique in it (M77-T3c2: every pipeline is in one). */
+  pipeline: { appId: string };
   type: { appId: string };
   field: { typeId: string };
   stage: { typeId: string };

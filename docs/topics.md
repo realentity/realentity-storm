@@ -29,8 +29,8 @@ directions, facts, sources and emails on tabs.
 
    An email can belong to no topic, to one, or to several. Without a direction, no email is linked.
 
-2. **Keep topics up to date.** On the card of that name, press **Set up**. That installs _Topic upkeep_, an ordinary
-   pipeline of yours, switched off. Try it with a dry run, which saves nothing, then switch it on. Every 15 minutes it
+2. **Keep topics up to date.** On the card of that name, press **Set up**. That installs _Topic upkeep_ in the Topics App
+   (Storm's own; the pipeline is yours to change), switched off. Try it with a dry run, which saves nothing, then switch it on. Every 15 minutes it
    does three things. It sorts your new and sent email into your topics, setting newsletters and notifications aside.
    It reads what changed in your topics' documents. And it proposes what they state that is worth remembering. It
    sends nothing.
@@ -40,8 +40,9 @@ directions, facts, sources and emails on tabs.
 
 4. **Answer your topics' email.** On the card of that name, press **Set up**. That installs _Topic replies_, switched
    off like upkeep. Every 15 minutes it drafts a reply to each new email of a topic that expects one, using what the
-   topic knows. Each draft waits in the Inbox for you to edit and **Act**. If you also use _Recruiter and client
-   replies_, it leaves your topics' email to Topic replies, so no email gets two drafts.
+   topic knows. Each draft waits in the Inbox for you to edit and **Act**. A reply pipeline of your own that drafts
+   only for the email no topic took (`{{topics.unlinked}}`) leaves your topics' email to Topic replies, so no email gets
+   two drafts.
 
 Later, when a topic knows more than a draft has room for: **Tidy up topics' facts.** On the card of that name, press
 **Set up**. That installs _Topic tidy-up_, switched off. Once a week it reads the topics whose facts don't all fit, and
