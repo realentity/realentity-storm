@@ -6,7 +6,7 @@ import { VIEW_ICON } from "../lib/view";
 
 /**
  * The first screen after signing in: every installed App as a tile that opens it, with what waits for you in it and
- * whether anything of it runs by itself; under them, the pages pipelines keep without an App.
+ * whether anything of it runs by itself.
  */
 export function LauncherPage() {
   const { apps, pending } = useLayout();

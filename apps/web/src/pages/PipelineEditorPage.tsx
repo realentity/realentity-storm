@@ -81,7 +81,7 @@ export function PipelineEditorPage() {
   // What the text's references are bound to, by id: as the last check bound them, with what was picked since.
   const refs = checked?.response.result.ok ? checked.response.result.definition.refs : undefined;
   // M77-T3c1: until the text is first checked, the App the pipeline is in, so a pick names a pipeline of its App bare.
-  const held = checked ? (refs?.appId ?? null) : (existing.data?.app?.appId ?? null);
+  const held = checked ? (refs?.appId ?? null) : (existing.data?.app.appId ?? null);
   const appId = picked.app && picked.app.text === (appName || null) ? picked.app.id : held;
   const app = useLoad(() => (appId ? api.apps.get(appId) : Promise.resolve(null)), [appId]);
   const types = useTriggerTypes(app.data?.definition ?? null);
