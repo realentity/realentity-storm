@@ -57,7 +57,7 @@ export interface PageColumn {
   as: ViewFormat;
   /** money: the field holding its currency. */
   currency?: string;
-  /** M65: a list's or an enum's values as chips (default: as text). */
+  /** M76: read as chips: a list of text whose control is `chips`, or that has `values` (default: as its format says). */
   control?: "chips";
   /** A date shown with a badge when it is near (M33). */
   due?: { days: number; unless?: Record<string, string | boolean | string[]> };

@@ -16,7 +16,7 @@ export function ViewValue({
   inLink,
 }: {
   row: ViewRow;
-  /** M65: `control: chips` draws a list's (an enum's) values as chips. */
+  /** M76: `control: chips` (its field's control, resolved by the api) draws a list's values as chips. */
   column: ViewColumn & { control?: "chips"; titles?: Record<string, string> };
   full?: boolean;
   /** Inside a link already (a row's title): no link of its own. */ inLink?: boolean;
