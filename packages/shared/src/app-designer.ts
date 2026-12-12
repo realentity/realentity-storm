@@ -49,8 +49,8 @@ export function renameType(source: string, from: string, to: string): string {
     for (const page of pagesOf(document, from)) {
       for (const kind of ["list", "view", "form"]) if (page.has(kind)) page.set(kind, to);
     }
-    // M65: a page's sources of it.
-    for (const { source } of sourcesOf(document, from)) source.set("from", to);
+    // M76: a field's select of it.
+    for (const { select } of selectsOf(document, from)) if (select.has("from")) select.set("from", to);
   });
 }
 
@@ -58,7 +58,8 @@ export function renameType(source: string, from: string, to: string): string {
 export function removeType(source: string, name: string): string {
   return editAppSource(source, (document) => {
     document.deleteIn(["types", name]);
-    for (const { page, name: source } of sourcesOf(document, name)) dropSource(page, source);
+    // M76: a field whose select read it has its kind's default control again.
+    for (const { field } of selectsOf(document, name)) field.delete("control");
     const pages = document.get("pages", true);
     if (!isSeq(pages)) return;
     pages.items = pages.items.filter((page) => !(isMap(page) && ["list", "view", "form"].some((kind) => page.get(kind) === name)));
@@ -145,8 +146,8 @@ export function renameField(source: string, type: string, from: string, to: stri
     if (isMap(fields))
       for (const pair of fields.items) if (isMap(pair.value) && pair.value.get("currency") === from) pair.value.set("currency", to);
     for (const page of pagesOf(document, type)) renameOnPage(page, from, to);
-    // M65: the sources of the type, on any page.
-    for (const { source } of sourcesOf(document, type)) renameInSource(source, from, to);
+    // M76: the selects reading the type, on any field.
+    for (const { select } of selectsOf(document, type)) renameInSource(select, from, to);
   });
 }
 
@@ -155,16 +156,13 @@ export function removeField(source: string, type: string, name: string): string 
   return editAppSource(source, (document) => {
     document.deleteIn(["types", type, "fields", name]);
     for (const page of pagesOf(document, type)) removeFromPage(page, name);
-    // M65: a source counting it goes (its controls then use their own values); one naming it otherwise loses that.
-    for (const { page, name: source, source: node } of sourcesOf(document, type)) {
-      if (node.get("distinct") === name) dropSource(page, source);
-      else removeFromSource(node, name);
-    }
+    // M76: a select reading the type loses what named it.
+    for (const { select } of selectsOf(document, type)) removeFromSource(select, name);
   });
 }
 
 function renameInSource(source: YAMLMap, from: string, to: string): void {
-  for (const key of ["distinct", "id", "display"]) if (source.get(key) === from) source.set(key, to);
+  for (const key of ["value", "display"]) if (source.get(key) === from) source.set(key, to);
   const sort = source.get("sort");
   if (sort === from || sort === `-${from}`) source.set("sort", String(sort).replace(from, to));
   const where = source.get("where", true);
@@ -172,7 +170,7 @@ function renameInSource(source: YAMLMap, from: string, to: string): void {
 }
 
 function removeFromSource(source: YAMLMap, name: string): void {
-  for (const key of ["id", "display"]) if (source.get(key) === name) source.delete(key);
+  for (const key of ["value", "display"]) if (source.get(key) === name) source.delete(key);
   const sort = source.get("sort");
   if (sort === name || sort === `-${name}`) source.delete("sort");
   const where = source.get("where", true);
@@ -181,28 +179,24 @@ function removeFromSource(source: YAMLMap, name: string): void {
   if (where.items.length === 0) source.delete("where");
 }
 
-/** M65: the list pages' sources that read a type, on any page (a source may read another of the App's types). */
-function sourcesOf(document: Document, type: string): { page: YAMLMap; name: string; source: YAMLMap }[] {
-  const pages = document.get("pages", true);
-  if (!isSeq(pages)) return [];
-  return pages.items.flatMap((page) => {
-    const sources = isMap(page) ? page.get("sources", true) : undefined;
-    if (!isMap(page) || !isMap(sources)) return [];
-    return sources.items.flatMap((pair) =>
-      isScalar(pair.key) && isMap(pair.value) && pair.value.get("from") === type ? [{ page, name: String(pair.key.value), source: pair.value }] : [],
-    );
+/**
+ * M76: the fields' selects that read a type, on any type (`control: { select: { from } }`; a ref's reads its `to`).
+ */
+function selectsOf(document: Document, type: string): { field: YAMLMap; select: YAMLMap }[] {
+  const types = document.get("types", true);
+  if (!isMap(types)) return [];
+  return types.items.flatMap((typePair) => {
+    const fields = isMap(typePair.value) ? typePair.value.get("fields", true) : undefined;
+    if (!isMap(fields)) return [];
+    return fields.items.flatMap((pair) => {
+      const field = pair.value;
+      const control = isMap(field) ? field.get("control", true) : undefined;
+      const select = isMap(control) ? control.get("select", true) : undefined;
+      if (!isMap(field) || !isMap(select)) return [];
+      const from = select.get("from") ?? field.get("to");
+      return from === type ? [{ field, select }] : [];
+    });
   });
-}
-
-/** M65: a page's source removed; its controls take their own values instead. */
-function dropSource(page: YAMLMap, name: string): void {
-  const sources = page.get("sources", true);
-  if (isMap(sources)) {
-    sources.delete(name);
-    if (sources.items.length === 0) page.delete("sources");
-  }
-  const controls = page.get("controls", true);
-  if (isSeq(controls)) for (const control of controls.items) if (isMap(control) && control.get("source") === name) control.delete("source");
 }
 
 /** A type's fields a line each, as the templates are written: id: { type: text, required: true } */
@@ -255,9 +249,6 @@ function renameOnPage(page: YAMLMap, from: string, to: string): void {
   if (isSeq(sections)) for (const section of sections.items) if (isMap(section)) inList(section.get("fields", true));
   const actions = page.get("actions", true);
   if (isSeq(actions)) for (const action of actions.items) if (isMap(action)) conditions(action.get("when", true));
-  // M65: a filter's control.
-  const controls = page.get("controls", true);
-  if (isSeq(controls)) for (const control of controls.items) if (isMap(control) && control.get("filters") === from) control.set("filters", to);
 }
 
 function removeFromPage(page: YAMLMap, name: string): void {
@@ -275,12 +266,6 @@ function removeFromPage(page: YAMLMap, name: string): void {
   const group = page.get("group", true);
   if (isMap(group) && group.get("by") === name) page.delete("group");
   else if (isMap(group)) without(group, "totals");
-  // M65: a control filtering by it.
-  const controls = page.get("controls", true);
-  if (isSeq(controls)) {
-    controls.items = controls.items.filter((control) => !(isMap(control) && control.get("filters") === name));
-    if (controls.items.length === 0) page.delete("controls");
-  }
   const sections = page.get("sections", true);
   if (isSeq(sections)) {
     for (const section of sections.items) if (isMap(section)) without(section, "fields");

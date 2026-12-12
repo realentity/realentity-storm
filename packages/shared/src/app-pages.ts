@@ -3,6 +3,8 @@ import {
   addedByHand,
   addFieldNames,
   caselessFields,
+  controlOf,
+  filterEntry,
   formFieldNames,
   isRefField,
   isTextList,
@@ -10,13 +12,15 @@ import {
   type AppDefinition,
   type DataType,
   type EntityActionDef,
+  type EntityField,
+  type FieldControlName,
   type FieldKind,
   type FilterControl,
   type FormPage,
   filterControlsOf,
   type ListPage,
-  type PageControl,
   type PageSource,
+  selectSourceOf,
   type Stages,
   type ViewPage,
 } from "./app";
@@ -106,6 +110,8 @@ export interface FormField {
   when?: Record<string, string | boolean | string[]>;
   /** M55: a line under its input. */
   help?: string;
+  /** M76: its field's control, when not its kind's default. */
+  control?: FieldControlName;
 }
 
 /** M55: the entities pointing at an entity, on its page: by their ref field `by`. */
@@ -162,7 +168,7 @@ export interface ResolvedListPage {
   columns: PageColumn[];
   filters: PageFilter[];
   search: string[];
-  /** M65: the page's sources, as written; the list view carries what they return. */
+  /** M65: the page's sources; M76: made by Storm from its filters' fields. The list view carries what they return. */
   sources: Record<string, PageSource>;
   sort: { by: string; desc: boolean };
   group: { by: PageColumn; period: "month" | "year" | null; totals: PageTotal[] } | null;
@@ -209,6 +215,11 @@ export function fieldLabel(type: DataType, field: string): string {
   return titleFromAcronym(field.split(".").at(-1)!);
 }
 
+/** M76: a field read as chips: its control says so, or a list of fixed values (several picked). */
+function readsChips(field: EntityField | undefined): boolean {
+  return field !== undefined && (controlOf(field) === "chips" || (field.type === "list" && field.values !== undefined));
+}
+
 function column(type: DataType, field: string, label?: string): PageColumn {
   const kind = field.startsWith("@") ? "datetime" : (type.fields[field]?.type ?? "text");
   const currency = type.fields[field]?.currency;
@@ -217,6 +228,8 @@ function column(type: DataType, field: string, label?: string): PageColumn {
     label: label ?? fieldLabel(type, field),
     as: field.startsWith("@") ? "date" : FORMAT[kind],
     ...(currency ? { currency } : {}),
+    // M76: as its field's control reads it, wherever it is shown.
+    ...(readsChips(type.fields[field]) ? { control: "chips" as const } : {}),
     ...(type.stages?.field === field ? { titles: stateTitles(type.stages) } : {}),
   };
 }
@@ -249,17 +262,18 @@ export function listPageOf(app: AppDefinition, typeName: string): ResolvedListPa
     ? page.columns.map((c) =>
         typeof c === "string"
           ? column(type, c)
-          : { ...column(type, c.field, c.label), ...(c.due ? { due: c.due } : {}), ...(c.control === "chips" ? { control: "chips" as const } : {}) },
+          : { ...column(type, c.field, c.label), ...(c.due ? { due: c.due } : {}) },
       )
     : defaultColumns.map((name) => column(type, name));
-  const controls = page?.controls ?? [];
-  // M65: a field drawn by a control isn't a default filter as well.
-  const filterFields =
-    page?.filters ??
-    entries
-      .filter(([name, f]) => (f.type === "enum" || f.type === "yesno") && !controls.some((c) => c.filters === name))
-      .map(([n]) => n)
-      .slice(0, 4);
+  const filterEntries = page?.filters
+    ? page.filters.map(filterEntry)
+    : entries
+        .filter(([, f]) => f.type === "enum" || f.type === "yesno")
+        .map(([field]) => ({ field }))
+        .slice(0, 4);
+  // M76: each filter drawn by its field's control; the sources it reads (values with counts, days, data items) Storm's.
+  const sources: Record<string, PageSource> = {};
+  const filters = filterEntries.map((entry, i) => pageFilter(type, typeName, entry, `filter${i}`, sources));
   const sort = page?.sort ?? "-@firstSeen";
   const menu = page?.menu;
   return {
@@ -274,8 +288,8 @@ export function listPageOf(app: AppDefinition, typeName: string): ResolvedListPa
     title,
     link,
     columns,
-    filters: [...filterFields.map((field) => pageFilter(type, field)), ...controls.map((c) => pageFilter(type, c.filters, c))],
-    sources: page?.sources ?? {},
+    filters,
+    sources,
     search:
       page?.search ??
       entries.filter(([, f]) => (f.type === "text" || f.type === "longtext" || f.type === "enum" || isTextList(f)) && !f.encrypted).map(([n]) => n),
@@ -302,23 +316,44 @@ export function listPageOf(app: AppDefinition, typeName: string): ResolvedListPa
 
 /**
  * A filter's values: an enum's, yes and no; M55: a ref's are its type's entities, filled in by the api; M65: a list's
- * are the values in use (the api), a date has none (a day or a range is picked).
+ * are the values in use (the api), a date has none (a day or a range is picked). M76: drawn by its field's control:
+ * buttons (an enum's, a switch's yes and no), chips of a list's values with counts (several picked), a calendar of the
+ * days that have one, a dropdown of a select's data items; else its kind's default. A source it reads is added under
+ * `name`.
  */
-function pageFilter(type: DataType, field: string, control?: PageControl): PageFilter {
+function pageFilter(
+  type: DataType,
+  typeName: string,
+  { field, control: asked }: { field: string; control?: "date" | "calendar" },
+  name: string,
+  sources: Record<string, PageSource>,
+): PageFilter {
   const f = type.fields[field];
   const kind = kindOfField(type, field);
   const match = filterMatch(kind);
-  const drawn = { control: control?.control ?? filterControlsOf(kind)[0], multiple: control?.multiple ?? false, source: control?.source ?? null, caseless: caselessFields(type).has(field) };
+  const own = f ? controlOf(f) : null;
+  const read = (source: PageSource) => ((sources[name] = source), name);
+  const select = f ? selectSourceOf(f) : null;
+  let drawn: Pick<PageFilter, "control" | "multiple" | "source"> = { control: filterControlsOf(kind)[0], multiple: false, source: null };
+  if (asked === "calendar" || own === "calendar") drawn = { control: "calendar", multiple: false, source: read({ from: typeName, distinct: field, by: "day" }) };
+  else if (f?.type === "list" && f.values) drawn = { control: "chips", multiple: true, source: null };
+  else if (own === "buttons" || own === "switch") drawn = { control: "buttons", multiple: false, source: null };
+  else if (own === "chips") drawn = { control: "chips", multiple: true, source: read({ from: typeName, distinct: field }) };
+  else if (select?.from) {
+    const { value, ...rest } = select;
+    drawn = { control: "dropdown", multiple: false, source: read({ ...rest, from: select.from, ...(value ? { id: value } : {}) }) };
+  }
+  const caseless = caselessFields(type).has(field);
   let values: { value: string; label: string }[] = [];
   // M74-T4b2: the stage's states by their titles; an enum's other values are data, shown as they are.
   const titles = type.stages?.field === field ? stateTitles(type.stages) : {};
-  if (f?.type === "enum") values = (f.values ?? []).map((value) => ({ value, label: titles[value] ?? value }));
+  if (f?.type === "enum" || (f?.type === "list" && f.values)) values = (f.values ?? []).map((value) => ({ value, label: titles[value] ?? value }));
   else if (kind === "yesno")
     values = [
       { value: "true", label: "Yes" },
       { value: "false", label: "No" },
     ];
-  return { field, label: control?.label ?? fieldLabel(type, field), values, match, ...drawn, ...(f?.type === "ref" && f.to ? { ref: f.to } : {}) };
+  return { field, label: fieldLabel(type, field), values, match, ...drawn, caseless, ...(f?.type === "ref" && f.to ? { ref: f.to } : {}) };
 }
 
 /** M55: what points at the type's entities, as its view page lists them. */
@@ -332,7 +367,8 @@ function relatedOf(app: AppDefinition, page: ViewPage | undefined): PageRelated[
       by: related.by,
       label: related.label ?? list.label,
       columns: related.columns ? related.columns.map((c) => column(type, c)) : list.columns.filter((c) => c.field !== related.by),
-      filters: (related.filters ?? []).map((f) => pageFilter(type, f)),
+      // A related list draws its filters as a select (M76-T4 draws them by their fields' controls).
+      filters: (related.filters ?? []).map((f, i) => ({ ...pageFilter(type, related.type, { field: f }, `filter${i}`, {}), source: null })),
       title: list.title,
       create: related.add ? formFields(app, type, addFieldNames(type, form)) : null,
       adds: Array.isArray(related.add)
@@ -404,6 +440,7 @@ function formFields(app: AppDefinition, type: DataType, names: string[]): FormFi
         ...(field.for ? { for: field.for } : {}),
         ...(field.when ? { when: field.when } : {}),
         ...(field.help ? { help: field.help } : {}),
+        ...(controlOf(field) ? { control: controlOf(field)! } : {}),
       };
     });
 }

@@ -192,7 +192,8 @@ types:
   Paths whose `project` is the entry's (both refs to the same type); the form lists them once the project is chosen,
   and the api refuses another's. `paths: { type: list, of: ref, to: path }` holds several, in the order picked (the
   form moves them up and down); `{{item.paths}}` is their keys.
-- **Lists of text (M65):** `tags: { type: list, of: text }` holds free values (tags), typed one per line on the form.
+- **Lists of text (M65):** `tags: { type: list, of: text }` holds free values (tags), typed one per line on the form
+  (M76: `control: chips` for a tag input; `values:` for several of a fixed few, picked).
   A save cleans rather than refuses: values trimmed, empty ones dropped, each kept once with its first spelling
   (`unique: false` keeps repeats), at most 200 of 200 characters each. "Home" and "home" are the same tag unless
   `caseSensitive: true`, when saved, searched and in `where`'s `contains` (`{ field: tags, op: contains, value: home }`
@@ -336,34 +337,54 @@ pages:
 **Filters and sources (M65).** A list filters by an enum, a yes/no or a ref field (equals), a list's values
 (contains: one of the tags; its choices the values in use), or a date (`@firstSeen` too: a day, `2026-11-25`, or a
 range, `2026-11-01..2026-11-30`, either end open). Several values of a filter match any of them; filters and search
-together match all. Days are counted in the instance's time zone (`TZ`). A page's `sources:` are named queries of the
-App's own types, for its controls: the distinct values of a field with how many data items have each (`by: day` for a
-date's or a time's days), or the data items themselves (data.read's `where` and `sort`, `id` and `display` fields: default
-the key and the title). On the page's own type, a source counts what the page's other filters and search leave.
-A source reads another App's type only through a use, on its named fields (M66, below), and never an encrypted field. A list grouped by a list of text (`group: { by:
+together match all. Days are counted in the instance's time zone (`TZ`). Each filter is drawn by its field's control
+(below), and its choices are made by Storm from the field: an enum's values, a list's values in use with how many data
+items have each, the days that have one for a calendar, a select's data items. On the page's own type, a count is of
+what the page's other filters and search leave. `filters:` names fields only; `@firstSeen` and `@lastSeen`, not
+fields, say theirs there: `filters: [tags, { "@firstSeen": calendar }]` (default a date input). A page's own
+`sources:` and `controls:` and a column's `control:` (M65) are refused, saying to set the control on the field. A list
+grouped by a list of text (`group: { by:
 tag }`) shows a data item under each of its values (a task under each of its tags; spellings without case as one), and
 the ones without any under "No tag".
 
-**Controls (M65).** How a field is drawn is a control, built into Storm. A column reads a value as text (the
-default; a list's values comma-separated), or a list's or an enum's values as `chips`. A filter in `filters:` is a
-dropdown, a date's a date input. A page's `controls:` draw a filter another way, its choices from one of the page's
-sources (default: the filter's own values): `dropdown`, `buttons` or `chips` for an enum, a yes/no, a ref or a
-list; `date` or `calendar` for a date (a month with the days that have data items marked: a day click filters by it,
-a second click clears). `multiple: true` picks several, any of them matching (not a date's). A calendar's source
-counts days (`by: day`); the others' count values or list items. A field is filtered once: by `filters` or by one
-control. The filters and the search are kept in the list's link (`?f.tags=home&f.due=2026-11-25&q=rent`), so a link
-opens the list already filtered.
+**Controls (M76).** How a field is read, entered and filtered is its control, built into Storm and set once on the
+field: it is drawn so on every page (a list's column, its filter, a view, a form). Every field has its kind's default
+(an enum a badge, a select on a form, a dropdown filter; a list of text comma-separated, typed one per line; a date a
+date input), never written. A field writes only a custom one, by its acronym:
+
+| Kind | `control:` | Read | Entered | Filtered |
+| --- | --- | --- | --- | --- |
+| enum | `buttons` | a badge | a row of buttons | buttons |
+| yesno | `switch` | yes / no | a switch | buttons |
+| list of text | `chips` | chips | a tag input | chips of the values in use, several at once |
+| list of text with `values` | (default) | chips | a checkbox each | chips, several at once |
+| list of text with `values` | `buttons` | chips | a toggle button each | chips, several at once |
+| date, datetime | `calendar` | the date | a date input | a month with the days that have data items marked |
+| ref, list of ref, text | `{ select: … }` | its title | a select of its source's data items | a dropdown of them |
+
+A list of text may give `values:` (1 to 50): its items are only those, picked, never typed (an item with another is
+refused, as an enum's is). A `select` takes another data type's data items as its choices, inline:
+`{ select: { from, where, sort, display, value, limit } }` (data.read's `where` and `sort`; `display` what each shows,
+default its title). On a ref (or a list of ref) `from` is its `to` and is left out: the select narrows its choices
+(only the active payees). On a text field `from` is the type, and it holds a field of the chosen one (`value`,
+default its key): a category's name without a ref. It reads another App's type only through a use, on its named
+fields (M66, below), and never an encrypted field. A calendar's day click filters by it, a second click clears. A
+field is filtered once. The filters and the search are kept in the list's link
+(`?f.tags=home&f.due=2026-11-25&q=rent`), so a link opens the list already filtered.
 
 ```yaml
+types:
+  memo:
+    fields:
+      tags: { type: list, of: text, control: chips }                  # chips everywhere; counted on the list
+      kind: { type: enum, values: [idea, note], control: buttons }
+      skills: { type: list, of: text, values: [go, rust, sql] }       # several of these, picked
+      due: { type: date, control: calendar }
+      task: { type: ref, to: task, control: { select: { where: [{ field: done, op: eq, value: false }], sort: due } } }
+pages:
   - list: memo
-    columns: [title, { field: tags, control: chips }]
-    sources:
-      tags: { from: memo, distinct: tags }                    # each tag in use, with a count
-      days: { from: memo, distinct: "@firstSeen", by: day }   # a count per day a memo was added
-      open: { from: task, where: [{ field: done, op: eq, value: false }], sort: due }
-    controls:
-      - { control: chips, source: tags, filters: tags, multiple: true }
-      - { control: calendar, source: days, filters: "@firstSeen" }
+    columns: [title, tags]
+    filters: [tags, kind, due, { "@firstSeen": calendar }]
 ```
 
 **Stages, forms and buttons (M32).** A type may have a stage: where a data item is (new, favorite, applied…), moved
@@ -540,10 +561,11 @@ uses:
   type of mine's are: `{{item.email}}` over its items may be `email.send`'s `to` or a check's address. Only a type where
   that field is mine (you typed it on its form) fits, checked at every run and when the other App changes: a Person's
   email you typed in Contacts may be Newsletter's recipient, an address a pipeline wrote there never.
-- **On pages:** a page's source may read a use (`sources: { bills: { from: bill, sort: due_date } }`), on its named
-  fields only, and a field may point at one (`bill: { type: ref, to: bill }`): its choices on a form, its filter's
-  values and the title shown for it are the chosen App's data items, and a save checks the bill is there. A ref, or a
-  source listing a use's data items without naming its `id` and `display`, needs the chosen type's key and title among
+- **On pages:** a field may point at a use (`bill: { type: ref, to: bill }`), and a field's `select` may read one
+  (M76: `control: { select: { sort: due_date } }` on that ref, or `{ select: { from: bill, value: issuer } }` on a
+  text field), on its named fields only: its choices on a form, its filter's values and the title shown for it are the
+  chosen App's data items, and a save checks the bill is there. A ref, or a text field's select of a use that doesn't
+  name its `value` and `display`, needs the chosen type's key and title among
   the use's fields (a ref holds the key and shows the title): a type without them doesn't fit. A ref to a use can't
   `match`, and a related list doesn't group by one. Not chosen, a page shows nothing of it: no choices, empty sources, a
   saved ref by its key.

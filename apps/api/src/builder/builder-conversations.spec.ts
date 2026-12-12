@@ -36,7 +36,7 @@ function pipeline(short: string, edit?: [string, string]): CompiledDefinition {
   if (!result.ok) throw new Error(result.errors.map((e) => e.message).join("; "));
   return result.definition;
 }
-const PRIORITY = ["      due: { type: date }", "      due: { type: date }\n      priority: { type: enum, values: [low, normal, high] }"] as [string, string];
+const PRIORITY = ["      due: { type: date, control: calendar }", "      due: { type: date, control: calendar }\n      priority: { type: enum, values: [low, normal, high] }"] as [string, string];
 
 // M67-T2: conversations as cases, judged by what changed (M70-V1 … V3)
 describe("the builder's conversation cases (M67-T2)", () => {
@@ -78,7 +78,7 @@ describe("the builder's conversation cases (M67-T2)", () => {
 
   it("designer and chat: the change is told against what the editor has, so losing the designer's is a change", () => {
     const c = named("designer and chat");
-    const important = ["      due: { type: date }", "      due: { type: date }\n      important: { type: yesno }"] as [string, string];
+    const important = ["      due: { type: date, control: calendar }", "      due: { type: date, control: calendar }\n      important: { type: yesno }"] as [string, string];
     const designer = ["description: What you have to do, by due date, open until done", "description: My to-dos, by when they are due"] as [string, string];
     expect(judge(c, outcome({ app: { app: tasksApp(designer, important), pipelines: [] } }))).toEqual([]);
     expect(judge(c, outcome({ app: { app: tasksApp(important), pipelines: [] } }))).toEqual([expect.stringMatching(/^the App changed beyond what was asked: description/)]);

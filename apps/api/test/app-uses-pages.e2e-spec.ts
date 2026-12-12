@@ -29,18 +29,16 @@ types:
     fields:
       id: { type: text }
       note: { type: text }
-      bill: { type: ref, to: bill }
+      # M76: tags counted on the list; a bill picked by its due date, as the select of the use says.
+      labels: { type: list, of: text, control: chips }
+      bill: { type: ref, to: bill, control: { select: { sort: due_date } } }
 uses:
   bill:
     from: { app: bills, type: bill }
     fields: ${fields}
 pages:
   - list: expense
-    filters: [bill]
-    sources:
-      bills: { from: bill, sort: due_date }
-      issuers: { from: bill, distinct: issuer }
-      days: { from: bill, distinct: due_date, by: day }
+    filters: [bill, labels]
 `;
 
 // M66-T3 (the pages' half), I2, S1: a page's sources and refs read a use from the App chosen for it, its declared fields only
@@ -89,9 +87,8 @@ describe("pages through a use (M66)", () => {
     const view = await list();
     expect(view.page.filters.find((f) => f.field === "bill")).toMatchObject({ ref: "bill", values: await choices() });
     expect(view.sources).toEqual({
-      bills: { kind: "items", items: [{ id: "power-11", label: "Power Co" }, { id: "water-11", label: "Water Co" }] },
-      issuers: { kind: "values", field: "issuer", values: [{ value: "Power Co", label: "Power Co", count: 1 }, { value: "Water Co", label: "Water Co", count: 1 }] },
-      days: { kind: "values", field: "due_date", values: [{ value: "2026-11-20", label: "2026-11-20", count: 1 }, { value: "2026-11-25", label: "2026-11-25", count: 1 }] },
+      filter0: { kind: "items", items: [{ id: "power-11", label: "Power Co" }, { id: "water-11", label: "Water Co" }] },
+      filter1: { kind: "values", field: "labels", values: [] },
     });
     // Never what it didn't declare: the amount, the account.
     expect(JSON.stringify(view)).not.toMatch(/BG00|82\.4/);
@@ -129,7 +126,7 @@ describe("pages through a use (M66)", () => {
     await agent.put(`/api/apps/${expenses}/uses`).send({ bill: null }).expect(200);
     expect(await choices()).toEqual([]);
     const view = await list();
-    expect(view.sources).toEqual({ bills: { kind: "items", items: [] }, issuers: { kind: "values", field: "issuer", values: [] }, days: { kind: "values", field: "due_date", values: [] } });
+    expect(view.sources).toEqual({ filter0: { kind: "items", items: [] }, filter1: { kind: "values", field: "labels", values: [] } });
     expect(view.rows[0]).toMatchObject({ key: "e1", value: expect.objectContaining({ bill: "power-11" }) as unknown });
     expect(view.rows[0].titles).toBeUndefined();
     expect(view.page.filters.find((f) => f.field === "bill")?.values).toEqual([]);
@@ -144,7 +141,7 @@ describe("pages through a use (M66)", () => {
     expect(await choices()).toEqual([{ value: "rent-11", label: "Landlord" }]);
     await add({ id: "e1", bill: "rent-11" }).expect(201);
     await add({ id: "e2", bill: "power-11" }).expect(400);
-    expect((await list()).sources.bills).toEqual({ kind: "items", items: [{ id: "rent-11", label: "Landlord" }] });
+    expect((await list()).sources.filter0).toEqual({ kind: "items", items: [{ id: "rent-11", label: "Landlord" }] });
   });
 
   it("a use a ref points at needs the key and title among its fields: without them a type doesn't fit, and isn't read", async () => {
@@ -154,7 +151,7 @@ describe("pages through a use (M66)", () => {
       expect.objectContaining({ source: expect.objectContaining({ app: "Bills" }) as unknown, problems: ["its key bill_key isn't among the fields read (a ref holds it)"], fits: [] }),
     ]);
     expect(await choices()).toEqual([]);
-    expect((await list()).sources.bills).toEqual({ kind: "items", items: [] });
+    expect((await list()).sources.filter0).toEqual({ kind: "items", items: [] });
     const refused = (await agent.put(`/api/apps/${expenses}/uses`).send({ bill: { appId: bills, type: "bill" } }).expect(400)).body as { errors: unknown[] };
     expect(refused.errors).toEqual([{ path: "bill", message: "Bills › Bill doesn't fit: its key bill_key isn't among the fields read (a ref holds it)" }]);
 
@@ -179,12 +176,15 @@ describe("pages through a use (M66)", () => {
   });
 
   it("a draft's preview: sources of its own types from the rows shown, of a use none (nothing is read for a draft)", async () => {
-    const source = EXPENSES().replace("    sources:\n", "    sources:\n      notes: { from: expense, distinct: note }\n      mine: { from: expense }\n");
-    await add({ id: "e1", note: "Taxi", bill: "power-11" }).expect(201);
+    // M76: a field whose select reads the App's own type.
+    const source = EXPENSES()
+      .replace("      note: { type: text }\n", "      note: { type: text }\n      again: { type: text, control: { select: { from: expense } } }\n")
+      .replace("filters: [bill, labels]", "filters: [bill, labels, again]");
+    await add({ id: "e1", note: "Taxi", labels: ["Taxi"], bill: "power-11" }).expect(201);
     const preview = (await agent.post("/api/apps/preview").send({ source, type: "expense", appId: expenses }).expect(200)).body as { list: AppListView };
-    expect(preview.list.sources.bills).toEqual({ kind: "items", items: [] });
-    expect(preview.list.sources.notes).toEqual({ kind: "values", field: "note", values: [{ value: "Taxi", label: "Taxi", count: 1 }] });
-    expect(preview.list.sources.mine).toEqual({ kind: "items", items: [{ id: "e1", label: "e1" }] });
+    expect(preview.list.sources.filter0).toEqual({ kind: "items", items: [] });
+    expect(preview.list.sources.filter1).toEqual({ kind: "values", field: "labels", values: [{ value: "Taxi", label: "Taxi", count: 1 }] });
+    expect(preview.list.sources.filter2).toEqual({ kind: "items", items: [{ id: "e1", label: "e1" }] });
   });
 
   it("another user's App chosen for it reads nothing", async () => {

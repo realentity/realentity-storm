@@ -95,11 +95,12 @@ describe("what the saved data doesn't allow of a version of an App", () => {
       });
       const after = app({
         task: type({
-          note: { type: "text", label: "Notes", help: "Anything", required: true, when: { kind: "b" } },
+          note: { type: "text", label: "Notes", help: "Anything", required: true, when: { kind: "b" }, control: { select: { from: "other" } } },
           project: { type: "ref", to: "other" },
           part: { type: "ref", to: "other", match: "project" },
-          kind: { type: "enum", values: ["c", "b", "a"] },
-          tags: { type: "list", of: "text", unique: false, caseSensitive: true },
+          // M76: a control is how it is shown and entered, not what it means.
+          kind: { type: "enum", values: ["c", "b", "a"], control: "buttons" },
+          tags: { type: "list", of: "text", unique: false, caseSensitive: true, control: "chips" },
         }),
         other: type({ project: { type: "ref", to: "other" } }),
       });
@@ -116,6 +117,9 @@ describe("what the saved data doesn't allow of a version of an App", () => {
       ["is encrypted no more", { type: "text", encrypted: true }, { type: "text" }, SEALED],
       ["its currency", { type: "money" }, { type: "money", currency: "name" }, 10],
       ["an enum's value gone, used or not", { type: "enum", values: ["a", "b"] }, { type: "enum", values: ["a"] }, "a"],
+      // M76: a list of text limited to its values, or no longer.
+      ["a list of text given values", { type: "list", of: "text" }, { type: "list", of: "text", values: ["a"] }, ["a"]],
+      ["a list of text's values gone", { type: "list", of: "text", values: ["a"] }, { type: "list", of: "text" }, ["a"]],
     ])("with data can't change: %s", async (_, was, now, value) => {
       expect(await lines(task({ size: was }), task({ size: now }), [item({ size: value })])).toEqual([
         "task.size can't change like this: 1 item has a value. Add a new field instead",
@@ -130,7 +134,7 @@ describe("what the saved data doesn't allow of a version of an App", () => {
 
     // An option added to fields later is refused with data, until it is said to be free: it has to be in one list.
     it("every option of a field is either known to change freely or refused", () => {
-      const free = ["label", "help", "required", "when", "match", "unique", "caseSensitive"];
+      const free = ["label", "help", "required", "when", "match", "unique", "caseSensitive", "control"];
       const refused = ["type", "mine", "currency", "to", "of", "for", "auto", "encrypted"];
       expect(Object.keys(EntityFieldSchema.shape).sort()).toEqual([...free, ...refused, "values"].sort());
     });

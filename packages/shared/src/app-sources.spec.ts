@@ -43,39 +43,39 @@ const row = (key: string, value: Record<string, unknown>, firstSeenAt = "2026-11
 });
 
 describe("page sources (M65)", () => {
-  it("reads the App's own types, by fields they have, never an encrypted one", () => {
-    expect(problems([{ list: "memo", sources: { tags: { from: "memo", distinct: "tags" }, days: { from: "memo", distinct: "@firstSeen", by: "day" } } }])).toEqual([]);
-    expect(problems([{ list: "memo", sources: { bills: { from: "bill", distinct: "payee" } } }])).toEqual([
-      'pages.0.sources.bills.from: there is no type "bill" in this App (a source reads its own types and its uses)',
+  it("M76: a select's source reads the App's own types, by fields they have, never an encrypted one", () => {
+    const withSelect = (select: unknown) => {
+      const result = AppDefinitionSchema.safeParse({
+        ...structuredClone(app()),
+        types: { ...structuredClone(app()).types, note: { key: "id", fields: { id: { type: "text" }, kind: { type: "text", control: { select } } } } },
+      });
+      return result.success ? [] : result.error.issues.map((i) => `${i.path.join(".")}: ${i.message}`);
+    };
+    expect(withSelect({ from: "memo", value: "title", sort: "-title" })).toEqual([]);
+    expect(withSelect({ from: "bill" })).toEqual([
+      'types.note.fields.kind.control.select.from: there is no type "bill" in this App (a source reads its own types and its uses)',
     ]);
-    expect(problems([{ list: "memo", sources: { a: { from: "memo", distinct: "secret" } } }])).toEqual([
-      "pages.0.sources.a.distinct: memo.secret is encrypted: a source can't read it",
+    expect(withSelect({ from: "memo", where: [{ field: "nope", op: "eq", value: 1 }], display: "secret" })).toEqual([
+      'types.note.fields.kind.control.select.where.0.field: memo has no field "nope"',
+      "types.note.fields.kind.control.select.display: memo.secret is encrypted: a source can't read it",
     ]);
-    expect(problems([{ list: "memo", sources: { a: { from: "memo", distinct: "body" } } }])).toEqual([
-      'pages.0.sources.a.distinct: a source counts the values of a text, number, enum, yes/no, list, ref or date field: "body" is longtext',
-    ]);
-    expect(problems([{ list: "memo", sources: { a: { from: "memo", distinct: "kind", by: "day" } } }])).toEqual([
-      `pages.0.sources.a.by: by day is a date's or a time's: "kind" is enum`,
-    ]);
-    expect(problems([{ list: "memo", sources: { a: { from: "memo", where: [{ field: "nope", op: "eq", value: 1 }], display: "secret" } } }])).toEqual([
-      'pages.0.sources.a.where.0.field: memo has no field "nope"',
-      "pages.0.sources.a.display: memo.secret is encrypted: a source can't read it",
-    ]);
+    expect(withSelect({ from: "memo", value: "secret" })).toEqual(["types.note.fields.kind.control.select.value: memo.secret is encrypted: a source can't read it"]);
   });
 
   it("filters by a list and a date too; the resolved page says how each matches", () => {
     expect(problems([{ list: "memo", filters: ["tags", "due", "@firstSeen", "kind"] }])).toEqual([]);
     expect(problems([{ list: "memo", filters: ["body"] }])).toEqual([
-      'pages.0.filters.0: a filter is an enum, a yes/no, a ref, a list or a date field: "body" is longtext',
+      'pages.0.filters.0: a filter is an enum, a yes/no, a ref, a list, a date field or a text with a select: "body" is longtext',
     ]);
-    const page = listPageOf(app([{ list: "memo", filters: ["tags", "due", "kind", "pinned"], sources: { tags: { from: "memo", distinct: "tags" } } }]), "memo");
+    const page = listPageOf(app([{ list: "memo", filters: ["tags", "due", "kind", "pinned"] }]), "memo");
     expect(page.filters.map((f) => [f.field, f.match, f.values.length])).toEqual([
       ["tags", "contains", 0],
       ["due", "day", 0],
       ["kind", "equals", 3],
       ["pinned", "equals", 2],
     ]);
-    expect(page.sources).toEqual({ tags: { from: "memo", distinct: "tags" } });
+    // M76: their fields' default controls read no source.
+    expect(page.sources).toEqual({});
   });
 
   it("counts distinct values: a list's each once per entity, without case; days in the time zone", () => {

@@ -65,7 +65,7 @@ describe("an App's map (M37-T4)", () => {
   });
 
   // M66-T4: another App's types it reads, by the App chosen for each, and what reads them
-  it("draws each use by where it comes from: the pipelines reading it, the lists with a source of it, a type's ref to it", () => {
+  it("draws each use by where it comes from: the pipelines reading it, a type's ref to it, a field's select of it", () => {
     const papers = app("papers.yaml");
     const report = pipeline("r", "Papers · Expense report", "manual", [["data.read", { type: "bill" }], ["data.read", { type: "paper" }]]);
     const map = appMap(papers, [report], {}, { bill: "Bills › Bill" });
@@ -78,15 +78,17 @@ types:
   expense:
     key: id
     fields: { id: { type: text }, bill: { type: ref, to: bill } }
+  payment:
+    key: id
+    fields: { id: { type: text }, issuer: { type: text, control: { select: { from: bill, value: issuer, display: issuer } } } }
 uses:
   bill: { from: { app: bills, type: bill }, fields: [bill_key, issuer] }
 pages:
   - list: expense
-    sources: { bills: { from: bill } }
 `).definition!;
     expect(appMap(expenses, [], {}).edges).toEqual(
       expect.arrayContaining([
-        { from: "use:bill", to: "list:expense", kind: "shows" },
+        { from: "use:bill", to: "type:payment", kind: "reads", label: "a select" },
         { from: "use:bill", to: "type:expense", kind: "reads", label: "a ref" },
       ]),
     );
