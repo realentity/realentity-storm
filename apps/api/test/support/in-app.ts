@@ -1,3 +1,4 @@
+import { type PrismaClient } from "@realentity/storm-db";
 import { parse } from "yaml";
 
 /**
@@ -33,4 +34,15 @@ export function inItsApp<T extends object>(
   const { newApp: _newApp, ...kept } = body;
   const bindings = (rest as { bindings?: object } | undefined)?.bindings ?? {};
   return { ...kept, bindings: { ...bindings, app: appId } } as { source: string } & T;
+}
+
+/** M77-T3c2: the App a test's pipelines made in the database go into: one per user, keeping nothing (as a small App). */
+export async function testsApp(prisma: PrismaClient, userId: string): Promise<{ appId: string; acronym: string }> {
+  const found = await prisma.app.findFirst({ where: { userId, acronym: "tests" }, select: { appId: true, acronym: true } });
+  if (found) return found;
+  const app = await prisma.app.create({ data: { userId, name: "Tests", acronym: "tests" }, select: { appId: true, acronym: true } });
+  const definition = { title: "Tests", acronym: "tests", icon: "list", pages: [], types: {} };
+  const version = await prisma.appVersion.create({ data: { appId: app.appId, version: 1, definition, source: "title: Tests\nacronym: tests\n", refs: { pipelines: {} } } });
+  await prisma.app.update({ where: { appId: app.appId }, data: { currentVersionId: version.appVersionId } });
+  return app;
 }

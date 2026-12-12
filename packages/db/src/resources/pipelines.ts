@@ -4,7 +4,6 @@ import {
   chosenAcronym,
   orNull,
   ownerWhere,
-  ownsScope,
   StormNotFoundError,
   without,
   type Db,
@@ -47,9 +46,8 @@ function present<A extends PipelineShape>(row: unknown, args: PipelineShape | un
   return Object.fromEntries(Object.entries(row as object).filter(([key]) => select[key])) as PipelineResource<A>;
 }
 
-/** The owner's pipelines in a scope: one App's, or those of no App. */
+/** The owner's pipelines in a scope: one App's (M77-T3c2: every pipeline is in one). */
 function inScope(owner: Owner, scope: StormScopes["pipeline"]): Prisma.PipelineWhereInput | null {
-  if ("userId" in scope) return ownsScope(owner, scope) ? { userId: scope.userId, appId: null } : null;
   return { ...ownerWhere(owner), appId: scope.appId };
 }
 
@@ -157,8 +155,8 @@ async function listVersions<A extends PipelineVersionListArgs = NoArgs>(
 
 /**
  * M74-T2a/T2b: the user's pipelines and their versions, by signature or lookup (resolver.ts), the only way to them. A
- * pipeline's acronym is unique in its App, or among the user's pipelines of no App, and never changes; its title is
- * its name; its App is the one its current version is in.
+ * pipeline's acronym is unique in its App and never changes; its title is its name; its App is the one its current
+ * version is in (M77-T3c2: every pipeline is in one).
  */
 export const pipelines = {
   kind: "pipeline" as const,

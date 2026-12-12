@@ -253,7 +253,8 @@ export class AppsService {
     if (own) scopeApps.set(own, FILE_APP);
     const inFile = (i: number) => `\u0000file:${i}`;
     const rows: PipelineRow[] = [
-      ...file.pipelines.map((p, i) => ({ pipelineId: inFile(i), name: p.title, acronym: p.acronym, appId: p.inApp ? FILE_APP : null })),
+      // M77-T3c2: one of another App of the user's is in that one (every pipeline is in an App).
+      ...file.pipelines.map((p, i) => ({ pipelineId: inFile(i), name: p.title, acronym: p.acronym, appId: p.inApp ? FILE_APP : (p.definition.refs?.appId ?? "\u0000none") })),
       ...(await this.savedPipelines(userId)),
     ];
     const titleOf = (row: PipelineRow) => shownPipeline({ name: row.name, app: apps.find((a) => a.appId === row.appId) ?? null });

@@ -7,7 +7,7 @@ import request from "supertest";
 import type TestAgent from "supertest/lib/agent";
 import { GOOGLE_FETCH } from "../src/google/google.service";
 import { createTestApp, withGoogleClient, type TestApp } from "./support/test-app";
-import { inApp } from "./support/in-app";
+import { inApp, testsApp } from "./support/in-app";
 
 const ENV = { APP_ORIGIN: "https://storm.test" };
 /** M63: Google's OAuth client as Settings → Google saves it (made-up values). */
@@ -107,7 +107,7 @@ describe("Google Calendar connection", () => {
 
   it("the code becomes a sealed refresh token; waiting runs go on; the user comes back where they started", async () => {
     // A run waiting for the reconnect (what the worker's calendar step opens).
-    const pipeline = await db.client.pipeline.create({ data: { userId, name: "Interview invites", acronym: acronymFromTitle("Interview invites")! } });
+    const pipeline = await db.client.pipeline.create({ data: { userId, name: "Interview invites", acronym: acronymFromTitle("Interview invites")!, appId: (await testsApp(db.client, userId)).appId } });
     const version = await db.client.pipelineVersion.create({
       data: { pipelineId: pipeline.pipelineId, version: 1, definition: {}, policy: {} },
     });
@@ -232,7 +232,7 @@ describe("Google Calendar connection", () => {
   });
 
   it("lists a pipeline's scheduled starts and cancels a pending one (M14-T3)", async () => {
-    const pipeline = await db.client.pipeline.create({ data: { userId, name: "Follow-up reminder", acronym: acronymFromTitle("Follow-up reminder")! } });
+    const pipeline = await db.client.pipeline.create({ data: { userId, name: "Follow-up reminder", acronym: acronymFromTitle("Follow-up reminder")!, appId: (await testsApp(db.client, userId)).appId } });
     const at = new Date(Date.now() + 86_400_000);
     const pending = await db.client.scheduledStart.create({
       data: { userId, pipelineId: pipeline.pipelineId, key: "follow-up:1", data: { job: "x" }, fireAt: at },
@@ -244,7 +244,7 @@ describe("Google Calendar connection", () => {
     expect(list).toEqual([
       expect.objectContaining({
         scheduledStartId: pending.scheduledStartId,
-        pipeline: "Follow-up reminder",
+        pipeline: "Tests · Follow-up reminder",
         status: "PENDING",
         key: "follow-up:1",
       }),

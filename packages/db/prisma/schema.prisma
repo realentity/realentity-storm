@@ -220,12 +220,12 @@ model Pipeline {
   /// Unique per user among saved pipelines (M39-T1): a partial unique index in its migration, which Prisma can't express.
   /// M74: what people read (its title).
   name                 String
-  /// M74 (everything by id): the text's key, never changed: unique in its App, or among the user's pipelines of no App
-  /// (a partial unique index in its migration).
+  /// M74 (everything by id): the text's key, never changed: unique in its App (M77-T3c2: every pipeline is in one).
   acronym              String
-  /// M74: the App its current version is in (its `refs.appId`), kept by every save; null: none.
-  appId                String?  @db.Uuid
-  app                  App?     @relation(fields: [appId], references: [appId], onDelete: SetNull)
+  /// M74: the App its current version is in (its `refs.appId`), kept by every save. M77-T3c2: every pipeline is in
+  /// one; an App with pipelines isn't deleted.
+  appId                String   @db.Uuid
+  app                  App      @relation(fields: [appId], references: [appId], onDelete: NoAction)
   enabled              Boolean  @default(false) // runs on its schedule
   /// Keeps running when the monthly LLM budget is exhausted (docs/design.md §5).
   essential            Boolean  @default(false)

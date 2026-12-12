@@ -19,7 +19,7 @@ import { Learning } from "../src/learning/learning";
 import { Reflector, type ReflectionAnswer } from "../src/learning/reflection";
 import { RunControls } from "../src/runner/run-controls";
 import { emailBlock } from "../src/steps/email-block";
-import { createVersion } from "./support/test-steps";
+import { createVersion, testsApp } from "./support/test-steps";
 
 const catalog = defaultCatalog();
 const RECRUITER_REPLIES = testFixture("recruiter-replies.yaml");
@@ -250,8 +250,8 @@ describe("learning from the user's decisions (M6)", () => {
 
   // M6-I3
   it("only ACTIVE rules are injected; a step type's and global ones; pipeline-scoped ones only into that pipeline", async () => {
-    const mine = (await db.client.pipeline.create({ data: { userId, name: "Mine", acronym: acronymFromTitle("Mine")! } })).pipelineId;
-    const other = (await db.client.pipeline.create({ data: { userId, name: "Other", acronym: acronymFromTitle("Other")! } })).pipelineId;
+    const mine = (await db.client.pipeline.create({ data: { userId, name: "Mine", acronym: acronymFromTitle("Mine")!, appId: (await testsApp(db.client, userId)).appId } })).pipelineId;
+    const other = (await db.client.pipeline.create({ data: { userId, name: "Other", acronym: acronymFromTitle("Other")!, appId: (await testsApp(db.client, userId)).appId } })).pipelineId;
     const rule = (text: string, data: Partial<Prisma.RuleUncheckedCreateInput>) =>
       db.client.rule.create({ data: { userId, text, status: "ACTIVE", stepType: "email.draftReply", ...data } });
     await rule("global", { stepType: null });

@@ -10,7 +10,7 @@ import { ExecutorRegistry, NO_ATTENTION, type StepContext } from "../src/runner/
 import { HistoryStep } from "../src/steps/history-step";
 import { HttpFetchStep } from "../src/steps/http-steps";
 import { AlertStep, MapStep } from "../src/steps/map-alert-steps";
-import { Counting, createVersion } from "./support/test-steps";
+import { Counting, createVersion, testsApp } from "./support/test-steps";
 
 /** A stand-in for Open-Meteo. */
 class Sources {
@@ -86,7 +86,7 @@ describe("M29: data.map and data.alert", () => {
   describe("M29-I1: data.alert", () => {
     let pipelineId: string;
     beforeEach(async () => {
-      pipelineId = (await db.client.pipeline.create({ data: { userId, name: "Alerts", acronym: acronymFromTitle("Alerts")! } })).pipelineId;
+      pipelineId = (await db.client.pipeline.create({ data: { userId, name: "Alerts", acronym: acronymFromTitle("Alerts")!, appId: (await testsApp(db.client, userId)).appId } })).pipelineId;
     });
 
     const context = (dryRun = false, stepKey = "cold"): StepContext => ({

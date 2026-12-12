@@ -1,5 +1,6 @@
 import { createPrismaConnection, runs, type PrismaConnection } from "@realentity/storm-db";
 import { randomUUID } from "node:crypto";
+import { testsApp } from "./support/in-app";
 
 const DAY = 86_400_000;
 
@@ -33,7 +34,7 @@ describe("the resolver of runs' reports: only the owner's (M74)", () => {
 
   /** A pipeline of the owner's with one version: its id and its version's. */
   async function pipeline(owner: { userId: string }, name: string): Promise<{ pipelineId: string; versionId: string }> {
-    const { pipelineId } = await db.client.pipeline.create({ data: { userId: owner.userId, name, acronym: name.toLowerCase() } });
+    const { pipelineId } = await db.client.pipeline.create({ data: { userId: owner.userId, name, acronym: name.toLowerCase(), appId: (await testsApp(db.client, owner.userId)).appId } });
     const { pipelineVersionId } = await db.client.pipelineVersion.create({ data: { pipelineId, version: 1, definition: {}, policy: {} } });
     return { pipelineId, versionId: pipelineVersionId };
   }

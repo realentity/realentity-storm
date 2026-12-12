@@ -81,6 +81,24 @@ export class Counting implements StepExecutor {
   }
 }
 
+/** M77-T3c2: the App a test's pipelines of no App of their own go into: one per user, keeping nothing. */
+export function testsApp(prisma: PrismaClient, userId: string): Promise<{ appId: string; acronym: string }> {
+  return appRow(prisma, userId, "tests", "Tests");
+}
+
+/** The user's App of that acronym; made as a small App is saved (one version, its title and acronym) when missing. */
+async function appRow(prisma: PrismaClient, userId: string, acronym: string, title: string): Promise<{ appId: string; acronym: string }> {
+  const found = await prisma.app.findFirst({ where: { userId, acronym }, select: { appId: true, acronym: true } });
+  if (found) return found;
+  const app = await prisma.app.create({ data: { userId, name: title, acronym }, select: { appId: true, acronym: true } });
+  const definition = { title, acronym, icon: "list", pages: [], types: {} };
+  const version = await prisma.appVersion.create({
+    data: { appId: app.appId, version: 1, definition, source: `title: ${title}\nacronym: ${acronym}\n`, refs: { pipelines: {} } },
+  });
+  await prisma.app.update({ where: { appId: app.appId }, data: { currentVersionId: version.appVersionId } });
+  return app;
+}
+
 /** Compiles a pipeline and stores it as version 1 of a new pipeline. Returns the pipelineVersionId. */
 export async function createVersion(prisma: PrismaClient, userId: string, source: string, using = compiler, context: CompileContext = {}): Promise<string> {
   // M77-T2: one of Storm's own Apps (`app: topics`), as the api's save takes it: its definition, its row made if missing.
@@ -98,24 +116,30 @@ export async function createVersion(prisma: PrismaClient, userId: string, source
   // A test saves the same example more than once: as asked when free, else the next free one.
   const acronym = freeAcronym(result.definition.acronym ?? acronymFromTitle(name) ?? "pipeline", taken);
   result.definition.acronym = acronym;
-  // M74-T2c2: what it names, by id, as a save binds it: its App by acronym; a pipeline by acronym, its App's, else one of
-  // no App's (`app/pipeline`: that App's).
+  // M77-T3c2: every pipeline is in an App: one whose text names none goes into the user's Tests App (made if missing),
+  // where those name each other bare.
+  if (!result.definition.app) result.definition.app = (await testsApp(prisma, userId)).acronym;
+  // One compiled against an App the test hands in (`context.app`) and hasn't saved: that App's row, made.
+  else if (context.app) await appRow(prisma, userId, result.definition.app, context.app.title);
+  // M74-T2c2: what it names, by id, as a save binds it: its App by acronym; a pipeline by acronym, its App's
+  // (`app/pipeline`: that App's).
   const apps = await prisma.app.findMany({ where: { userId }, select: { appId: true, acronym: true } });
-  const appId = result.definition.app ? (apps.find((a) => a.acronym === result.definition.app)?.appId ?? null) : null;
+  const appId = apps.find((a) => a.acronym === result.definition.app)?.appId;
+  if (!appId) throw new Error(`There is no App "${result.definition.app}"`);
   const saved = await prisma.pipeline.findMany({ where: { userId }, select: { pipelineId: true, acronym: true, appId: true } });
   const named = (text: string) => {
     const ref = readPipelineRef(text);
     if (!ref) return undefined;
-    const inApp = (id: string | null) => saved.find((p) => p.appId === id && p.acronym === ref.acronym)?.pipelineId;
+    const inApp = (id: string) => saved.find((p) => p.appId === id && p.acronym === ref.acronym)?.pipelineId;
     if (ref.app !== null) {
       const other = apps.find((a) => a.acronym === ref.app)?.appId;
       return other ? inApp(other) : undefined;
     }
-    return (appId ? inApp(appId) : undefined) ?? inApp(null);
+    return inApp(appId);
   };
   const pipelines = Object.fromEntries(namedPipelines(result.definition).flatMap((text) => (named(text) ? [[text, named(text)!]] : [])));
   // M74-T5c: the App's types it names, by id, with their fields' and states'.
-  const types = appId ? await heldTypes(prisma, appId, namedTypes(result.definition)) : {};
+  const types = await heldTypes(prisma, appId, namedTypes(result.definition));
   // M74-T6a2: the topics it names, by id.
   const acronyms = namedTopics(result.definition).map((n) => n.acronym);
   const topics = acronyms.length > 0 ? await prisma.topic.findMany({ where: { userId, acronym: { in: acronyms } }, select: { topicId: true, acronym: true } }) : [];
@@ -138,7 +162,7 @@ export async function createVersion(prisma: PrismaClient, userId: string, source
       ? await prisma.collection.findMany({ where: { userId, acronym: { in: collectionAcronyms } }, select: { collectionId: true, acronym: true } })
       : [];
   result.definition.refs = {
-    ...(appId ? { appId } : {}),
+    appId,
     pipelines,
     ...(Object.keys(types).length > 0 ? { types } : {}),
     ...(topics.length > 0 ? { topics: Object.fromEntries(topics.map((t) => [t.acronym, t.topicId])) } : {}),

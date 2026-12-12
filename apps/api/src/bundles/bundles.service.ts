@@ -125,9 +125,9 @@ export class BundlesService {
   private async documentsOf(userId: string, text: string, mode?: BundleMode, acronym?: string) {
     const read = await this.writtenDocumentsOf(userId, text, mode, acronym);
     const saved = await pipelineResources.list(this.prisma.client, { userId }, { select: { acronym: true, appId: true } });
-    // M74-T2c3: one of the file's replaces the user's of that acronym in the same App (or of no App), and keeps it.
+    // M74-T2c3: one of the file's replaces the user's of that acronym in the same App, and keeps it.
     const apps = await this.appAcronyms(userId);
-    const kept = new Set(mode === "copy" ? [] : saved.map((p) => `${p.appId ? (apps.get(p.appId) ?? "") : ""}/${p.acronym}`));
+    const kept = new Set(mode === "copy" ? [] : saved.map((p) => `${apps.get(p.appId) ?? ""}/${p.acronym}`));
     const sources = freePipelineAcronyms(read.documents, saved.map((p) => p.acronym), kept);
     const documents = read.documents.map((document, i) =>
       sources[i] === document.source ? document : { ...document, ...splitBundle(sources[i])[0], line: document.line, ...(document.lineOf ? { lineOf: document.lineOf } : {}) },

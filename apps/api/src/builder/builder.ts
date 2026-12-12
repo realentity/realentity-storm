@@ -1327,7 +1327,7 @@ How an App and its pipelines work together:
   data.save { "type": "<type>", "items", "stage"? }, read with data.read, start on entity.changed or a data item's
   button (entity.action). A data item a pipeline wrote is never a target; one of a "mine" type may be.
 - One pipeline names another by its acronym, never by its title: run.finished's and flow.later's "pipeline", a button's
-  "run". Bare, it is one of the same App (else one of no App); "<app>/<pipeline>" is another App's. A use names the App
+  "run". Bare, it is one of the same App; "<app>/<pipeline>" is another App's. A use names the App
   it reads by its acronym ("from": { "app": "bills", "type": "bill" }).
 - A credential or a setting two or more of its pipelines use goes in the App's needs, filled once per install, not in
   each pipeline.

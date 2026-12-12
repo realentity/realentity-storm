@@ -4,7 +4,7 @@ import { randomUUID } from "node:crypto";
 import type request from "supertest";
 import { createTestApp, type TestApp } from "./support/test-app";
 import { saveRow } from "./support/type-ids";
-import { inApp, inItsApp } from "./support/in-app";
+import { inApp, inItsApp, testsApp } from "./support/in-app";
 
 const V1 = `
 title: Morning digest
@@ -291,7 +291,7 @@ steps:
 
   it("does not show or change another user's pipeline", async () => {
     const other = await db.client.user.create({ data: { email: `other-${randomUUID()}@storm.test` } });
-    const theirs = await db.client.pipeline.create({ data: { userId: other.userId, name: "Theirs", acronym: acronymFromTitle("Theirs")! } });
+    const theirs = await db.client.pipeline.create({ data: { userId: other.userId, name: "Theirs", acronym: acronymFromTitle("Theirs")!, appId: (await testsApp(db.client, other.userId)).appId } });
     await agent.get(`/api/pipelines/${theirs.pipelineId}`).expect(404);
     // M77-T3c1: a text that holds (it names an App of the user's): refused as not theirs.
     await agent.post(`/api/pipelines/${theirs.pipelineId}/versions`).send({ source: `app: daily_digest\n${V1}` }).expect(404);
