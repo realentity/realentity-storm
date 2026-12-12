@@ -547,7 +547,7 @@ async function unexplained(scope: Locator): Promise<string[]> {
 }
 
 // M65-T6: a list field's options on the Types tab; a page's chips, controls and sources on the Pages tab, as saved
-test("the designer sets a list of text's options, and a list page's chips, controls and sources", async ({ page }) => {
+test("the designer sets a list of text's options, and a list page's filters, each drawn by its field's control", async ({ page }) => {
   const name = unique("Jottings");
   await page.goto("/apps/new");
   await page.getByTestId("start-empty").click();
@@ -577,40 +577,19 @@ types:
   await page.getByTestId("tab-pages").click();
   const list = page.locator('[data-testid="type-pages"][data-type="memo"]').getByTestId("page-list");
   await list.getByTestId("page-columns-add").selectOption("tags");
-  await list.getByTestId("page-chips").locator('[data-field="tags"]').check();
-  // Each control added as its kind is usually drawn, with a source of its own where it counts: a list's values, a date's days.
-  await list.getByTestId("page-controls-add").selectOption("tags");
-  await list.getByTestId("page-controls-add").selectOption("due");
-  await list.getByTestId("page-controls-add").selectOption("kind");
-  await expect(list.getByTestId("page-control")).toHaveCount(3);
-  await list.locator('[data-testid="page-control"][data-field="kind"]').getByTestId("page-control-kind").selectOption("chips");
-  await list.getByTestId("page-sources-add").selectOption("kind");
-  await list.locator('[data-testid="page-control"][data-field="kind"]').getByTestId("page-control-source").selectOption("kind");
-  // A calendar turned into a date input leaves its source of days; back to a calendar, it takes it again.
-  const due = list.locator('[data-testid="page-control"][data-field="due"]');
-  await due.getByTestId("page-control-kind").selectOption("date");
-  await expect(due.getByTestId("page-control-source")).toHaveCount(0);
-  await due.getByTestId("page-control-kind").selectOption("calendar");
-  await expect(due.getByTestId("page-control-source")).toHaveValue("dueDays");
+  // M76: a filter is a field; how it is drawn is its field's (the control picker on the field is M76-T5's).
+  for (const field of ["tags", "due", "kind"]) await list.getByTestId("page-filters").locator(`[data-field="${field}"]`).check();
   expect(await unexplained(page.getByTestId("pages-tab"))).toEqual([]);
 
-  const source = await yaml(page);
-  expect(source).toContain(`    columns: [title, id, kind, due, { field: tags, control: chips }]
-    sources:
-      tags: { from: memo, distinct: tags }
-      dueDays: { from: memo, distinct: due, by: day }
-      kind: { from: memo, distinct: kind }
-    controls:
-      - { control: chips, source: tags, filters: tags, multiple: true }
-      - { control: calendar, source: dueDays, filters: due }
-      - { control: chips, source: kind, filters: kind }
-`);
+  const source = (await yaml(page)).replace("      due: { type: date }", "      due: { type: date, control: calendar }").replace(
+    "      kind: { type: enum, values: [idea, note] }",
+    "      kind: { type: enum, values: [idea, note], control: buttons }",
+  );
+  expect(source).toContain("    columns: [title, id, kind, due, tags]\n");
+  expect(source).toContain("    filters: [tags, kind, due]\n");
   expect(checkAppSource(source).errors).toEqual([]);
-
-  // A source removed: its control picks from the field's own values.
-  await page.getByTestId("tab-pages").click();
-  await list.locator('[data-testid="page-source"][data-source="kind"]').getByRole("button", { name: "Remove the source kind" }).click();
-  expect(await yaml(page)).toContain("      - { control: chips, filters: kind }\n");
+  await page.getByTestId("tab-yaml").click();
+  await page.getByTestId("app-source").fill(source);
 
   await page.getByTestId("save-app").click();
   await page.waitForURL(/\/apps\/[0-9a-f-]{36}$/);

@@ -2,9 +2,10 @@ import {
   acronymFromTitle,
   addedByHand,
   FIELD_KINDS,
-  FILTER_CONTROLS,
+  FIELD_CONTROLS,
+  controlOf,
+  filterEntry,
   pageKind,
-  READ_CONTROLS,
   reportPagesOf,
   TRIGGER_EVENTS,
   type AppDefinition,
@@ -280,7 +281,7 @@ export function capabilities(catalog: StepCatalog): string[] {
     ...["manual", "schedule", "webhook", ...TRIGGER_EVENTS].map((t) => `trigger:${t}`),
     ...FIELD_KINDS.map((k) => `field:${k}`),
     ...["list", "view", "form", "report"].map((p) => `page:${p}`),
-    ...[...new Set([...READ_CONTROLS, ...FILTER_CONTROLS])].map((c) => `control:${c}`),
+    ...FIELD_CONTROLS.map((c) => `control:${c}`),
   ];
 }
 
@@ -294,12 +295,16 @@ export function capabilitiesUsed(app: AppDefinition | null, pipelines: CompiledD
       `trigger:${trigger === "manual" ? "manual" : "schedule" in trigger ? "schedule" : "webhook" in trigger ? "webhook" : trigger.on}`,
     );
   }
-  for (const type of Object.values(app?.types ?? {})) for (const field of Object.values(type.fields)) used.add(`field:${field.type}`);
+  // M76: a field's control, set on the field; a list's calendar of @firstSeen or @lastSeen.
+  for (const type of Object.values(app?.types ?? {}))
+    for (const field of Object.values(type.fields)) {
+      used.add(`field:${field.type}`);
+      const control = controlOf(field);
+      if (control) used.add(`control:${control}`);
+    }
   for (const page of app?.pages ?? []) {
     used.add(`page:${pageKind(page)[0]}`);
-    if ("list" in page)
-      for (const c of [...(page.controls ?? []), ...(page.columns ?? []).filter((c) => typeof c !== "string")])
-        if (c.control) used.add(`control:${c.control}`);
+    if ("list" in page) for (const entry of page.filters ?? []) if (filterEntry(entry).control === "calendar") used.add("control:calendar");
   }
   return used;
 }

@@ -119,7 +119,7 @@ describe("an App's pages (M31)", () => {
     ).toEqual([
       'pages.0.list: there is no type "invoice"',
       'pages.1.columns.1: bill has no field "salery"',
-      'pages.1.filters.0: a filter is an enum, a yes/no, a ref, a list or a date field: "payee" is text',
+      'pages.1.filters.0: a filter is an enum, a yes/no, a ref, a list, a date field or a text with a select: "payee" is text',
       'pages.1.search.0: search looks in text fields: "amount" is money',
       'pages.1.sort: bill has no field "nope"',
       'pages.1.group.period: a period groups a date field: "status" is enum',

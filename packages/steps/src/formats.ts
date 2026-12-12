@@ -1,5 +1,6 @@
 import type { z } from "zod";
 import { defOf, leaf, unwrap } from "./describe";
+import { RETIRED } from "@realentity/storm-shared";
 
 interface FormatDef {
   type: string;
@@ -72,9 +73,11 @@ function render(schema: z.ZodType, indent: string): string {
 
 function object(shape: Record<string, z.ZodType>, indent: string): string {
   const inner = `${indent}  `;
-  const lines = Object.entries(shape).map(([name, schema]) => {
+  // M76: a key that is no longer written (refused with what to write instead) isn't part of the format.
+  const lines = Object.entries(shape).flatMap(([name, schema]) => {
     const { type, optional, fallback } = unwrap(schema);
-    return `${inner}${name}${optional ? "?" : ""}: ${noted(`${render(type, inner)}${fallback}`, schema.description ?? type.description)}`;
+    if ((schema.description ?? type.description) === RETIRED) return [];
+    return [`${inner}${name}${optional ? "?" : ""}: ${noted(`${render(type, inner)}${fallback}`, schema.description ?? type.description)}`];
   });
   return lines.length ? `{\n${lines.join("\n")}\n${indent}}` : "{}";
 }

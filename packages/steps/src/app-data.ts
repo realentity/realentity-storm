@@ -29,7 +29,7 @@ interface Rule {
  * What may change of a field that has data (an enum may also get new values): what doesn't say what its values mean.
  * Anything else is refused, an option added later too, until it is here.
  */
-const FREE: readonly string[] = ["label", "help", "required", "when", "match", "unique", "caseSensitive"];
+const FREE: readonly string[] = ["label", "help", "required", "when", "match", "unique", "caseSensitive", "control"];
 
 /** Options that mean the same when false as when left out. Not all do: `unique` is on until it is false. */
 const OFF: readonly string[] = ["encrypted", "auto"];
@@ -118,13 +118,20 @@ function stageRules(type: string, { stages: was }: DataType, { stages: now }: Da
   return rules;
 }
 
-/** Whether a field's values still mean the same: all but what is free is as it was, and an enum keeps its values. */
+/**
+ * Whether a field's values still mean the same: all but what is free is as it was, and an enum keeps its values. M76: a
+ * list of text given values (only those, from now on) or no longer limited to them doesn't.
+ */
 function sameMeaning(was: EntityField, now: EntityField): boolean {
   const meaning = (field: EntityField) =>
     Object.fromEntries(
       Object.entries(field).filter(([option, value]) => ![...FREE, "values"].includes(option) && value !== undefined && !(value === false && OFF.includes(option))),
     );
-  return canonicalJson(meaning(was)) === canonicalJson(meaning(now)) && (was.values ?? []).every((value) => now.values?.includes(value));
+  return (
+    canonicalJson(meaning(was)) === canonicalJson(meaning(now)) &&
+    (was.values === undefined) === (now.values === undefined) &&
+    (was.values ?? []).every((value) => now.values?.includes(value))
+  );
 }
 
 /** Whether an entity saved under a type's name, before there was one, is as one of its entities. */

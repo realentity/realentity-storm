@@ -13,14 +13,11 @@ types:
     key: id
     fields:
       id: { type: text, required: true }
-      due: { type: date }
+      due: { type: date, control: calendar }
 pages:
   - list: plan
     menu: { label: "${label}" }
-    sources:
-      days: { from: plan, distinct: due, by: day }
-    controls:
-      - { control: calendar, source: days, filters: due }
+    filters: [due]
 `,
     },
   });
@@ -94,21 +91,15 @@ types:
     fields:
       id: { type: text, required: true }
       title: { type: text, required: true }
-      tags: { type: list, of: text }
-      due: { type: date }
-      kind: { type: enum, values: [idea, note] }
+      tags: { type: list, of: text, control: chips }
+      due: { type: date, control: calendar }
+      kind: { type: enum, values: [idea, note], control: buttons }
 pages:
   - list: note
     menu: { label: "${label}" }
-    columns: [title, { field: tags, control: chips }, due, kind]
+    columns: [title, tags, due, kind]
     sort: title
-    sources:
-      tags: { from: note, distinct: tags }
-      days: { from: note, distinct: due, by: day }
-    controls:
-      - { control: chips, source: tags, filters: tags, multiple: true }
-      - { control: calendar, source: days, filters: due }
-      - { control: buttons, filters: kind }
+    filters: [tags, due, kind]
 `,
     },
   });
@@ -202,11 +193,11 @@ types:
     fields:
       id: { type: text, auto: true }
       title: { type: text, required: true }
-      tag: { type: list, of: text }
+      tag: { type: list, of: text, control: chips }
 pages:
   - list: task
     add: true
-    columns: [title, { field: tag, control: chips }]
+    columns: [title, tag]
     group: { by: tag }
     sort: title
   - form: task

@@ -57,12 +57,8 @@ export const HELP = {
   pageColumns: "The columns of the list, in order: move them with the arrows, add one from the list. At most 8.",
   pageDue: "A date column's badge: overdue, today, or in N days; not shown while the entity is as 'unless' says (paid).",
   pageDueDays: "How many days before the date the badge shows.",
-  pageFilters: "Fields to filter the list by, above it, each a dropdown (a date's: a date input). A field a control draws is under Controls.",
-  pageChips: "Columns of a list's or a choice field's values shown as chips, not as text.",
-  pageControls:
-    "Filters drawn another way: buttons, chips, a dropdown (several picked, any matching), or a date's calendar (a day click filters, again clears). Their choices come from a source, else the field's own values.",
-  pageSources:
-    "What the controls pick from: the values of a field in use, with how many have each (a date's by day, for a calendar). A source of entities (where, sort) is written in the YAML.",
+  pageFilters:
+    "Fields to filter the list by, each drawn by its field's control: a dropdown by default, or buttons, chips (several picked, any matching) or a date's calendar, as the field says.",
   pageSearch: "The fields the list's search box looks in.",
   pageSort: "The order of the list.",
   pageGroup: "Rows in groups by this field, each with its count and totals; a date by its month or year.",

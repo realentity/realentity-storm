@@ -1,4 +1,4 @@
-import { addedByHand, type AppDefinition } from "./app";
+import { addedByHand, isRefField, selectSourceOf, type AppDefinition } from "./app";
 import { listPageOf, typeTitle } from "./app-pages";
 import { reportPagesOf } from "./app-report";
 import { type CompiledDefinition, type Trigger } from "./pipeline";
@@ -132,11 +132,12 @@ export function appMap(
     edge(`type:${type}`, `list:${type}`, "shows");
     edge(`type:${type}`, `view:${type}`, "shows");
   }
-  // M66-T4: a list's sources of a use; a type's ref to one.
-  for (const page of app.pages) {
-    if (!("list" in page) || !types.includes(page.list)) continue;
-    for (const source of Object.values(page.sources ?? {})) if (uses.includes(source.from)) edge(`use:${source.from}`, `list:${page.list}`, "shows");
-  }
+  // M66-T4: a type's ref to a use; M76: a field's select of one.
+  for (const type of types)
+    for (const field of Object.values(app.types[type].fields)) {
+      const from = isRefField(field) ? undefined : selectSourceOf(field)?.from;
+      if (from && uses.includes(from)) edge(`use:${from}`, `type:${type}`, "reads", "a select");
+    }
   for (const type of types)
     for (const field of Object.values(app.types[type].fields)) if (field.to && uses.includes(field.to)) edge(`use:${field.to}`, `type:${type}`, "reads", "a ref");
   for (const report of reportPagesOf(app)) {

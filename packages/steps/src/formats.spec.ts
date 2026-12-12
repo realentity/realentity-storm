@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { RETIRED } from "@realentity/storm-shared";
 import { describeFormat } from "./formats";
 
 // M72-T1: a format from its schema, for the builder's prompt
@@ -13,6 +14,11 @@ describe("describeFormat", () => {
     expect(describeFormat(schema)).toBe(
       ['{', '  name: string (1–40 chars)', '  limit?: integer (1–50) = 10  # how many', '  tags?: list of string', '  on: "run.finished"', '}'].join("\n"),
     );
+  });
+
+  it("leaves out a key that is no longer written (M76-T1)", () => {
+    const schema = z.object({ name: z.string(), sources: z.unknown().optional().describe(RETIRED) });
+    expect(describeFormat(schema)).toBe(["{", "  name: string", "}"].join("\n"));
   });
 
   it("a record by what its key is; a block's description on its first line", () => {
