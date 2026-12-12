@@ -182,8 +182,8 @@ export interface PipelineSummaryView {
   /** null: never saved (only a draft so far). */
   currentVersion: number | null;
   hasDraft: boolean;
-  /** The App it belongs to (its current version's, else its draft's), under the App's name now; null: none. */
-  app: { appId: string; name: string; acronym: string } | null;
+  /** The App it belongs to, under the App's name now (M77-T3c2: every pipeline is in one). */
+  app: { appId: string; name: string; acronym: string };
   /** In the list of pipelines only; null: it has no real run yet. */
   lastRun?: LastRunView | null;
   dateCreated: string;

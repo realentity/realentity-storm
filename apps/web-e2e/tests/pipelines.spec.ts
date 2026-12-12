@@ -113,6 +113,10 @@ test.describe("pipelines", () => {
     const row = page.getByTestId("pipeline-row").filter({ hasText: name });
     await expect(row.getByTestId("pipeline-last-run")).toContainText("failed");
     await expect(row.getByTestId("pipeline-last-run").getByRole("link")).toHaveAttribute("href", `/runs/${run.runId}`);
+    // M77-T3c2: made alone, it is in a small App of its own: listed under that App's heading.
+    await page.getByTestId("pipelines-search").fill(name);
+    await expect(page.getByTestId("pipelines-group").filter({ hasText: name })).toBeVisible();
+    await page.getByTestId("pipelines-search").fill("");
 
     await page.getByRole("link", { name: /History/ }).click();
     await expect(page.getByTestId("history-failures")).toHaveCount(0);

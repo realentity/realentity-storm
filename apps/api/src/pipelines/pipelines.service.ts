@@ -459,8 +459,7 @@ export class PipelinesService {
     const latest = await lastRuns(this.prisma, userId);
     return pipelines.map((p) => {
       const version = byId.get(p.currentVersionId ?? "");
-      const definition = (version?.definition ?? p.versions[0]?.definition) as unknown as CompiledDefinition | undefined;
-      return { ...summary(p, version?.version ?? null, p.versions.length > 0, appOf(definition, apps)), lastRun: latest.get(p.pipelineId) ?? null };
+      return { ...summary(p, version?.version ?? null, p.versions.length > 0, itsApp(p.appId, apps)), lastRun: latest.get(p.pipelineId) ?? null };
     });
   }
 
@@ -473,12 +472,7 @@ export class PipelinesService {
     const draft = pipeline.versions.find((v) => !v.savedAt) ?? null;
     const apps = await appResources.list(this.prisma.client, { userId }, { select: { appId: true, name: true, acronym: true } });
     return {
-      ...summary(
-        pipeline,
-        current?.version ?? null,
-        draft !== null,
-        appOf((current ?? draft)?.definition as CompiledDefinition | undefined, apps),
-      ),
+      ...summary(pipeline, current?.version ?? null, draft !== null, itsApp(pipeline.appId, apps)),
       current: current ? versionView(current) : null,
       draft: draft ? versionView(draft) : null,
       versions: pipeline.versions.filter((v) => v.savedAt).map(versionSummary),
@@ -682,7 +676,7 @@ function summary(
   },
   currentVersion: number | null,
   hasDraft: boolean,
-  app: { appId: string; name: string; acronym: string } | null,
+  app: { appId: string; name: string; acronym: string },
 ): PipelineSummaryView {
   return {
     pipelineId: p.pipelineId,
@@ -772,6 +766,13 @@ function appNamed(source: string): string | undefined {
  * M77-T3a: the text of the new App of its own a new pipeline asks for: titled as it (an App's title is at most 60
  * characters). Refused: one that names its App already, or has no title.
  */
+/** M77-T3c2: the App a pipeline is in, of the user's Apps: there is always one (an App with pipelines isn't deleted). */
+function itsApp<A extends { appId: string }>(appId: string, apps: readonly A[]): A {
+  const app = apps.find((a) => a.appId === appId);
+  if (!app) throw new Error(`The pipeline's App ${appId} is gone`);
+  return app;
+}
+
 /** M77-T3c2: the App a compiled pipeline is in: every one is (`compileHeld` refuses a text that names none). */
 function appIdOf(definition: CompiledDefinition): string {
   const appId = definition.refs?.appId;

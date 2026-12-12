@@ -138,10 +138,10 @@ export function PipelinePage() {
               load={() => api.pipelines.bindings(p.pipelineId)}
               save={(body) => api.pipelines.setBindings(p.pipelineId, body)}
               // M74-T2c1: the App it is in, by id, under its title (`app:` in its text is the App's acronym).
-              app={p.app ?? undefined}
+              app={p.app}
               onMoveToApp={async (slot) => {
                 await api.pipelines.moveSlotToApp(p.pipelineId, slot);
-                toast.success(`"${slot}" is ${p.app?.name ?? "the App"}'s now: set it on its page`);
+                toast.success(`"${slot}" is ${p.app.name}'s now: set it on its page`);
                 pipeline.reload();
               }}
             />
