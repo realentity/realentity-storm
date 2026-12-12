@@ -82,7 +82,6 @@ import {
   type RefScope,
   type ResolvedPipelineRefs,
 } from "./pipeline-refs";
-import { AppImportsService } from "./app-imports.service";
 
 type Item = Record<string, unknown>;
 
@@ -104,7 +103,6 @@ export class AppsService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly compiler: PipelineCompiler,
-    private readonly imports: AppImportsService,
     private readonly files: AppFilesService,
     private readonly bindings: BindingsService,
     private readonly uses: AppUsesService,
@@ -549,7 +547,6 @@ export class AppsService {
       })),
       definition,
       usedBy: await this.uses.usedBy(userId, appId),
-      imports: await this.imports.available(userId, definition),
       source,
       versions: app.versions.map((v) => ({ version: v.version, changeSummary: v.changeSummary, dateCreated: v.dateCreated.toISOString() })),
     };

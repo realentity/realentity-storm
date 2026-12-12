@@ -31,7 +31,6 @@ export function AppPage() {
   const navigate = useNavigate();
   const drift = useLoad(() => api.apps.drift(appId), [appId]);
   const map = useLoad(() => api.apps.map(appId), [appId]);
-  const [into, setInto] = useState<Record<string, string>>({});
   if (!app.data) return app.error ? <ErrorAlert error={app.error} /> : <Loading />;
   const { data } = app;
   const Icon = VIEW_ICON[data.icon] ?? VIEW_ICON.list;
@@ -120,46 +119,6 @@ export function AppPage() {
       <div className="mb-3">
         <UsesCard load={() => api.apps.uses(appId)} save={(body) => api.apps.setUses(appId, body)} />
       </div>
-      {data.imports.map((i) => (
-        <div key={i.collection} className="alert alert-info d-flex align-items-center gap-3" data-testid="app-import">
-          <div>
-            {i.count} kept by {i.label} can move here, once: the collection stays as it is.
-          </div>
-          <select
-            className="form-select w-auto ms-auto"
-            aria-label={`Type for ${i.collection}`}
-            value={into[i.collection] ?? ""}
-            onChange={(e) => setInto({ ...into, [i.collection]: e.target.value })}
-          >
-            <option value="">into…</option>
-            {Object.entries(data.definition.types)
-              .filter(([, t]) => !t.mine)
-              .map(([name, t]) => (
-                <option key={name} value={name}>
-                  {typeTitle(t, name)}
-                </option>
-              ))}
-          </select>
-          <button
-            type="button"
-            className="btn btn-primary"
-            disabled={mover.busy || !into[i.collection]}
-            onClick={() =>
-              void mover
-                .run(() =>
-                  api.apps.importFrom(appId, { collection: i.collection, type: into[i.collection] }),
-                )
-                .then((result) => {
-                  if (!result) return;
-                  toast.success(`Moved ${result.moved}${result.skipped ? `, ${result.skipped} already here` : ""}`);
-                  app.reload();
-                })
-            }
-          >
-            Move them here
-          </button>
-        </div>
-      ))}
       <ErrorAlert error={mover.error} />
       {map.data && (
         <div className="card mb-3">

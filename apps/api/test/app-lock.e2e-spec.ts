@@ -10,7 +10,6 @@ import { AppFilesService } from "../src/apps/app-files.service";
 import { holding, waiting } from "./support/holding";
 import { createTestApp, type TestApp } from "./support/test-app";
 import { readItem, readRows, saveRow, typeIdOf, updateItem } from "./support/type-ids";
-import { collectionOf } from "./support/collections";
 
 const NOTE = "      note: { type: text, mine: true }\n";
 const PAPERS = `title: Papers
@@ -95,18 +94,15 @@ describe("an App saved while its data changes", () => {
     expect((await one()).mine).toEqual({});
   });
 
-  it("adding an item, deleting one and moving a list into a type wait too, and read the App after", async () => {
-    const { userId } = await db.client.app.findUniqueOrThrow({ where: { appId } });
-    await db.client.dataRecord.create({ data: { userId, collectionId: await collectionOf(db.client, userId, "papers"), key: "Two", value: { title: "Two" } } });
+  it("adding an item and deleting one wait too, and read the App after", async () => {
     const save = await saving(RENAMED);
     const changes = [
       sent(agent.post(`/api/apps/${appId}/pages/paper`).send({ values: { title: "Three" } })),
       sent(agent.delete(`/api/apps/${appId}/pages/paper/One`)),
-      sent(agent.post(`/api/apps/${appId}/import`).send({ collection: "papers", type: "paper" })),
     ];
-    await waiting(db.client, 3);
+    await waiting(db.client, 2);
     await save.letGo();
-    expect((await Promise.all(changes)).map((r) => r.status)).toEqual([404, 404, 409]);
+    expect((await Promise.all(changes)).map((r) => r.status)).toEqual([404, 404]);
     expect((await readRows(db.client, { where: { appId } })).map((e) => e.key)).toEqual(["One"]);
   });
 

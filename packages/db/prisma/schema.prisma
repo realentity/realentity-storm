@@ -117,7 +117,6 @@ model User {
   suggestions      PipelineSuggestion[]
   webhooks         Webhook[]
   collections      Collection[]
-  dataRecords      DataRecord[]
   apps             App[]
   appDrafts        AppDraft[]
   dataPoints       DataPoint[]
@@ -816,42 +815,21 @@ model ServiceHeartbeat {
 
 // #region Data (M13)
 
-/// A collection of the user's (M13): the rows data.save keeps by key and the numbers data.history keeps over time. M74-T6d2:
+/// A collection of the user's (M13): the numbers data.history keeps over time (M77-T4: data.save's rows, DataRecords, are
+/// retired; a pipeline's items are an App's type). M74-T6d2:
 /// its identity: a pipeline names it by its acronym (snake_case, unique among the user's collections, never changed) and
 /// holds its id; its title is for people. Made by the first run that writes into it.
 model Collection {
-  collectionId String       @id @default(uuid()) @db.Uuid
-  userId       String       @db.Uuid
-  user         User         @relation(fields: [userId], references: [userId], onDelete: Cascade)
+  collectionId String      @id @default(uuid()) @db.Uuid
+  userId       String      @db.Uuid
+  user         User        @relation(fields: [userId], references: [userId], onDelete: Cascade)
   acronym      String // e.g. "listing_prices"
   title        String
-  records      DataRecord[]
   points       DataPoint[]
-  dateCreated  DateTime     @default(now())
+  dateCreated  DateTime    @default(now())
 
   @@unique([userId, acronym])
   @@map("Collections")
-}
-
-/// An item data.save keeps in a collection of the user's, by its key: what it looked like last, for added / changed /
-/// removed next time.
-model DataRecord {
-  dataRecordId String     @id @default(uuid()) @db.Uuid
-  userId       String     @db.Uuid
-  user         User       @relation(fields: [userId], references: [userId], onDelete: Cascade)
-  collectionId String     @db.Uuid
-  collection   Collection @relation(fields: [collectionId], references: [collectionId], onDelete: Cascade)
-  key          String
-  value        Json
-  firstSeenAt  DateTime   @default(now())
-  lastSeenAt   DateTime   @default(now())
-  /// Missing from a complete save; back when it appears again.
-  removedAt    DateTime?
-  /// The user's (M27): mark id → when they set it on the row's page. data.save never writes it.
-  marks        Json       @default("{}")
-
-  @@unique([collectionId, key])
-  @@map("DataRecords")
 }
 
 /// M77: what an App is. More kinds may come.

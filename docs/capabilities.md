@@ -131,16 +131,15 @@ transformed only as `http.request` sends it, after its gate. A credential (`{{cr
   last real run got, else for `flow.later` a start scheduled for it, for `entity.changed` and `entity.action` the
   newest item of the type in its App, else a made-up example of the event (example.com addresses, an empty item).
 
-### 2.4 A pipeline's own list (`collection`)
+### 2.4 Numbers over time (`collection`)
 
-A pipeline outside an App keeps what it saw in a named list of yours: `data.save` with `collection` and `key` keeps
-each item once and says which are `added` (new since the last run), `changed` and, with `complete: true`, `removed`;
-`data.history` with a `collection` keeps a number per item over time. M74-T6d2: a collection is named by its acronym
-(snake_case, e.g. `listing_prices`), and the first run that writes into it makes it, titled from its acronym (Listing
-prices); a dry run makes none, and what only reads one (`data.dedupe`'s `againstCollection`, an App's history charts)
-sees nothing until it is made. A saved pipeline holds the collections it names that are there by id: one removed and
-made again since stops its run until the pipeline is saved again. The list has no page of its own: when you want
-one, make an App (§2.5), and *Move it here* on the App's page moves the list into one of its types.
+`data.history` with a `collection` keeps a number per item over time (a price, a count), for an App's charts and for
+alerts. M74-T6d2: a collection is named by its acronym (snake_case, e.g. `listing_prices`), and the first run that
+writes into it makes it, titled from its acronym (Listing prices); a dry run makes none, and what only reads one (an
+App's history charts) sees nothing until it is made. A saved pipeline holds the collections it names that are there by
+id: one removed and made again since stops its run until the pipeline is saved again. What a pipeline saw, item by
+item, is kept in a type of its App (`data.save` with `type`, §2.5): M77-T4 retired `data.save`'s own lists
+(`collection`, `key`) and `data.dedupe`'s `againstCollection`, and a text that still gives one is refused saying so.
 
 ### 2.5 Apps and data types
 
@@ -422,8 +421,7 @@ A target (an address to send to) never comes from a type pipelines write, even a
 from a `mine` type it may.
 
 A list can also draw a `data.history` collection keyed by its data items above it (`chart: { history, label?, stepped? }`,
-the collection by its acronym; the five with the highest latest value), and *Move it here* on an App's page brings a
-pipeline's collection (§2.4, by its acronym, shown by its title) into one of its types.
+the collection by its acronym; the five with the highest latest value).
 
 **Reports.** A `report:` page counts a type's data items over a period, picked on the page from `periods` (in days; the
 first is shown first, *All time* is always offered). A data item is in the period by its `date`: a date field, or
@@ -640,10 +638,9 @@ Each step lists what it does, its main inputs (defaults in brackets) and its out
 
 #### `data.dedupe`
 Removes items whose `key` repeats, keeping the first. With `againstType: job` (a type of the pipeline's App, by its acronym, M33) it
-also drops the items already kept as data items of it, so each comes through once. With `againstCollection` (M71), the
-items already saved in that collection of yours by `data.save` (the same `key`), removed ones too; by its acronym, and
-one not made yet has nothing saved (reading it never makes it).
-- In: `from` (list), `key`, `againstType` (optional), `againstCollection` (optional).
+also drops the items already kept as data items of it, so each comes through once (`againstCollection` is retired,
+§2.4).
+- In: `from` (list), `key`, `againstType` (optional).
 - Out: `items`, `duplicates` (how many were removed).
 
 ```yaml
@@ -670,12 +667,10 @@ a list of text's value without case, unless the field is `caseSensitive`).
 ```
 
 #### `data.save`
-Saves items and says what changed since the last save, with `collection` or `type` (one of them).
-- **With `collection`**: a list of your own, by its acronym (§2.4: the first run that saves into it makes it), one item
-  per `key`. `changed` compares `fields` (default: all).
-  `complete: true` means the items are the whole list, so saved items missing from it go to `removed`.
-- **With `type`** (a type of the pipeline's App, by its acronym, §2.5): as data items, by the type's key; each field as its kind, your
-  (`mine`) fields never written. `fields` and `complete` as with a collection; `key` and `collection` aren't taken.
+Saves items as data items of `type` (a type of the pipeline's App, by its acronym, §2.5), by the type's key, and says
+what changed since the last save; each field as its kind, your (`mine`) fields never written. `changed` compares
+`fields` (default: all); `complete: true` means the items are the whole list, so saved items missing from it go to
+`removed`. `collection` and `key` are retired (§2.4).
   An item's keys fill the fields of exactly those names (M74-T4b2); a key of another shape fills nothing and is kept
   as it came, and where it would be a field's (`dueDate` for `due_date`) the item's `invalid` problems say so:
   `due_date isn't given: the item has "dueDate"; map it to due_date before the save (data.map)`. The key field given
@@ -684,16 +679,16 @@ Saves items and says what changed since the last save, with `collection` or `typ
   All its items or none (M72). It never runs during a save of the App: one waits for the other, and it saves by the
   App as it is then; after a wait of 11 minutes it fails, with nothing saved (a save of an App takes 10 at most).
   Meanwhile its run is one of the few that run at once, so others may start later. An edit of yours isn't lost.
-- In: `items`, `collection`, `key`, `fields`, `complete` [false], `type`, `stage`.
-- Out: `saved`, `created`, `skipped`, `added` (new), `changed` (with `before`/`after`), `removed`, `invalid` (with
-  `type`: `key`, `saved`, `problems`). In a dry run nothing is saved: `preview` says so first, and the counts are what
+- In: `items`, `type`, `fields`, `complete` [false], `stage`.
+- Out: `saved`, `created`, `skipped`, `added` (new), `changed` (with `before`/`after`), `removed`, `invalid` (`key`,
+  `saved`, `problems`). In a dry run nothing is saved: `preview` says so first, and the counts are what
   a run would save.
 
 ```yaml
-# Only new releases continue to the LLM and to you
+# Only new releases continue to the LLM and to you (the Releases App's release type, keyed by id)
 - id: seen
   type: data.save
-  with: { items: "{{feeds.items}}", collection: releases, key: id, fields: [title] }
+  with: { items: "{{feeds.items}}", type: release, fields: [title] }
 - id: summary
   type: llm.summarize
   when: "{{seen.added}}"
@@ -1434,7 +1429,7 @@ fails saying so (edit the recipe's `detail`). A recipe's **Try** opens the first
   with: { recipes: [jobs_search], params: { category: net } }
 - id: fresh
   type: data.save
-  with: { items: "{{search.items}}", collection: jobs, key: url }
+  with: { items: "{{search.items}}", type: job }
 - id: more
   type: browser.details
   with: { recipe: jobs_search, items: "{{fresh.added}}", maxItems: 30 }

@@ -3,7 +3,6 @@ import { createPrismaConnection, type PrismaConnection } from "@realentity/storm
 import {
   type AppDetailView,
   type AppEntityView,
-  type AppImportResult,
   type AppListView,
   type CompiledDefinition,
   type CompilePipelineResponse,
@@ -17,24 +16,20 @@ import { saveItem } from "./support/type-ids";
 import { inApp, inItsApp } from "./support/in-app";
 
 const TABLES_APP = exampleYaml("apps/tables.yaml");
-const RELEASES_APP = exampleYaml("apps/releases.yaml");
 
 const WATCH = (collection: string) => `title: Watch
 steps:
-  - id: fresh
-    type: data.dedupe
-    with: { from: [{ id: a }], key: id, againstCollection: ${collection} }
-  - id: save
-    type: data.save
-    with: { items: "{{fresh.items}}", collection: ${collection}, key: id }
   - id: history
     type: data.history
     with: { items: [{ id: a, n: 1 }], collection: counts, key: id, value: n }
+  - id: more
+    type: data.history
+    with: { items: [{ id: a, n: 2 }], collection: ${collection}, key: id, value: n }
 `;
 
 // M74-T6d2: a collection has an id, an acronym (how pipelines and an App's pages name it) and a title (made from its
 // acronym by the run that makes it). A save holds the ones there are by id; one not made yet is fine. What reads one
-// that isn't there (an App's history charts, the imports it offers) sees nothing, and makes none.
+// that isn't there (an App's history charts) sees nothing, and makes none. (M77-T4: data.history's only.)
 describe("collections by acronym", () => {
   let api: TestApp;
   let agent: ReturnType<typeof request.agent>;
@@ -80,14 +75,12 @@ describe("collections by acronym", () => {
     expect(await held(saved.pipelineId)).toEqual({ counts, follow_ups: followUps });
   });
 
-  it("names a collection by an acronym only: a pipeline's, an App page's and an import's", async () => {
+  it("names a collection by an acronym only: a pipeline's and an App page's", async () => {
     const compiled = (await agent.post("/api/pipelines/compile").send({ source: WATCH("follow-ups") }).expect(200)).body as CompilePipelineResponse;
     expect(compiled.result.ok).toBe(false);
-    expect(!compiled.result.ok && compiled.result.errors.map((e) => e.path)).toEqual(["steps[0].with.againstCollection", "steps[1].with.collection"]);
+    expect(!compiled.result.ok && compiled.result.errors.map((e) => e.path)).toEqual(["steps[1].with.collection"]);
     const refused = await agent.post("/api/apps").send({ source: TABLES_APP.replaceAll("table_rows", "table-rows") }).expect(400);
     expect(JSON.stringify(refused.body)).toContain("snake_case");
-    const app = (await agent.post("/api/apps").send({ source: RELEASES_APP }).expect(201)).body as AppDetailView;
-    await agent.post(`/api/apps/${app.appId}/import`).send({ from: "collection", collection: "my-releases", type: "release" }).expect(400);
   });
 
   it("an App's history charts read the collection of their acronym; one not made yet draws nothing and is not made", async () => {
@@ -110,20 +103,5 @@ describe("collections by acronym", () => {
     });
     expect((await list())?.series.map((s) => [s.key, s.points.map((p) => p.value)])).toEqual([["orders", [100, 120]]]);
     expect((await entity())?.map((p) => p.value)).toEqual([100, 120]);
-  });
-
-  it("an App offers the collections with rows by acronym, shown by title; one not made yet can't be moved", async () => {
-    const app = (await agent.post("/api/apps").send({ source: RELEASES_APP }).expect(201)).body as AppDetailView;
-    expect(app.imports).toEqual([]);
-    await agent.post(`/api/apps/${app.appId}/import`).send({ from: "collection", collection: "github_releases", type: "release" }).expect(409);
-    expect(await db.client.collection.count()).toBe(0);
-
-    const releases = await collectionOf(db.client, userId, "github_releases");
-    await collectionOf(db.client, userId, "empty_list");
-    await db.client.dataRecord.create({ data: { userId, collectionId: releases, key: "v1", value: { id: "v1", title: "v1.0.0", published: "2026-11-01T10:00:00Z" } } });
-    const offered = ((await agent.get(`/api/apps/${app.appId}`).expect(200)).body as AppDetailView).imports;
-    expect(offered).toEqual([{ from: "collection", collection: "github_releases", label: 'the "Github releases" collection', count: 1 }]);
-    const moved = (await agent.post(`/api/apps/${app.appId}/import`).send({ from: "collection", collection: "github_releases", type: "release" }).expect(201)).body as AppImportResult;
-    expect(moved).toEqual({ moved: 1, skipped: 0 });
   });
 });

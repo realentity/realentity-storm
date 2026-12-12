@@ -1214,7 +1214,7 @@ What Storm is made of:
 - A pipeline: steps from the catalog below, run in order, started by its trigger (a schedule, an email, a data item's
   change). Items are the JSON passed between steps; data.save makes them data items of a type.
 - Outside any App, shared by all: recipes (a website's saved browser steps), documents (the user's files: a CV),
-  collections (a pipeline's own list or numbers over time, made by the first run that writes into one), credentials.
+  collections (a pipeline's numbers over time, data.history's, made by the first run that writes into one), credentials.
 - Each has three names. An id, Storm's own, which you never see or write (a step's "id" is only its key in its
   pipeline). An acronym, which names it everywhere: snake_case (job_search, due_date), unique in its scope, never
   changed: another acronym is another thing. A title, for people, changed freely: a rename is a new title on the same
@@ -1293,7 +1293,7 @@ How a pipeline's parts work together:
 - References: "{{stepId.field}}" is an earlier step's output field ("{{fetch.messages}}"). A value that is exactly one
   reference passes the value itself (a list stays a list); inside text it is inserted as text.
 - forEach: steps with the same forEach are aligned per item: in them, "{{draft.body}}" is the current item's value.
-- when: use it so a watch tells the user only about changes: data.save into a collection, then a summary with when:
+- when: use it so a watch tells the user only about changes: data.save into a type of its App, then a summary with when:
   "{{save.added}}".
 - Credentials and settings are slots, never names: you don't know the user's credentials and never ask for one by
   name. Declare each under needs and refer to it as "{{cred:<slot>}}" or "{{setting.<slot>}}"; name a slot for what it

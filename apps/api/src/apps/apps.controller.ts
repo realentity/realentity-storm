@@ -2,7 +2,6 @@ import {
   type AppMapView,
   AddFieldRequestSchema,
   AppCheckRequestSchema,
-  AppImportRequestSchema,
   DraftTypeRequestSchema,
   DraftTypeSampleRequestSchema,
   EntityQuerySchema,
@@ -15,8 +14,6 @@ import {
   type AppCheckView,
   type AppDetailView,
   type AppDriftView,
-  type AppImportRequest,
-  type AppImportResult,
   type AppSummaryView,
   type DraftTypeRequest,
   type DraftTypeSampleRequest,
@@ -35,7 +32,6 @@ import { Body, Controller, Delete, Get, HttpCode, NotFoundException, Param, Pars
 import { CurrentUser, type AuthenticatedUser } from "../auth/public.decorator";
 import { ZodBodyPipe } from "../common/zod-body.pipe";
 import { AppDataActionsService } from "./app-data-actions.service";
-import { AppImportsService } from "./app-imports.service";
 import { AppsService } from "./apps.service";
 
 /** Apps (M30): their definitions and versions, the entities of their types, a type drafted from a run. */
@@ -43,7 +39,6 @@ import { AppsService } from "./apps.service";
 export class AppsController {
   constructor(
     private readonly apps: AppsService,
-    private readonly imports: AppImportsService,
     private readonly data: AppDataActionsService,
   ) {}
 
@@ -67,16 +62,6 @@ export class AppsController {
     @Body(new ZodBodyPipe(RunDataActionSchema)) body: RunDataActionRequest,
   ): Promise<DataActionPreview> {
     return this.data.run(user.userId, appId, body);
-  }
-
-  /** M33: what a hand-built page kept, moved into this App. */
-  @Post(":appId/import")
-  move(
-    @CurrentUser() user: AuthenticatedUser,
-    @Param("appId", ParseUUIDPipe) appId: string,
-    @Body(new ZodBodyPipe(AppImportRequestSchema)) body: AppImportRequest,
-  ): Promise<AppImportResult> {
-    return this.imports.move(user.userId, appId, body);
   }
 
   @Get()

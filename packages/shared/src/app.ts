@@ -1629,33 +1629,6 @@ export interface AppVersionSummaryView {
   dateCreated: string;
 }
 
-/** M33-T5: a collection a pipeline's data.save kept (M13) that this App can take: "Move the "prices" collection here". */
-export interface AppImportView {
-  from: "collection";
-  /** Its title, for people: the "Releases" collection. */
-  label: string;
-  /** M74-T6d2: its acronym. */
-  collection: string;
-  /** How many there are to move (moved ones are skipped). */
-  count: number;
-}
-
-/** A collection, into one of the App's types. */
-export const AppImportRequestSchema = z
-  .object({
-    from: z.literal("collection").default("collection"),
-    /** M74-T6d2: by its acronym. */
-    collection: AcronymSchema,
-    type: z.string().regex(TYPE_NAME, TYPE_NAME_HINT),
-  })
-  .strict();
-export type AppImportRequest = z.infer<typeof AppImportRequestSchema>;
-
-export interface AppImportResult {
-  moved: number;
-  skipped: number;
-}
-
 /** M39-T2: the pipelines an App version's buttons run (`run:` of its pages' actions), by id: resolved when it is saved, or when they are. */
 export interface AppRefs {
   pipelines: Record<string, string>;
@@ -1781,7 +1754,6 @@ export interface AppDetailView extends AppSummaryView {
   definition: AppDefinition;
   /** M66-T4: the other Apps that read its types (`uses:`, this App chosen for them). */
   usedBy: AppUsedByView[];
-  imports: AppImportView[];
   /** The definition as YAML, for the editor. */
   source: string;
   versions: AppVersionSummaryView[];

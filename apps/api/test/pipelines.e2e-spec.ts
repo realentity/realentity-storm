@@ -123,7 +123,7 @@ describe("pipelines", () => {
     expect(steps.map((s) => s.type)).toContain("notify.telegram");
     // M36-T1: inputs and outputs as JSON Schema, for the step builder's forms and data picker
     const save = steps.find((s) => s.type === "data.save")!;
-    expect(save.input.required).toEqual(["items"]);
+    expect(save.input.required).toEqual(["items", "type"]);
     expect(save.input.properties?.complete).toMatchObject({ type: "boolean", default: false });
     expect(save.output.properties?.added).toMatchObject({ type: "array" });
     const send = steps.find((s) => s.type === "email.send")!;
