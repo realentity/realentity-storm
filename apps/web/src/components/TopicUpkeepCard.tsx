@@ -73,7 +73,7 @@ const REPLIES: TopicPipeline = {
   intro:
     "Topic replies drafts a reply to each new email of your topics that expects one, every 15 minutes, with the topic's current " +
     "facts and the passages of its documents closest to it; the draft says what it drew on. Each reply waits for you to edit and " +
-    "Act; nothing is sent without you. Email of no topic is left alone (Recruiter and client replies leaves your topics' email to it).",
+    "Act; nothing is sent without you. Email of no topic is left alone, for a reply pipeline of yours.",
   installed: "Topic replies installed, off: try it, then switch it on",
   source: FILES["../../../../examples/system/topics/topic-replies.yaml"] ?? "",
   status: () => api.topics.replies(),

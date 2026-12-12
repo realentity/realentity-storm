@@ -90,7 +90,8 @@ or a title that exactly one resource has: none or several is an error, never a g
 
 ## Pipelines and runs
 
-- **Pipeline**: steps that run in order, started by a trigger: of an App (`app:`) or of no App. Saved in versions.
+- **Pipeline**: steps that run in order, started by a trigger, always in an App (`app:`; M77: a small App of its own when
+  it connects to nothing). Saved in versions.
 - **Step**: one action of a pipeline (`id`, `type`, `with`): its **step type** (`http.get`, `llm.extract`,
   `data.save`, ...) from the step catalog (capabilities.md §4). A step's **output** is read by later steps through
   **references** (`{{fetch.items}}`).

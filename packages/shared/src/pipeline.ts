@@ -463,10 +463,10 @@ export type CompileResult =
   { ok: true; definition: CompiledDefinition; policy: CompiledPolicy; warnings: CompileIssue[] } | { ok: false; errors: CompileIssue[] };
 
 /**
- * M74-T2d: a pipeline as people see it outside its App: under its App's title, then its own ("Tables · Growth"); one of
- * no App by its own. Its title alone may repeat (in two Apps): shown so, it doesn't. M77-T3c1: one titled as its App (a
- * small App of its own) by that title once.
+ * M74-T2d: a pipeline as people see it outside its App: under its App's title, then its own ("Tables · Growth"). Its
+ * title alone may repeat (in two Apps): shown so, it doesn't. M77-T3c1: one titled as its App (a small App of its own)
+ * by that title once. M77-T6: every pipeline is in an App, so it is always given.
  */
-export function shownPipeline(pipeline: { name: string; app?: { name: string } | null }): string {
+export function shownPipeline(pipeline: { name: string; app: { name: string } }): string {
   return pipeline.app && pipeline.app.name !== pipeline.name ? `${pipeline.app.name} · ${pipeline.name}` : pipeline.name;
 }

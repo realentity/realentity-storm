@@ -255,7 +255,8 @@ export class AppsService {
       ...file.pipelines.map((p, i) => ({ pipelineId: inFile(i), name: p.title, acronym: p.acronym, appId: p.inApp ? FILE_APP : (p.definition.refs?.appId ?? "\u0000none") })),
       ...(await this.savedPipelines(userId)),
     ];
-    const titleOf = (row: PipelineRow) => shownPipeline({ name: row.name, app: apps.find((a) => a.appId === row.appId) ?? null });
+    // Only a saved pipeline is outside the file (its own are skipped), and a saved one's App is always the user's.
+    const titleOf = (row: PipelineRow) => shownPipeline({ name: row.name, app: apps.find((a) => a.appId === row.appId)! });
     const outside: BundleOutsideView[] = [];
     const look = (refs: readonly string[], from: string, appId: string | null) => {
       for (const ref of refs) {

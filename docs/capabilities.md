@@ -505,7 +505,8 @@ pipelines' steps need: an email account, Google Calendar, Telegram, the LLM, eac
 says it before the App is saved. Files with an App and its pipelines as documents with `---` between them still import.
 
 Pipelines that depend on each other belong in the same App file, linked by their keys. A link to another App's pipeline
-is `app/pipeline`, and Storm holds it by id once both exist. A standalone pipeline is one that connects to nothing.
+is `app/pipeline`, and Storm holds it by id once both exist. A pipeline that connects to nothing is in a small App of
+its own (M77).
 
 **Another App's data (M66).** A type belongs to the App that defines it: only that App changes its fields and stages,
 and only its pipelines write it. Another App may read it by declaring it under `uses:`, at the top of its file, under an

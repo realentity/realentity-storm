@@ -46,7 +46,7 @@ describe("rules, suggestions and reflection", () => {
     const rule = (
       await agent.post("/api/rules").send({ text: "Keep replies under 80 words.", stepType: "email.draftReply", pipelineId }).expect(201)
     ).body as RuleView;
-    expect(rule).toMatchObject({ status: "ACTIVE", source: "manual", stepType: "email.draftReply", pipelineName: "Recruiter replies" });
+    expect(rule).toMatchObject({ status: "ACTIVE", source: "manual", stepType: "email.draftReply", pipelineName: "Tests · Recruiter replies" });
 
     await agent.post("/api/rules").send({ text: "x" }).expect(400);
     await agent.post("/api/rules").send({ text: "Valid text", stepType: "browser.click" }).expect(400);
