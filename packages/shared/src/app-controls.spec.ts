@@ -167,5 +167,27 @@ describe("controls by field (M76)", () => {
       ["tags", "chips"],
       ["skills", "chips"],
     ]);
+    // M76-T2: a related list's columns, its own or its type's list's, and a list's group heading too.
+    const project = { key: "id", fields: { id: { type: "text" } } };
+    const withRelated = (columns?: string[]) =>
+      viewPageOf(
+        AppDefinitionSchema.parse({
+          title: "Notes",
+          icon: "bookmark",
+          types: { ...types({ project: { type: "ref", to: "project" } }), project },
+          pages: [{ list: "memo", columns: ["title", "skills"], group: { by: "tags" } }, { view: "project", related: [{ type: "memo", by: "project", ...(columns ? { columns } : {}) }] }],
+        }),
+        "project",
+      ).related[0].columns.map((c) => [c.field, c.control]);
+    expect(withRelated(["title", "tags"])).toEqual([
+      ["title", undefined],
+      ["tags", "chips"],
+    ]);
+    expect(withRelated()).toEqual([
+      ["title", undefined],
+      ["skills", "chips"],
+    ]);
+    const grouped = listPageOf(app([{ list: "memo", group: { by: "tags" } }]), "memo");
+    expect(grouped.group?.by.control).toBe("chips");
   });
 });

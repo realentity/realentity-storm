@@ -231,3 +231,78 @@ pages:
   await expect(rows).toHaveCount(4);
   await expect(rows.nth(0).getByTestId("value-chips")).toHaveText(/errands\s*Home/);
 });
+
+// M76-T2: a field is read by its control wherever it is shown: the list, the view page, a related list.
+test("a list of text with chips or with values reads as chips on the list, the view and a related list", async ({ page }) => {
+  const name = unique("Crew");
+  const created = await page.request.post("/api/apps", {
+    data: {
+      source: `title: ${name}
+types:
+  project:
+    key: id
+    titleField: title
+    fields:
+      id: { type: text, required: true }
+      title: { type: text }
+  task:
+    key: id
+    titleField: title
+    fields:
+      id: { type: text, required: true }
+      title: { type: text }
+      project: { type: ref, to: project }
+      tag: { type: list, of: text, control: chips }
+      skills: { type: list, of: text, values: [go, sql, rust] }
+      notes: { type: list, of: text }
+pages:
+  - list: task
+    columns: [title, tag, skills, notes]
+  - view: project
+    related:
+      - { type: task, by: project, columns: [title, tag, skills] }
+`,
+    },
+  });
+  expect(created.status(), await created.text()).toBe(201);
+  const appId = ((await created.json()) as { appId: string }).appId;
+  const pipeline = await createPipeline(
+    page,
+    `title: ${unique("Crew reader")}
+app: ${acronymOf(name)}
+steps:
+  - id: projects
+    type: data.save
+    with:
+      type: project
+      items:
+        - { id: p1, title: Roof }
+  - id: tasks
+    type: data.save
+    with:
+      type: task
+      items:
+        - { id: t1, title: Tiles, project: p1, tag: [home, urgent], skills: [go, sql], notes: [one, two] }
+`,
+  );
+  await startRun(page, pipeline.pipelineId);
+
+  await page.goto(`/a/${appId}/task`);
+  const row = page.getByTestId("entity-row").first();
+  await expect(row.getByTestId("value-chips")).toHaveCount(2);
+  await expect(row.getByTestId("value-chips").nth(0)).toHaveText(/home\s*urgent/);
+  await expect(row.getByTestId("value-chips").nth(1)).toHaveText(/go\s*sql/);
+  // A list of text without a control: joined by commas.
+  await expect(row).toContainText("one, two");
+
+  await page.goto(`/a/${appId}/task/t1`);
+  const fields = page.getByTestId("entity-fields");
+  await expect(fields.getByTestId("value-chips")).toHaveCount(2);
+  await expect(fields).toContainText("one, two");
+
+  await page.goto(`/a/${appId}/project/p1`);
+  const related = page.getByTestId("related-task").getByTestId("related-row");
+  await expect(related).toHaveCount(1);
+  await expect(related.getByTestId("value-chips")).toHaveCount(2);
+  await expect(related.getByTestId("value-chips").nth(1)).toHaveText(/go\s*sql/);
+});
