@@ -28,7 +28,7 @@ export const AcronymSchema = z
 
 /**
  * M74-T2c2: a pipeline named in a text (a button's `run:`, run.finished's and flow.later's `pipeline`): by its acronym,
- * its own App's (else one of no App); `app/pipeline`, another App's.
+ * its own App's (M77-T3c2: only); `app/pipeline`, another App's.
  */
 export interface PipelineRef {
   /** The App's acronym when written `app/pipeline`; null: bare. */

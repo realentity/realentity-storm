@@ -252,7 +252,7 @@ export class PipelinesService {
         await pipelineResources.update(tx, { userId }, { kind: "pipeline", id: pipelineId }, {
           currentVersionId: saved.pipelineVersionId,
           name: compiled.definition.title,
-          appId: compiled.definition.refs?.appId ?? null,
+          appId: appIdOf(compiled.definition),
         });
       }),
     );
@@ -272,7 +272,7 @@ export class PipelinesService {
    * user's pipelines; never changed after, M74-T2c1: written into its definition) and the App its first version is in.
    */
   private async newPipeline(tx: Prisma.TransactionClient, userId: string, { definition }: Compiled) {
-    const created = await pipelineResources.create(tx, { userId }, { name: definition.title, appId: definition.refs?.appId ?? null }, definition.acronym);
+    const created = await pipelineResources.create(tx, { userId }, { name: definition.title, appId: appIdOf(definition) }, definition.acronym);
     definition.acronym = created.acronym;
     return created;
   }
@@ -772,6 +772,13 @@ function appNamed(source: string): string | undefined {
  * M77-T3a: the text of the new App of its own a new pipeline asks for: titled as it (an App's title is at most 60
  * characters). Refused: one that names its App already, or has no title.
  */
+/** M77-T3c2: the App a compiled pipeline is in: every one is (`compileHeld` refuses a text that names none). */
+function appIdOf(definition: CompiledDefinition): string {
+  const appId = definition.refs?.appId;
+  if (!appId) throw new BadRequestException({ message: "The pipeline names no App", errors: [NO_APP] });
+  return appId;
+}
+
 /** M77-T3c1: why a text that names no App is refused. */
 export const NO_APP: CompileIssue = { path: "app", message: "say which App it is in (app: <its acronym>), or save it in a new App of its own" };
 

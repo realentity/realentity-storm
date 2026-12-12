@@ -4,6 +4,7 @@ import { acronymFromTitle, type LearningView, type RuleView } from "@realentity/
 import { TestEnvironment } from "@realentity/storm-testing";
 import type request from "supertest";
 import { createTestApp, type TestApp } from "./support/test-app";
+import { testsApp } from "./support/in-app";
 
 // M6-T6: the Rules page
 describe("rules, suggestions and reflection", () => {
@@ -21,7 +22,7 @@ describe("rules, suggestions and reflection", () => {
   });
 
   beforeEach(async () => {
-    pipelineId = (await db.client.pipeline.create({ data: { userId, name: "Recruiter replies", acronym: acronymFromTitle("Recruiter replies")! } })).pipelineId;
+    pipelineId = (await db.client.pipeline.create({ data: { userId, name: "Recruiter replies", acronym: acronymFromTitle("Recruiter replies")!, appId: (await testsApp(db.client, userId)).appId } })).pipelineId;
   });
 
   afterEach(async () => {
@@ -90,7 +91,7 @@ describe("rules, suggestions and reflection", () => {
     expect((await view()).suggestions).toEqual([
       expect.objectContaining({
         suggestionId,
-        pipelineName: "Recruiter replies",
+        pipelineName: "Tests · Recruiter replies",
         text: "Skip agency recruiters in triage.",
         status: "OPEN",
       }),

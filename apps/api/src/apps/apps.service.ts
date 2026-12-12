@@ -253,7 +253,8 @@ export class AppsService {
     if (own) scopeApps.set(own, FILE_APP);
     const inFile = (i: number) => `\u0000file:${i}`;
     const rows: PipelineRow[] = [
-      ...file.pipelines.map((p, i) => ({ pipelineId: inFile(i), name: p.title, acronym: p.acronym, appId: p.inApp ? FILE_APP : null })),
+      // M77-T3c2: one of another App of the user's is in that one (every pipeline is in an App).
+      ...file.pipelines.map((p, i) => ({ pipelineId: inFile(i), name: p.title, acronym: p.acronym, appId: p.inApp ? FILE_APP : (p.definition.refs?.appId ?? "\u0000none") })),
       ...(await this.savedPipelines(userId)),
     ];
     const titleOf = (row: PipelineRow) => shownPipeline({ name: row.name, app: apps.find((a) => a.appId === row.appId) ?? null });
@@ -492,7 +493,8 @@ export class AppsService {
 
   /** The user's Apps, by name, Storm's own (M77-T2b) among them: no text, no version, no types; theirs is their page. */
   async list(userId: string): Promise<AppSummaryView[]> {
-    const apps = await appResources.list(this.prisma.client, { userId }, { orderBy: { name: "asc" } });
+    // By title; two of one title (the user's "Topics" beside Storm's) always in one order, by acronym.
+    const apps = await appResources.list(this.prisma.client, { userId }, { orderBy: [{ name: "asc" }, { acronym: "asc" }] });
     const pipelines = await pipelinesByApp(this.prisma.client, userId);
     const versions = await appResources.versions.list(this.prisma.client, { userId }, {
       where: { appVersionId: { in: apps.flatMap((a) => (a.currentVersionId ? [a.currentVersionId] : [])) } },

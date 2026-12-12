@@ -495,12 +495,11 @@ its title) is written into the App, and its pipelines belong to it by it; a copy
 may change before Import (one of yours already has it: refused). A pipeline's
 acronym is free among all of your pipelines, so one taken already gets a free one (`sync_2`) and what in the file names
 it follows; one that replaces a pipeline of yours keeps that one's. A pipeline is saved under its own `title` (titles may repeat).
-Before Import, the check lists what the file names outside itself (another App's pipeline, one of no App, another App's
-type a use reads) and what of yours each is: Import binds it so, by id. One that is none of yours starts nothing, or
+Before Import, the check lists what the file names outside itself (another App's pipeline, another App's type a use reads) and what of yours each is: Import binds it so, by id. One that is none of yours starts nothing, or
 reads nothing, until you choose one.
 
 **Naming another pipeline.** A reference (a button's `run:`, `run.finished`'s and `flow.later`'s `pipeline`) is a
-pipeline's acronym: bare, it is one of the same App (else one of no App; a pipeline of no App names only those); `app/pipeline` names another App's (`bills/due_soon`). Acronyms never change, so a new
+pipeline's acronym: bare, it is one of the same App (every pipeline is in one); `app/pipeline` names another App's (`bills/due_soon`). Acronyms never change, so a new
 title changes no reference. Once saved, each is held by its id (M72-T10); one that was no pipeline when it was saved
 starts none until you choose one, and a save that would bind it to one that is there now asks first. An App without
 `setup` (one made in the chat or by hand) still gets a checklist, from what its

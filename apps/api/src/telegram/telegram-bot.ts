@@ -263,14 +263,14 @@ export class TelegramBot {
       return null;
     }
     const exact = pipelines.filter((p) => p.name.toLowerCase() === wanted || shownPipeline(p).toLowerCase() === wanted);
-    // M74-T2c2: or by its acronym (`app/pipeline` for one in an App), as a text names it.
+    // M74-T2c2: or by its acronym, or as `app/pipeline`, as a text names it.
     const apps = new Map(
       (await appResources.list(this.prisma.client, { userId }, { select: { appId: true, acronym: true } })).map((a) => [
         a.appId,
         a.acronym,
       ]),
     );
-    const byAcronym = pipelines.filter((p) => p.acronym === wanted || (p.appId !== null && `${apps.get(p.appId)}/${p.acronym}` === wanted));
+    const byAcronym = pipelines.filter((p) => p.acronym === wanted || `${apps.get(p.appId)}/${p.acronym}` === wanted);
     const named = exact.length ? exact : byAcronym;
     const found = named.length ? named : pipelines.filter((p) => p.name.toLowerCase().startsWith(wanted));
     if (found.length !== 1) {
