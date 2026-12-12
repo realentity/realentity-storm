@@ -371,11 +371,9 @@ export function namedRecipes(definition: Pick<PipelineDefinition, "steps">): { a
   return named;
 }
 
-/** M74-T6d2: the steps that name a collection of the user's (data.save, data.history, data.dedupe), and in which input. */
+/** M74-T6d2: the steps that name a collection of the user's (M77-T4: data.history only), and in which input. */
 const COLLECTION_ONE: Record<string, string[]> = {
-  "data.save": ["collection"],
   "data.history": ["collection"],
-  "data.dedupe": ["againstCollection"],
 };
 
 /** M74-T6d2: the collections a definition names, by acronym, each with where (a template names none yet). */

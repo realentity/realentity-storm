@@ -190,7 +190,11 @@ export class PipelineCompiler {
     const provided = scope.step.with;
 
     for (const key of Object.keys(provided)) {
-      if (!(key in shape)) {
+      const retired = scope.definition.retired;
+      if (retired && Object.hasOwn(retired, key)) {
+        // M77-T4: one it had and has no more: what to write instead.
+        errors.push({ path: `${scope.path}.with.${key}`, message: `no longer a parameter of ${scope.step.type}: ${retired[key]}` });
+      } else if (!(key in shape)) {
         errors.push({
           path: `${scope.path}.with.${key}`,
           message: `unknown parameter for ${scope.step.type} (parameters: ${Object.keys(shape).join(", ")})`,
@@ -362,10 +366,7 @@ export class PipelineCompiler {
           message: `${typeName} is added by hand too: a pipeline's list isn't the whole of it, so it can't be complete`,
         });
       }
-      if (step.with.collection !== undefined)
-        errors.push({ path: `${at}.collection`, message: "saves into a type or a collection, not both" });
-      if (step.with.key !== undefined)
-        errors.push({ path: `${at}.key`, message: `${typeName}'s key (${type.key}) identifies its data items` });
+      // M77-T4: `collection` and `key` are retired (StepDefinition.retired): the type's key identifies its data items.
       if (Array.isArray(step.with.fields)) step.with.fields.forEach((field, i) => fieldIssue(field, `${at}.fields[${i}]`));
       const items = typeof step.with.items === "string" ? WHOLE_REFERENCE.exec(step.with.items)?.[1]?.trim() : undefined;
       const resolved = items ? this.resolve(items, scope, known) : undefined;

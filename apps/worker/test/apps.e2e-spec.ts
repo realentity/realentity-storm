@@ -175,6 +175,10 @@ describe("M30: entities", () => {
     const dry = await save([job(5)], {}, true);
     expect(dry.created).toBe(1);
     expect(await db.client.dataEntity.count()).toBe(1);
+    // Said first, before its counts, so "saved 1" isn't read as done; a real run has no preview.
+    expect(Object.keys(dry)[0]).toBe("preview");
+    expect(dry).toMatchObject({ preview: "A dry run: nothing was saved. A run would save 1, 1 of them new.", saved: 1 });
+    expect(result).not.toHaveProperty("preview");
   });
 
   it("data.read: where, sort, limit, and the removed ones apart", async () => {

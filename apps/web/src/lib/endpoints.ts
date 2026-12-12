@@ -35,7 +35,6 @@ import {
   type DataActionCounts,
   type DataActionPreview,
   type AppDriftView,
-  type AppImportResult,
   type AppEntityView,
   type AppListQuery,
   type AppListView,
@@ -339,9 +338,6 @@ export const api = {
     drift: (appId: string) => request<AppDriftView[]>("GET", `/apps/${appId}/drift`),
     map: (appId: string) => request<AppMapView>("GET", `/apps/${appId}/map`),
     addField: (appId: string, type: string, field: string) => request<AppDetailView>("POST", `/apps/${appId}/drift`, { type, field }),
-    /** M33-T5: a collection a pipeline kept, into one of the App's types. */
-    importFrom: (appId: string, into: { collection: string; type: string }) =>
-      request<AppImportResult>("POST", `/apps/${appId}/import`, { from: "collection", ...into }),
     menu: () => request<AppMenuItem[]>("GET", "/apps/menu"),
     pin: (appId: string, pinned: boolean) => request<void>("PUT", `/apps/${appId}/pinned`, { pinned }),
     /** M72-T7e: paused, or resumed. */

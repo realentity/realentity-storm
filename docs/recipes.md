@@ -34,7 +34,7 @@ the Recipes page                   a pipeline
 │   url: …/jobs/{category}/│◀──────│   recipes: [jobs_search]                      │
 │   params: category       │       │   params: { category: [net, java] }           │
 │   fields: url, title, …  │──────▶│   → items: [{ url, title, …, source }]        │
-└──────────────────────────┘       │ fresh: data.save, collection: jobs, key: url  │
+└──────────────────────────┘       │ fresh: data.save, type: job (its App's)       │
                                    │ score: llm.score …                            │
                                    └───────────────────────────────────────────────┘
 ```
@@ -145,10 +145,12 @@ maxPages: 5
 ```
 
 Import it titled "Jobs search" (acronym `jobs_search`) and **Try** it with `category` = `net`: the table shows the jobs, with full
-addresses in `url` (an `href` is made absolute). Then a pipeline:
+addresses in `url` (an `href` is made absolute). Then a pipeline in an App with a `job` type keyed by `url` (the
+Job Search App of the examples), saving the jobs as its Jobs:
 
 ```yaml
 title: .NET and Java jobs
+app: job_search
 trigger: { schedule: "0 8 * * 1-5" }
 policy:
   allowedDomains: [jobs.example.com]
@@ -161,7 +163,7 @@ steps:
       maxItems: 200
   - id: fresh
     type: data.save
-    with: { items: "{{search.items}}", collection: jobs, key: url }
+    with: { items: "{{search.items}}", type: job }
   - id: tell
     type: llm.summarize
     when: "{{fresh.added}}"

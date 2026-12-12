@@ -254,8 +254,9 @@ describe("Apps (M30)", () => {
           ),
         ),
       ).toEqual([
-        "steps[1].with.collection: saves into a type or a collection, not both",
-        "steps[1].with.key: job's key (url) identifies its data items",
+        // M77-T4: retired, each with what to write instead.
+        "steps[1].with.key: no longer a parameter of data.save: an item's key is its type's (key: in the App's type)",
+        "steps[1].with.collection: no longer a parameter of data.save: collections are retired: save into a type of the pipeline's App (type: <its type>)",
         "steps[1].with.items: job.favorite is mine: a pipeline can't write it",
       ]);
     });

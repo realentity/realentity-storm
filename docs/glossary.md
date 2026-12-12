@@ -101,9 +101,9 @@ or a title that exactly one resource has: none or several is an error, never a g
   pipeline's end, the user.
 - **Run**: one execution of a pipeline version: its steps' results, its status, its files.
 - **Gate** and **proposal**: a step that waits for the user; a proposal is what it asks them to approve.
-- **Collection**: a pipeline's own list, outside any App (`data.save` with `collection:`), one record per key; and its
-  numbers over time (`data.history`), for charts and alerts. One kind for both, named by its acronym (`listing_prices`)
-  and made by the first run that writes into it.
+- **Collection**: the numbers a pipeline keeps over time (`data.history`), for charts and alerts, named by its acronym
+  (`listing_prices`) and made by the first run that writes into it. (M77: a pipeline's items are kept in a type of its
+  App; data.save's own lists are retired.)
 
 ## Shared by every App
 

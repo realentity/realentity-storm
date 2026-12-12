@@ -41,6 +41,9 @@ const TEST_STEPS: StepDefinition[] = [
 
 const compiler = new PipelineCompiler(defaultCatalog().with(...TEST_STEPS));
 
+/** M77-T4: the example Job Search App, whose Jobs the docs' job pipelines save into (collections are retired). */
+const JOB_SEARCH = () => readAppSource(exampleYaml("apps/job-search.yaml"));
+
 function ok(result: CompileResult): Extract<CompileResult, { ok: true }> {
   if (!result.ok) throw new Error(`expected success, got:\n${result.errors.map((e) => `${e.path}: ${e.message}`).join("\n")}`);
   return result;
@@ -108,19 +111,23 @@ limits:
 
     it("compiles a list read with a recipe, its new items' own pages read for more (docs/capabilities.md, browser.details)", () => {
       ok(
-        compiler.compileText(`
+        compiler.compileText(
+          `
 title: Jobs with descriptions
+app: job_search
 steps:
   - id: search
     type: browser.extract
     with: { recipes: [jobs_search], params: { category: net } }
   - id: fresh
     type: data.save
-    with: { items: "{{search.items}}", collection: jobs, key: url }
+    with: { items: "{{search.items}}", type: job }
   - id: more
     type: browser.details
     with: { recipe: jobs_search, items: "{{fresh.added}}", maxItems: 30 }
-`),
+`,
+          { app: JOB_SEARCH() },
+        ),
       );
       expect(errorsOf(compiler.compile(pipeline([{ id: "more", type: "browser.details", with: { recipe: "jobs_search", items: [], maxItems: 500 } }])))).toEqual([
         expect.stringMatching(/^steps\[0\]\.with\.maxItems: /),
@@ -131,7 +138,7 @@ steps:
       const guide = readFileSync(join(__dirname, "../../../docs/recipes.md"), "utf8");
       const pipelines = [...guide.matchAll(/```yaml\r?\n(title:[\s\S]*?)```/g)].map((match) => match[1]);
       expect(pipelines).toHaveLength(1);
-      ok(compiler.compileText(pipelines[0]));
+      ok(compiler.compileText(pipelines[0], { app: JOB_SEARCH() }));
     });
 
     it("rejects unknown step types", () => {
@@ -148,6 +155,14 @@ steps:
           "steps[0].with.instruction: is required",
         ]),
       );
+    });
+
+    it("refuses a retired parameter with what to write instead (M77-T4: collections)", () => {
+      expect(errorsOf(compiler.compile(pipeline([{ id: "a", type: "data.dedupe", with: { from: [], key: "id", againstCollection: "seen" } }])))).toEqual([
+        "steps[0].with.againstCollection: no longer a parameter of data.dedupe: collections are retired: dedupe against a type of the pipeline's App (againstType: <its type>)",
+      ]);
+      // data.save saves into a type only: it is required.
+      expect(errorsOf(compiler.compile(pipeline([{ id: "a", type: "data.save", with: { items: [] } }])))).toEqual(["steps[0].with.type: is required"]);
     });
 
     it("validates literal values against the step's schema", () => {
