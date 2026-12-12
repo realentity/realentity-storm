@@ -37,7 +37,7 @@ config({ path: resolve(__dirname, "../../../.env"), quiet: true });
 export interface Case {
   name: string;
   description: string;
-  /** "apps/<id>.yaml": an App; "pipelines/<id>.yaml": a standalone pipeline; "system/<folder>/<id>.yaml" (M77): one of Storm's own Apps; null: nothing may be proposed. */
+  /** "apps/<id>.yaml": an App; "system/<folder>/<id>.yaml" (M77): one of Storm's own Apps; null: nothing may be proposed. */
   file: string | null;
   /** A pipeline-bound chat: this pipeline is the current version. */
   current?: string;

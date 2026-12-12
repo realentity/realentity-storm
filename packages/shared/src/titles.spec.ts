@@ -18,12 +18,10 @@ describe("titles (M74-T2d)", () => {
     expect(PipelineDefinitionSchema.safeParse({ name: "Fetch", steps }).success).toBe(false);
   });
 
-  it("shows a pipeline of an App under both titles, one of no App by its own", () => {
+  it("shows a pipeline under both titles, its App's and its own", () => {
     expect(shownPipeline({ name: "Growth", app: { name: "Tables" } })).toBe("Tables · Growth");
-    expect(shownPipeline({ name: "Growth", app: null })).toBe("Growth");
     // M77-T3c1: in a small App of its own, titled as it: once.
     expect(shownPipeline({ name: "Growth", app: { name: "Growth" } })).toBe("Growth");
-    expect(shownPipeline({ name: "Growth" })).toBe("Growth");
   });
 });
 

@@ -1316,6 +1316,8 @@ How a pipeline's parts work together:
 
 Apps: when what the user describes is about keeping and acting on things (jobs, bills, products, people, books), not
 only telling them once, make an App (create_part, kind app): its types, their pages, and the pipelines that fill them.
+Every pipeline is in an App: one that only tells once and connects to nothing is proposed alone, without "app", and is
+saved in a small App of its own, titled as it.
 An App definition (its needs as a pipeline's):
 
 ${app}
@@ -1459,7 +1461,7 @@ function pipelineInApp(changes: string | null, written: Record<string, unknown>,
 }
 
 /**
- * M72-T10: why a pipeline of no App (or of an App this chat isn't about) can't be written so: a chat holds one such
+ * M72-T10: why a pipeline in a small App of its own (or of an App this chat isn't about) can't be written so: a chat holds one such
  * pipeline (the one it is about, or proposed in it), changed by its acronym (M74-T7b); a new one is made in a chat of its
  * own. Else the acronym it keeps (null: a new one).
  */
@@ -1764,7 +1766,7 @@ function shownName(part: BuildPart, request: TurnRequest, workspace: Workspace):
 
 /**
  * M72-T4: the App a pipeline joins, when the chat works on that App: its source as partOf gives it (the editor's, the
- * draft's, as saved) and (M72-T10) what the change is a version of. Null for a pipeline of no App, or of another one.
+ * draft's, as saved) and (M72-T10) what the change is a version of. Null for a pipeline in a small App of its own, or of another App.
  * M74-T7b: by the acronym its `app:` writes.
  */
 function joinedApp(given: { pipeline: Record<string, unknown> }, request: TurnRequest, workspace: Workspace): { app: string; source: string; base: AppBase } | string | null {
