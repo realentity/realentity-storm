@@ -120,7 +120,10 @@ export interface PageRelated {
   by: string;
   label: string;
   columns: PageColumn[];
+  /** M76-T4: drawn by their fields' controls, as a list's. */
   filters: PageFilter[];
+  /** M76-T4: what its filters read (values in use, days, data items), over the ones pointing at the page's data item. */
+  sources: Record<string, PageSource>;
   title: string;
   /** The form that adds one there (its `by` set to this entity); null: not added there. */
   create: FormField[] | null;
@@ -360,6 +363,7 @@ function pageFilter(
 function relatedOf(app: AppDefinition, page: ViewPage | undefined): PageRelated[] {
   return (page?.related ?? []).map((related) => {
     const type = app.types[related.type];
+    const sources: Record<string, PageSource> = {};
     const list = listPageOf(app, related.type);
     const form = app.pages.find((p): p is FormPage => "form" in p && p.form === related.type);
     return {
@@ -367,8 +371,9 @@ function relatedOf(app: AppDefinition, page: ViewPage | undefined): PageRelated[
       by: related.by,
       label: related.label ?? list.label,
       columns: related.columns ? related.columns.map((c) => column(type, c)) : list.columns.filter((c) => c.field !== related.by),
-      // A related list draws its filters as a select (M76-T4 draws them by their fields' controls).
-      filters: (related.filters ?? []).map((f, i) => ({ ...pageFilter(type, related.type, { field: f }, `filter${i}`, {}), source: null })),
+      // M76-T4: by their fields' controls, as a list's.
+      filters: (related.filters ?? []).map((f, i) => pageFilter(type, related.type, { field: f }, `filter${i}`, sources)),
+      sources,
       title: list.title,
       create: related.add ? formFields(app, type, addFieldNames(type, form)) : null,
       adds: Array.isArray(related.add)
@@ -565,6 +570,8 @@ export interface AppEntityView extends AppPageHeader {
   actions: number[];
   /** M55: what points at it, per type: deleting it asks first, naming them. */
   referencedBy: { type: string; label: string; count: number }[];
+  /** M76-T4: what each related list's sources return (as `page.related`, in order), by name. */
+  relatedSources: Record<string, SourceView>[];
 }
 
 /** M32: fields of mine on an entity's form; null or "" clears one. A type of mine: any field, the key too on creation. */

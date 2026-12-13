@@ -102,6 +102,37 @@ describe("controls by field (M76)", () => {
     expect(problems({}, { filters: [{ tags: "calendar" }] }).length).toBeGreaterThan(0);
   });
 
+  // M76-T4: a related list filters by what a list does, each field drawn by its control.
+  it("a related list's filters: what a list's are, once each, never encrypted; resolved with their sources", () => {
+    const related = (filters: string[], fields: Record<string, unknown> = {}) => {
+      const source = {
+        title: "Notes",
+        icon: "bookmark",
+        types: { ...types({ project: { type: "ref", to: "project" }, ...fields }), project: { key: "id", fields: { id: { type: "text" } } } },
+        pages: [{ view: "project", related: [{ type: "memo", by: "project", filters }] }],
+      };
+      const result = AppDefinitionSchema.safeParse(source);
+      return result.success ? viewPageOf(result.data, "project").related[0] : result.error.issues.map((i) => `${i.path.join(".")}: ${i.message}`);
+    };
+    const resolved = related(["tags", "skills", "due", "team_name"], { team_name: { type: "text", control: { select: { from: "person", value: "team" } } } });
+    expect(Array.isArray(resolved) ? resolved : resolved.filters.map((f) => [f.field, f.control, f.multiple, f.source])).toEqual([
+      ["tags", "chips", true, "filter0"],
+      ["skills", "chips", true, null],
+      ["due", "calendar", false, "filter2"],
+      ["team_name", "dropdown", false, "filter3"],
+    ]);
+    expect(Array.isArray(resolved) ? resolved : resolved.sources).toEqual({
+      filter0: { from: "memo", distinct: "tags" },
+      filter2: { from: "memo", distinct: "due", by: "day" },
+      filter3: { from: "person", id: "team", limit: 200 },
+    });
+    expect(related(["title", "kind", "kind", "secret"], { secret: { type: "text", encrypted: true } })).toEqual([
+      'pages.0.related.0.filters.0: a filter is an enum, a yes/no, a ref, a list, a date field or a text with a select: "title" is text',
+      'pages.0.related.0.filters.2: "kind" is filtered already',
+      "pages.0.related.0.filters.3: memo.secret is encrypted: it can't be a filter",
+    ]);
+  });
+
   it("resolves a list's filters and columns by their fields' controls, the sources they read made by Storm", () => {
     const page = listPageOf(
       app(

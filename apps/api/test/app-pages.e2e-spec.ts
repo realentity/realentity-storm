@@ -264,6 +264,9 @@ steps:
     expect(narrowed.sources.filter2).toMatchObject({ values: [{ value: "streaming", count: 1 }] });
     expect(narrowed.sources.filter3).toMatchObject({ values: [{ value: "2026-11-05" }, { value: "2026-11-10" }] });
     await agent.get(`/api/apps/${appId}/pages/bill?filter=${encodeURIComponent('{"due":"yesterday"}')}`).expect(400);
+    // M76-T4: a field the page doesn't filter by is filtered when a filter could be on it (a related list's), else refused.
+    await agent.get(`/api/apps/${appId}/pages/bill?filter=${encodeURIComponent('{"payee":"Water"}')}`).expect(400);
+    await agent.get(`/api/apps/${appId}/pages/payee?filter=${encodeURIComponent('{"name":"x"}')}`).expect(400);
   });
 
   // M65-T8: grouped by a list of text, a row under each of its values; spellings of one value without case as one.

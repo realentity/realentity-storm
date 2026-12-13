@@ -36,14 +36,16 @@ export function FilterControl({
   source,
   value,
   onChange,
+  testId = `filter-${filter.field}`,
 }: Readonly<{
   filter: PageFilter;
   source: SourceView | undefined;
   /** What is picked: none (all), one, or several. */
   value: readonly string[];
   onChange: (values: string[]) => void;
+  /** Default `filter-<field>` (a related list's: `related-filter-<field>`). */
+  testId?: string;
 }>) {
-  const testId = `filter-${filter.field}`;
   if (filter.control === "calendar") {
     const days = new Map(source?.kind === "values" ? source.values.map((v) => [v.value, v.count]) : []);
     return <Calendar label={filter.label} testId={testId} days={days} value={value[0]} onPick={(day) => onChange(day ? [day] : [])} />;

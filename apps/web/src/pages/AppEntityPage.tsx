@@ -39,7 +39,7 @@ export function AppEntityPage() {
   const action = useAction();
   const data = shown?.row.key === loaded.data?.row.key && shown ? shown : loaded.data;
   if (!data) return loaded.error ? <ErrorAlert error={loaded.error} /> : <Loading />;
-  const { page, row, history, list, stage } = data;
+  const { page, row, history, list, stage, relatedSources } = data;
   const title = fieldOf(row, page.title);
   const shownTitle = title === undefined || title === null || title === "" ? row.key : asText(title);
   const listUrl = `/a/${appId}/${encodeURIComponent(type)}`;
@@ -131,11 +131,12 @@ export function AppEntityPage() {
             </div>
           ))}
           {/* M55: what points at it, each with its own list (and Add, with this one set). */}
-          {page.related.map((related) => (
+          {page.related.map((related, i) => (
             <RelatedList
               key={`${related.type}:${related.by}`}
               appId={appId}
               related={related}
+              sources={relatedSources[i]}
               of={row.key}
               changes={added}
               onAdded={() => {
