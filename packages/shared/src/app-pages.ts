@@ -223,7 +223,8 @@ function readsChips(field: EntityField | undefined): boolean {
   return field !== undefined && (controlOf(field) === "chips" || (field.type === "list" && field.values !== undefined));
 }
 
-function column(type: DataType, field: string, label?: string): PageColumn {
+/** A field as a page shows it: its label, its format, its control (M75-T2: the mapper's preview too). */
+export function fieldColumn(type: DataType, field: string, label?: string): PageColumn {
   const kind = field.startsWith("@") ? "datetime" : (type.fields[field]?.type ?? "text");
   const currency = type.fields[field]?.currency;
   return {
@@ -264,10 +265,10 @@ export function listPageOf(app: AppDefinition, typeName: string): ResolvedListPa
   const columns = page?.columns
     ? page.columns.map((c) =>
         typeof c === "string"
-          ? column(type, c)
-          : { ...column(type, c.field, c.label), ...(c.due ? { due: c.due } : {}) },
+          ? fieldColumn(type, c)
+          : { ...fieldColumn(type, c.field, c.label), ...(c.due ? { due: c.due } : {}) },
       )
-    : defaultColumns.map((name) => column(type, name));
+    : defaultColumns.map((name) => fieldColumn(type, name));
   const filterEntries = page?.filters
     ? page.filters.map(filterEntry)
     : entries
@@ -299,9 +300,9 @@ export function listPageOf(app: AppDefinition, typeName: string): ResolvedListPa
     sort: { by: sort.replace(/^-/, ""), desc: sort.startsWith("-") },
     group: page?.group
       ? {
-          by: column(type, page.group.by),
+          by: fieldColumn(type, page.group.by),
           period: page.group.period ?? null,
-          totals: page.group.totals.map((t): PageTotal => (typeof t === "string" ? column(type, t) : { ...column(type, t.field, t.label), ...(t.when ? { when: t.when } : {}) })),
+          totals: page.group.totals.map((t): PageTotal => (typeof t === "string" ? fieldColumn(type, t) : { ...fieldColumn(type, t.field, t.label), ...(t.when ? { when: t.when } : {}) })),
         }
       : null,
     removed: page?.removed ?? false,
@@ -370,7 +371,7 @@ function relatedOf(app: AppDefinition, page: ViewPage | undefined): PageRelated[
       type: related.type,
       by: related.by,
       label: related.label ?? list.label,
-      columns: related.columns ? related.columns.map((c) => column(type, c)) : list.columns.filter((c) => c.field !== related.by),
+      columns: related.columns ? related.columns.map((c) => fieldColumn(type, c)) : list.columns.filter((c) => c.field !== related.by),
       // M76-T4: by their fields' controls, as a list's.
       filters: (related.filters ?? []).map((f, i) => pageFilter(type, related.type, { field: f }, `filter${i}`, sources)),
       sources,
@@ -404,8 +405,8 @@ export function viewPageOf(app: AppDefinition, typeName: string): ResolvedViewPa
   const type = app.types[typeName];
   const page = app.pages.find((p): p is ViewPage => "view" in p && p.view === typeName);
   const sections = page?.sections
-    ? page.sections.map((s) => ({ title: s.title, fields: s.fields.map((f) => column(type, f)) }))
-    : [{ title: null, fields: (page?.fields ?? Object.keys(type.fields)).map((f) => column(type, f)) }];
+    ? page.sections.map((s) => ({ title: s.title, fields: s.fields.map((f) => fieldColumn(type, f)) }))
+    : [{ title: null, fields: (page?.fields ?? Object.keys(type.fields)).map((f) => fieldColumn(type, f)) }];
   const form = app.pages.find((p): p is FormPage => "form" in p && p.form === typeName);
   return {
     type: typeName,

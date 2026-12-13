@@ -62,6 +62,7 @@ export function StepCards({
   onCredential,
   picker,
   tryHere,
+  mapTo,
   marked,
   isNew = false,
 }: Readonly<{
@@ -90,6 +91,8 @@ export function StepCards({
   picker?: (step: number, input: string, kind: "whole" | "insert", onPick: (reference: string) => void) => ReactNode;
   /** M37-T3: under a card, trying the pipeline up to it and what it gave. */
   tryHere?: (step: LooseStep) => ReactNode;
+  /** M75-T2: on a data.mapTo card, what opens its mapper. */
+  mapTo?: (step: LooseStep, index: number) => ReactNode;
   /** M38-T5: what the builder's proposal changed: step ids and "trigger". */
   marked?: Set<string>;
 }>) {
@@ -184,6 +187,7 @@ export function StepCards({
             pipelines={pipelines}
             picker={picker}
             tryHere={tryHere}
+            mapTo={mapTo}
             marked={marked?.has(step.id) ?? false}
             inApp={Boolean(pipeline.app)}
           />
@@ -303,6 +307,7 @@ function StepCard({
   pipelines,
   picker,
   tryHere,
+  mapTo,
   marked,
   inApp,
 }: Readonly<{
@@ -318,6 +323,7 @@ function StepCard({
   pipelines: PipelinePicks;
   picker?: (step: number, input: string, kind: "whole" | "insert", onPick: (reference: string) => void) => ReactNode;
   tryHere?: (step: LooseStep) => ReactNode;
+  mapTo?: (step: LooseStep, index: number) => ReactNode;
   marked: boolean;
   /** The pipeline belongs to an App: a data step's `type` (one of its types) is shown up front. */
   inApp: boolean;
@@ -483,6 +489,7 @@ function StepCard({
           </div>
         ))}
         <StepOptions step={step} index={index} onEdit={onEdit} editable={editable} picker={picker} />
+        {step.type === "data.mapTo" && mapTo?.(step, index)}
         {main.map(field)}
         {unknown.map((name) => (
           <div key={name}>

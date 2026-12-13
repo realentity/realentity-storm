@@ -66,6 +66,41 @@ export function valueAtPath(item: unknown, steps: readonly MapPathStep[]): unkno
 /** Kinds a mapper doesn't fill: a file is kept by file.keep, a credential is the user's own. */
 const NOT_MAPPED: ReadonlySet<EntityField["type"]> = new Set(["file", "image", "credential"]);
 
+/**
+ * M75-T2: why a field of the type isn't mapped (null: it is): mine, the stage, a file or a credential. The compiler's
+ * check, and the mapper's page, which shows it beside the field.
+ */
+export function whyNotMapped(type: DataType, name: string): string | null {
+  const field = type.fields[name];
+  if (field.mine) return "is mine: a pipeline can't write it";
+  if (type.stages?.field === name) return "is its stage: data.save's stage: moves it";
+  if (NOT_MAPPED.has(field.type)) return `is a ${field.type}: ${field.type === "credential" ? "only the user sets it" : "file.keep keeps one"}`;
+  return null;
+}
+
+/**
+ * M75-T2: the path of a value in an item, from where it is (its keys, and an element's place in a list), as a mapper
+ * writes it: `issuer.legalName`, `lines[0].amount`; for a list field, the first element's place is every element
+ * (`labels[].name`). Null when no path says it: a key with a dot or a bracket, a list in a list.
+ */
+export function mapPathTo(place: readonly (string | number)[], each: boolean): string | null {
+  const parts: string[] = [];
+  let taken = !each;
+  for (const step of place) {
+    if (typeof step === "number") {
+      const last = parts.at(-1);
+      if (last === undefined || last.endsWith("]") || step > 9999) return null;
+      parts[parts.length - 1] = `${last}[${taken ? step : ""}]`;
+      taken = true;
+    } else {
+      if (step === "" || /[.[\]]/.test(step)) return null;
+      parts.push(step);
+    }
+  }
+  if (parts.length === 0) return null;
+  return parts.join(".");
+}
+
 export interface MapToIssue {
   /** The field of the type, or "" for the mapping as a whole. */
   field: string;
@@ -86,10 +121,8 @@ export function mapToIssues(type: DataType, typeName: string, fields: Record<str
       issues.push({ field: name, message: `${typeName} has no field "${name}" (fields: ${Object.keys(type.fields).join(", ")})` });
       continue;
     }
-    if (field.mine) issues.push({ field: name, message: `${typeName}.${name} is mine: a pipeline can't write it` });
-    else if (type.stages?.field === name) issues.push({ field: name, message: `${typeName}.${name} is its stage: data.save's stage: moves it` });
-    else if (NOT_MAPPED.has(field.type))
-      issues.push({ field: name, message: `${typeName}.${name} is a ${field.type}: ${field.type === "credential" ? "only the user sets it" : "file.keep keeps one"}` });
+    const why = whyNotMapped(type, name);
+    if (why) issues.push({ field: name, message: `${typeName}.${name} ${why}` });
     if (typeof path !== "string") {
       issues.push({ field: name, message: "is a path, as text (issuer.legalName)" });
       continue;
