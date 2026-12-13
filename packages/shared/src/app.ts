@@ -180,6 +180,36 @@ export function controlsFor(field: Pick<EntityField, "type" | "of" | "values" | 
   return [];
 }
 
+/**
+ * M76-T5: how a field is read, entered and filtered with its control (or its kind's default), in a few words: the
+ * designer's one-line preview of a control.
+ */
+export function controlFaces(field: Pick<EntityField, "type" | "of" | "values" | "encrypted" | "control">): { read: string; enter: string; filter: string } {
+  const control = controlOf(field);
+  const faces = (read: string, enter: string, filter: string) => ({ read, enter, filter });
+  switch (field.type) {
+    case "enum":
+      return control === "buttons" ? faces("a badge", "a row of buttons", "buttons") : faces("a badge", "a select", "a dropdown");
+    case "yesno":
+      return control === "switch" ? faces("yes / no", "a switch", "buttons") : faces("yes / no", "a select", "a dropdown");
+    case "date":
+    case "datetime":
+      return control === "calendar" ? faces("the date", "a date input", "a month calendar") : faces("the date", "a date input", "a date input");
+    case "ref":
+      return control === "select" ? faces("its title", "a select of its source", "a dropdown of its source") : faces("its title", "a select", "a dropdown");
+    case "list":
+      if (field.of === "ref")
+        return control === "select" ? faces("their titles", "picks of its source", "a dropdown of its source") : faces("their titles", "picks", "a dropdown");
+      if (field.values) return control === "buttons" ? faces("chips", "a toggle button each", "chips") : faces("chips", "a checkbox each", "chips");
+      return control === "chips" ? faces("chips", "a tag input", "chips") : faces("comma-separated", "one per line", "a dropdown");
+    case "text":
+      if (control === "select") return faces("the text", "a select of its source", "a dropdown of its source");
+      return faces("the text", "a text input", "not filtered");
+    default:
+      return faces("as its kind", "as its kind", "not filtered");
+  }
+}
+
 /** M76: a select's source as a query: on a ref, of its `to`; else its `from`. */
 export function selectSourceOf(field: Pick<EntityField, "control" | "to">): SelectSource | null {
   if (field.control === undefined || typeof field.control === "string") return null;

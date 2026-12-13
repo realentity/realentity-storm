@@ -1,4 +1,5 @@
 import { isMap, isPair, isScalar, isSeq, type Document, type Node, type YAMLMap } from "yaml";
+import { controlOf, controlsFor, type EntityField, type FieldControl } from "./app";
 import { editAppSource } from "./app-source";
 
 /**
@@ -28,6 +29,8 @@ export interface FieldPatch {
   caseSensitive?: boolean;
   /** M55: a line under its input. */
   help?: string;
+  /** M76-T5: its custom control (null: its kind's default); one its kind hasn't goes. */
+  control?: FieldControl | null;
 }
 
 export function addType(source: string, name: string, key = "name"): string {
@@ -99,8 +102,11 @@ export function setField(source: string, type: string, name: string, patch: Fiel
     const field = document.getIn(at, true);
     if (!isMap(field)) throw new Error(`${type} has no field ${name}`);
     const next = { ...(field.toJSON() as Record<string, unknown>), ...patch };
-    if (next.type !== "enum") delete next.values;
-    else if (!Array.isArray(next.values) || next.values.length === 0) next.values = ["one", "two"];
+    // M76-T5: an enum's values, or a list of text's (optional: picked, not typed).
+    const textList = next.type === "list" && next.of !== "ref";
+    if (next.type === "enum") {
+      if (!Array.isArray(next.values) || next.values.length === 0) next.values = ["one", "two"];
+    } else if (!textList || !Array.isArray(next.values) || next.values.length === 0) delete next.values;
     if (next.type !== "money") delete next.currency;
     if (next.type !== "text" && next.type !== "longtext") delete next.encrypted;
     // M56: a list of refs keeps its type, as a ref does; `match` goes with it.
@@ -111,7 +117,10 @@ export function setField(source: string, type: string, name: string, patch: Fiel
       field.delete("match");
     }
     setListOptions(field, of, next);
-    for (const property of ["type", "label", "required", "mine", "values", "currency", "encrypted", "to", "help"] as const) {
+    // M76-T5: a control its kind (now) hasn't goes.
+    const kept = next as Pick<EntityField, "type" | "of" | "values" | "encrypted" | "control">;
+    if (next.control === null || (next.control !== undefined && !controlsFor(kept).includes(controlOf(kept)!))) delete next.control;
+    for (const property of ["type", "label", "required", "mine", "values", "currency", "encrypted", "to", "help", "control"] as const) {
       const value = next[property];
       if (value === undefined || value === false || value === "") field.delete(property);
       else if (property === "values") {

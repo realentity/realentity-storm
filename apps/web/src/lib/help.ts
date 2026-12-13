@@ -31,6 +31,12 @@ export const HELP = {
   fieldEncrypted:
     "Encrypted: kept sealed in the database like a credential, never shown again (a token, a password to send elsewhere). Pipelines see ***; only http.request sends it.",
   fieldValues: "The choices it can be, separated by commas. They are also its filter's values.",
+  fieldControl:
+    "How it is read, entered and filtered, on every page: its kind's default, or one of Storm's controls (buttons, a switch, chips, a calendar, a select of another type's data items).",
+  fieldControlFrom: "The type whose data items are its choices.",
+  fieldControlValue: "What it holds of the one chosen: its key, or one of its fields (a category's name).",
+  fieldControlDisplay: "What each choice shows: its title, or one of its fields. Which ones and their order: where and sort, in the YAML.",
+  fieldListValues: "Optional: the values it may hold, separated by commas. Then they are picked, not typed.",
   fieldListOf:
     "What the list holds: any values (as pipelines write them), text such as tags (one per line on the form, filtered by each), or entities of a type (picked on the form).",
   fieldUnique: "Each value once: a value typed again is dropped, the first spelling kept.",
