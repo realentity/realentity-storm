@@ -282,7 +282,7 @@ export const EntityFieldSchema = z
       .describe("a secret the App keeps (a token to send elsewhere): never shown, sent only by http.request; text or longtext, naming nothing"),
     // M76
     control: FieldControlSchema.optional().describe(
-      "how it is read, entered and filtered everywhere, when not its kind's default: enum buttons; yesno switch; list of text chips (with values: buttons); date calendar; ref or text { select: { from, where, sort, display } }",
+      "how it is read, entered and filtered everywhere, when not its kind's default: enum buttons; yesno switch; list of text chips (with values: buttons); date calendar; ref or text { select: { from, where, sort, display, value } }",
     ),
   })
   .strict();
