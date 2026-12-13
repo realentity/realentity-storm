@@ -18,10 +18,13 @@ types:
       payee: { type: text, required: true }
       amount: { type: money, currency: currency }
       currency: { type: text }
-      due: { type: date }
+      due: { type: date, control: calendar }
       status: { type: enum, values: [due, paid, late] }
       paid: { type: yesno, mine: true }
-      labels: { type: list, of: text }
+      labels: { type: list, of: text, control: chips }
+      # M76: selects of another type's data items: a ref's, narrowed; a text field holding one's key.
+      biller: { type: ref, to: payee, control: { select: { sort: name } } }
+      follows: { type: text, control: { select: { from: bill, where: [{ field: status, op: eq, value: due }], sort: payee, display: payee } } }
   payee:
     key: name
     fields:
@@ -29,12 +32,7 @@ types:
 pages:
   - list: bill
     menu: { label: My bills }
-    filters: [status, paid, labels, due]
-    sources:
-      labels: { from: bill, distinct: labels }
-      days: { from: bill, distinct: due, by: day }
-      payees: { from: payee, sort: name }
-      unpaid: { from: bill, where: [{ field: status, op: eq, value: due }], sort: payee, display: payee }
+    filters: [status, paid, labels, due, biller, follows]
     sort: -due
     group: { by: due, period: month, totals: [amount] }
     removed: true
@@ -231,13 +229,14 @@ steps:
     await agent.get(`/api/apps/${appId}/pages/invoice`).expect(404);
   });
 
-  // M65-I2: sources (distinct values with counts, items) and filters by type, together with search.
+  // M65-I2: sources (distinct values with counts, items) and filters by type, together with search. M76: the sources
+  // its filters' fields' controls read, made by Storm.
   it("returns its sources, and filters by a list's values, a day or a range, several values as any", async () => {
     await saveItems(db.client, appId, "payee", [{ key: "Water", value: { name: "Water" } }, { key: "Acme", value: { name: "Acme" } }]);
     const view = await list();
     expect(view.sources).toEqual({
-      labels: { kind: "values", field: "labels", values: [{ value: "Home", label: "Home", count: 1 }, { value: "streaming", label: "streaming", count: 1 }, { value: "utilities", label: "utilities", count: 1 }] },
-      days: {
+      filter2: { kind: "values", field: "labels", values: [{ value: "Home", label: "Home", count: 1 }, { value: "streaming", label: "streaming", count: 1 }, { value: "utilities", label: "utilities", count: 1 }] },
+      filter3: {
         kind: "values",
         field: "due",
         values: [
@@ -247,8 +246,8 @@ steps:
           { value: "2026-11-20", label: "2026-11-20", count: 1 },
         ],
       },
-      payees: { kind: "items", items: [{ id: "Acme", label: "Acme" }, { id: "Water", label: "Water" }] },
-      unpaid: { kind: "items", items: [{ id: "e1", label: "Electricity" }, { id: "n1", label: "Netflix" }] },
+      filter4: { kind: "items", items: [{ id: "Acme", label: "Acme" }, { id: "Water", label: "Water" }] },
+      filter5: { kind: "items", items: [{ id: "e1", label: "Electricity" }, { id: "n1", label: "Netflix" }] },
     });
     // A list's filter picks among the values in use.
     expect(view.page.filters.find((f) => f.field === "labels")).toMatchObject({ match: "contains", values: [{ value: "Home" }, { value: "streaming" }, { value: "utilities" }] });
@@ -262,9 +261,12 @@ steps:
     expect(keys(await filtered({ due: "2026-11-01..", status: "due" }, "&q=netf"))).toEqual(["n1"]);
     // On the page's own type, a source counts what the other filters leave; its own field's filter doesn't narrow it.
     const narrowed = await filtered({ status: "due", due: "2026-11-05" });
-    expect(narrowed.sources.labels).toMatchObject({ values: [{ value: "streaming", count: 1 }] });
-    expect(narrowed.sources.days).toMatchObject({ values: [{ value: "2026-11-05" }, { value: "2026-11-10" }] });
+    expect(narrowed.sources.filter2).toMatchObject({ values: [{ value: "streaming", count: 1 }] });
+    expect(narrowed.sources.filter3).toMatchObject({ values: [{ value: "2026-11-05" }, { value: "2026-11-10" }] });
     await agent.get(`/api/apps/${appId}/pages/bill?filter=${encodeURIComponent('{"due":"yesterday"}')}`).expect(400);
+    // M76-T4: a field the page doesn't filter by is filtered when a filter could be on it (a related list's), else refused.
+    await agent.get(`/api/apps/${appId}/pages/bill?filter=${encodeURIComponent('{"payee":"Water"}')}`).expect(400);
+    await agent.get(`/api/apps/${appId}/pages/payee?filter=${encodeURIComponent('{"name":"x"}')}`).expect(400);
   });
 
   // M65-T8: grouped by a list of text, a row under each of its values; spellings of one value without case as one.
@@ -303,10 +305,72 @@ pages:
     expect(view.total).toBe(4);
   });
 
+  // M76-T3: a form's select draws its choices from its source.
+  it("gives a select's choices on a form: its source's data items, narrowed and sorted, each by the value it holds", async () => {
+    await saveItems(db.client, appId, "payee", [
+      { key: "Water Co", value: { name: "Water Co" } },
+      { key: "Power", value: { name: "Power" } },
+      { key: "Gone", value: { name: "Gone" }, removedAt: new Date() },
+    ]);
+    const choices = async (field: string) => (await agent.get(`/api/apps/${appId}/choices/bill/${field}`).expect(200)).body as unknown;
+    // A ref's: its type's data items, in the select's sort, by key; the removed left out.
+    expect(await choices("biller")).toEqual([
+      { value: "Power", label: "Power" },
+      { value: "Water Co", label: "Water Co" },
+    ]);
+    // A text field's: another type's (here its own) data items its where leaves, named by display, holding the key.
+    expect(await choices("follows")).toEqual([
+      { value: "e1", label: "Electricity" },
+      { value: "n1", label: "Netflix" },
+    ]);
+    await agent.get(`/api/apps/${appId}/choices/bill/payee`).expect(404);
+    await agent.get(`/api/apps/${appId}/choices/bill/nothing`).expect(404);
+    await agent.get(`/api/apps/${appId}/choices/nothing/biller`).expect(404);
+
+    // With the field's match: only the ones whose field of that name is the form's; none until it is set.
+    const paths = ((await agent
+      .post("/api/apps")
+      .send({
+        source: `title: Paths
+icon: list
+types:
+  project:
+    key: name
+    fields:
+      name: { type: text, required: true }
+  path:
+    key: id
+    titleField: at
+    fields:
+      id: { type: text, required: true }
+      at: { type: text }
+      project: { type: ref, to: project }
+  entry:
+    key: id
+    fields:
+      id: { type: text, required: true }
+      project: { type: ref, to: project }
+      path: { type: ref, to: path, match: project, control: { select: { sort: -at } } }
+`,
+      })
+      .expect(201)).body as AppDetailView).appId;
+    await saveItems(db.client, paths, "path", [
+      { key: "p1", value: { id: "p1", at: "docs", project: "storm" } },
+      { key: "p2", value: { id: "p2", at: "apps", project: "storm" } },
+      { key: "p3", value: { id: "p3", at: "src", project: "other" } },
+    ]);
+    const matching = async (match: string) => (await agent.get(`/api/apps/${paths}/choices/entry/path${match}`).expect(200)).body as unknown;
+    expect(await matching("?match=storm")).toEqual([
+      { value: "p1", label: "docs" },
+      { value: "p2", label: "apps" },
+    ]);
+    expect(await matching("")).toEqual([]);
+  });
+
   it("an entity's page: its fields as the view says, its history by its key", async () => {
     const view = (await agent.get(`/api/apps/${appId}/pages/bill/e1`).expect(200)).body as AppEntityView;
     expect(view).toMatchObject({ app: "Bills", type: "bill", list: { label: "My bills", title: "payee" }, row: { key: "e1" } });
-    expect(view.page.sections[0]?.fields.map((f) => f.field)).toEqual(["id", "payee", "amount", "currency", "due", "status", "paid", "labels"]);
+    expect(view.page.sections[0]?.fields.map((f) => f.field)).toEqual(["id", "payee", "amount", "currency", "due", "status", "paid", "labels", "biller", "follows"]);
     expect(view.history?.map((p) => p.value)).toEqual([110, 120.5]);
     await agent.get(`/api/apps/${appId}/pages/bill/nope`).expect(404);
   });

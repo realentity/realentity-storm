@@ -8,6 +8,7 @@ import {
   PinAppRequestSchema,
   type AppEntityView,
   type AppListQueryParsed,
+  type AppUseChoiceView,
   type AppListView,
   type AppMenuItem,
   type AppPreviewRequest,
@@ -79,6 +80,18 @@ export class AppPagesController {
     @Query(new ZodBodyPipe(AppListQuerySchema)) query: AppListQueryParsed,
   ): Promise<AppListView> {
     return this.pages.list(user.userId, appId, type, query);
+  }
+
+  /** M76-T3: a select's choices on a form (`match`: the form's value of the field it matches). */
+  @Get(":appId/choices/:type/:field")
+  choices(
+    @CurrentUser() user: AuthenticatedUser,
+    @Param("appId", ParseUUIDPipe) appId: string,
+    @Param("type") type: string,
+    @Param("field") field: string,
+    @Query("match") match?: string,
+  ): Promise<AppUseChoiceView[]> {
+    return this.pages.fieldChoices(user.userId, appId, type, field, match);
   }
 
   @Get(":appId/pages/:type/:key")

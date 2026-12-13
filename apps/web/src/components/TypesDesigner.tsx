@@ -1,6 +1,9 @@
 import {
   addField,
   addType,
+  controlFaces,
+  controlOf,
+  controlsFor,
   titleSchema,
   ENTITY_FIELD,
   FIELD_KINDS,
@@ -15,6 +18,8 @@ import {
   TYPE_NAME,
   VIEW_ICONS,
   type AppIssue,
+  type EntityField,
+  type FieldControl,
   type ViewIcon,
 } from "@realentity/storm-shared";
 import { IconPlus, IconTrash } from "@tabler/icons-react";
@@ -99,6 +104,7 @@ export function TypesDesigner({
           saved={saved}
           marked={marked}
           typeNames={app.types.map(([t, def]) => [t, looseTypeTitle(t, def)] as const)}
+          fieldsOf={(t) => app.types.find(([n]) => n === t)?.[1].fields.map(([f]) => f) ?? []}
           uses={app.uses}
         />
       ))}
@@ -151,12 +157,15 @@ function TypeTable({
   saved,
   marked,
   typeNames,
+  fieldsOf,
   uses,
 }: Readonly<{
   name: string;
   type: LooseType;
   /** M55: the App's types, a ref's to pick from: acronym and title. */
   typeNames: (readonly [string, string])[];
+  /** M76-T5: a type's fields, a select's to show or hold. */
+  fieldsOf: (type: string) => string[];
   /** M66: another App's types it reads: a ref may point at one. */
   uses: string[];
   issues: AppIssue[];
@@ -304,6 +313,9 @@ function TypeTable({
               <th>
                 Mine <Help text={HELP.fieldMine} />
               </th>
+              <th>
+                Control <Help text={HELP.fieldControl} />
+              </th>
               <th />
               <th />
             </tr>
@@ -398,6 +410,16 @@ function TypeTable({
                     />
                   </td>
                   <td>
+                    <ControlPicker
+                      label={`${name}.${field}`}
+                      def={def}
+                      editable={editable}
+                      typeNames={typeNames}
+                      fieldsOf={fieldsOf}
+                      set={(control) => onEdit((s) => setField(s, name, field, { control }))}
+                    />
+                  </td>
+                  <td>
                     {def.type === "enum" && (
                       <CommitInput
                         value={Array.isArray(def.values) ? def.values.map(String).join(", ") : ""}
@@ -454,6 +476,29 @@ function TypeTable({
                         <option value="text">text (tags)</option>
                         <option value="ref">entities (refs)</option>
                       </select>
+                    )}
+                    {def.type === "list" && def.of === "text" && (
+                      <div className="mt-1">
+                        <CommitInput
+                          value={Array.isArray(def.values) ? def.values.map(String).join(", ") : ""}
+                          className="form-control form-control-sm"
+                          placeholder="any values"
+                          onCommit={(v) =>
+                            onEdit((s) =>
+                              setField(s, name, field, {
+                                values: v
+                                  .split(",")
+                                  .map((x) => x.trim())
+                                  .filter(Boolean),
+                              }),
+                            )
+                          }
+                          disabled={!editable}
+                          ariaLabel={`${name}.${field}'s values`}
+                          help={HELP.fieldListValues}
+                          testId="field-list-values"
+                        />
+                      </div>
                     )}
                     {def.type === "list" && def.of === "text" && (
                       <div className="d-flex gap-3 mt-1">
@@ -612,6 +657,122 @@ function TypeTable({
 }
 
 /** The App's name, icon and description, above the tabs; each labelled, with what it is for (M38-T3). */
+/**
+ * M76-T5: a field's control: its kind's default or one of the controls its kind has, with how it is then read,
+ * entered and filtered. A select's choices: a ref's type's data items (a text field's: of the type picked, holding
+ * one of its fields), each shown by its title or the field picked; its `where` and `sort` are written in the YAML.
+ */
+function ControlPicker({
+  label,
+  def,
+  editable,
+  typeNames,
+  fieldsOf,
+  set,
+}: Readonly<{
+  label: string;
+  def: Record<string, unknown>;
+  editable: boolean;
+  typeNames: (readonly [string, string])[];
+  fieldsOf: (type: string) => string[];
+  set: (control: FieldControl | null) => void;
+}>) {
+  const field = def as unknown as EntityField;
+  const options = controlsFor(field);
+  if (options.length === 0) return <span className="text-secondary small">—</span>;
+  const current = controlOf(field);
+  const select = typeof def.control === "object" && def.control !== null ? ((def.control as { select?: Record<string, unknown> }).select ?? {}) : null;
+  const onText = def.type === "text";
+  const from = onText ? text(select?.from) : text(def.to);
+  const setSelect = (patch: Record<string, unknown>) => {
+    const next = Object.fromEntries(Object.entries({ ...select, ...patch }).filter(([, v]) => v !== undefined && v !== ""));
+    set({ select: next } as FieldControl);
+  };
+  const pick = (value: string) => {
+    if (value === "") return set(null);
+    if (value === "select") return set({ select: onText ? { from: typeNames[0]?.[0] } : {} } as FieldControl);
+    set(value as FieldControl);
+  };
+  const faces = controlFaces(field);
+  const fields = from ? fieldsOf(from) : [];
+  return (
+    <div className="d-flex flex-column gap-1" style={{ minWidth: "11rem" }}>
+      <select
+        className="form-select form-select-sm"
+        value={current ?? ""}
+        disabled={!editable}
+        onChange={(e) => pick(e.target.value)}
+        aria-label={`${label}'s control`}
+        title={HELP.fieldControl}
+        data-testid="field-control"
+      >
+        <option value="">its default</option>
+        {options.map((c) => (
+          <option key={c} value={c} disabled={c === "select" && onText && typeNames.length === 0}>
+            {c}
+          </option>
+        ))}
+      </select>
+      {select && onText && (
+        <select
+          className="form-select form-select-sm"
+          value={from}
+          disabled={!editable}
+          onChange={(e) => setSelect({ from: e.target.value, value: undefined, display: undefined, where: undefined, sort: undefined })}
+          aria-label={`${label}'s choices from`}
+          title={HELP.fieldControlFrom}
+          data-testid="field-control-from"
+        >
+          {typeNames.map(([t, title]) => (
+            <option key={t} value={t}>
+              of a {title}
+            </option>
+          ))}
+        </select>
+      )}
+      {select && onText && (
+        <select
+          className="form-select form-select-sm"
+          value={text(select.value)}
+          disabled={!editable}
+          onChange={(e) => setSelect({ value: e.target.value })}
+          aria-label={`${label}'s choice holds`}
+          title={HELP.fieldControlValue}
+          data-testid="field-control-value"
+        >
+          <option value="">holding its key</option>
+          {fields.map((f) => (
+            <option key={f} value={f}>
+              holding its {f}
+            </option>
+          ))}
+        </select>
+      )}
+      {select && (
+        <select
+          className="form-select form-select-sm"
+          value={text(select.display)}
+          disabled={!editable}
+          onChange={(e) => setSelect({ display: e.target.value })}
+          aria-label={`${label}'s choice shows`}
+          title={HELP.fieldControlDisplay}
+          data-testid="field-control-display"
+        >
+          <option value="">shown by its title</option>
+          {fields.map((f) => (
+            <option key={f} value={f}>
+              shown by its {f}
+            </option>
+          ))}
+        </select>
+      )}
+      <span className="text-secondary small" data-testid="field-control-faces">
+        read as {faces.read} · entered with {faces.enter} · filtered by {faces.filter}
+      </span>
+    </div>
+  );
+}
+
 export function AppProperties({
   app,
   icon,

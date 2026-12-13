@@ -80,7 +80,7 @@ describe("Apps (M30)", () => {
           'types.job.key: "missing" is not one of the fields',
           'types.job.titleField: "nope" is not one of the fields',
           "types.job.fields.status.values: an enum needs its values",
-          "types.job.fields.kind.values: only an enum has values",
+          "types.job.fields.kind.values: only an enum or a list of text has values",
           'types.job.fields.salary.currency: "posted" is not a text field of this type',
           'types.job.fields.company: "company" can\'t be a field and hold fields too',
           "types.flag.key: a key is text, a url, an email or a number, not yesno",

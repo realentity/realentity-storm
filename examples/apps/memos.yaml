@@ -18,20 +18,15 @@ types:
       title: { type: text, required: true }
       text: { type: longtext }
       photo: { type: image }
-      # M65: tags, typed one per line on the form or as #words on Telegram; matched without case.
-      tags: { type: list, of: text }
+      # M65: tags, as #words on Telegram; matched without case. M76: chips everywhere: shown, typed and filtered.
+      tags: { type: list, of: text, control: chips }
 pages:
   - list: memo
     menu: { label: Memos, icon: bookmark }
     add: true
-    columns: [photo, title, { field: tags, control: chips }, "@firstSeen"]
-    # The tags in use with their counts, and the days memos were kept on, for the calendar beside the list.
-    sources:
-      tags: { from: memo, distinct: tags }
-      days: { from: memo, distinct: "@firstSeen", by: day }
-    controls:
-      - { control: chips, source: tags, filters: tags, multiple: true }
-      - { control: calendar, source: days, filters: "@firstSeen" }
+    columns: [photo, title, tags, "@firstSeen"]
+    # The tags in use with their counts, and a calendar of the days memos were kept on, beside the list.
+    filters: [tags, { "@firstSeen": calendar }]
     search: [title, text, tags]
     sort: -@firstSeen
   - view: memo

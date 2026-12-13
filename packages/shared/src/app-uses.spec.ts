@@ -90,45 +90,40 @@ types:
     expect(issues(app(undefined, expense({ to: "invoice" })))).toEqual(['types.expense.fields.bill.to: there is no type "invoice" (types: expense)']);
   });
 
-  it("a page's source reads a use by the fields it declares only; a related list doesn't group by a ref to one", () => {
-    const withSources = (sources: Record<string, unknown>, extra: unknown[] = []) =>
+  it("M76: a field's select reads a use by the fields it declares only; a related list doesn't group by a ref to one", () => {
+    const withSelect = (fields: Record<string, unknown>, extra: unknown[] = []) =>
       AppDefinitionSchema.safeParse({
         title: "Report",
-        types: { expense: { key: "id", fields: { id: { type: "text" }, bill: { type: "ref", to: "bill" } } }, note: { key: "id", fields: { id: { type: "text" }, expense: { type: "ref", to: "expense" }, bill: { type: "ref", to: "bill" } } } },
+        types: {
+          expense: { key: "id", fields: { id: { type: "text" }, bill: { type: "ref", to: "bill" }, ...fields } },
+          note: { key: "id", fields: { id: { type: "text" }, expense: { type: "ref", to: "expense" }, bill: { type: "ref", to: "bill" } } },
+        },
         uses: { bill: { from: { app: "bills", type: "bill" }, fields: ["bill_key", "issuer", "due_date"] } },
-        pages: [{ list: "expense", sources }, ...extra],
+        pages: [{ list: "expense" }, ...extra],
       });
+    const select = (s: unknown) => ({ control: { select: s } });
     expect(
       issues(
-        withSources({
-          bills: { from: "bill", where: [{ field: "due_date", op: "gte", value: "2026-11-01" }], sort: "-due_date", id: "bill_key", display: "issuer" },
-          issuers: { from: "bill", distinct: "issuer" },
-          days: { from: "bill", distinct: "due_date", by: "day" },
-          newest: { from: "bill", sort: "-@firstSeen" },
+        withSelect({
+          bill: { type: "ref", to: "bill", ...select({ where: [{ field: "due_date", op: "gte", value: "2026-11-01" }], sort: "-due_date", display: "issuer" }) },
+          issuer: { type: "text", ...select({ from: "bill", value: "issuer", display: "issuer" }) },
+          newest: { type: "text", ...select({ from: "bill", sort: "-@firstSeen" }) },
         }),
       ),
     ).toEqual([]);
-    expect(
-      issues(
-        withSources({
-          a: { from: "bill", distinct: "amount" },
-          b: { from: "bill", where: [{ field: "account", op: "eq", value: "x" }], sort: "vat", id: "ref", display: "note" },
-        }),
-      ),
-    ).toEqual([
-      'pages.0.sources.a.distinct: bill is read only by the fields it declares: "amount" isn\'t one (bill_key, issuer, due_date)',
-      'pages.0.sources.b.where.0.field: bill is read only by the fields it declares: "account" isn\'t one (bill_key, issuer, due_date)',
-      'pages.0.sources.b.sort: bill is read only by the fields it declares: "vat" isn\'t one (bill_key, issuer, due_date)',
-      'pages.0.sources.b.id: bill is read only by the fields it declares: "ref" isn\'t one (bill_key, issuer, due_date)',
-      'pages.0.sources.b.display: bill is read only by the fields it declares: "note" isn\'t one (bill_key, issuer, due_date)',
+    expect(issues(withSelect({ issuer: { type: "text", ...select({ from: "bill", where: [{ field: "account", op: "eq", value: "x" }], sort: "vat", value: "ref", display: "note" }) } }))).toEqual([
+      'types.expense.fields.issuer.control.select.where.0.field: bill is read only by the fields it declares: "account" isn\'t one (bill_key, issuer, due_date)',
+      'types.expense.fields.issuer.control.select.sort: bill is read only by the fields it declares: "vat" isn\'t one (bill_key, issuer, due_date)',
+      'types.expense.fields.issuer.control.select.value: bill is read only by the fields it declares: "ref" isn\'t one (bill_key, issuer, due_date)',
+      'types.expense.fields.issuer.control.select.display: bill is read only by the fields it declares: "note" isn\'t one (bill_key, issuer, due_date)',
     ]);
-    expect(issues(withSources({}, [{ view: "expense", related: [{ type: "note", by: "expense", group: "bill" }] }]))).toEqual([
+    expect(issues(withSelect({}, [{ view: "expense", related: [{ type: "note", by: "expense", group: "bill" }] }]))).toEqual([
       "pages.1.related.0.group: bill points at another App's type (bill): a related list groups by a ref to this App's own types",
     ]);
   });
 
-  it("identified: a use a ref points at, or a page lists without its id and label, needs the chosen type's key and title", () => {
-    const definition = (types: Record<string, unknown>, sources: Record<string, unknown> = {}) =>
+  it("identified: a use a ref points at, or a text field's select of it that doesn't say what it holds and shows, needs the chosen type's key and title", () => {
+    const definition = (types: Record<string, unknown>) =>
       AppDefinitionSchema.parse({
         title: "Report",
         types,
@@ -136,17 +131,17 @@ types:
           bill: { from: { app: "bills", type: "bill" }, fields: ["issuer"] },
           payment: { from: { app: "bills", type: "payment" }, fields: ["issuer"] },
         },
-        pages: [{ list: Object.keys(types)[0], sources }],
+        pages: [{ list: Object.keys(types)[0] }],
       });
     const plain = { expense: { key: "id", fields: { id: { type: "text" } } } };
+    const withText = (select: unknown) => ({ expense: { key: "id", fields: { id: { type: "text" }, pick: { type: "text", control: { select } } } } });
     expect(identifiedUses(definition(plain))).toEqual(new Set());
-    // No uses, a view page, a list without sources: none.
+    // No uses, a view page, a list without selects: none.
     expect(identifiedUses(AppDefinitionSchema.parse({ title: "Plain", types: plain, pages: [{ view: "expense" }, { list: "expense" }] }))).toEqual(new Set());
     expect(identifiedUses(definition({ expense: { key: "id", fields: { id: { type: "text" }, bill: { type: "ref", to: "bill" } } } }))).toEqual(new Set(["bill"]));
-    expect(identifiedUses(definition(plain, { a: { from: "bill" }, b: { from: "payment", id: "issuer", display: "issuer" }, c: { from: "payment", distinct: "issuer" } }))).toEqual(
-      new Set(["bill"]),
-    );
-    expect(identifiedUses(definition(plain, { a: { from: "payment", id: "issuer" } }))).toEqual(new Set(["payment"]));
+    expect(identifiedUses(definition(withText({ from: "payment", value: "issuer", display: "issuer" })))).toEqual(new Set());
+    expect(identifiedUses(definition(withText({ from: "payment", value: "issuer" })))).toEqual(new Set(["payment"]));
+    expect(identifiedUses(definition(withText({ from: "bill" })))).toEqual(new Set(["bill"]));
 
     // The key and title field among the fields; a type without a title field shows its key.
     const titled = { ...BILL, titleField: "issuer" };

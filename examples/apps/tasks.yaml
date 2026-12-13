@@ -25,23 +25,18 @@ types:
       id: { type: text, auto: true }
       title: { type: text, required: true }
       notes: { type: longtext }
-      due: { type: date }
-      # M65: a task's tags (still "Tag"), one per line on the form or as #words on Telegram; a tag from before, one
-      # value, reads as a one-item list.
-      tag: { type: list, of: text }
+      # M76: filtered on a calendar of the days tasks are due on.
+      due: { type: date, control: calendar }
+      # M65: a task's tags (still "Tag"), as #words on Telegram; a tag from before, one value, reads as a one-item list.
+      # M76: chips everywhere: shown, typed and filtered.
+      tag: { type: list, of: text, control: chips }
 pages:
   - list: task
     menu: { label: Tasks, icon: list }
     add: true
-    columns: [title, { field: due, due: { days: 1, unless: { state: done } } }, { field: tag, control: chips }, state]
-    filters: [state]
-    # The tags in use, and the days tasks are due on, for the calendar beside the list.
-    sources:
-      tags: { from: task, distinct: tag }
-      dueDays: { from: task, distinct: due, by: day }
-    controls:
-      - { control: chips, source: tags, filters: tag, multiple: true }
-      - { control: calendar, source: dueDays, filters: due }
+    columns: [title, { field: due, due: { days: 1, unless: { state: done } } }, tag, state]
+    # The state, the tags in use with their counts, and a calendar of the days tasks are due on.
+    filters: [state, tag, due]
     # A task under each of its tags; one without under "No tag".
     group: { by: tag }
     search: [title, notes, tag]

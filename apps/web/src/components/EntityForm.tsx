@@ -47,6 +47,7 @@ export function EntityForm({
   reset,
   upload,
   appId,
+  type,
   fixed = {},
 }: Readonly<{
   fields: FormField[];
@@ -62,6 +63,8 @@ export function EntityForm({
   upload?: (field: string, file: File) => Promise<FileRef | null | undefined>;
   /** M55: the App, for a ref field's choices (its type's entities). */
   appId?: string;
+  /** M76-T3: the type the form saves, for a select's choices (its source's data items). */
+  type?: string;
   /** M55: fields set already and kept (Add on a project's page: its project). */
   fixed?: Record<string, string>;
 }>) {
@@ -128,18 +131,20 @@ export function EntityForm({
             </label>
             {f.kind === "credential" ? (
               <CredentialSelect field={f} value={value} onChange={(v) => set(f.field, v)} />
-            ) : f.ref && f.kind === "list" ? (
+            ) : (f.ref || f.control === "select") && f.kind === "list" ? (
               <RefList
                 field={f}
                 appId={appId}
+                type={type}
                 value={value}
                 matching={f.match ? draft[f.match] : undefined}
                 onChange={(v) => set(f.field, v)}
               />
-            ) : f.ref ? (
+            ) : f.ref || f.control === "select" ? (
               <RefSelect
                 field={f}
                 appId={appId}
+                type={type}
                 value={value}
                 fixed={f.field in fixed}
                 matching={f.match ? draft[f.match] : undefined}
@@ -158,6 +163,26 @@ export function EntityForm({
               />
             ) : f.kind === "file" || f.kind === "image" ? (
               <FileInput field={f} file={files[value]} busy={uploading === f.field} pick={(file) => void pick(f.field, file)} clear={() => set(f.field, "")} />
+            ) : f.kind === "list" && f.values ? (
+              <ValuesInput field={f} value={value} disabled={f.field in fixed} onChange={(v) => set(f.field, v)} />
+            ) : f.kind === "list" && f.control === "chips" ? (
+              <ChipsInput field={f} value={value} onChange={(v) => set(f.field, v)} />
+            ) : f.kind === "enum" && f.control === "buttons" ? (
+              <ButtonsInput field={f} value={value} disabled={f.field in fixed} onChange={(v) => set(f.field, v)} />
+            ) : f.kind === "yesno" && f.control === "switch" ? (
+              <label className="form-check form-switch" data-testid={`switch-${f.field}`}>
+                <input
+                  id={id}
+                  name={f.field}
+                  className="form-check-input"
+                  type="checkbox"
+                  role="switch"
+                  checked={value === "true"}
+                  disabled={f.field in fixed}
+                  onChange={(e) => set(f.field, e.target.checked ? "true" : "false")}
+                />
+                <span className="form-check-label">{value === "true" ? "Yes" : "No"}</span>
+              </label>
             ) : f.kind === "longtext" || f.kind === "list" ? (
               <textarea
                 className="form-control"
@@ -230,29 +255,34 @@ export function EntityForm({
  * M55: a ref's choices: its type's entities, by title (the key is what is saved), sorted. M56: with `match`, only the
  * ones whose field of that name is `matching` (none until it is set).
  */
-function useChoices(field: FormField, appId: string | undefined, matching: string | undefined) {
+function useChoices(field: FormField, appId: string | undefined, type: string | undefined, matching: string | undefined) {
   const waiting = field.match !== undefined && !matching;
+  // M76-T3: a select's choices are its source's, from the api (narrowed, in its order).
+  const selected = field.control === "select" && type !== undefined;
   const choices = useLoad(
     () =>
-      appId && field.ref && !waiting
+      appId && selected && !waiting
+        ? api.apps.fieldChoices(appId, type, field.field, field.match ? matching : undefined)
+        : appId && field.ref && !waiting
         ? field.use
           ? api.apps.useChoices(appId, field.ref)
           : api.apps
               .page(appId, field.ref, { limit: 200, filter: field.match ? JSON.stringify({ [field.match]: matching }) : undefined })
               .then((page) => page.rows.map((r) => ({ value: r.key, label: asText(fieldOf(r, page.page.title) ?? r.key) })))
         : Promise.resolve(null),
-    [appId, field.ref, field.use, field.match, matching],
+    [appId, type, selected, field.field, field.ref, field.use, field.match, matching],
   );
   // M66: through a use, the chosen App's entities (none until it is chosen).
-  const options = [...(choices.data ?? [])].sort((a, b) => a.label.localeCompare(b.label));
-  const empty = choices.loading ? "…" : waiting ? `Choose its ${field.match} first` : `No ${field.ref} yet`;
+  const options = selected ? [...(choices.data ?? [])] : [...(choices.data ?? [])].sort((a, b) => a.label.localeCompare(b.label));
+  const empty = choices.loading ? "…" : waiting ? `Choose its ${field.match} first` : field.ref ? `No ${field.ref} yet` : "Nothing to choose yet";
   return { options, empty, waiting };
 }
 
-/** M55: a ref field: one of its type's entities. */
+/** M55: a ref field: one of its type's entities. M76-T3: a select's (a text field's too): one of its source's. */
 function RefSelect({
   field,
   appId,
+  type,
   value,
   fixed,
   matching,
@@ -260,12 +290,13 @@ function RefSelect({
 }: Readonly<{
   field: FormField;
   appId: string | undefined;
+  type: string | undefined;
   value: string;
   fixed: boolean;
   matching: string | undefined;
   onChange: (value: string) => void;
 }>) {
-  const { options, empty, waiting } = useChoices(field, appId, matching);
+  const { options, empty, waiting } = useChoices(field, appId, type, matching);
   // One saved before its entity went: still shown, as its key.
   if (value && !options.some((o) => o.value === value)) options.unshift({ value, label: value });
   return (
@@ -357,17 +388,19 @@ function CredentialSelect({ field, value, onChange }: Readonly<{ field: FormFiel
 function RefList({
   field,
   appId,
+  type,
   value,
   matching,
   onChange,
 }: Readonly<{
   field: FormField;
   appId: string | undefined;
+  type: string | undefined;
   value: string;
   matching: string | undefined;
   onChange: (value: string) => void;
 }>) {
-  const { options, empty, waiting } = useChoices(field, appId, matching);
+  const { options, empty, waiting } = useChoices(field, appId, type, matching);
   const picked = value.split("\n").filter(Boolean);
   const label = (key: string) => options.find((o) => o.value === key)?.label ?? key;
   const put = (keys: string[]) => onChange(keys.join("\n"));
@@ -432,6 +465,133 @@ function RefList({
           </option>
         ))}
       </select>
+    </div>
+  );
+}
+
+/** A list's draft: its values, a line each (as a list is sent). */
+const linesOf = (value: string) => value.split("\n").filter((v) => v.trim() !== "");
+
+/**
+ * M76-T3: an enum with `control: buttons`: a row of buttons, the chosen one pressed; pressing it again clears it (unless
+ * the field is required).
+ */
+function ButtonsInput({
+  field,
+  value,
+  disabled,
+  onChange,
+}: Readonly<{ field: FormField; value: string; disabled: boolean; onChange: (value: string) => void }>) {
+  return (
+    <div id={`field-${field.field}`} className="btn-group flex-wrap" role="group" aria-label={field.label} data-testid={`buttons-${field.field}`}>
+      {(field.values ?? []).map((v) => (
+        <button
+          key={v}
+          type="button"
+          className={`btn ${v === value ? "btn-primary" : "btn-outline-secondary"}`}
+          aria-pressed={v === value}
+          disabled={disabled}
+          onClick={() => onChange(v === value && !field.required ? "" : v)}
+        >
+          {v}
+        </button>
+      ))}
+    </div>
+  );
+}
+
+/**
+ * M76-T3: a list of text with `values`: chosen, not typed. A checkbox per value by default, a toggle button each with
+ * `control: buttons`. The draft keeps them in the values' order.
+ */
+function ValuesInput({
+  field,
+  value,
+  disabled,
+  onChange,
+}: Readonly<{ field: FormField; value: string; disabled: boolean; onChange: (value: string) => void }>) {
+  const values = field.values ?? [];
+  const picked = new Set(linesOf(value));
+  const toggle = (v: string) => onChange(values.filter((x) => (x === v ? !picked.has(x) : picked.has(x))).join("\n"));
+  if (field.control === "buttons")
+    return (
+      <div id={`field-${field.field}`} className="d-flex flex-wrap gap-1" role="group" aria-label={field.label} data-testid={`toggles-${field.field}`}>
+        {values.map((v) => (
+          <button
+            key={v}
+            type="button"
+            className={`btn btn-sm ${picked.has(v) ? "btn-primary" : "btn-outline-secondary"}`}
+            aria-pressed={picked.has(v)}
+            disabled={disabled}
+            onClick={() => toggle(v)}
+          >
+            {v}
+          </button>
+        ))}
+      </div>
+    );
+  return (
+    <div id={`field-${field.field}`} role="group" aria-label={field.label} data-testid={`checks-${field.field}`}>
+      {values.map((v) => (
+        <label key={v} className="form-check form-check-inline">
+          <input className="form-check-input" type="checkbox" checked={picked.has(v)} disabled={disabled} onChange={() => toggle(v)} />
+          <span className="form-check-label">{v}</span>
+        </label>
+      ))}
+    </div>
+  );
+}
+
+/**
+ * M76-T3: a list of text with `control: chips`: its values as chips, each removed with ×; a value typed and Enter (or a
+ * comma) adds it, once. What is typed and not yet added is added when the form is saved.
+ */
+function ChipsInput({ field, value, onChange }: Readonly<{ field: FormField; value: string; onChange: (value: string) => void }>) {
+  const [typed, setTyped] = useState("");
+  const picked = linesOf(value);
+  // Each typed value once, after the ones there.
+  const add = (...texts: string[]) => {
+    const next = [...picked];
+    for (const v of texts.map((t) => t.trim())) if (v && !next.includes(v)) next.push(v);
+    if (next.length > picked.length) onChange(next.join("\n"));
+  };
+  return (
+    <div className="form-control d-flex flex-wrap align-items-center gap-1" data-testid={`chips-${field.field}`}>
+      {picked.map((v) => (
+        <span key={v} className="badge bg-azure-lt d-inline-flex align-items-center gap-1" data-testid="chip">
+          {v}
+          <button
+            type="button"
+            className="btn-close"
+            style={{ fontSize: "0.5rem" }}
+            aria-label={`Remove ${v}`}
+            onClick={() => onChange(picked.filter((p) => p !== v).join("\n"))}
+          />
+        </span>
+      ))}
+      <input
+        id={`field-${field.field}`}
+        className="border-0 flex-fill"
+        style={{ outline: "none", minWidth: "8rem" }}
+        value={typed}
+        placeholder={picked.length ? "" : "Type one, then Enter"}
+        onChange={(e) => {
+          const parts = e.target.value.split(",");
+          if (parts.length > 1) add(...parts.slice(0, -1));
+          setTyped(parts.at(-1)!);
+        }}
+        onKeyDown={(e) => {
+          if (e.key === "Enter") {
+            e.preventDefault();
+            add(typed);
+            setTyped("");
+          } else if (e.key === "Backspace" && typed === "" && picked.length > 0) onChange(picked.slice(0, -1).join("\n"));
+        }}
+        onBlur={() => {
+          add(typed);
+          setTyped("");
+        }}
+      />
     </div>
   );
 }

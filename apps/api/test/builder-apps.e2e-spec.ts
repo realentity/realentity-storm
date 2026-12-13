@@ -59,6 +59,10 @@ describe("the builder and Apps", () => {
     agent = await api.signedIn();
     db = createPrismaConnection();
     userId = (await db.client.user.findUniqueOrThrow({ where: { email: TestEnvironment.ADMIN_EMAIL } })).userId;
+    // What an earlier suite left: its tests begin with no App of the user's.
+    await db.client.run.deleteMany();
+    await db.client.pipeline.deleteMany();
+    await db.client.app.deleteMany();
   });
 
   afterEach(async () => {

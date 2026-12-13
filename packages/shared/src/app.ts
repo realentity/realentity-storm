@@ -127,6 +127,96 @@ const Conditions = z.record(
 /** M56: kinds a field's `when` looks at: the form shows the field while they have its values. */
 const WHEN_KINDS: readonly FieldKind[] = ["enum", "yesno"];
 
+/**
+ * M76: Storm's controls a field may say, besides its kind's default (never written): how it is read, entered and
+ * filtered, all three, wherever it is shown. By acronym; `select` takes its source inline (below).
+ */
+export const FIELD_CONTROLS = ["buttons", "switch", "chips", "calendar", "select"] as const;
+export type FieldControlName = (typeof FIELD_CONTROLS)[number];
+
+/**
+ * M76: a select whose choices are another data type's data items (a query of the App's data, as a page's source was in
+ * M65): on a ref, the data items it may point at (`from` its `to`); on a text field, a value of one (`value`).
+ */
+export const SelectSourceSchema = z
+  .object({
+    from: z.string().regex(TYPE_NAME, TYPE_NAME_HINT).optional().describe("the type its choices are data items of; a ref's is its `to`"),
+    where: z
+      .array(z.object({ field: z.string().regex(ENTITY_FIELD, ENTITY_FIELD_HINT), op: z.enum(CONDITION_OPS), value: z.unknown() }).strict())
+      .max(10)
+      .optional()
+      .describe("which of them, as data.read's"),
+    sort: z
+      .string()
+      .regex(/^-?(@firstSeen|@lastSeen|[A-Za-z_][\w.-]*)$/, '"field" or "-field", e.g. name')
+      .optional(),
+    display: z.string().regex(ENTITY_FIELD, ENTITY_FIELD_HINT).optional().describe("the field each is shown by; default its title"),
+    value: z.string().regex(ENTITY_FIELD, ENTITY_FIELD_HINT).optional().describe("a text field: the field of the chosen one it holds; default its key"),
+    limit: z.number().int().min(1).max(500).default(200),
+  })
+  .strict();
+export type SelectSource = z.output<typeof SelectSourceSchema>;
+
+const FieldControlSchema = z.union([
+  z.enum(["buttons", "switch", "chips", "calendar"]),
+  z.object({ select: SelectSourceSchema }).strict().describe("a select of another type's data items"),
+]);
+export type FieldControl = z.output<typeof FieldControlSchema>;
+
+/** M76: a field's control by its acronym; null: its kind's default. */
+export function controlOf(field: Pick<EntityField, "control">): FieldControlName | null {
+  if (field.control === undefined) return null;
+  return typeof field.control === "string" ? field.control : "select";
+}
+
+/** M76: the controls a field may say (its kind's default is never written). */
+export function controlsFor(field: Pick<EntityField, "type" | "of" | "values" | "encrypted">): readonly FieldControlName[] {
+  if (field.encrypted) return [];
+  if (field.type === "enum") return ["buttons"];
+  if (field.type === "yesno") return ["switch"];
+  if (field.type === "date" || field.type === "datetime") return ["calendar"];
+  if (field.type === "ref" || (field.type === "list" && field.of === "ref") || field.type === "text") return ["select"];
+  if (field.type === "list") return field.values ? ["buttons"] : ["chips"];
+  return [];
+}
+
+/**
+ * M76-T5: how a field is read, entered and filtered with its control (or its kind's default), in a few words: the
+ * designer's one-line preview of a control.
+ */
+export function controlFaces(field: Pick<EntityField, "type" | "of" | "values" | "encrypted" | "control">): { read: string; enter: string; filter: string } {
+  const control = controlOf(field);
+  const faces = (read: string, enter: string, filter: string) => ({ read, enter, filter });
+  switch (field.type) {
+    case "enum":
+      return control === "buttons" ? faces("a badge", "a row of buttons", "buttons") : faces("a badge", "a select", "a dropdown");
+    case "yesno":
+      return control === "switch" ? faces("yes / no", "a switch", "buttons") : faces("yes / no", "a select", "a dropdown");
+    case "date":
+    case "datetime":
+      return control === "calendar" ? faces("the date", "a date input", "a month calendar") : faces("the date", "a date input", "a date input");
+    case "ref":
+      return control === "select" ? faces("its title", "a select of its source", "a dropdown of its source") : faces("its title", "a select", "a dropdown");
+    case "list":
+      if (field.of === "ref")
+        return control === "select" ? faces("their titles", "picks of its source", "a dropdown of its source") : faces("their titles", "picks", "a dropdown");
+      if (field.values) return control === "buttons" ? faces("chips", "a toggle button each", "chips") : faces("chips", "a checkbox each", "chips");
+      return control === "chips" ? faces("chips", "a tag input", "chips") : faces("comma-separated", "one per line", "a dropdown");
+    case "text":
+      if (control === "select") return faces("the text", "a select of its source", "a dropdown of its source");
+      return faces("the text", "a text input", "not filtered");
+    default:
+      return faces("as its kind", "as its kind", "not filtered");
+  }
+}
+
+/** M76: a select's source as a query: on a ref, of its `to`; else its `from`. */
+export function selectSourceOf(field: Pick<EntityField, "control" | "to">): SelectSource | null {
+  if (field.control === undefined || typeof field.control === "string") return null;
+  const source = field.control.select;
+  return { ...source, ...(source.from === undefined && field.to ? { from: field.to } : {}) };
+}
+
 export const EntityFieldSchema = z
   .object({
     // M46 (file, image), M55 (ref), M56 (list of ref), M57 (credential), M65 (list of text)
@@ -141,7 +231,12 @@ export const EntityFieldSchema = z
     required: z.boolean().default(false),
     // M32's forms
     mine: z.boolean().default(false).describe("the user's to set, on the form; a pipeline never writes it"),
-    values: z.array(z.string().trim().min(1).max(60)).min(1).max(50).optional().describe("enum: the values it may take"),
+    values: z
+      .array(z.string().trim().min(1).max(60))
+      .min(1)
+      .max(50)
+      .optional()
+      .describe("enum: the values it may take; a list of text: the only values its items may be (several picked)"),
     currency: z.string().regex(ENTITY_FIELD, ENTITY_FIELD_HINT).optional().describe("money: the text field holding its currency code"),
     // M55
     to: z.string().regex(TYPE_NAME, TYPE_NAME_HINT).optional().describe("ref, list of ref: the type it points at"),
@@ -185,6 +280,10 @@ export const EntityFieldSchema = z
       .boolean()
       .optional()
       .describe("a secret the App keeps (a token to send elsewhere): never shown, sent only by http.request; text or longtext, naming nothing"),
+    // M76
+    control: FieldControlSchema.optional().describe(
+      "how it is read, entered and filtered everywhere, when not its kind's default: enum buttons; yesno switch; list of text chips (with values: buttons); date calendar; ref or text { select: { from, where, sort, display, value } }",
+    ),
   })
   .strict();
 export type EntityField = z.output<typeof EntityFieldSchema>;
@@ -411,7 +510,18 @@ export const DataTypeSchema = z
       if (isRefField(field) && !field.to) issue([...at, "to"], "a ref says which type it points at: to: project");
       if (!isRefField(field) && field.to) issue([...at, "to"], "only a ref (or a list of: ref) points at a type");
       checkFieldOptions(type.fields, name, field, type.key, (path, message) => issue([...at, ...path], message));
-      if (field.type !== "enum" && field.values) issue([...at, "values"], "only an enum has values");
+      if (field.type !== "enum" && !isTextList(field) && field.values) issue([...at, "values"], "only an enum or a list of text has values");
+      // M76: a control its kind has; a select's source is checked with the App's types (checkFieldControls).
+      const control = controlOf(field);
+      if (control !== null && !controlsFor(field).includes(control)) {
+        const allowed = controlsFor(field);
+        issue(
+          [...at, "control"],
+          allowed.length > 0
+            ? `a ${field.type}${field.values && field.type === "list" ? " with values" : ""} field takes ${allowed.join(" or ")} (or its default, written as nothing), not ${control}`
+            : `a ${field.encrypted ? "encrypted" : field.type} field has only its default control: leave control out`,
+        );
+      }
       if (field.type === "credential") {
         if (!field.for) issue([...at, "for"], "a credential says the host it is for: for: api.github.com");
         if (!type.mine) issue(at, "a credential is only on a type of mine: pipelines never write which one it is");
@@ -531,12 +641,9 @@ export const PageSourceSchema = z.union([
 export type PageSource = z.output<typeof PageSourceSchema>;
 
 /**
- * M65: controls, how a field is drawn, built into Storm (never an App's own React). A column reads a value: as text,
- * or a list's or an enum's as chips. A filter control picks what narrows the list: a dropdown, buttons or chips of
- * values; a date input or a calendar (a month with its days marked) of days.
+ * M65: how a list's filter is drawn, built into Storm (never an App's own React): a dropdown, buttons or chips of
+ * values; a date input or a calendar (a month with its days marked) of days. M76: chosen by its field's control.
  */
-export const READ_CONTROLS = ["text", "chips"] as const;
-export type ReadControl = (typeof READ_CONTROLS)[number];
 export const FILTER_CONTROLS = ["dropdown", "buttons", "chips", "calendar", "date"] as const;
 export type FilterControl = (typeof FILTER_CONTROLS)[number];
 
@@ -546,19 +653,34 @@ export function filterControlsOf(kind: FieldKind | undefined): readonly FilterCo
 }
 
 /**
- * M65: a filter drawn by a control, its choices from one of the page's sources (default: the filter's own values),
- * e.g. { control: buttons, source: tags, filters: tags }; `multiple`: several picked, any of them matching.
+ * M76: a key a page had and has no more (controls are set on the field): written, the App's check refuses it with what
+ * to write instead (`RETIRED_KEYS`). Never in the format the builder reads (described as `RETIRED`).
  */
-const PageControlSchema = z
-  .object({
-    control: z.enum(FILTER_CONTROLS).describe("dropdown, buttons, chips: of values; date, calendar: of a date's days"),
-    filters: PageField,
-    source: z.string().regex(SOURCE_NAME, 'a source of the page, e.g. "tags"').optional().describe("its choices; default the field's own values"),
-    multiple: z.boolean().default(false).describe("several picked, any of them matching"),
-    label: z.string().trim().min(1).max(40).optional(),
-  })
-  .strict();
-export type PageControl = z.output<typeof PageControlSchema>;
+export const RETIRED = "retired";
+const retired = () => z.unknown().optional().describe(RETIRED);
+const RETIRED_KEYS = {
+  column: "set the control on the field, in its type (tags: { type: list, of: text, control: chips })",
+  sources: "a filter's choices come from its field (its values, its days, or its control's select source)",
+  controls: "filter by the field (filters: [tags]) and set its control on the field (control: chips, buttons or calendar)",
+};
+
+/**
+ * M76: a list filters by its fields (`filters: [tags]`), each drawn by its field's control; only `@firstSeen` and
+ * `@lastSeen`, not fields, say theirs here: { "@firstSeen": calendar } (default date).
+ */
+const SeenFilterSchema = z.union([
+  z.object({ "@firstSeen": z.enum(["date", "calendar"]) }).strict(),
+  z.object({ "@lastSeen": z.enum(["date", "calendar"]) }).strict(),
+]);
+const PageFilterEntry = z.union([PageField, SeenFilterSchema]);
+export type PageFilterEntry = z.output<typeof PageFilterEntry>;
+
+/** M76: a filter entry's field, and the control it asks for (only `@firstSeen`, `@lastSeen`). */
+export function filterEntry(entry: PageFilterEntry): { field: string; control?: "date" | "calendar" } {
+  if (typeof entry === "string") return { field: entry };
+  const [field, control] = Object.entries(entry)[0];
+  return { field, control };
+}
 
 /**
  * A type's list page (M31): in the menu under Pages, its columns, filters, search, sort and groups with totals. A
@@ -576,8 +698,8 @@ export const ListPageSchema = z
             .object({
               field: PageField,
               label: z.string().trim().min(1).max(40).optional(),
-              // M65
-              control: z.enum(READ_CONTROLS).optional().describe("text (default), or a list's or an enum's values as chips"),
+              // M65; M76: set on the field
+              control: retired(),
               // M33
               due: z
                 .object({ days: z.number().int().min(0).max(60).default(3), unless: Conditions.optional() })
@@ -592,15 +714,15 @@ export const ListPageSchema = z
       .max(8)
       .optional(),
     // M65: lists and dates
-    filters: z.array(PageField).max(6).optional().describe("fields to filter by: enum, yesno, ref, a list's values (a tag), a date's day or range"),
-    // M65
-    sources: z
-      .record(z.string().regex(SOURCE_NAME, 'a name, e.g. "tags"').describe("name"), PageSourceSchema)
-      .refine((sources) => Object.keys(sources).length <= 6, "6 sources at most")
+    filters: z
+      .array(PageFilterEntry)
+      .max(6)
       .optional()
-      .describe("named queries of the App's data, for the page's controls: { tags: { from: memo, distinct: tags } }"),
-    // M65
-    controls: z.array(PageControlSchema).max(6).optional().describe("filters drawn by a control, besides `filters`"),
+      .describe('fields to filter by (enum, yesno, ref, a list\'s values, a date\'s day or range), each by its control; { "@firstSeen": calendar }'),
+    // M65; M76: a filter's choices come from its field
+    sources: retired(),
+    // M65; M76: set on the field
+    controls: retired(),
     search: z.array(z.string().regex(ENTITY_FIELD, ENTITY_FIELD_HINT)).min(1).max(10).optional().describe("fields the search box looks in; default the text fields"),
     sort: PageSort.optional(),
     group: z
@@ -875,11 +997,12 @@ export function identifiedUses(app: { types: Record<string, DataType>; pages: Ap
   const named = new Set<string>();
   for (const type of Object.values(app.types))
     for (const field of Object.values(type.fields)) if (isRefField(field) && field.to && Object.hasOwn(uses, field.to)) named.add(field.to);
-  for (const page of app.pages) {
-    if (!("list" in page)) continue;
-    for (const source of Object.values(page.sources ?? {}))
-      if (Object.hasOwn(uses, source.from) && !("distinct" in source) && (!source.id || !source.display)) named.add(source.from);
-  }
+  // M76: a select's source of a use (on a text field) that doesn't say what it holds and shows.
+  for (const type of Object.values(app.types))
+    for (const field of Object.values(type.fields)) {
+      const source = isRefField(field) ? null : selectSourceOf(field);
+      if (source?.from && Object.hasOwn(uses, source.from) && (!source.value || !source.display)) named.add(source.from);
+    }
   return named;
 }
 
@@ -940,6 +1063,7 @@ const AppObjectSchema = z
       if (Object.hasOwn(app.types, name)) issue(["uses", name], `"${name}" is a type of this App: give the use another name (e.g. ${app.uses![name].from.app}_${name})`);
     }
     checkPages(app, issue);
+    checkFieldControls(app, issue);
   });
 // M74-T2d: `title:`, as an App is written (`name:` was read as it until then).
 export const AppDefinitionSchema = AppObjectSchema;
@@ -1052,18 +1176,27 @@ function checkPages(
         const missing = Object.entries(type.fields).filter(([name, f]) => f.required && !f.auto && name !== type.stages?.field && !fields.includes(name));
         for (const [name] of missing) issue([...at, "add"], `${typeName}.${name} is required: put it on ${typeName}'s form to add one by hand`);
       }
+      // M76: what a page said of controls is the field's now.
+      if (page.sources !== undefined) issue([...at, "sources"], `no longer a page's: ${RETIRED_KEYS.sources}`);
+      if (page.controls !== undefined) issue([...at, "controls"], `no longer a page's: ${RETIRED_KEYS.controls}`);
       page.columns?.forEach((c, j) => {
         if (typeof c === "string") return shown(c, [...at, "columns", j], "a column");
+        if (c.control !== undefined) issue([...at, "columns", j, "control"], `no longer a page's: ${RETIRED_KEYS.column}`);
         field(c.field, [...at, "columns", j], c.due ? PERIOD_KINDS : undefined, "a due badge is on a date field");
         if (type.fields[c.field]?.encrypted) issue([...at, "columns", j], `${typeName}.${c.field} is encrypted: it can't be a column`);
         for (const name of Object.keys(c.due?.unless ?? {})) field(name, [...at, "columns", j, "due", "unless", name]);
-        const kind = kindOf(c.field);
-        if (c.control === "chips" && kind && !CHIP_KINDS.includes(kind)) issue([...at, "columns", j, "control"], `chips show a list's or an enum's values: "${c.field}" is ${kind}`);
       });
-      checkControls(page, typeName, at, kindOf, issue);
       if (page.moves && !type.stages) issue([...at, "moves"], `${typeName} has no stages to move`);
-      page.filters?.forEach((f, j) => field(f, [...at, "filters", j], LIST_FILTER_KINDS, "a filter is an enum, a yes/no, a ref, a list or a date field"));
-      for (const [name, source] of Object.entries(page.sources ?? {})) checkSource(app, source, [...at, "sources", name], issue);
+      // M76: each field once, drawn by its own control; a text field is filtered when its control is a select.
+      const filtered = new Set<string>();
+      page.filters?.forEach((entry, j) => {
+        const { field: name } = filterEntry(entry);
+        const f = type.fields[name];
+        if (f?.type === "text" && controlOf(f) === "select") shown(name, [...at, "filters", j], "a filter");
+        else field(name, [...at, "filters", j], LIST_FILTER_KINDS, "a filter is an enum, a yes/no, a ref, a list, a date field or a text with a select");
+        if (filtered.has(name)) issue([...at, "filters", j], `"${name}" is filtered already`);
+        filtered.add(name);
+      });
       page.search?.forEach((f, j) => {
         field(f, [...at, "search", j], SEARCH_KINDS, "search looks in text fields");
         // M65: a list of text (tags) too, as the default search does; not a list of anything else.
@@ -1092,11 +1225,14 @@ function checkPages(
           if (!other.fields[c]) issue([...where, "columns", k], `${related.type} has no field "${c}"`);
           else if (other.fields[c].encrypted) issue([...where, "columns", k], `${related.type}.${c} is encrypted: it can't be a column`);
         });
+        // M76-T4: as a list's filters, each drawn by its field's control.
         related.filters?.forEach((f, k) => {
-          const kind = other.fields[f]?.type;
-          if (!kind) issue([...where, "filters", k], `${related.type} has no field "${f}"`);
-          else if (!FILTER_KINDS.includes(kind))
-            issue([...where, "filters", k], `a filter is an enum, a yes/no or a ref field: "${f}" is ${kind}`);
+          const field = other.fields[f];
+          if (!field) issue([...where, "filters", k], `${related.type} has no field "${f}"`);
+          else if (field.encrypted) issue([...where, "filters", k], `${related.type}.${f} is encrypted: it can't be a filter`);
+          else if (!LIST_FILTER_KINDS.includes(field.type) && !(field.type === "text" && controlOf(field) === "select"))
+            issue([...where, "filters", k], `a filter is an enum, a yes/no, a ref, a list, a date field or a text with a select: "${f}" is ${field.type}`);
+          else if (related.filters!.indexOf(f) !== k) issue([...where, "filters", k], `"${f}" is filtered already`);
         });
         if (related.add && !addedByHand(app, related.type))
           issue([...where, "add"], `${related.type} isn't added by hand (a type of mine, or add: true on its list)`);
@@ -1138,36 +1274,26 @@ export function pageKind(page: AppPage): ["list" | "view" | "form" | "report", s
 }
 
 /**
- * M65: a list's filter controls: each on a field a filter may be, by a control of its kind, once per field (with
- * `filters` too); its source one of the page's, of days for a calendar and of values or items for the others.
+ * M76: a select's source reads a type of this App or a use, as a page's source did (M65): on a ref its `to` (`from`
+ * left out or the same), on a text field the type it names, whose field it holds (`value`, default its key).
  */
-function checkControls(
-  page: ListPage,
-  typeName: string,
-  at: (string | number)[],
-  kindOf: (field: string) => FieldKind | undefined,
+function checkFieldControls(
+  app: { types: Record<string, DataType>; uses?: Record<string, AppUse> },
   issue: (path: (string | number)[], message: string) => void,
 ): void {
-  const filtered = new Set(page.filters ?? []);
-  page.controls?.forEach((c, j) => {
-    const path = [...at, "controls", j];
-    const kind = kindOf(c.filters);
-    if (!kind) issue([...path, "filters"], `${typeName} has no field "${c.filters}"`);
-    else if (!LIST_FILTER_KINDS.includes(kind)) issue([...path, "filters"], `a filter is an enum, a yes/no, a ref, a list or a date field: "${c.filters}" is ${kind}`);
-    else if (!filterControlsOf(kind).includes(c.control))
-      issue([...path, "control"], `a ${kind} field is filtered by ${filterControlsOf(kind).join(", ")}, not ${c.control}`);
-    if (filtered.has(c.filters)) issue([...path, "filters"], `"${c.filters}" is filtered already (by filters or an earlier control)`);
-    filtered.add(c.filters);
-    const days = c.control === "calendar" || c.control === "date";
-    if (c.multiple && days) issue([...path, "multiple"], `a ${c.control} picks one day`);
-    if (c.source === undefined) return;
-    const source = page.sources && Object.hasOwn(page.sources, c.source) ? page.sources[c.source] : undefined;
-    const byDay = source !== undefined && "distinct" in source && source.by === "day";
-    if (!source) issue([...path, "source"], `there is no source "${c.source}" on this page (sources: ${Object.keys(page.sources ?? {}).join(", ") || "none"})`);
-    else if (c.control === "date") issue([...path, "source"], "a date input picks any day: it takes no source");
-    else if (c.control === "calendar" && !byDay) issue([...path, "source"], "a calendar marks days: its source is { from, distinct: <a date field>, by: day }");
-    else if (c.control !== "calendar" && byDay) issue([...path, "source"], `a source of days is for a calendar, not ${c.control}`);
-  });
+  for (const [typeName, type] of Object.entries(app.types))
+    for (const [name, field] of Object.entries(type.fields)) {
+      if (field.control === undefined || typeof field.control === "string") continue;
+      const at = ["types", typeName, "fields", name, "control", "select"];
+      const { from, value, ...rest } = field.control.select;
+      if (isRefField(field)) {
+        if (from !== undefined && from !== field.to) issue([...at, "from"], `a ref's choices are its own type's (${field.to}): leave from out`);
+        if (value !== undefined) issue([...at, "value"], "a ref holds the data item it points at: value is for a text field");
+        if (field.to) checkSource(app, { ...rest, from: field.to }, at, issue);
+      } else if (from === undefined) issue(at, "a text field's select says the type its choices are of: from: <type>");
+      // Read as a source whose items' id is the field it holds: reported as `value`, as it is written.
+      else checkSource(app, { ...rest, from, ...(value ? { id: value } : {}) }, at, (path, message) => issue(path.map((p, i) => (i === at.length && p === "id" ? "value" : p)), message));
+    }
 }
 
 /** A report's measures each count one thing, on the type's fields and states; its shares and columns name its tiles. */
@@ -1377,7 +1503,10 @@ export function fieldValue(field: EntityField, value: unknown): { ok: true; valu
     case "list": {
       if (field.of === "text") {
         const texts = cleanTextList(field, value);
-        return texts ? { ok: true, value: texts } : { ok: false, problem: "isn't a list of text" };
+        if (!texts) return { ok: false, problem: "isn't a list of text" };
+        // M76: a list of fixed values (several picked): only those, as an enum's.
+        const other = field.values ? texts.find((t) => !field.values!.includes(t)) : undefined;
+        return other === undefined ? { ok: true, value: texts } : { ok: false, problem: `has "${other}", not one of ${field.values!.join(", ")}` };
       }
       if (!Array.isArray(value)) return { ok: false, problem: "isn't a list" };
       if (field.of !== "ref") return { ok: true, value: value.slice(0, LIST_MAX) };
