@@ -1,5 +1,5 @@
 import { DataTypeSchema } from "./app";
-import { mapItem, mapItems, mapToIssues, parseMapPath, valueAtPath } from "./map-to";
+import { mapItem, mapItems, mapPathTo, mapToIssues, parseMapPath, valueAtPath, whyNotMapped } from "./map-to";
 
 const bill = DataTypeSchema.parse({
   key: "bill_key",
@@ -114,5 +114,58 @@ describe("a mapper (M75-T1)", () => {
     expect(mapToIssues(bill, "bill", { ...fields, issuer: 3 })).toEqual([{ field: "issuer", message: "is a path, as text (issuer.legalName)" }]);
     const auto = DataTypeSchema.parse({ key: "id", fields: { id: { type: "text", auto: true }, title: { type: "text" } } });
     expect(mapToIssues(auto, "task", { title: "name" })).toEqual([]);
+  });
+});
+
+// M75-T2: the mapper's page: a value clicked in the sample is its path; a field it can't map says why
+describe("the mapper's page (M75-T2)", () => {
+  it("writes a value's place in an item as a path", () => {
+    expect(mapPathTo(["issuer", "legalName"], false)).toBe("issuer.legalName");
+    expect(mapPathTo(["lines", 0, "amount"], false)).toBe("lines[0].amount");
+    expect(mapPathTo(["lines", 12], false)).toBe("lines[12]");
+    // For a list field: every element of the first list on the way.
+    expect(mapPathTo(["labels", 1, "name"], true)).toBe("labels[].name");
+    expect(mapPathTo(["a", 0, "b", 2, "c"], true)).toBe("a[].b[2].c");
+    // A list itself, for a list field.
+    expect(mapPathTo(["tags"], true)).toBe("tags");
+    // Each path written reads back as the same place.
+    for (const [place, each] of [[["lines", 3, "amount"], false], [["labels", 0, "name"], true]] as const) {
+      const path = mapPathTo(place, each)!;
+      expect(typeof parseMapPath(path)).not.toBe("string");
+    }
+    // No path says it.
+    expect(mapPathTo([], false)).toBeNull();
+    expect(mapPathTo([0, "name"], false)).toBeNull();
+    expect(mapPathTo(["grid", 0, 1], false)).toBeNull();
+    expect(mapPathTo(["a.b"], false)).toBeNull();
+    expect(mapPathTo(["a[0]"], false)).toBeNull();
+    expect(mapPathTo([""], false)).toBeNull();
+    expect(mapPathTo(["lines", 10000], false)).toBeNull();
+    expect(mapPathTo(["lines", 9999], false)).toBe("lines[9999]");
+  });
+
+  it("says why a field isn't mapped", () => {
+    const paper = DataTypeSchema.parse({
+      key: "id",
+      fields: {
+        id: { type: "text", required: true },
+        note: { type: "text", mine: true },
+        scan: { type: "file" },
+        photo: { type: "image" },
+        title: { type: "text" },
+      },
+      stages: { field: "state", states: ["new", "done"], initial: "new", moves: [{ from: "new", to: ["done"] }] },
+    });
+    expect(Object.fromEntries(Object.keys(paper.fields).map((f) => [f, whyNotMapped(paper, f)]))).toEqual({
+      id: null,
+      note: "is mine: a pipeline can't write it",
+      state: "is its stage: data.save's stage: moves it",
+      scan: "is a file: file.keep keeps one",
+      photo: "is a image: file.keep keeps one",
+      title: null,
+    });
+    // A credential is on a type of mine only (refused whole), and said all the same.
+    const login = { ...paper, fields: { ...paper.fields, login: { type: "credential" as const, for: "api.example.com", required: false, mine: false } } };
+    expect(whyNotMapped(login, "login")).toBe("is a credential: only the user sets it");
   });
 });

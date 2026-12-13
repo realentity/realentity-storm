@@ -796,6 +796,12 @@ it (`http.fetch`, `db.query`, ...) reads.
   break. What it maps is outside data: never a side effect's target.
 - Out: `items` (in the type's shape, for `data.save`), `invalid` (`index` in `items`, `key` when it was read,
   `problems`).
+- On the editor's cards, *Map onto* opens its mapper (M75-T2): the type's fields on the left, each with its path (one
+  it can't map says why); a sample item as a tree on the right, where a value clicked is the path of the field picked
+  (for a list field, every element's). The sample is what `items` names in the last *Try up to here*, or JSON you
+  paste, kept in the browser only, never saved. Under them, the sample's items as the type's pages show them, each
+  field by its control, the ones left out with why, and the paths none of them has (the step would fail). It writes
+  `fields` into the YAML, in the type's order.
 
 ```yaml
 - id: fetch
