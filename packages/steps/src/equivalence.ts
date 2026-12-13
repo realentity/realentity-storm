@@ -26,10 +26,10 @@ export interface AppWithPipelines {
 }
 
 /**
- * Steps that only shape what other steps give (map, filter, dedupe, history, alert), or write text a template could
+ * Steps that only shape what other steps give (map, mapTo, filter, dedupe, history, alert), or write text a template could
  * write as well (llm.generate): which of them, how many and in what order may differ.
  */
-const SHAPING = new Set(["data.map", "data.filter", "data.dedupe", "data.history", "data.alert", "llm.generate"]);
+const SHAPING = new Set(["data.map", "data.mapTo", "data.filter", "data.dedupe", "data.history", "data.alert", "llm.generate"]);
 /** Steps that only tell me or only read: one more is fine (telling me more, or reading more, is no other design). */
 const ONE_MORE_IS_FINE = new Set(["notify.telegram", "notify.digest", "data.read"]);
 /** Fields of a side effect's input that say where it goes, beyond its catalog targets (in a thread or not is no other place). */

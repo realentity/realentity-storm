@@ -162,8 +162,8 @@ describe("data.save over what pipelines wrote before", () => {
         key: "c1",
         saved: true,
         problems: [
-          `reported_on isn't given: the item has "reportedOn"; map it to reported_on before the save (data.map)`,
-          `assignee.full_name isn't given: the item has "assignee.fullName"; map it to assignee.full_name before the save (data.map)`,
+          `reported_on isn't given: the item has "reportedOn"; map it to reported_on before the save (data.mapTo)`,
+          `assignee.full_name isn't given: the item has "assignee.fullName"; map it to assignee.full_name before the save (data.mapTo)`,
         ],
       },
     ]);
@@ -178,7 +178,7 @@ describe("data.save over what pipelines wrote before", () => {
   it("an item whose key is only under another shape isn't saved, and says which key to map", async () => {
     expect(await save([{ ID: "c9", title: "Lost" }])).toMatchObject({
       saved: 0,
-      invalid: [{ key: null, saved: false, problems: [`id isn't given: the item has "ID"; map it to id before the save (data.map)`] }],
+      invalid: [{ key: null, saved: false, problems: [`id isn't given: the item has "ID"; map it to id before the save (data.mapTo)`] }],
     });
     expect(await db.client.dataEntity.count({ where: { appId, type: { acronym: "case" } } })).toBe(0);
   });

@@ -601,6 +601,34 @@ export const CORE_STEPS: StepDefinition[] = [
     output: z.object({ items: Items, value: z.unknown() }),
   },
   {
+    // M75-T1: a mapper, from the type's side; data.map stays for what computes.
+    type: "data.mapTo",
+    description:
+      "Puts items of another shape (an API's answer, a database's rows, a feed's items) onto a data type of the " +
+      "pipeline's App: `fields` gives, for each field of the type, the path of its value in an item: " +
+      '`{ issuer: issuer.legalName, amount: total.amount, due_date: dueDate, tags: "labels[].name" }` (keys with dots, ' +
+      "an element by index lines[0], every element [] for a list field). Each value is read as its field's kind; an item " +
+      "whose key or a required field is missing, or a value isn't its kind, is left out and said in `invalid`. The items " +
+      "it gives have the type's shape, for data.save. Nothing computed: a sum, a join or a condition is data.map's.",
+    sideEffect: false,
+    // An App's encrypted values go through as they are (sealed), into an encrypted field.
+    keepsSealed: ["items"],
+    saasSafe: true,
+    input: z.object({
+      items: z.array(z.unknown()).max(5000).describe("the items to map, e.g. {{fetch.items}}"),
+      type: z.string().regex(TYPE_NAME, "a type of the pipeline's App, e.g. bill").describe("a data type of the pipeline's App"),
+      fields: z
+        .record(z.string().min(1), z.string().trim().min(1).max(200))
+        .refine((fields) => Object.keys(fields).length > 0, "maps one field at least")
+        .describe("each field of the type, by the path of its value in an item (issuer.legalName)"),
+    }),
+    output: z.object({
+      items: Items,
+      /** Left out, by their place in `items`: the key when it was read, and why. */
+      invalid: z.array(z.object({ index: z.number().int(), key: z.string().nullable(), problems: z.array(z.string()) })),
+    }),
+  },
+  {
     type: "data.alert",
     description:
       "Tells once when a number crosses a line, and once when it is back: each item's `value` against `below` or " +

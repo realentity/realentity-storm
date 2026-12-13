@@ -21,6 +21,7 @@ import { FillAndSubmitStep, MapFormStep, type FormDependencies } from "./form-st
 import { HistoryStep } from "./history-step";
 import { HttpFetchStep, HttpRequestStep, type HttpFetchOptions } from "./http-steps";
 import { AlertStep, MapStep } from "./map-alert-steps";
+import { MapToStep } from "./map-to-step";
 import { ProductStep } from "./product-step";
 import { FlowCancelStep, FlowLaterStep } from "./flow-steps";
 import { ClassifyStep, ExtractStep, GenerateStep, ScoreStep, SummarizeStep } from "./llm-steps";
@@ -86,6 +87,7 @@ export function coreSteps(deps: CoreStepDependencies): StepExecutor[] {
     new ReadStep(deps.prisma, deps.vault),
     new HistoryStep(deps.prisma),
     new MapStep(),
+    new MapToStep(deps.prisma),
     new AlertStep(deps.prisma),
     new HttpFetchStep(deps.prisma, deps.http, deps.vault),
     new HttpRequestStep(deps.http, deps.vault),

@@ -28,12 +28,14 @@ import {
   type Trigger,
   hostMatches,
   isEventTrigger,
+  mapToIssues,
+  type DataType,
 } from "@realentity/storm-shared";
 import { parse as parseYaml } from "yaml";
 import { type z } from "zod";
 import { defaultCatalog, type StepCatalog, type StepDefinition } from "./catalog";
 import { triggerDataSchema, triggerTargetIssue } from "./triggers";
-import { entityTypeInfo, entityTypeOf } from "./entity-types";
+import { entityTypeInfo, entityTypeOf, mappedTypeInfo } from "./entity-types";
 import { describeSchema, formatType, isAssignable, isOptional, navigate, UNKNOWN, type TypeInfo } from "./type-info";
 
 const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
@@ -298,7 +300,7 @@ export class PipelineCompiler {
       this.checkFileKeep(scope, inApp, errors);
       return {};
     }
-    if (step.type !== "data.save" && step.type !== "data.read" && step.type !== "data.dedupe") return {};
+    if (step.type !== "data.save" && step.type !== "data.read" && step.type !== "data.dedupe" && step.type !== "data.mapTo") return {};
     const typeName = step.type === "data.dedupe" ? step.with.againstType : step.with.type;
     if (typeof typeName !== "string") return {};
     const at = `${path}.with`;
@@ -309,6 +311,10 @@ export class PipelineCompiler {
     if (!scope.app) return {}; // the missing App is already said
     // M66: another App's type this App uses: data.read only.
     const use = Object.hasOwn(scope.app.uses ?? {}, typeName) ? scope.app.uses![typeName] : undefined;
+    if (use && step.type === "data.mapTo") {
+      errors.push({ path: `${at}.type`, message: `${typeName} is another App's type (uses:): this App only reads it` });
+      return {};
+    }
     if (use) return checkUseRead(scope, typeName, use, errors);
     const type = entityTypeOf(scope.app, typeName);
     if (!type) {
@@ -344,6 +350,8 @@ export class PipelineCompiler {
     }
 
     if (step.type === "data.dedupe") return {};
+    // M75-T1: a mapper names the type's fields, each by the path of its value; its items are typed by what it maps.
+    if (step.type === "data.mapTo") return checkMapTo(type, typeName, step.with.fields, at, errors);
     if (step.type === "data.save") {
       const stage = step.with.stage;
       if (typeof stage === "string" && referencesIn(stage).length === 0) {
@@ -642,6 +650,41 @@ export class PipelineCompiler {
     });
     return result;
   }
+}
+
+/**
+ * M75-T1: data.mapTo's fields: each a field of the type a pipeline writes, each path a path, the key mapped (mapToIssues,
+ * as the mapper's page says them), a path written as it is, never through a reference. Its items are typed by the fields
+ * it maps, so {{bills.items}} has those and no others; untrusted, as what pages, feeds and emails said.
+ */
+function checkMapTo(
+  type: DataType,
+  typeName: string,
+  fields: unknown,
+  at: string,
+  errors: CompileIssue[],
+): Pick<CompiledStepInfo, "output" | "untrusted" | "entityType"> {
+  if (!fields || typeof fields !== "object" || Array.isArray(fields)) return {}; // the schema says so
+  const given = fields as Record<string, unknown>;
+  for (const [name, path] of Object.entries(given)) {
+    if (typeof path === "string" && referencesIn(path).length > 0)
+      errors.push({ path: `${at}.fields.${name}`, message: "is the path of its value in an item, written as it is, not through a reference" });
+  }
+  for (const issue of mapToIssues(type, typeName, given)) {
+    errors.push({ path: issue.field ? `${at}.fields.${issue.field}` : `${at}.type`, message: issue.message });
+  }
+  const mapped = Object.keys(given).filter((name) => Object.hasOwn(type.fields, name));
+  return {
+    output: {
+      kind: "object",
+      fields: {
+        items: { kind: "array", element: mappedTypeInfo(type, mapped) },
+        invalid: { kind: "array", element: { kind: "object", fields: { index: { kind: "number" }, key: { kind: "string" }, problems: { kind: "array", element: { kind: "string" } } } } },
+      },
+    },
+    // Outside data, never the user's: no entityType, so no field of it counts as mine (a target).
+    untrusted: typeName,
+  };
 }
 
 /**

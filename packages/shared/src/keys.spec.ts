@@ -77,11 +77,11 @@ describe("the keys of types, fields and states (M74-T4b2)", () => {
 
   it("says where an item gives a field under another key, so it is mapped before the save", () => {
     expect(nextValue(type, { number: "B-1", dueDate: "2026-12-01", issuer: { legalName: "Acme" } }, null).problems).toEqual([
-      'due_date isn\'t given: the item has "dueDate"; map it to due_date before the save (data.map)',
-      'issuer.legal_name isn\'t given: the item has "issuer.legalName"; map it to issuer.legal_name before the save (data.map)',
+      'due_date isn\'t given: the item has "dueDate"; map it to due_date before the save (data.mapTo)',
+      'issuer.legal_name isn\'t given: the item has "issuer.legalName"; map it to issuer.legal_name before the save (data.mapTo)',
     ]);
     expect(nextValue(type, { number: "B-1", dueDate: "2026-12-01", "due-date": "2026-11-01" }, null).problems).toEqual([
-      'due_date isn\'t given: the item has "dueDate" and "due-date"; map it to due_date before the save (data.map)',
+      'due_date isn\'t given: the item has "dueDate" and "due-date"; map it to due_date before the save (data.mapTo)',
     ]);
   });
 
@@ -99,7 +99,7 @@ describe("the keys of types, fields and states (M74-T4b2)", () => {
 
   it("refuses an item whose key is only under another shape, saying which; the key read exactly too", () => {
     const saved = nextValue(type, { Number: "B-1", due_date: "2026-12-01" }, null);
-    expect(saved).toMatchObject({ rejected: true, key: null, problems: ['number isn\'t given: the item has "Number"; map it to number before the save (data.map)'] });
+    expect(saved).toMatchObject({ rejected: true, key: null, problems: ['number isn\'t given: the item has "Number"; map it to number before the save (data.mapTo)'] });
     expect(keyOf(type, { Number: "B-1" })).toBeNull();
     expect(keyOf(type, { number: "B-1", Number: "B-2" })).toBe("B-1");
   });

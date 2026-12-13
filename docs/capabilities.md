@@ -14,7 +14,7 @@ Ready-made pipelines to copy are in [examples/](../examples/). This document exp
 
 | Area | What it can do | Steps |
 | --- | --- | --- |
-| Lists of data | Deduplicate, filter, save and compare with last time, read back an App's data items, track a number over time, reshape an API's JSON, tell once when a number crosses a line | `data.dedupe`, `data.filter`, `data.save`, `data.read`, `data.history`, `data.map`, `data.alert` |
+| Lists of data | Deduplicate, filter, save and compare with last time, read back an App's data items, track a number over time, reshape an API's JSON, map items of another shape onto a data type, tell once when a number crosses a line | `data.dedupe`, `data.filter`, `data.save`, `data.read`, `data.history`, `data.map`, `data.mapTo`, `data.alert` |
 | Databases | Read your own PostgreSQL database with one query, read-only | `db.query` |
 | The web without a browser | Read RSS/Atom feeds, JSON APIs (with a key) and pages; change something at an API after you approve; read product prices | `http.fetch`, `http.request`, `shop.product` |
 | Uptime | Check whether a web address, a port or a host answers, how fast, and when its certificate expires; on your network too | `http.check`, `net.check` |
@@ -176,7 +176,7 @@ types:
   `in_review`), at most 64 characters, never changed. Another form (`Job`, `dueDate`, `In review`) is refused, and the
   check says so. Pipelines, pages and uses name them by these keys. An item `data.save` keeps fills a field only
   under that exact key: what an API or a site gives (`dueDate`, `issuer.legalName`) is mapped to the type's keys
-  first (`data.map`), never matched by a guess (see `data.save`).
+  first (`data.mapTo`, M75), never matched by a guess (see `data.save`).
 - **Titles (M74-T4b1):** a type's `title` is what you read for it, a field's `label`, a stage's state's title under
   `titles` (below); one without is shown by its key in words (`due_date`: Due date). Changing one renames it and
   nothing else. A type's `titleField` is the field a data item is named by: the link on its list, the heading of its page.
@@ -697,7 +697,7 @@ what changed since the last save; each field as its kind, your (`mine`) fields n
 `removed`. `collection` and `key` are retired (§2.4).
   An item's keys fill the fields of exactly those names (M74-T4b2); a key of another shape fills nothing and is kept
   as it came, and where it would be a field's (`dueDate` for `due_date`) the item's `invalid` problems say so:
-  `due_date isn't given: the item has "dueDate"; map it to due_date before the save (data.map)`. The key field given
+  `due_date isn't given: the item has "dueDate"; map it to due_date before the save (data.mapTo)`. The key field given
   only so: the item isn't saved.
   `stage` (M33) moves every item to that stage, as the type's moves allow a pipeline (`stage: skipped` for the agencies).
   All its items or none (M72). It never runs during a save of the App: one waits for the other, and it saves by the
@@ -774,6 +774,48 @@ pipeline.
 - id: next12h                    # or one item: the lowest of them
   type: data.map
   with: { from: "{{forecast.json}}", expression: '{ "place": "Sofia", "min": $min(hourly.temperature_2m) }' }
+```
+
+#### `data.mapTo`
+Puts items of another shape (an API's answer, a database's rows, a feed's items, an llm step's values) onto a data type
+of the pipeline's App (M75): for each field of the type, the path of its value in an item. Written from the type's
+side; nothing guessed, nothing computed (a sum, a join or a condition is `data.map`'s). It only maps: the read before
+it (`http.fetch`, `db.query`, ...) reads.
+- In: `items` (e.g. `{{fetch.items}}`), `type`, `fields` (each field by its path).
+- A path: keys with dots (`issuer.legalName`), an element by index (`lines[0].amount`), every element (`labels[]`,
+  once, only for a list field: one value from each).
+- Each value is read as its field's kind, by the rule `data.save` has (`"84.20"` a number, `"no"` for yes/no). A field
+  whose value isn't there, or is null or empty, is left out, so a save keeps what it had. An item whose key or a
+  required field is missing, or whose value isn't its kind, is left out and said in `invalid`, never saved by a guess.
+  When no item has the key's path, or a required field's, the answer has most likely changed shape: the step fails,
+  saying which, rather than leaving out every item.
+- Checked when the pipeline is saved: each name a field of the type, never one of yours (`mine`), its stage, a file or
+  a credential; each path a path; the key mapped (unless Storm makes it, `auto`); the type the App's own, not a use
+  (M66) or a type of yours. Its items have the fields it maps, by their kinds, so `{{item.<field>}}` over them is
+  checked too, and a field renamed or removed in the type shows, before the App is saved, as the pipeline it would
+  break. What it maps is outside data: never a side effect's target.
+- Out: `items` (in the type's shape, for `data.save`), `invalid` (`index` in `items`, `key` when it was read,
+  `problems`).
+
+```yaml
+- id: fetch
+  type: http.fetch
+  with: { url: "https://api.example.com/bills", headers: { Authorization: "Bearer {{cred:billing}}" }, itemsAt: data }
+- id: bills
+  type: data.mapTo
+  with:
+    items: "{{fetch.items}}"
+    type: bill
+    fields:
+      bill_key: id
+      issuer: issuer.legalName
+      amount: total.amount
+      currency: total.currency
+      due_date: dueDate
+      tags: "labels[].name"
+- id: save
+  type: data.save
+  with: { type: bill, items: "{{bills.items}}" }
 ```
 
 #### `data.alert`
