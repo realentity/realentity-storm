@@ -79,6 +79,14 @@ describe("the builder's system prompt (M72-U1)", () => {
     expect(system).toMatch(/1\. add the new one to\s+the App, keeping the old; 2\. move the pipelines to the new one; 3\. remove the old one\./);
   });
 
+  // M76-T6: a field's control is set on the field, never on a page
+  it("says how a field is shown, entered and filtered is its control, set on the field; a page never says how", () => {
+    expect(system).toMatch(/How a field is shown, entered and\s+filtered is set on the field, everywhere at once: its "control"/);
+    expect(system).toMatch(/a page names its fields, never how they look/);
+    // The format (from the schema) gives the controls by kind, a select's source with what it holds.
+    expect(system).toContain("ref or text { select: { from, where, sort, display, value } }");
+  });
+
   it("is the same for every builder: nothing in it changes during a chat", () => {
     expect(builder().system).toBe(system);
   });

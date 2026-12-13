@@ -17,10 +17,10 @@ generic?", and it is asked before it is built.
 ## How the objects connect
 
 ```text
-App ─┬─ data types ─┬─ fields ── controls (to read, to enter)
+App ─┬─ data types ─┬─ fields ── a control (to read, enter and filter)
      │              ├─ stages ── states, moves
      │              └─ data items (saved, by the type's key)
-     ├─ pages: list, view, form, report ── data sources (queries of the App's data items)
+     ├─ pages: list, view, form, report (which fields, never how)
      ├─ pipelines ── steps ── items (between steps) ── data.save → data items
      │                 └─ triggers (a schedule, a webhook, an email, a data item's change or button, another pipeline)
      ├─ uses (another App's data type)
@@ -75,18 +75,15 @@ or a title that exactly one resource has: none or several is an error, never a g
 - **Page**: a screen of an App. A **list** shows a type's data items (columns, filters, groups with totals, moves on
   the rows); a **view** is one data item's own page (its fields, sections, history, buttons); a **form** adds or edits
   one (shown in a **modal** where a list adds one); a **report** shows counts and sums over time.
-- **Data source** (`sources:` on a page): a named query of the App's own data items, such as the distinct values of a
-  field with how many have each; it gives a filter or a field its choices. It reads only Storm's data.
-- **Control**: how a value is shown or entered on a page. Today:
-  - **Read controls** of a column: `text` (the default) or `chips` (a list's or an enum's values).
-  - **Filter controls** of a list: `dropdown`, `buttons` or `chips` of a field's values, `date` or `calendar` of a
-    date's days; `multiple: true` picks several.
-  - **Input controls** on a form: drawn from the field's kind (an enum as a select, a date as a date picker, a list as
-    its items); they can't be chosen yet.
-  - **Buttons**: a page's actions run a pipeline (`run:`); a stage's moves are buttons too.
-  - *Proposed:* every field has a default control to read it and one to enter it, from its kind, and a custom one
-    where the default doesn't fit (an enum as buttons, single or multi select), set once on the field and used
-    wherever the field is shown or entered.
+- **Control** (`control:` on a field): how a field is read, entered and filtered, all three, on every page that shows
+  it (a list's column and filter, a view, a form). Every field has its kind's default, never written; a field writes
+  only a custom one, by its acronym, Storm's own: `buttons` (an enum; a list of text with `values`), `switch` (yes/no),
+  `chips` (a list of text), `calendar` (a date) or `select` with its source inline. A page says which fields it shows
+  and filters, never how.
+- **Select source** (`control: { select: { from, where, sort, display, value } }`): a query of the App's own data
+  items that gives a field its choices, and a list filtering by it its own. It reads only Storm's data. A filter's
+  other choices and counts (an enum's values, a list's values in use, a calendar's days) Storm makes from the field.
+- **Buttons**: a page's actions run a pipeline (`run:`); a stage's moves are buttons too.
 
 ## Pipelines and runs
 
@@ -146,3 +143,5 @@ Kept in their own tables, used by many Apps, never written into an App's text bu
   could this be generic?").
 - 2026-12-07: per-field controls (a default to read and to enter, a custom one where needed) are the model; today's
   controls are filter and read controls of pages, and form inputs drawn from the kind.
+- 2026-12-12: one `control:` per field sets how it is read, entered and filtered; no page says how (a page's
+  `controls:`, `sources:` and a column's `control:` are refused); a `select`'s source is written on the field (M76).
