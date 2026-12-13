@@ -1,3 +1,4 @@
+import { controlFaces } from "./app";
 import { removeField, removeType, renameField, renameType, setField } from "./app-designer";
 import { checkAppSource } from "./app-source";
 
@@ -69,5 +70,41 @@ describe("the designer's controls (M65-T6, M76)", () => {
     const removed = removeType(SOURCE, "task");
     expect(removed).toContain("topic: { type: text }");
     expect(removed).not.toContain("select");
+  });
+
+  // M76-T5: the field's control picker.
+  it("sets a field's control, inline; back to its default with null; one its kind hasn't goes with a change of kind", () => {
+    const picked = setField(SOURCE, "task", "due", { control: null });
+    expect(picked).toContain("due: { type: date }");
+    expect(setField(picked, "task", "due", { control: "calendar" })).toContain("due: { type: date, control: calendar }");
+    expect(setField(SOURCE, "memo", "topic", { control: null })).toContain("topic: { type: text }");
+    const topic = setField(SOURCE, "memo", "title", { control: { select: { from: "task", display: "title" } } as never });
+    expect(topic).toContain("title: { type: text, required: true, control: { select: { from: task, display: title } } }");
+    valid(topic);
+    // A kind changed: buttons fit a list of values, not a ref; chips go when the list takes values; encrypted: none.
+    expect(setField(SOURCE, "memo", "kind", { type: "yesno" })).toContain("kind: { type: yesno }");
+    expect(setField(SOURCE, "memo", "kind", { type: "list", of: "text" })).toContain("kind: { type: list, values: [idea, note], control: buttons, of: text }");
+    expect(setField(SOURCE, "memo", "tags", { values: ["a", "b"] })).toContain("tags: { type: list, of: text, values: [a, b] }");
+    expect(setField(SOURCE, "memo", "topic", { encrypted: true })).toContain("topic: { type: text, encrypted: true }");
+    // A list of text's values: written, cleared when empty, gone when it holds refs.
+    expect(setField(SOURCE, "memo", "tags", { values: [] })).toContain("tags: { type: list, of: text, control: chips }");
+    expect(setField(setField(SOURCE, "memo", "tags", { values: ["a"] }), "memo", "tags", { of: "ref", to: "task" })).toContain("tags: { type: list, of: ref, to: task }");
+    // Only what fits: a control its kind hasn't isn't written.
+    expect(setField(SOURCE, "task", "title", { control: "switch" })).toContain("title: { type: text, required: true }");
+  });
+
+  it("says how a field is read, entered and filtered with each control", () => {
+    expect(controlFaces({ type: "enum", values: ["a"] })).toEqual({ read: "a badge", enter: "a select", filter: "a dropdown" });
+    expect(controlFaces({ type: "enum", values: ["a"], control: "buttons" })).toEqual({ read: "a badge", enter: "a row of buttons", filter: "buttons" });
+    expect(controlFaces({ type: "yesno", control: "switch" }).enter).toBe("a switch");
+    expect(controlFaces({ type: "date", control: "calendar" }).filter).toBe("a month calendar");
+    expect(controlFaces({ type: "list", of: "text", control: "chips" })).toEqual({ read: "chips", enter: "a tag input", filter: "chips" });
+    expect(controlFaces({ type: "list", of: "text" }).read).toBe("comma-separated");
+    expect(controlFaces({ type: "list", of: "text", values: ["a"] }).enter).toBe("a checkbox each");
+    expect(controlFaces({ type: "list", of: "text", values: ["a"], control: "buttons" }).enter).toBe("a toggle button each");
+    expect(controlFaces({ type: "ref", control: { select: { limit: 200 } } }).enter).toBe("a select of its source");
+    expect(controlFaces({ type: "list", of: "ref" }).enter).toBe("picks");
+    expect(controlFaces({ type: "text", control: { select: { from: "task", limit: 200 } } }).filter).toBe("a dropdown of its source");
+    expect(controlFaces({ type: "number" }).filter).toBe("not filtered");
   });
 });

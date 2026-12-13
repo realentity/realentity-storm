@@ -577,7 +577,7 @@ types:
   await page.getByTestId("tab-pages").click();
   const list = page.locator('[data-testid="type-pages"][data-type="memo"]').getByTestId("page-list");
   await list.getByTestId("page-columns-add").selectOption("tags");
-  // M76: a filter is a field; how it is drawn is its field's (the control picker on the field is M76-T5's).
+  // M76: a filter is a field; how it is drawn is its field's control (picked on its row in Types).
   for (const field of ["tags", "due", "kind"]) await list.getByTestId("page-filters").locator(`[data-field="${field}"]`).check();
   expect(await unexplained(page.getByTestId("pages-tab"))).toEqual([]);
 
@@ -973,4 +973,82 @@ pages:
   await page.goto(`/apps/${appId}/edit`);
   await page.getByTestId("tab-pages").click();
   await expect(page.getByTestId("page-preview").getByTestId("entity-row").filter({ hasText: "Mop" })).toContainText("Under way");
+});
+
+// M76-T5: a field's control picked on its row in Types: only its kind's, with how it is then read, entered and filtered
+test("the designer picks a field's control on its row: its kind's only, a select's source, a list's values", async ({ page }) => {
+  const name = unique("Picks");
+  await page.goto("/apps/new");
+  await page.getByTestId("start-empty").click();
+  await page.getByTestId("tab-yaml").click();
+  await page.getByTestId("app-source").fill(`title: ${name}
+types:
+  memo:
+    key: id
+    titleField: title
+    mine: true
+    fields:
+      id: { type: text, auto: true }
+      title: { type: text, required: true }
+      tags: { type: list, of: text }
+      kind: { type: enum, values: [idea, note] }
+      due: { type: date }
+      topic: { type: text }
+      owner: { type: ref, to: person }
+      count: { type: number }
+  person:
+    key: email
+    titleField: name
+    fields:
+      email: { type: email }
+      name: { type: text }
+      team: { type: text }
+`);
+  await page.getByTestId("tab-types").click();
+  const row = (field: string) => page.getByTestId("field-row").filter({ has: page.locator(`input[value="${field}"]`) });
+  // Only the controls its kind has; none for a number.
+  await expect(row("kind").getByTestId("field-control").locator("option")).toHaveText(["its default", "buttons"]);
+  await expect(row("count").getByTestId("field-control")).toHaveCount(0);
+  await expect(row("kind").getByTestId("field-control-faces")).toHaveText("read as a badge · entered with a select · filtered by a dropdown");
+  await row("kind").getByTestId("field-control").selectOption("buttons");
+  await expect(row("kind").getByTestId("field-control-faces")).toHaveText("read as a badge · entered with a row of buttons · filtered by buttons");
+  await row("due").getByTestId("field-control").selectOption("calendar");
+  await row("tags").getByTestId("field-control").selectOption("chips");
+  let source = await yaml(page);
+  expect(source).toContain("kind: { type: enum, values: [idea, note], control: buttons }");
+  expect(source).toContain("due: { type: date, control: calendar }");
+  expect(source).toContain("tags: { type: list, of: text, control: chips }");
+  // Back to its default: nothing written.
+  await row("due").getByTestId("field-control").selectOption("");
+  expect(await yaml(page)).toContain("due: { type: date }");
+
+  // A list of text's values: then picked, its controls checks (the default) or buttons; chips no longer fit.
+  await commit(page, "field-list-values", "home, work");
+  await expect(row("tags").getByTestId("field-control").locator("option")).toHaveText(["its default", "buttons"]);
+  expect(await yaml(page)).toContain("tags: { type: list, of: text, values: [home, work] }");
+
+  // A ref's select: of its type, each shown by a field picked; a text's: of the type picked, holding one of its fields.
+  await row("owner").getByTestId("field-control").selectOption("select");
+  await row("owner").getByTestId("field-control-display").selectOption("name");
+  await row("topic").getByTestId("field-control").selectOption("select");
+  await row("topic").getByTestId("field-control-from").selectOption("person");
+  await row("topic").getByTestId("field-control-value").selectOption("team");
+  await expect(row("topic").getByTestId("field-control-faces")).toHaveText("read as the text · entered with a select of its source · filtered by a dropdown of its source");
+  // Back to its title: nothing written for it; another type: what it held and showed go.
+  await row("topic").getByTestId("field-control-display").selectOption("name");
+  await row("topic").getByTestId("field-control-display").selectOption("");
+  expect(await yaml(page)).toContain("topic: { type: text, control: { select: { from: person, value: team } } }");
+  await row("topic").getByTestId("field-control-from").selectOption("memo");
+  expect(await yaml(page)).toContain("topic: { type: text, control: { select: { from: memo } } }");
+  await row("topic").getByTestId("field-control-from").selectOption("person");
+  await row("topic").getByTestId("field-control-value").selectOption("team");
+  source = await yaml(page);
+  expect(source).toContain("owner: { type: ref, to: person, control: { select: { display: name } } }");
+  expect(source).toContain("topic: { type: text, control: { select: { from: person, value: team } } }");
+  expect(checkAppSource(source).errors).toEqual([]);
+  expect(await unexplained(page.getByTestId("types-tab"))).toEqual([]);
+
+  // A kind changed: a control it hasn't goes.
+  await row("kind").getByTestId("field-kind").selectOption("yesno");
+  expect(await yaml(page)).toContain("kind: { type: yesno }");
 });
