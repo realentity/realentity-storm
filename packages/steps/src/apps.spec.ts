@@ -546,12 +546,12 @@ uses:
       const unmapped = checkEntity(draft!, items[0]);
       expect([unmapped.key, unmapped.rejected]).toEqual([null, true]);
       expect(unmapped.problems).toEqual([
-        'id isn\'t given: the item has "ID"; map it to id before the save (data.map)',
-        'job_title isn\'t given: the item has "jobTitle"; map it to job_title before the save (data.map)',
-        'posted_at isn\'t given: the item has "posted-at"; map it to posted_at before the save (data.map)',
-        'company_info.legal_name isn\'t given: the item has "companyInfo"; map it to company_info.legal_name before the save (data.map)',
-        'pay.amount isn\'t given: the item has "pay.Amount"; map it to pay.amount before the save (data.map)',
-        'pay.currency_code isn\'t given: the item has "pay.currencyCode"; map it to pay.currency_code before the save (data.map)',
+        'id isn\'t given: the item has "ID"; map it to id before the save (data.mapTo)',
+        'job_title isn\'t given: the item has "jobTitle"; map it to job_title before the save (data.mapTo)',
+        'posted_at isn\'t given: the item has "posted-at"; map it to posted_at before the save (data.mapTo)',
+        'company_info.legal_name isn\'t given: the item has "companyInfo"; map it to company_info.legal_name before the save (data.mapTo)',
+        'pay.amount isn\'t given: the item has "pay.Amount"; map it to pay.amount before the save (data.mapTo)',
+        'pay.currency_code isn\'t given: the item has "pay.currencyCode"; map it to pay.currency_code before the save (data.mapTo)',
       ]);
       // Mapped to its fields, they are taken.
       for (const item of items) {
