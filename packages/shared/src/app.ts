@@ -1195,11 +1195,14 @@ function checkPages(
           if (!other.fields[c]) issue([...where, "columns", k], `${related.type} has no field "${c}"`);
           else if (other.fields[c].encrypted) issue([...where, "columns", k], `${related.type}.${c} is encrypted: it can't be a column`);
         });
+        // M76-T4: as a list's filters, each drawn by its field's control.
         related.filters?.forEach((f, k) => {
-          const kind = other.fields[f]?.type;
-          if (!kind) issue([...where, "filters", k], `${related.type} has no field "${f}"`);
-          else if (!FILTER_KINDS.includes(kind))
-            issue([...where, "filters", k], `a filter is an enum, a yes/no or a ref field: "${f}" is ${kind}`);
+          const field = other.fields[f];
+          if (!field) issue([...where, "filters", k], `${related.type} has no field "${f}"`);
+          else if (field.encrypted) issue([...where, "filters", k], `${related.type}.${f} is encrypted: it can't be a filter`);
+          else if (!LIST_FILTER_KINDS.includes(field.type) && !(field.type === "text" && controlOf(field) === "select"))
+            issue([...where, "filters", k], `a filter is an enum, a yes/no, a ref, a list, a date field or a text with a select: "${f}" is ${field.type}`);
+          else if (related.filters!.indexOf(f) !== k) issue([...where, "filters", k], `"${f}" is filtered already`);
         });
         if (related.add && !addedByHand(app, related.type))
           issue([...where, "add"], `${related.type} isn't added by hand (a type of mine, or add: true on its list)`);

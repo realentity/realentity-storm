@@ -35,6 +35,10 @@ import {
   filterMatches,
   filterValues,
   sourceItems,
+  LIST_FILTER_KINDS,
+  controlOf,
+  filterMatch,
+  kindOfField,
   selectSourceOf,
   type SourceView,
   type AppDefinition,
@@ -51,6 +55,8 @@ import {
   type DataType,
   type EntityGroup,
   type PageFilter,
+  type PageRelated,
+  type PageSource,
   type ResolvedListPage,
   type ViewChart,
   type ViewRow,
@@ -164,10 +170,23 @@ export class AppPagesService {
   async list(userId: string, appId: string, type: string, query: AppListQueryParsed): Promise<AppListView> {
     const { header, definition } = await this.header(userId, appId, type);
     const rows = await this.withTitles(userId, appId, definition, type, await this.rows(userId, appId, definition, type));
-    // M65: the rows of the other types the page's sources read; M66: of a use, the chosen App's (none until chosen).
-    const read = new Map<string, ViewRow[]>([[type, rows]]);
+    const { read, sourced } = await this.sourcesRead(userId, appId, definition, Object.values(listPageOf(definition, type).sources), new Map([[type, rows]]));
+    const listed = listOf(definition, type, rows, query, (from) => read.get(from) ?? [], (from) => sourced.get(from));
+    const chart = listed.page.chart ? await this.chart(userId, listed.page.chart.history, rows, listed.page.title) : null;
+    // M55: a ref filter's values are the entities of its type.
+    const filters = await this.withRefValues(userId, appId, definition, listed.page.filters);
+    return { ...header, ...listed, page: { ...listed.page, filters }, chart };
+  }
+
+  /** M65: the rows of the other types sources read; M66: of a use, the chosen App's (none until chosen). */
+  private async sourcesRead(
+    userId: string,
+    appId: string,
+    definition: AppDefinition,
+    sources: PageSource[],
+    read: Map<string, ViewRow[]>,
+  ): Promise<{ read: Map<string, ViewRow[]>; sourced: Map<string, SourceOf> }> {
     const sourced = new Map<string, SourceOf>();
-    const sources = Object.values(listPageOf(definition, type).sources);
     const used = sources.some((s) => !Object.hasOwn(definition.types, s.from)) ? await this.uses.chosen(userId, appId, definition) : new Map<string, ChosenUse>();
     for (const source of sources) {
       if (sourced.has(source.from)) continue;
@@ -180,11 +199,17 @@ export class AppPagesService {
         read.set(source.from, await this.useRows(userId, use));
       }
     }
-    const listed = listOf(definition, type, rows, query, (from) => read.get(from) ?? [], (from) => sourced.get(from));
-    const chart = listed.page.chart ? await this.chart(userId, listed.page.chart.history, rows, listed.page.title) : null;
-    // M55: a ref filter's values are the entities of its type.
-    const filters = await this.withRefValues(userId, appId, definition, listed.page.filters);
-    return { ...header, ...listed, page: { ...listed.page, filters }, chart };
+    return { read, sourced };
+  }
+
+  /** M76-T4: a related list's sources, its own type's over the ones pointing at the page's data item. */
+  private async relatedSources(userId: string, appId: string, definition: AppDefinition, related: PageRelated, key: string): Promise<Record<string, SourceView>> {
+    const sources = Object.values(related.sources);
+    if (sources.length === 0) return {};
+    const rows = await this.withTitles(userId, appId, definition, related.type, await this.rows(userId, appId, definition, related.type));
+    const pointing = rows.filter((r) => !r.removedAt && pointsAt(fieldOf(r, related.by), key));
+    const { read, sourced } = await this.sourcesRead(userId, appId, definition, sources, new Map([[related.type, rows]]));
+    return sourceViews(related.sources, related.type, () => pointing, (from) => read.get(from) ?? [], (from) => sourced.get(from), defaultTimeZone());
   }
 
   /**
@@ -351,6 +376,7 @@ export class AppPagesService {
       written: writtenUnder(dataType, page.form, entity.value, entity.mine),
       actions: page.actions.flatMap((action, i) => (actionApplies(action, row.value, entityValueAt) ? [i] : [])),
       referencedBy: await this.referencedBy(userId, appId, definition, type, key),
+      relatedSources: await Promise.all(page.related.map((r) => this.relatedSources(userId, appId, definition, r, key))),
     };
   }
 
@@ -463,6 +489,33 @@ interface SourceOf {
 }
 
 /**
+ * M65: what a page's sources return: values in use (with counts, or days) or data items. `own`: the rows a source of
+ * the page's own type counts, by the field it reads (a list's: what its other filters leave; a related list's: the ones
+ * pointing at the data item).
+ */
+function sourceViews(
+  sources: Record<string, PageSource>,
+  type: string,
+  own: (field: string) => ViewRow[],
+  rowsOf: (from: string) => ViewRow[],
+  sourceOf: (from: string) => SourceOf | undefined,
+  zone: string,
+): Record<string, SourceView> {
+  return Object.fromEntries(
+    Object.entries(sources).map(([name, source]): [string, SourceView] => {
+      const of = sourceOf(source.from);
+      if ("distinct" in source) {
+        if (!of) return [name, { kind: "values", field: source.distinct, values: [] }];
+        const over = source.from === type ? own(source.distinct) : rowsOf(source.from).filter((r) => !r.removedAt);
+        return [name, { kind: "values", field: source.distinct, values: distinctValues(of.type, source.distinct, source.by === "day", over, zone) }];
+      }
+      const items = of ? sourceItems(of.type, source, rowsOf(source.from).filter((r) => !r.removedAt), { title: of.title }) : [];
+      return [name, { kind: "items", items }];
+    }),
+  );
+}
+
+/**
  * A type's rows as its list page shows them: the tab's, filtered, searched, sorted, in groups with totals, then paged;
  * M65: with what its sources return (`rowsOf`: a source's rows; `sourceOf`: its type, none for a use not chosen).
  */
@@ -481,11 +534,12 @@ function listOf(
   const counts = { current: rows.filter((r) => !r.removedAt).length, removed: rows.filter((r) => r.removedAt).length };
   const wanted = Object.entries(query.filter).map(([field, value]) => [field, filterValues(value)] as const);
   for (const [field, values] of wanted) {
-    // M55: any ref field too: an entity's page lists what points at it.
-    const isRef = dataType?.fields[field]?.type === "ref";
-    const filter = resolved.filters.find((f) => f.field === field);
-    if (!isRef && !filter) throw new BadRequestException(`This page has no filter "${field}"`);
-    if (filter?.match === "day" && values.some((v) => !isDayFilter(v)))
+    // M55: any ref field too: an entity's page lists what points at it. M76-T4: and any field a related list filters by
+    // (never an encrypted one: only text is, and it has no control).
+    const f = dataType?.fields[field];
+    const filterable = f !== undefined && (LIST_FILTER_KINDS.includes(f.type) || (f.type === "text" && controlOf(f) === "select"));
+    if (!filterable && !resolved.filters.some((p) => p.field === field)) throw new BadRequestException(`This page has no filter "${field}"`);
+    if (filterMatch(kindOfField(dataType, field)) === "day" && values.some((v) => !isDayFilter(v)))
       throw new BadRequestException(`"${field}" is filtered by a day (2026-11-25) or a range (2026-11-01..2026-11-30)`);
   }
   const q = query.q?.toLowerCase();
@@ -508,19 +562,8 @@ function listOf(
       f.match === "contains" && !f.ref ? { ...f, values: distinctValues(dataType, f.field, false, current, zone).map(({ value, label }) => ({ value, label })) } : f,
     ),
   };
-  const sources = Object.fromEntries(
-    Object.entries(resolved.sources).map(([name, source]): [string, SourceView] => {
-      const of = sourceOf(source.from);
-      if ("distinct" in source) {
-        if (!of) return [name, { kind: "values", field: source.distinct, values: [] }];
-        // On the page's own type, what the other filters and the search leave (a tag's count among the days picked).
-        const over = source.from === type ? searched.filter((row) => passes(row, source.distinct)) : rowsOf(source.from).filter((r) => !r.removedAt);
-        return [name, { kind: "values", field: source.distinct, values: distinctValues(of.type, source.distinct, source.by === "day", over, zone) }];
-      }
-      const items = of ? sourceItems(of.type, source, rowsOf(source.from).filter((r) => !r.removedAt), { title: of.title }) : [];
-      return [name, { kind: "items", items }];
-    }),
-  );
+  // On the page's own type, what the other filters and the search leave (a tag's count among the days picked).
+  const sources = sourceViews(resolved.sources, type, (field) => searched.filter((row) => passes(row, field)), rowsOf, sourceOf, zone);
   matching.sort((a, b) => compare(fieldOf(a, page.sort.by), fieldOf(b, page.sort.by), page.sort.desc));
 
   let groups: EntityGroup[] | null = null;

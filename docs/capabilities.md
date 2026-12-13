@@ -206,7 +206,8 @@ types:
 - **Fields shown by others (M56):** `when: { kind: secret }` (or `{ destination: [repository, environment] }`, by an
   enum or a yes/no field) puts a field on the form only while the others are so; it is required only then.
 - **Related lists (M55):** a view page's `related: [{ type: entry, by: project, label, columns, filters, add: true }]`
-  lists on a Project's page the Entries whose `project` is that Project, with their own filters; `add` adds one there,
+  lists on a Project's page the Entries whose `project` is that Project, with their own filters (M76: the fields a list
+  filters by, each drawn by its control, its choices and counts from the Entries of that Project); `add` adds one there,
   its `project` set and kept. M56: `add: [{ label: Add secret, set: { kind: secret } }, …]` gives a button each, its
   form with those fields set; `group: path` (an enum or a ref) shows a group for each value, or each data item (the
   Project's own Paths, as `path` matches by `project`), empty ones too, each with its buttons; an add takes the

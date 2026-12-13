@@ -425,3 +425,112 @@ steps:
   await expect(fields).toContainText("Zeta");
   await expect(fields).toContainText("Norway");
 });
+
+// M76-T4: a related list's filters drawn by their fields' controls, their choices and counts its own.
+test("a related list filters by chips (several as any), a calendar day and a select of its source", async ({ page }) => {
+  const name = unique("Site");
+  const created = await page.request.post("/api/apps", {
+    data: {
+      source: `title: ${name}
+types:
+  person:
+    key: name
+    fields:
+      name: { type: text, required: true }
+      active: { type: yesno }
+  project:
+    key: id
+    titleField: title
+    fields:
+      id: { type: text, required: true }
+      title: { type: text }
+  task:
+    key: id
+    titleField: title
+    fields:
+      id: { type: text, required: true }
+      title: { type: text }
+      project: { type: ref, to: project }
+      tag: { type: list, of: text, control: chips }
+      due: { type: date, control: calendar }
+      owner: { type: ref, to: person, control: { select: { where: [{ field: active, op: eq, value: true }] } } }
+pages:
+  - list: task
+    add: true
+  - form: task
+    fields: [title, tag]
+  - view: project
+    related:
+      - { type: task, by: project, columns: [title], filters: [tag, due, owner], add: true }
+`,
+    },
+  });
+  expect(created.status(), await created.text()).toBe(201);
+  const appId = ((await created.json()) as { appId: string }).appId;
+  const pipeline = await createPipeline(
+    page,
+    `title: ${unique("Site reader")}
+app: ${acronymOf(name)}
+steps:
+  - id: people
+    type: data.save
+    with:
+      type: person
+      items:
+        - { name: Ann, active: true }
+        - { name: Cid, active: false }
+  - id: projects
+    type: data.save
+    with:
+      type: project
+      items:
+        - { id: p1, title: Roof }
+        - { id: p2, title: Barn }
+  - id: tasks
+    type: data.save
+    with:
+      type: task
+      items:
+        - { id: t1, title: Tiles, project: p1, tag: [home, urgent], due: "2026-11-10", owner: Ann }
+        - { id: t2, title: Gutter, project: p1, tag: [home], due: "2026-11-20" }
+        - { id: t3, title: Paint, project: p1, tag: [outside], due: "2026-11-20" }
+        - { id: t4, title: Doors, project: p2, tag: [farm], due: "2026-11-20" }
+`,
+  );
+  await startRun(page, pipeline.pipelineId);
+  await expect
+    .poll(async () => ((await (await page.request.get(`/api/apps/${appId}/pages/task`)).json()) as { rows: unknown[] }).rows.length)
+    .toBe(4);
+
+  await page.goto(`/a/${appId}/project/p1`);
+  const related = page.getByTestId("related-task");
+  const rows = related.getByTestId("related-row");
+  await expect(rows).toHaveCount(3);
+  // Chips of Roof's tags only, with counts; several picked match any.
+  const tags = related.getByTestId("related-filter-tag");
+  await expect(tags.locator('[data-value="home"]')).toContainText("2");
+  await expect(tags.locator('[data-value="farm"]')).toHaveCount(0);
+  await tags.locator('[data-value="urgent"]').click();
+  await expect(rows).toHaveCount(1);
+  await tags.locator('[data-value="outside"]').click();
+  await expect(rows).toHaveCount(2);
+  // An add takes the tags picked.
+  await related.getByTestId("related-add-task").click();
+  await expect(page.getByTestId("chips-tag").getByTestId("chip")).toHaveText(["urgent", "outside"]);
+  await page.keyboard.press("Escape");
+  await tags.getByRole("button", { name: "All" }).click();
+  await expect(rows).toHaveCount(3);
+  // A calendar of Roof's days: the 20th has two.
+  const calendar = related.getByTestId("related-filter-due");
+  await expect(calendar.locator('[data-day="2026-11-20"]')).toHaveAttribute("data-count", "2");
+  await calendar.locator('[data-day="2026-11-20"]').click();
+  await expect(rows).toHaveCount(2);
+  await calendar.locator('[data-day="2026-11-20"]').click();
+  await expect(rows).toHaveCount(3);
+  // A select of its source's data items: only the active people.
+  const owner = related.getByTestId("related-filter-owner");
+  await expect(owner.locator("option")).toHaveText(["Owner: all", "Owner: Ann"]);
+  await owner.selectOption("Ann");
+  await expect(rows).toHaveCount(1);
+  await expect(rows.nth(0)).toContainText("Tiles");
+});

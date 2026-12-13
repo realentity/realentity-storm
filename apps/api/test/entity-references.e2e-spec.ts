@@ -2,7 +2,7 @@ import { createPrismaConnection, type PrismaConnection } from "@realentity/storm
 import { credentialAt, isSealed, type AppDetailView, type AppEntityView, type AppListView } from "@realentity/storm-shared";
 import type request from "supertest";
 import { createTestApp, type TestApp } from "./support/test-app";
-import { placeOf } from "./support/type-ids";
+import { placeOf, saveItems } from "./support/type-ids";
 
 const APP = `
 title: Lockbox refs
@@ -81,6 +81,72 @@ describe("references between an App's types", () => {
         ],
       }),
     ]);
+  });
+
+  // M76-T4: a related list's filters drawn by their fields' controls, their sources over the ones pointing here.
+  it("gives a related list's filters by control and what their sources return, over the ones pointing at it", async () => {
+    const crew = ((await agent
+      .post("/api/apps")
+      .send({
+        source: `title: Crew
+types:
+  person:
+    mine: true
+    key: name
+    fields:
+      name: { type: text, required: true }
+      active: { type: yesno }
+  project:
+    mine: true
+    key: name
+    fields:
+      name: { type: text, required: true }
+  task:
+    mine: true
+    key: id
+    titleField: title
+    fields:
+      id: { type: text, auto: true }
+      title: { type: text, required: true }
+      project: { type: ref, to: project, required: true }
+      tags: { type: list, of: text, control: chips }
+      due: { type: date, control: calendar }
+      owner: { type: ref, to: person, control: { select: { where: [{ field: active, op: eq, value: true }], sort: -name } } }
+pages:
+  - view: project
+    related:
+      - { type: task, by: project, filters: [tags, due, owner] }
+`,
+      })
+      .expect(201)).body as AppDetailView).appId;
+    const save = (type: string, values: Record<string, unknown>) => agent.post(`/api/apps/${crew}/pages/${type}`).send({ values }).expect(201);
+    await save("person", { name: "Ann", active: true });
+    await save("person", { name: "Bob", active: true });
+    await save("person", { name: "Cid", active: false });
+    for (const name of ["Roof", "Barn"]) await save("project", { name });
+    await save("task", { title: "Tiles", project: "Roof", tags: "home\nurgent", due: "2026-12-01" });
+    await save("task", { title: "Gutter", project: "Roof", tags: "home", due: "2026-12-01" });
+    await save("task", { title: "Doors", project: "Barn", tags: "farm", due: "2026-12-05" });
+    // A removed one isn't counted.
+    await saveItems(db.client, crew, "task", [{ key: "gone", value: { id: "gone", title: "Gone", project: "Roof", tags: ["old"], due: "2026-12-09" }, removedAt: new Date() }]);
+
+    const page = (await agent.get(`/api/apps/${crew}/pages/project/Roof`).expect(200)).body as AppEntityView;
+    const [related] = page.page.related;
+    expect(related.filters.map((f) => [f.field, f.control, f.multiple, f.source])).toEqual([
+      ["tags", "chips", true, "filter0"],
+      ["due", "calendar", false, "filter1"],
+      ["owner", "dropdown", false, "filter2"],
+    ]);
+    // Only Roof's tasks counted; the select's data items narrowed and in its sort.
+    expect(page.relatedSources).toEqual([
+      {
+        filter0: { kind: "values", field: "tags", values: [expect.objectContaining({ value: "home", count: 2 }), expect.objectContaining({ value: "urgent", count: 1 })] },
+        filter1: { kind: "values", field: "due", values: [expect.objectContaining({ value: "2026-12-01", count: 2 })] },
+        filter2: { kind: "items", items: [{ id: "Bob", label: "Bob" }, { id: "Ann", label: "Ann" }] },
+      },
+    ]);
+    // A related list without filters reads nothing.
+    expect(((await agent.get(`/api/apps/${appId}/pages/project/Acme`).expect(200)).body as AppEntityView).relatedSources).toEqual([{}]);
   });
 
   it("says what points at an entity, and deletes it only when asked again", async () => {
