@@ -1,5 +1,5 @@
 import { type PrismaClient } from "@realentity/storm-db";
-import { mapItems } from "@realentity/storm-shared";
+import { mapItems, ReadFailure } from "@realentity/storm-shared";
 import { type StepContext, type StepExecutor } from "../runner/step-executor";
 import { appType } from "./entity-steps";
 
@@ -20,7 +20,7 @@ export class MapToStep implements StepExecutor {
     const mapped = mapItems(type, fields, items);
     if (mapped.absent.length > 0) {
       const which = mapped.absent.join(", ");
-      throw new Error(`data.mapTo: none of the ${items.length} items has ${which}: has the answer changed? Map ${typeName} again from a sample`);
+      throw new ReadFailure("shape", `data.mapTo: none of the ${items.length} items has ${which}: has the answer changed? Map ${typeName} again from a sample`);
     }
     return { items: mapped.items, invalid: mapped.invalid };
   }

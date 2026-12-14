@@ -1,6 +1,6 @@
 import { type KeyRing, open } from "@realentity/storm-crypto";
 import { googleAccounts, type PrismaClient } from "@realentity/storm-db";
-import { CALENDAR_SCOPE, DRIVE_SCOPE, GOOGLE_CALENDAR_API, GOOGLE_DRIVE_API, refreshGoogleToken } from "@realentity/storm-shared";
+import { CALENDAR_SCOPE, DRIVE_SCOPE, GOOGLE_CALENDAR_API, GOOGLE_DRIVE_API, ReadFailure, refreshGoogleToken } from "@realentity/storm-shared";
 
 export interface GoogleOptions {
   /** Fixed (tests); else `client`. */
@@ -49,7 +49,13 @@ export function googleWho(
 }
 
 /** Google can't be used until the user signs in with Google again (or for the first time): the step waits for them. */
-export class GoogleNeedsMe extends Error {}
+/** M75-T3: Storm's access to the account isn't taken (revoked, expired, a service not allowed): the credential's. */
+export class GoogleNeedsMe extends ReadFailure {
+  constructor(message: string) {
+    super("auth", message);
+    this.name = "GoogleNeedsMe";
+  }
+}
 
 /** A minute less than Google says, so a token never expires mid-call. */
 const EARLY_MS = 60_000;
@@ -93,7 +99,7 @@ export class GoogleConnection {
     });
     const json = (await response.json().catch(() => ({}))) as T & { error?: { message?: string } };
     if (response.status >= 400 && response.status !== 409) {
-      throw new Error(`Google Calendar answered ${response.status}${json.error?.message ? `: ${json.error.message}` : ""}`);
+      throw new ReadFailure("answer", `Google Calendar answered ${response.status}${json.error?.message ? `: ${json.error.message}` : ""}`);
     }
     return { status: response.status, body: json };
   }
@@ -114,6 +120,9 @@ export class GoogleConnection {
         ...init,
         headers: { ...(init.headers as Record<string, string> | undefined), authorization: `Bearer ${token}` },
         signal: AbortSignal.timeout(60_000),
+      }).catch((error: unknown) => {
+        // M75-T3: no answer at all (DNS, refused, a timeout) is the connection's.
+        throw new ReadFailure("connection", `Google could not be reached: ${error instanceof Error ? error.message : String(error)}`);
       });
       if (response.status === 401) {
         this.tokens.delete(accountId);
@@ -148,7 +157,8 @@ export class GoogleConnection {
     if (!result.ok) {
       if (result.reconnect)
         throw await this.broken(who, row.googleAccountId, `${row.email}: ${result.error}: it was revoked or has expired`);
-      throw new Error(result.error);
+      // M75-T3: Google not reached is the connection's; a token it refuses otherwise (the OAuth client's) the credential's.
+      throw new ReadFailure(result.unreachable ? "connection" : "auth", result.error);
     }
     // What the refresh grants (Google says it); the sign-in's scopes when it doesn't.
     const fresh = {

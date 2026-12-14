@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { LIMIT, type TargetKind } from "./pipeline";
+import { type ReadFailureKind } from "./read-failure";
 
 // #region Proposals
 
@@ -185,6 +186,8 @@ export interface RunStepView {
   input: unknown;
   output: unknown;
   error: string | null;
+  /** M75-T3: a failed read's kind (connection, auth, answer, shape); null for any other failure. */
+  failureKind: ReadFailureKind | null;
   startedAt: string | null;
   finishedAt: string | null;
   /** LLM calls of this step, retries included. */
@@ -253,6 +256,11 @@ export interface RunDetailView extends RunSummaryView {
   question: QuestionView | null;
   /** A failed run: whether Retry can go on from the failed steps. Null for other runs. */
   retry: RetryView | null;
+  /**
+   * M75-T3: the items its data.mapTo steps left out (a `mapping` problem: a key or a required field missing, a value
+   * not its kind), each said in the step's `invalid`. The run goes on without them.
+   */
+  leftOut: number;
 }
 
 export interface QuestionView {
