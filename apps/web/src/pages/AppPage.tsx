@@ -1,6 +1,7 @@
 import { entityValueAt, titleFromAcronym, typeTitle, type AppPipelineView, type DataType, type EntityView } from "@realentity/storm-shared";
 import { NeedsCard } from "../components/NeedsCard";
 import { UsesCard } from "../components/UsesCard";
+import { ApprovedTargetsCard } from "../components/ApprovedTargetsCard";
 import { IconAlertTriangle, IconHistory, IconMessage, IconPencil } from "@tabler/icons-react";
 import { useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
@@ -118,6 +119,9 @@ export function AppPage() {
       </div>
       <div className="mb-3">
         <UsesCard load={() => api.apps.uses(appId)} save={(body) => api.apps.setUses(appId, body)} />
+      </div>
+      <div className="mb-3">
+        <ApprovedTargetsCard appId={appId} />
       </div>
       <ErrorAlert error={mover.error} />
       {map.data && (

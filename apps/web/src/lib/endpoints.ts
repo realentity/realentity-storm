@@ -73,6 +73,7 @@ import {
   type AppUsesRequest,
   type AppUseChoiceView,
   type AppUseView,
+  type ApprovedTargetView,
   type BindingsRequest,
   type BindingView,
   type DocumentView,
@@ -324,6 +325,9 @@ export const api = {
     /** M66: its uses of other Apps' types, and which of my Apps fills each. */
     uses: (appId: string) => request<AppUseView[]>("GET", `/apps/${appId}/uses`),
     setUses: (appId: string, body: AppUsesRequest) => request<AppUseView[]>("PUT", `/apps/${appId}/uses`, body),
+    /** M59-T5: the addresses and hosts from its data that its gates know; one forgotten is new again. */
+    approvedTargets: (appId: string) => request<ApprovedTargetView[]>("GET", `/apps/${appId}/approved-targets`),
+    forgetApprovedTarget: (appId: string, approvedTargetId: string) => request<void>("DELETE", `/apps/${appId}/approved-targets/${approvedTargetId}`),
     /** M66: a ref's choices through a use: the chosen App's entities. */
     useChoices: (appId: string, name: string) => request<AppUseChoiceView[]>("GET", `/apps/${appId}/uses/${encodeURIComponent(name)}/choices`),
     /** M76-T3: a select's choices on a form (`match`: the form's value of the field it matches). */
