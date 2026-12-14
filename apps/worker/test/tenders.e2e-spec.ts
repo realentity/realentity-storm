@@ -5,7 +5,7 @@ import { exampleYaml } from "@realentity/storm-shared/example-files";
 import { defaultCatalog, PipelineCompiler } from "@realentity/storm-steps";
 import { TestEnvironment } from "@realentity/storm-testing";
 import { PipelineRunner } from "../src/runner/pipeline-runner";
-import { ExecutorRegistry } from "../src/runner/step-executor";
+import { ExecutorRegistry, type StepContext } from "../src/runner/step-executor";
 import { DedupeStep, FilterStep, SaveStep } from "../src/steps/data-steps";
 import { ReadStep } from "../src/steps/entity-steps";
 import { MapStep } from "../src/steps/map-alert-steps";
@@ -29,6 +29,8 @@ describe("examples/apps/tenders.yaml", () => {
   let score: Counting;
   let mapForm: Counting;
   let fill: Counting;
+  /** The hosts each browser.mapForm was given to reach. */
+  let reached: string[][];
   let runner: PipelineRunner;
 
   beforeAll(async () => {
@@ -88,6 +90,12 @@ describe("examples/apps/tenders.yaml", () => {
         notes: "",
       };
     });
+    reached = [];
+    const map = mapForm.execute.bind(mapForm);
+    mapForm.execute = (input: Record<string, unknown>, context?: StepContext) => {
+      reached.push([...(context?.allowedDomains ?? [])]);
+      return map(input);
+    };
     fill = new Counting("browser.fillAndSubmit", (input) => ({ submitted: true, url: input.url as string, confirmation: "Thank you." }));
     runner = new PipelineRunner(
       db.client,
@@ -179,5 +187,26 @@ describe("examples/apps/tenders.yaml", () => {
     expect(extract.calls).toEqual([]);
     expect(score.calls).toEqual([]);
     expect(await tenders()).toEqual({});
+  });
+
+  // M59-T5c: a new Tender's Apply button: one call's form found, filled from the profile, for you to submit.
+  it("Apply: one tender's form filled later, for you to submit; then it is prepared", async () => {
+    await decide(await run(), []);
+    const key = "https://tenders.example/t/1";
+    const [row] = (await readItems(db.client, appId, "tender")).filter((r) => r.key === key);
+    const version = await createVersion(db.client, userId, exampleYaml("apply_tender.yaml"), compiler, { app: definition });
+    const runId = await runner.start(version, {
+      trigger: "event",
+      triggerData: { app: "Tenders", appId, type: "tender", key, item: { ...entityItem(row.value, row.mine), status: row.stage }, action: "Apply" },
+    });
+    await decide(runId, []);
+    expect(mapForm.calls.at(-1)).toMatchObject({ url: key, document: "company_profile" });
+    // Only the hosts the pipeline names.
+    expect(reached.at(-1)!.sort()).toEqual(["grants.example", "tenders.example"]);
+    expect((mapForm.calls.at(-1)!.about as { us: string }).us).toContain("We are Acme Studio: Web software for public bodies.");
+    expect(fill.calls).toEqual([expect.objectContaining({ url: `${key}/apply`, stopBeforeSubmit: true })]);
+    const after = await tenders();
+    expect(after[key]).toMatchObject({ stage: "prepared", title: "City portal rebuild", score: 88 });
+    expect(after["https://grants.example/c/9"]).toMatchObject({ stage: "new" });
   });
 });

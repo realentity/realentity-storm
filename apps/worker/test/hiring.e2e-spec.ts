@@ -1,5 +1,5 @@
 import { payloadHash } from "@realentity/storm-crypto";
-import { createPrismaConnection, type Prisma, type PrismaConnection } from "@realentity/storm-db";
+import { approvedTargets, createPrismaConnection, type Prisma, type PrismaConnection } from "@realentity/storm-db";
 import { acronymFromTitle, entityItem, readAppSource } from "@realentity/storm-shared";
 import { exampleYaml } from "@realentity/storm-shared/example-files";
 import { defaultCatalog, PipelineCompiler } from "@realentity/storm-steps";
@@ -226,5 +226,38 @@ describe("examples/apps/hiring.yaml", () => {
     await decide(await run(), []);
     expect(extract.calls).toEqual([]);
     expect(await candidates()).toEqual({});
+  });
+
+  // M59-T5c: a new Candidate's Invite button: its address, written by Applications, is new at the gate until ticked
+  // in Storm; then the Hiring App knows it.
+  it("Invite: one candidate invited later, its address ticked the first time, then known to the App", async () => {
+    await decide(await run(), [], () => true);
+    const press = async (key: string) => {
+      const [row] = (await readItems(db.client, appId, "candidate")).filter((r) => r.key === key);
+      const version = await createVersion(db.client, userId, exampleYaml("invite_candidate.yaml"), compiler, { app: definition });
+      return runner.start(version, { trigger: "event", triggerData: { app: "Hiring", appId, type: "candidate", key, item: { ...entityItem(row.value, row.mine), status: row.stage }, action: "Invite" } });
+    };
+    const before = send.calls.length;
+    const runId = await press("<1@mail.example>");
+    expect(await runner.advance(runId)).toBe("WAITING_FOR_USER");
+    const [asked] = await db.client.proposal.findMany({ where: { runId } });
+    expect(asked.originalPayload).toMatchObject({ to: "ana@mail.example", subject: "Your application: an interview", inReplyTo: "<1@mail.example>" });
+    expect(asked.targets).toEqual([{ field: "to", kind: "recipient", value: "ana@mail.example", basis: null, isNew: true, from: "candidate" }]);
+
+    const payload = asked.originalPayload as Prisma.InputJsonValue;
+    await db.client.proposal.update({
+      where: { proposalId: asked.proposalId },
+      data: { status: "APPROVED", finalPayload: payload, payloadHash: payloadHash(payload), approvedNewTargets: ["ana@mail.example"] },
+    });
+    expect(await runner.advance(runId)).toBe("DONE");
+    expect(send.calls.slice(before).map((c) => c.to)).toEqual(["ana@mail.example"]);
+    expect((await candidates())["<1@mail.example>"]).toMatchObject({ stage: "invited", score: 82, cv: { name: "ana-cv.pdf" } });
+    expect((await approvedTargets.list(db.client, { userId }, appId)).map((t) => t.value)).toEqual(["ana@mail.example"]);
+
+    // Known now: Bo's is still new.
+    const next = await press("<2@mail.example>");
+    expect(await runner.advance(next)).toBe("WAITING_FOR_USER");
+    const [bo] = await db.client.proposal.findMany({ where: { runId: next } });
+    expect(bo.targets).toEqual([{ field: "to", kind: "recipient", value: "bo@mail.example", basis: null, isNew: true, from: "candidate" }]);
   });
 });

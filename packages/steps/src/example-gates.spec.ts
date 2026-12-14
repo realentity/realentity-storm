@@ -65,8 +65,12 @@ describe("M58's example Apps: their gates", () => {
   });
 
   it("Hiring and Tenders: a shortlist picked first", () => {
-    expect(gatesOf("hiring")).toEqual({ applications: { review: ["shortlist"], act: ["invite", "decline"] } });
-    expect(gatesOf("tenders")).toEqual({ tenders: { review: ["shortlist"], act: ["apply"] } });
+    expect(gatesOf("hiring")).toEqual({
+      applications: { review: ["shortlist"], act: ["invite", "decline"] },
+      // M59-T5c: a new Candidate's Invite button, a new Tender's Apply: one item, its own gate.
+      "invite_candidate": { review: [], act: ["invite"] },
+    });
+    expect(gatesOf("tenders")).toEqual({ tenders: { review: ["shortlist"], act: ["apply"] }, "apply_tender": { review: [], act: ["apply"] } });
   });
 
   it("Announcements and Newsletter", () => {

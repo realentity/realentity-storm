@@ -1,8 +1,8 @@
 # The Tenders App (M58-T7): open tenders and grant calls from a portal (a recipe, recipes/example-tenders.yaml) and
 # a feed, the new ones scored against your Profile. Every working morning the ones worth a look come to you: pick
 # the ones to apply to. Each application form is filled from your profile and your company document, and waits for
-# you at the gate; the final button is yours (stopBeforeSubmit). Tenders by stage: new, prepared, submitted, won, lost,
-# skipped.
+# you at the gate; the final button is yours (stopBeforeSubmit). A new Tender's Apply button does the same for one
+# call later. Tenders by stage: new, prepared, submitted, won, lost, skipped.
 app:
   title: Tenders
   description: Tenders and grants scored against your profile, the forms filled for you to submit
@@ -64,6 +64,8 @@ pages:
       - { title: Call, fields: [buyer, deadline, budget, url, source] }
       - { title: Score, fields: [score, why] }
       - { title: Summary, fields: [summary, notes] }
+    actions:
+      - { label: Apply, run: apply_tender, when: { status: new }, confirm: "Find and fill this call's form? You see every field before it is typed, and press the final button yourself." }
   - form: tender
     fields: [notes]
   - list: profile
@@ -191,3 +193,53 @@ pipelines:
       - id: prepared
         type: data.save
         with: { items: "{{filled.items}}", type: tender, stage: prepared }
+
+  apply_tender:
+    # From a new Tender's Apply button: its form found and read, its values proposed from your Profile and your stored
+    # document "company_profile", as Tenders does for the calls you pick; approved (and edited) at the gate, it is
+    # filled in the live browser and you press the final button yourself. Then the Tender is prepared. Its address was
+    # written by Tenders, from the portal or the feed: it is reached only on the hosts the pipeline names.
+    title: Apply
+    description: One tender's form filled from your profile, from its button, for you to submit.
+    trigger: { on: entity.action, type: tender }
+    policy:
+      allowedDomains: [tenders.example, grants.example]
+    limits:
+      browser.fillAndSubmit: 5/day
+    steps:
+      - id: tender
+        type: data.map
+        with:
+          from: "{{trigger.item}}"
+          # The Tender as a pipeline writes it: without its stage and your notes.
+          expression: '$sift($, function($v, $k) { $not($k in ["status", "notes"]) })'
+      - id: profile
+        type: data.read
+        with: { type: profile, limit: 1 }
+      - id: about
+        type: data.map
+        with:
+          from: "{{profile.items}}"
+          expression: |-
+            $count($) > 0 ? $join([
+              "We are " & $[0].name & ": " & $[0].about,
+              $[0].look_for ? "We look for: " & $[0].look_for,
+              $[0].avoid ? "Not for us: " & $[0].avoid
+            ], "\n")
+      - id: form
+        type: browser.mapForm
+        with:
+          url: "{{trigger.item.url}}"
+          about: { call: "{{tender.items}}", us: "{{about.value}}" }
+          document: company_profile
+          message: Why we fit this call and how we would do the work, from our profile only, 3-4 sentences.
+      - id: apply
+        type: browser.fillAndSubmit
+        with:
+          url: "{{form.formUrl}}"
+          fields: "{{form.fields}}"
+          files: "{{form.files}}"
+          stopBeforeSubmit: true
+      - id: prepared
+        type: data.save
+        with: { items: "{{tender.items}}", type: tender, stage: prepared }

@@ -12,9 +12,13 @@ const NOT_YET = [
   // Scores leads with llm.score, and a Lead's client is a ref to the Client where the example keeps its name as text:
   // three runs alike, both Storm capabilities the example doesn't use (for the example Apps' review).
   "Clients",
+  // M59-T5c: a new Candidate's Invite button, its address a target from data; recorded again from a paid run.
+  "Hiring",
   // No longer cut off (64,000 tokens, streamed); one request's URL taken from its item where the example's map
   // builds it: the same design, which the eval doesn't see through yet.
   "Lockbox",
+  // M59-T5c: a new Tender's Apply button; recorded again from a paid run.
+  "Tenders scored against my profile, forms filled for me",
   // Its recorded answer put a number in http.fetch's query (count: 1), which the compiler now refuses (M67-I1): it
   // would have failed on its first run. Recorded again from a paid run.
   "Trips with bookings from email, reminders and briefings",

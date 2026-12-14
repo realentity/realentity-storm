@@ -60,6 +60,8 @@ function sampleText(schema: Record<string, unknown>, name: string): string {
     case "uuid":
       return "00000000-0000-4000-8000-00000000e001";
   }
+  // A hash, as a file's sha256 is given (browser.mapForm's files).
+  if (schema.pattern === "^[0-9a-f]{64}$") return "0".repeat(64);
   if (/url|link|href/i.test(name)) return "https://example.com/item";
   if (/email|from|to|address/i.test(name)) return "someone@example.com";
   if (/date|at$|until|since/i.test(name)) return now.toISOString().slice(0, 10);
@@ -252,6 +254,8 @@ export const EMPTY_EVENT: Record<string, RegExp> = {
   // By acronym (M74-T2c3: titles may repeat). Only Countdown schedules it, with a trip's data: until then, no
   // destination to look up.
   trip_briefing: /query\.name expected string, received undefined/,
+  // M59-T5c: a new Candidate's Invite button; with none (Applications' dry run saves nothing), no address to write to.
+  invite_candidate: /to Invalid email address \(from \{\{trigger\.item\.email\}\}\)/,
 };
 
 /** What its dry runs found wrong, but for a pipeline that stops early only for the reason EMPTY_EVENT gives. */
