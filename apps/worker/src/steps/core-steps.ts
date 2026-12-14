@@ -19,7 +19,7 @@ import { BrowserDownloadStep, BrowserUploadStep, FileReadStep } from "./file-ste
 import { emailSteps } from "./email-steps";
 import { FillAndSubmitStep, MapFormStep, type FormDependencies } from "./form-steps";
 import { HistoryStep } from "./history-step";
-import { HttpFetchStep, HttpRequestStep, type HttpFetchOptions } from "./http-steps";
+import { HttpFetchStep, HttpRequestStep, HttpSessionStep, type HttpFetchOptions } from "./http-steps";
 import { AlertStep, MapStep } from "./map-alert-steps";
 import { MapToStep } from "./map-to-step";
 import { ProductStep } from "./product-step";
@@ -91,6 +91,7 @@ export function coreSteps(deps: CoreStepDependencies): StepExecutor[] {
     new AlertStep(deps.prisma),
     new HttpFetchStep(deps.prisma, deps.http, deps.vault),
     new HttpRequestStep(deps.http, deps.vault),
+    new HttpSessionStep(deps.http, deps.vault),
     new HttpCheckStep(deps.checks),
     new NetCheckStep(deps.checks),
     new DbQueryStep(deps.vault),
