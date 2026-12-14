@@ -294,7 +294,7 @@ describe("Apps (M30)", () => {
       ).toEqual([
         'trigger.field: job has no field "salery" (fields: url, position, company, salary, salary_currency, tech, posted, favorite)',
         'steps[0].with.text: {{trigger.item.salery}}: "item" has no field "salery" (fields: url, position, company, salary, salary_currency, tech, posted, favorite)',
-        "steps[1].with.to: {{trigger.item.company}} can't be a target: a data item holds what a pipeline read from pages, feeds or emails (only a type of mine can be)",
+        // M59-T5: a field of the job is a target from data (approved once in Storm): no error.
       ]);
       expect(
         errorsOf(compiler.compile({ title: "Loose", trigger, steps: [{ id: "tell", type: "notify.telegram", with: { text: "hi" } }] })),

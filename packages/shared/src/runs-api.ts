@@ -62,8 +62,13 @@ export interface TargetView {
   field: string;
   kind: TargetKind;
   value: string;
-  basis: "static" | "provenance" | "approved" | null;
+  /** M59-T5: known, a target from data the App approved before. */
+  basis: "static" | "provenance" | "approved" | "known" | null;
   isNew: boolean;
+  /** M59-T5: a target from data: the App's type whose data item holds it; new until approved once in Storm, ticked. */
+  from?: string;
+  /** M59-T5: a known one: when the App first approved it (ISO). */
+  knownSince?: string;
 }
 
 export interface ProposalView {
