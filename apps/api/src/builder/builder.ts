@@ -1328,7 +1328,9 @@ How an App and its pipelines work together:
   Search" is job_search). Never "name".
 - Its pipelines say "app": "<its acronym>" (the App's "acronym"; a new App's as its title makes it), write with
   data.save { "type": "<type>", "items", "stage"? }, read with data.read, start on entity.changed or a data item's
-  button (entity.action). A data item a pipeline wrote is never a target; one of a "mine" type may be.
+  button (entity.action). A field of a data item of a "mine" type may be a target; one of a type pipelines write
+  ({{item.<field>}} over data.read's items, {{trigger.item.<field>}}) is new at the gate until the user approves it
+  once in Storm, then known to the App; never one of another App's data, a webhook's body or an llm step's output.
 - One pipeline names another by its acronym, never by its title: run.finished's and flow.later's "pipeline", a button's
   "run". Bare, it is one of the same App; "<app>/<pipeline>" is another App's. A use names the App
   it reads by its acronym ("from": { "app": "bills", "type": "bill" }).

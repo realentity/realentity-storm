@@ -75,7 +75,7 @@ describe("a batch of proposals", () => {
   });
 
   /** A run waiting at a forEach's gate: one gate step row and one proposal per item, as the worker leaves them. */
-  async function waiting(): Promise<{ runId: string; ids: string[] }> {
+  async function waiting(fromData = false): Promise<{ runId: string; ids: string[] }> {
     const pipeline = (
       await agent
         .post("/api/pipelines")
@@ -99,6 +99,8 @@ describe("a batch of proposals", () => {
           itemIndex: index,
           status: "PENDING_REVIEW",
           target: to,
+          // M59-T5: as the worker marks a target from an App's data the App hasn't approved before.
+          ...(fromData ? { targets: [{ field: "to", kind: "recipient", value: to, basis: null, isNew: true, from: "candidate" }] } : {}),
           originalPayload: { to, body: "Hi" },
         },
       });
@@ -149,5 +151,41 @@ describe("a batch of proposals", () => {
       .send({ approve: [first.ids[0]], reject: [first.ids[0]] })
       .expect(400);
     await agent.post("/api/proposals/batch").send({}).expect(400);
+  });
+
+  // M59-T5
+  it("approves a target from an App's data, not approved before, only ticked: one left unticked refuses it all", async () => {
+    const { runId, ids } = await waiting(true);
+    const refused = await agent
+      .post("/api/proposals/batch")
+      .send({ approve: ids, approveNewTargets: ["ana@acme.test", "bob@acme.test"] })
+      .expect(400);
+    expect((refused.body as { message: string }).message).toBe(
+      "Not approved before: cy@acme.test (from a candidate, written by a pipeline). Tick it to approve it",
+    );
+    const alone = await agent.post(`/api/proposals/${ids[0]}/approve`).send({}).expect(400);
+    expect((alone.body as { message: string }).message).toBe(
+      "Not approved before: ana@acme.test (from a candidate, written by a pipeline). Tick it to approve it",
+    );
+    expect(await db.client.proposal.count({ where: { runId, status: "APPROVED" } })).toBe(0);
+
+    // Rejecting needs no tick; the ones approved are ticked.
+    await agent
+      .post("/api/proposals/batch")
+      .send({ approve: [ids[0], ids[1]], reject: [ids[2]], approveNewTargets: ["ANA@acme.test", "bob@acme.test"] })
+      .expect(200);
+    expect((await db.client.proposal.findMany({ where: { runId }, orderBy: { itemIndex: "asc" } })).map((p) => [p.status, p.approvedNewTargets])).toEqual([
+      ["APPROVED", ["ana@acme.test", "bob@acme.test"]],
+      ["APPROVED", ["ana@acme.test", "bob@acme.test"]],
+      ["REJECTED", []],
+    ]);
+
+    // Alone, ticked; or edited to another address, which is an edit's new target, not this one.
+    const other = await waiting(true);
+    await agent.post(`/api/proposals/${other.ids[0]}/approve`).send({ approveNewTargets: ["ana@acme.test"] }).expect(200);
+    await agent
+      .post(`/api/proposals/${other.ids[1]}/approve`)
+      .send({ payload: { to: "dee@acme.test", body: "Hi" }, approveNewTargets: ["dee@acme.test"] })
+      .expect(200);
   });
 });

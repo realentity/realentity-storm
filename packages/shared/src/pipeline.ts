@@ -451,6 +451,11 @@ export interface ProvenanceRule {
   kind: TargetKind;
   /** The reference path the value must come from, e.g. "fetch.from" or "item.applyUrl". */
   source: string;
+  /**
+   * M59-T5: the value is a field of a data item of this type of the App, which pipelines write: not checked against a
+   * step's output, but against the App's approvals of it (known), else approved at this gate in Storm, ticked.
+   */
+  data?: string;
 }
 
 export interface CompileIssue {

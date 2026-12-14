@@ -579,8 +579,12 @@ export class PipelineCompiler {
       for (const [i, entry] of values.entries()) {
         const path = `${scope.path}.with.${field}${Array.isArray(value) ? `[${i}]` : ""}`;
         const entity = entityTargetIssue(entry, scope, known);
+        if (entity && "issue" in entity) {
+          errors.push({ path, message: entity.issue });
+          continue;
+        }
         if (entity) {
-          errors.push({ path, message: entity });
+          policy.provenance.push({ stepId: scope.step.id, field, kind, source: entity.source, data: entity.data });
           continue;
         }
         const issue = addTarget(entry, kind, scope.step.id, field, policy, (root) => known.get(root)?.definition, scope.trigger, scope.app);
@@ -802,10 +806,16 @@ function useMineField(source: string, scope: Scope, use: string): string | null 
 }
 
 /**
- * A target from data.read's items (M32): only from a type of mine, which the user wrote on its form; a type pipelines write
- * holds what pages, feeds and emails said.
+ * A target from data.read's items (M32): from a type of mine, which the user wrote on its form, as any other. One of a
+ * type of the App that pipelines write holds what pages, feeds and emails said (M59-T5): `{{item.<field>}}` over
+ * data.read's items of it is a target from data, approved once in Storm and then known to the App; anything else of it
+ * (a data.mapTo's items, a list, a field it hasn't) is refused.
  */
-function entityTargetIssue(value: unknown, scope: Scope, known: Map<string, CompiledStepInfo>): string | null {
+function entityTargetIssue(
+  value: unknown,
+  scope: Scope,
+  known: Map<string, CompiledStepInfo>,
+): { issue: string } | { source: string; data: string } | null {
   const source = typeof value === "string" ? WHOLE_REFERENCE.exec(value)?.[1]?.trim() : undefined;
   if (!source) return null;
   const root = source.split(".")[0] ?? "";
@@ -817,9 +827,24 @@ function entityTargetIssue(value: unknown, scope: Scope, known: Map<string, Comp
   if (scope.app?.uses && Object.hasOwn(scope.app.uses, untrusted)) {
     const field = useMineField(source, scope, untrusted);
     if (field) return null;
-    return `{{${source}}} can't be a target: ${untrusted} comes from another App (uses:); only a field its use lists under mine: ({{item.<field>}} over its items) can be`;
+    return {
+      issue: `{{${source}}} can't be a target: ${untrusted} comes from another App (uses:); only a field its use lists under mine: ({{item.<field>}} over its items) can be`,
+    };
   }
-  return `{{${source}}} can't be a target: ${untrusted} is written by pipelines, from what pages, feeds or emails said; only a type of mine can be`;
+  if (overDataRead(scope, known, untrusted) && source.startsWith("item.")) return { source, data: untrusted };
+  return {
+    issue: `{{${source}}} can't be a target: ${untrusted} is written by pipelines, from what pages, feeds or emails said; only a field of it ({{item.<field>}} over data.read's items), approved at the gate in Storm, or a type of mine can be`,
+  };
+}
+
+/**
+ * M59-T5: a loop over data.read's items of the App's type `typeName` (its {{item.<field>}} is checked against the type
+ * as every reference is).
+ */
+function overDataRead(scope: Scope, known: Map<string, CompiledStepInfo>, typeName: string): boolean {
+  const [stepId, output, ...rest] = (scope.forEach ?? "").split(".");
+  const read = known.get(stepId ?? "");
+  return output === "items" && rest.length === 0 && read?.definition.type === "data.read" && read.entityType === typeName;
 }
 
 function addTarget(
@@ -839,10 +864,13 @@ function addTarget(
     if (source.startsWith("cred:")) return "a credential can't be a target";
     if (source === "trigger" || source.startsWith("trigger.")) {
       // An entity of a type of mine (M32): the user wrote it on its form, so its fields may be targets.
-      const mine = triggerEntityType(trigger, app)?.mine && source.startsWith("trigger.item.");
-      const issue = mine ? null : triggerTargetIssue(trigger, source);
+      const entity = triggerEntityType(trigger, app);
+      const mine = entity?.mine && source.startsWith("trigger.item.");
+      // M59-T5: a field of one pipelines write: a target from data, approved once in Storm, then known to the App.
+      const data = !mine && entity && Object.hasOwn(entity.fields, source.slice("trigger.item.".length)) && source.startsWith("trigger.item.");
+      const issue = mine || data ? null : triggerTargetIssue(trigger, source);
       if (issue) return issue;
-      policy.provenance.push({ stepId, field, kind, source });
+      policy.provenance.push({ stepId, field, kind, source, ...(data ? { data: (trigger as { type: string }).type } : {}) });
       return null;
     }
     // Targets come from data (a fetched email, a job posting), never from text an LLM wrote (docs/design.md §1.4).

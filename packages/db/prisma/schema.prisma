@@ -139,6 +139,7 @@ model User {
   topicCosts       TopicCost[]
   unlinkedEmails   UnlinkedEmail[]
   scheduled        ScheduledStart[]
+  approvedTargets  ApprovedTarget[]
 
   @@map("Users")
 }
@@ -538,7 +539,8 @@ model Proposal {
   notifiedAt         DateTime?
   telegramMessageId  Int?
 
-  decision Decision?
+  decision        Decision?
+  approvedTargets ApprovedTarget[]
 
   @@index([userId, status])
   @@index([runId])
@@ -888,6 +890,7 @@ model App {
   /// M74-T4a: its data types, as its current version has them.
   types           AppType[]
   outsideRequests OutsideRequest[]
+  approvedTargets ApprovedTarget[]
 
   @@unique([userId, acronym])
   @@unique([userId, systemKey])
@@ -1846,4 +1849,26 @@ model OutsideRequest {
   @@index([userId, connection, at])
   @@index([at])
   @@map("OutsideRequests")
+}
+
+/// M59-T5: a target from an App's data (a Candidate's email, a Tender's url) approved at a gate in Storm and sent to:
+/// known to the App's later gates. Forgotten on the App's page; gone with the App.
+model ApprovedTarget {
+  approvedTargetId String    @id @default(uuid()) @db.Uuid
+  userId           String    @db.Uuid
+  user             User      @relation(fields: [userId], references: [userId], onDelete: Cascade)
+  appId            String    @db.Uuid
+  app              App       @relation(fields: [appId], references: [appId], onDelete: Cascade)
+  /// recipient or domain (TargetKind).
+  kind             String
+  /// The address, in lowercase, or the host.
+  value            String
+  firstApprovedAt  DateTime  @default(now())
+  lastApprovedAt   DateTime  @default(now())
+  /// The proposal that first approved it; null once its run is deleted.
+  proposalId       String?   @db.Uuid
+  proposal         Proposal? @relation(fields: [proposalId], references: [proposalId], onDelete: SetNull)
+
+  @@unique([appId, kind, value])
+  @@map("ApprovedTargets")
 }
