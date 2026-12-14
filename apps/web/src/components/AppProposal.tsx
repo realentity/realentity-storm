@@ -3,6 +3,7 @@ import { AppChecklist } from "./AppChecklist";
 import { DraftConflict } from "./DraftConflict";
 import { NeedsCard } from "./NeedsCard";
 import { ProposalCheck } from "./ProposalCheck";
+import { ProposedMappings } from "./ProposedMappings";
 import { IconDeviceFloppy, IconPencil } from "@tabler/icons-react";
 import { useState } from "react";
 import { Link } from "react-router-dom";
@@ -145,6 +146,8 @@ export function AppProposal({
             changes={p.changes}
             source={p.source}
             changing={open ? changeOf(p.pipelineId, p.nameNow, p.name) : null}
+            mappings={p.mappings ?? []}
+            editor={p.savedPipelineId ? `/pipelines/${p.savedPipelineId}/edit` : null}
           />
         ))}
       </div>
@@ -178,6 +181,8 @@ function Part({
   changes,
   source,
   changing = null,
+  mappings = [],
+  editor = null,
 }: {
   title: string;
   isNew: boolean;
@@ -185,8 +190,12 @@ function Part({
   source: string;
   /** M72-T10: the saved pipeline it changes, by id: linked under its name now; a rename said. */
   changing?: PartChange | null;
+  /** M75-T5: its mappers, shown unfolded to check; once saved, its editor, where each opens. */
+  mappings?: AppProposalView["pipelines"][number]["mappings"];
+  editor?: string | null;
 }) {
   return (
+    <>
     <details data-testid="app-proposal-part">
       <summary>
         <strong>{title}</strong>{" "}
@@ -207,5 +216,7 @@ function Part({
       )}
       <pre className="json-block mt-2 mb-0">{source}</pre>
     </details>
+    <ProposedMappings mappings={mappings} editor={editor} />
+    </>
   );
 }

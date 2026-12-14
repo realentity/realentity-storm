@@ -8,13 +8,22 @@ import { parse } from "yaml";
  * keeps it when it renames the App; each test's App has its own.
  */
 export const CHAT_APP = "Chat releases";
-function chatApp(name = CHAT_APP, first = name): { summary: string; app: string; pipelines: unknown[] } {
+function chatApp(name = CHAT_APP, first = name, mapped = false): { summary: string; app: string; pipelines: unknown[] } {
   // The App's acronym is its first name's. M74-T2c2: so is its pipeline's (the example's, from its key, has the same
   // words), which its button names: a new pipeline's acronym is free among all the user's, and each test's is its own.
   const acronym = acronymFromTitle(first)!;
   const renamed = (source: string) => source.replaceAll("Releases to read", name).replaceAll("releases_to_read", acronym);
   const [app, ...pipelines] = readAppPackage(exampleFiles()["releases-to-read"]).documents;
-  return { summary: "New releases of the projects you follow, to read", app: renamed(app.source), pipelines: pipelines.map((p) => parse(renamed(p.source)) as unknown) };
+  const read = pipelines.map((p) => parse(renamed(p.source)) as { steps: { id: string; type: string; with: Record<string, unknown> }[] });
+  // M75-T5: "…, with a mapper": its feeds' items mapped onto release first, field by field.
+  if (mapped) for (const p of read) p.steps = withMapper(p.steps);
+  return { summary: "New releases of the projects you follow, to read", app: renamed(app.source), pipelines: read };
+}
+
+/** M75-T5: a data.mapTo onto release between the read and the save, which saves what it maps. */
+function withMapper(steps: { id: string; type: string; with: Record<string, unknown> }[]) {
+  const releases = { id: "releases", type: "data.mapTo", with: { items: "{{feeds.items}}", type: "release", fields: { id: "id", title: "title", url: "link.href" } } };
+  return steps.flatMap((s) => (s.type === "data.save" ? [releases, { ...s, with: { ...s.with, items: "{{releases.items}}" } }] : [s]));
 }
 
 /**
@@ -26,6 +35,8 @@ function chatApp(name = CHAT_APP, first = name): { summary: string; app: string;
  * over the saved version. "Also include <place>, as planned" states a plan of that change first, and changes the
  * description besides, which it doesn't take out when the check says so (M72-T6). A message ending ", slowly" is
  * answered after a while, so the turn's progress can be seen, and one ending "in Markdown" gets MARKDOWN_ANSWER (M72-T9).
+ * An idea "…, with a mapper" proposes its pipeline with a data.mapTo onto release before the save, and a lone pipeline
+ * "…, with a mapper" one onto post (M75-T5).
  */
 export const TEST_BUILDER_LLM = {
   async send(request: SentRequest) {
@@ -124,7 +135,7 @@ function answer(request: SentRequest) {
     // M74-T7a: with the part tools, each part in a create_part of its own, in one call: new, the App first, then its
     // pipelines, which join its draft; written again, its pipelines first (by their acronyms), then the App. They keep their
     // titles, in the App by its acronym (its first name's, which a rename keeps).
-    const { summary, app, pipelines } = chatApp(to, named);
+    const { summary, app, pipelines } = chatApp(to, named, /, with a mapper/i.test(idea.input));
     const again = agreed.length > 1;
     const appUse = { type: "tool_use", id: "toolu_run_app", name: "create_part", input: { summary, kind: "app", changes: again ? acronymFromTitle(named) : null, part: app } };
     const pipelineUses = pipelines.map((part, i) => ({
@@ -149,13 +160,19 @@ function answer(request: SentRequest) {
   }
   const build = /\bagreed: build it (?:alone|in (\w+))/i.exec(texts.at(-1) ?? "");
   if (lone && build) {
+    // M75-T5: "…, with a mapper" (built in an App with a post type): the search's items mapped onto post and kept.
+    const mapped = texts.some((t) => /a lone pipeline as [^:]+:.*, with a mapper/i.test(t));
+    const kept = [
+      { id: "posts", type: "data.mapTo", with: { items: "{{search.items}}", type: "post", fields: { url: "link", title: "title" } } },
+      { id: "keep", type: "data.save", with: { items: "{{posts.items}}", type: "post" } },
+    ];
     const part = {
       title: lone,
       ...(build[1] ? { app: build[1] } : {}),
       trigger: "manual",
       steps: [
         { id: "search", type: "test.search", with: { query: "dotnet" } },
-        { id: "reply", type: "test.send", forEach: "{{search.items}}", with: { to: "{{item.recruiter}}", body: "Thanks for {{item.title}}" } },
+        ...(mapped ? kept : [{ id: "reply", type: "test.send", forEach: "{{search.items}}", with: { to: "{{item.recruiter}}", body: "Thanks for {{item.title}}" } }]),
       ],
     };
     const input = { summary: `Thanks recruiters (${lone})`, kind: "pipeline", changes: null, part };

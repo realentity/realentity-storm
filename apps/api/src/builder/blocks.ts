@@ -1,4 +1,5 @@
-import { appAcronym, definitionToSource, type AppDefinition, type CompiledDefinition } from "@realentity/storm-shared";
+import { appAcronym, definitionToSource, type AppDefinition, type CompiledDefinition, type DraftTypeView } from "@realentity/storm-shared";
+import { stringify } from "yaml";
 
 /**
  * What a builder chat's user message shows besides the user's words (M34, M38-T5): the user's Apps, the App the chat
@@ -27,4 +28,14 @@ export function editorDraftBlock(source: string): string {
   let end = source.length;
   while (end > 0 && source[end - 1] === "\n") end--;
   return `<editor_draft>\n${source.slice(0, end)}\n</editor_draft>`;
+}
+
+/**
+ * What draft_type gives (M30-T7): the type drafted from a run's step, and (M75-T5) where each field is in an item, as
+ * data.mapTo's fields: the type and its mapper together.
+ */
+export function draftTypeText(draft: Pick<DraftTypeView, "samples" | "source" | "paths">): string {
+  const paths = Object.entries(draft.paths ?? {});
+  const fields = paths.length > 0 ? `\nWhere each field is in an item (data.mapTo's fields):\n${stringify({ fields: Object.fromEntries(paths) }, { lineWidth: 0 })}` : "";
+  return `Drafted from ${draft.samples} item(s):\n${draft.source}${fields}`;
 }

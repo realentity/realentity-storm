@@ -350,7 +350,8 @@ export class Builder {
       name: "draft_type",
       description:
         "A type drafted from what a step of a run gave (a dry run of the source): field names and kinds from the real " +
-        "values, without the LLM. Use it to see what a source really gives before you write the type.",
+        "values, without the LLM, and where each field is in an item (data.mapTo's fields). Use it to see what a source " +
+        "really gives before you write the type and its mapping.",
       input: DraftTypeInput,
     },
     {
@@ -1349,10 +1350,14 @@ How an App and its pipelines work together:
   filtered is set on the field, everywhere at once: its "control" (tags as chips), only where its kind's default
   doesn't fit; a page names its fields, never how they look.
 - Fill it from what the source really gives: after a dry run, draft_type (a run id from list_runs, the step) shows
-  the fields and kinds the items have; map them with data.map or the extraction to the type's names, and the compiler
-  checks one against the other. data.save matches an item's keys to the type's fields exactly: an API's dueDate never
-  fills due_date, so map it first (data.map, e.g. '$map($, function($i) { { "due_date": $i.dueDate } })'); an llm step
-  given the fields answers with the type's names.
+  the fields and kinds the items have, and where each is in an item. data.save matches an item's keys to the type's
+  fields exactly: an API's dueDate never fills due_date. So outside data (an API's answer, a database's rows, a feed's
+  items) goes onto the type with data.mapTo, between the read and the save: for each field, the path of its value
+  (issuer.legalName, lines[0].amount, labels[].name for a list); its items have the type's shape, and the compiler
+  checks the save after it. data.map is for what computes (a sum, a join, a condition); an llm step given the fields
+  answers with the type's names.
+- Ask the user whether you should propose the mapping, or they map it themselves (the data.mapTo card maps it from a
+  sample). A proposed one is listed on the proposal, field by field, for them to check before they save.
 - Without a run yet, say what you assumed about the source, and that a dry run will show it.
 
 Steps (the only ones that exist; read_step gives each one whole):

@@ -1,11 +1,11 @@
 import { exampleYaml } from "@realentity/storm-shared/example-files";
-import { AppDefinitionSchema, checkEntity, type AppDefinition, type CompileResult } from "@realentity/storm-shared";
+import { AppDefinitionSchema, checkEntity, mapItems, type AppDefinition, type CompileResult } from "@realentity/storm-shared";
 import { join } from "node:path";
 import { parse as parseYaml } from "yaml";
 import { diffApps } from "./app-diff";
 import { defaultCatalog } from "./catalog";
 import { PipelineCompiler } from "./compiler";
-import { draftType } from "./draft-type";
+import { draftMapping, draftType } from "./draft-type";
 
 const compiler = new PipelineCompiler(defaultCatalog());
 
@@ -565,6 +565,45 @@ uses:
         const checked = checkEntity(draft!, mapped);
         expect([checked.key, checked.rejected, checked.problems]).toEqual([item.ID, false, []]);
       }
+    });
+
+    // M75-T5: with the type, where each field is in an item: data.mapTo's fields, which map the samples onto it
+    it("says where each field is in an item, by the keys as they came: a mapper of the samples onto the draft", () => {
+      const items = [1, 2, 3].map((n) => ({
+        ID: `j-${n}`,
+        jobTitle: `Developer ${n}`,
+        "posted-at": `2026-11-0${n}`,
+        companyInfo: { legalName: `Acme ${n}` },
+        pay: { Amount: 4000 + n, currencyCode: "EUR" },
+        labels: ["node", "remote"],
+        office: { address: { cityName: "Sofia" } },
+      }));
+      const draft = draftMapping(items);
+      expect(draft?.type).toEqual(draftType(items));
+      expect(draft?.paths).toEqual({
+        id: "ID",
+        job_title: "jobTitle",
+        posted_at: "posted-at",
+        "company_info.legal_name": "companyInfo.legalName",
+        "pay.amount": "pay.Amount",
+        "pay.currency_code": "pay.currencyCode",
+        labels: "labels",
+        "office.address.city_name": "office.address.cityName",
+      });
+      const mapped = mapItems(draft!.type, draft!.paths, items);
+      expect(mapped.invalid).toEqual([]);
+      expect(mapped.items[2]).toEqual({
+        id: "j-3",
+        job_title: "Developer 3",
+        posted_at: "2026-11-03",
+        company_info: { legal_name: "Acme 3" },
+        pay: { amount: 4003, currency_code: "EUR" },
+        labels: ["node", "remote"],
+        office: { address: { city_name: "Sofia" } },
+      });
+      // A key read twice (dueDate, then due_date) keeps the first one's path.
+      expect(draftMapping([{ id: "a", dueDate: "2026-12-01" }, { id: "b", due_date: "2026-12-02" }])?.paths).toEqual({ id: "id", due_date: "dueDate" });
+      expect(draftMapping([])).toBeNull();
     });
 
     it("drafts nothing without items or without a field that tells them apart", () => {

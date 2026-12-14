@@ -9,6 +9,7 @@ import { ExecutorRegistry } from "../src/runner/step-executor";
 import { SaveStep } from "../src/steps/data-steps";
 import { ReadStep } from "../src/steps/entity-steps";
 import { MapStep } from "../src/steps/map-alert-steps";
+import { MapToStep } from "../src/steps/map-to-step";
 import { Counting, createVersion } from "./support/test-steps";
 import { itemKey, keepTypes, readItem, readItems, saveRow, updateRow } from "./support/type-ids";
 
@@ -84,7 +85,7 @@ describe("examples/apps/follow-ups.yaml", () => {
     runner = new PipelineRunner(
       db.client,
       defaultCatalog(),
-      new ExecutorRegistry([new ReadStep(db.client), new SaveStep(db.client), new MapStep(), awaiting, draft, send, later]),
+      new ExecutorRegistry([new ReadStep(db.client), new SaveStep(db.client), new MapStep(), new MapToStep(db.client), awaiting, draft, send, later]),
     );
   });
 
@@ -143,6 +144,8 @@ describe("examples/apps/follow-ups.yaml", () => {
     expect(await rows()).toEqual({ "<thread-1@mail.example>": "nudged", "<thread-2@mail.example>": "snoozed", "<thread-3@mail.example>": "nudged" });
     const ana = await readItem(db.client, appId, "follow_up", "<thread-1@mail.example>");
     expect(entityItem(ana.value, ana.mine)).toMatchObject({ to: "ana@client.example", follow_ups: 1 });
+    // M75-T5: each field mapped from the thread (data.mapTo).
+    expect(entityItem(ana.value, ana.mine)).toMatchObject({ subject: "Proposal 1", sent_at: "2026-11-10T09:00:00.000Z", days_waiting: 11 });
   });
 
   it("a snoozed or dropped thread gets no nudge; a nudged one still unanswered gets its second", async () => {

@@ -1971,6 +1971,8 @@ export interface DraftTypeView {
   samples: number;
   /** M35-T4: a few of each field's values, as they came. */
   examples?: Record<string, string[]>;
+  /** M75-T5: where each field's value is in an item, as data.mapTo's `fields` say it; a field no path says isn't in it. */
+  paths?: Record<string, string>;
 }
 
 /**

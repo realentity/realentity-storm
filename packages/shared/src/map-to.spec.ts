@@ -1,5 +1,5 @@
 import { DataTypeSchema } from "./app";
-import { mapItem, mapItems, mapPathTo, mapToIssues, parseMapPath, valueAtPath, whyNotMapped } from "./map-to";
+import { mapItem, mapItems, mappingsOf, mapPathTo, mapToIssues, parseMapPath, valueAtPath, whyNotMapped } from "./map-to";
 
 const bill = DataTypeSchema.parse({
   key: "bill_key",
@@ -167,5 +167,28 @@ describe("the mapper's page (M75-T2)", () => {
     // A credential is on a type of mine only (refused whole), and said all the same.
     const login = { ...paper, fields: { ...paper.fields, login: { type: "credential" as const, for: "api.example.com", required: false, mine: false } } };
     expect(whyNotMapped(login, "login")).toBe("is a credential: only the user sets it");
+  });
+});
+
+describe("a proposal's mappers (M75-T5)", () => {
+  it("lists each data.mapTo of a pipeline, field by field, in its order; nothing of the other steps", () => {
+    const steps = [
+      { id: "fetch", type: "http.fetch", with: { url: "https://api.example.com/bills", fields: { a: "b" } } },
+      { id: "bills", type: "data.mapTo", with: { items: "{{fetch.items}}", type: "bill", fields: { bill_key: "id", issuer: "issuer.legalName", amount: 3 } } },
+      { id: "save", type: "data.save", with: { items: "{{bills.items}}", type: "bill" } },
+      { id: "loose", type: "data.mapTo", with: { items: "{{fetch.items}}", fields: ["id"] } },
+      { id: "bare", type: "data.mapTo" },
+    ];
+    expect(mappingsOf({ steps })).toEqual([
+      { step: "bills", type: "bill", fields: [{ field: "bill_key", path: "id" }, { field: "issuer", path: "issuer.legalName" }] },
+      { step: "loose", type: "", fields: [] },
+      { step: "bare", type: "", fields: [] },
+    ]);
+    expect(mappingsOf({ steps: [] })).toEqual([]);
+    // With the App's types: in its type's order (a field it doesn't have, last), as its mapper lists them.
+    const bill = DataTypeSchema.parse({ key: "bill_key", fields: { bill_key: { type: "text" }, amount: { type: "number" }, issuer: { type: "text" } } });
+    const written = [{ id: "m", type: "data.mapTo", with: { type: "bill", fields: { gone: "x", issuer: "issuer.legalName", amount: "total", bill_key: "id" } } }];
+    expect(mappingsOf({ steps: written }, { bill })[0].fields.map((f) => f.field)).toEqual(["bill_key", "amount", "issuer", "gone"]);
+    expect(mappingsOf({ steps: written }, { other: bill })[0].fields.map((f) => f.field)).toEqual(["gone", "issuer", "amount", "bill_key"]);
   });
 });

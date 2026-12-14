@@ -824,6 +824,10 @@ it (`http.fetch`, `db.query`, ...) reads.
   paste, kept in the browser only, never saved. Under them, the sample's items as the type's pages show them, each
   field by its control, the ones left out with why, and the paths none of them has (the step would fail). It writes
   `fields` into the YAML, in the type's order.
+- The builder maps outside data onto a type with it (M75-T5), and asks you first whether to propose the mapping or
+  leave it to you. Its `draft_type` gives each field's path in a dry run's items, with the type it drafts. A proposal
+  lists each mapper field by field (`due_date ← dueDate`), to check before you save; once saved, *Open its mapper*
+  opens it on the pipeline's editor.
 
 ```yaml
 - id: fetch

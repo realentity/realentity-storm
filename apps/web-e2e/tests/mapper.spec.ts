@@ -142,3 +142,56 @@ test("a mapper opens once its step names a type of the App; a field cleared leav
   await card(page, "bills").getByTestId("input-type").blur();
   await expect(card(page, "bills").getByTestId("map-onto")).toBeDisabled();
 });
+
+// M75-T5: a mapper the builder proposes is listed on its proposal, field by field, to check before Save all; once
+// saved, it opens on the pipeline's editor.
+test("a proposed mapper is listed field by field on the proposal, and once saved opens in the editor", async ({ page }) => {
+  const name = unique("Mapped releases");
+  await page.goto("/builder");
+  await page.getByTestId("builder-input").fill(`A new idea to run as ${name}: keep the new releases of the projects I follow, with a mapper.`);
+  await page.getByTestId("builder-send").click();
+  await expect(page.getByTestId("builder-answer").last()).toContainText("agreed?");
+  await page.getByTestId("builder-input").fill("Agreed: propose it.");
+  await page.getByTestId("builder-send").click();
+  const proposal = page.getByTestId("app-proposal");
+  const mapping = proposal.locator('[data-testid="proposed-mapping"][data-step="releases"]');
+  await expect(mapping).toContainText("releases: maps onto release");
+  await expect(mapping.getByTestId("proposed-mapping-field")).toHaveText([/^id\s*←\s*id$/, /^title\s*←\s*title$/, /^url\s*←\s*link\.href$/]);
+  // Not saved yet: nothing to open.
+  await expect(mapping.getByTestId("proposed-mapping-open")).toHaveCount(0);
+
+  await proposal.getByTestId("save-app-proposal").click();
+  await expect(proposal).toContainText("Saved");
+  await mapping.getByTestId("proposed-mapping-open").click();
+  await page.waitForURL(/\/pipelines\/[0-9a-f-]{36}\/edit\?map=releases$/);
+  await expect(page.getByTestId("mapper")).toBeVisible();
+  await expect(page.getByTestId("mapper-path-url")).toHaveValue("link.href");
+  await expect(page.getByTestId("mapper-path-title")).toHaveValue("title");
+});
+
+// M75-T5: a pipeline proposed alone lists its mapper too, in its type's order; once saved, it opens in the editor.
+test("a pipeline proposal lists its mapper field by field in its type's order, and once saved opens it in the editor", async ({ page }) => {
+  const app = unique("Posts");
+  const created = await page.request.post("/api/apps", {
+    data: { source: `title: ${app}\ntypes:\n  post:\n    key: url\n    fields:\n      title: { type: text }\n      url: { type: url, required: true }\npages:\n  - list: post\n` },
+  });
+  expect(created.status(), await created.text()).toBe(201);
+  await page.goto("/builder");
+  await page.getByTestId("builder-input").fill(`A lone pipeline as ${unique("Kept posts")}: keep the recruiters' posts, with a mapper.`);
+  await page.getByTestId("builder-send").click();
+  await expect(page.getByTestId("builder-answer").last()).toContainText("agreed?");
+  await page.getByTestId("builder-input").fill(`Agreed: build it in ${acronymOf(app)}.`);
+  await page.getByTestId("builder-send").click();
+
+  const proposal = page.getByTestId("builder-proposal");
+  const mapping = proposal.locator('[data-testid="proposed-mapping"][data-step="posts"]');
+  await expect(mapping).toContainText("posts: maps onto post");
+  // In the type's order (title, then url), which the stored definition doesn't keep.
+  await expect(mapping.getByTestId("proposed-mapping-field")).toHaveText([/^title\s*←\s*title$/, /^url\s*←\s*link$/]);
+  await expect(mapping.getByTestId("proposed-mapping-open")).toHaveCount(0);
+  await proposal.getByTestId("builder-save").click();
+  await expect(proposal).toContainText("saved as v1");
+  await mapping.getByTestId("proposed-mapping-open").click();
+  await page.waitForURL(/\/pipelines\/[0-9a-f-]{36}\/edit\?map=posts$/);
+  await expect(page.getByTestId("mapper-path-url")).toHaveValue("link");
+});
