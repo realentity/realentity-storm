@@ -1,7 +1,8 @@
 # The Hiring App (M58-T6): your open Roles (what each needs), and the people who apply by email, their CVs kept and
 # each scored against the role they apply for. On working days at 17:00 the day's applicants come to you as a list:
 # pick who to invite to an interview. The invitations, and a kind no to the others, wait for your approval as two
-# batches; untick a no to hold it back. Candidates by stage: new, invited, hired, rejected.
+# batches; untick a no to hold it back. A new Candidate's Invite button invites one later, on its own. Candidates by
+# stage: new, invited, hired, rejected.
 app:
   title: Hiring
   description: Applicants scored against your roles, invited or declined in batches
@@ -61,6 +62,8 @@ pages:
       - { label: Check now, run: applications, confirm: "Read the new applications now? You pick who to invite before anything is sent." }
   - view: candidate
     fields: [email, role, score, why, summary, cv, applied_at, notes]
+    actions:
+      - { label: Invite, run: invite_candidate, when: { status: new }, confirm: "Draft an invitation to an interview? You see it before it goes." }
   - form: candidate
     fields: [notes]
   - list: role
@@ -273,3 +276,39 @@ pipelines:
       - id: saveDeclined
         type: data.save
         with: { items: "{{declined.items}}", type: candidate, stage: rejected }
+
+  invite_candidate:
+    # From a new Candidate's Invite button: an invitation to an interview drafted and sent to their address, in their
+    # application's thread, after you Act at the gate; then the Candidate is invited. Their address was written by
+    # Applications, from the email they sent: the first time, the gate shows it as new and you tick it, in Storm (not on
+    # Telegram); then the Hiring App knows it (its page lists it, under Approved addresses).
+    title: Invite
+    description: An invitation to an interview for one candidate, from its button, sent after you approve it.
+    trigger: { on: entity.action, type: candidate }
+    limits:
+      email.send: 20/day
+    steps:
+      - id: candidate
+        type: data.map
+        with:
+          from: "{{trigger.item}}"
+          # The Candidate as a pipeline writes it: without its stage and your notes.
+          expression: '$sift($, function($v, $k) { $not($k in ["status", "notes"]) })'
+      - id: draft
+        type: llm.generate
+        with:
+          instruction: >-
+            A short, warm email inviting the applicant to an interview for the role: thank them for applying, say
+            what in their experience caught my eye (from the summary), and ask which two or three times next week
+            suit them for a video call of 45 minutes. No subject line, no other text.
+          context: { name: "{{trigger.item.name}}", role: "{{trigger.item.role}}", summary: "{{trigger.item.summary}}" }
+      - id: invite
+        type: email.send
+        with:
+          to: "{{trigger.item.email}}"
+          subject: "Your application: an interview"
+          body: "{{draft.text}}"
+          inReplyTo: "{{trigger.item.message_id}}"
+      - id: invited
+        type: data.save
+        with: { items: "{{candidate.items}}", type: candidate, stage: invited }
