@@ -27,7 +27,7 @@ App ─┬─ data types ─┬─ fields ── a control (to read, enter and f
      └─ slots ── bindings ── credentials, connectors, accounts
 
 Shared by every App: credentials, connectors (proposed), topics, site recipes, documents.
-Outside data → connector → mapper → a data type (proposed).
+Outside data → a read (http.fetch, db.query, …) → a mapper (data.mapTo) → a data type.
 ```
 
 ## Naming: Id, Acronym, Title
@@ -114,23 +114,34 @@ Kept in their own tables, used by many Apps, never written into an App's text bu
 - **Topic**: a subject the user follows (a project, a client), with its sources, facts and emails (topics.md).
 - **Site recipe**: the saved, replayable steps a browser takes on one website.
 - **Document**: one of the user's files (a CV, a cover letter) that forms attach.
-- **Connector** (*proposed* as a resource): how Storm reaches an outside system (an API, a database, a mailbox), with
-  its credential. Today the email accounts, the Google accounts and the Telegram bot each have their own table and
-  steps, and `MailConnector` is an interface in the code; one generic connector is the aim (M75).
+- **Connection**: an outside system as Storm reaches it, by its address: an API's origin (`https://api.example.com`),
+  a database (`postgres://host:port/database`), a mail server (`imap://`, `smtp://host:port`), Google, Telegram's Bot
+  API. Not a resource of its own: every outside request a step makes is logged under it (30 days, never a secret), and
+  Settings → *Outside systems* lists each with the Apps and pipelines that use it, what reaches it, when it last
+  worked and its failures (M75-T4; *outside request* in the code).
+- **Connector** (*proposed* as a resource): a connection given settings of its own that pipelines share (a session,
+  the pages of an answer, a rate limit), with its credential. Not built: credentials stay as they are (an API's
+  secret, a database's connection string) until a case needs one (Bluesky's session, M59-T8). Today the email
+  accounts, the Google accounts and the Telegram bot each have their own table and steps, and `MailConnector` is an
+  interface in the code.
 
-## Reading outside data (*proposed*, M75)
+## Reading outside data (M75)
 
-- Outside data (an API's JSON, a database table, a file, a mailbox) rarely has a type's shape: its keys are its own
+- Outside data (an API's JSON, a database's rows, a feed, a mailbox) rarely has a type's shape: its keys are its own
   (`dueDate`), nested, in lists. Storm never guesses how they match: `data.save` matches an item's keys to a type's
-  fields exactly, and until mappers exist a pipeline reshapes what it reads with `data.map`.
-- A **mapper** maps a connector's data onto a data type: for each field of the type, where its value is in the
-  outside data (a path such as `issuer.legalName`, nested objects and lists included), and where the list of records
-  is. The type is always known, so it is written from the type's side, field by field. It is set when the pipeline is
-  made and checked when it is saved; then it runs as any step. A record it can't map is reported, never saved by a
-  guess.
-- The user sets it on its own page, from a sample: the type's fields on one side, the sample's values on the other.
-  The builder asks whether to propose one or leave it to the user; a mapping it proposes is shown for the user to
-  check before it is used.
+  fields exactly.
+- Reading and mapping are two steps. A **read** (`http.fetch`, `db.query`, the email, Google and Telegram steps)
+  reaches a connection; a **read failure** says its kind: `connection` (it can't be reached), `auth` (the credential
+  doesn't work), `answer` (the request failed), `shape` (the answer can't be read), or `mapping` (data items can't be
+  made of it, item by item, left out and said).
+- A **mapper** (`data.mapTo`) maps items of another shape onto a data type: for each field of the type, the path of
+  its value in an item (`issuer.legalName`, `lines[0].amount`, `labels[].name`). Written from the type's side, field
+  by field; nothing computed (that is `data.map`'s). Checked when the pipeline is saved; its items have the type's
+  shape, so the save after it is checked too. An item it can't map is left out and said, never saved by a guess.
+- The user sets it on its own page, from a sample (*Map onto* on its card): the type's fields on one side, the
+  sample's values as a tree on the other, the items mapped under them. The builder asks whether to propose one or
+  leave it to the user; a mapping it proposes is listed on its proposal, field by field, for the user to check before
+  it is saved.
 
 ## Decided
 
@@ -139,6 +150,9 @@ Kept in their own tables, used by many Apps, never written into an App's text bu
   steps.
 - 2026-12-07: a **data source** queries the App's own data items; the outside side is a **connector** and its
   **mapper** (M75).
+- 2026-12-13: reading and mapping are two steps (a read, then `data.mapTo`); no connector resource in M75: the outside
+  requests are logged by connection, and a connector comes when a session, pages or a shared rate limit need one
+  (M59-T8 first); a read failure says its kind.
 - 2026-12-07: every capability is generic; anything that seems to need its own code is asked about first ("how
   could this be generic?").
 - 2026-12-07: per-field controls (a default to read and to enter, a custom one where needed) are the model; today's
