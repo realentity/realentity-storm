@@ -79,19 +79,20 @@ pipelines:
         with:
           from: { threads: "{{waiting.threads}}", held: "{{held.items}}" }
           expression: '[threads[$not(threadId in $$.held.thread_id)]]'
+      # M75-T5: the threads onto follow_up, field by field (email.awaiting gives each of them, so none is left out and
+      # rows stays in step with due: sent and unticked pair them by place).
       - id: rows
-        type: data.map
+        type: data.mapTo
         with:
-          from: "{{due.items}}"
-          expression: |-
-            [$.{
-              "thread_id": threadId,
-              "subject": subject,
-              "to": to,
-              "sent_at": sentAt,
-              "days_waiting": daysWaiting,
-              "follow_ups": followUps
-            }]
+          items: "{{due.items}}"
+          type: follow_up
+          fields:
+            thread_id: threadId
+            subject: subject
+            to: to
+            sent_at: sentAt
+            days_waiting: daysWaiting
+            follow_ups: followUps
       - id: listed
         type: data.save
         with: { items: "{{rows.items}}", type: follow_up }

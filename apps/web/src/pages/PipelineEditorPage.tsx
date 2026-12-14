@@ -11,7 +11,7 @@ import {
 import { IconArrowBackUp, IconChecks, IconDeviceFloppy, IconEye, IconTrash, IconUpload } from "@tabler/icons-react";
 import { useEffect, useRef, useState, type ChangeEvent } from "react";
 import { parseDocument } from "yaml";
-import { Link, useLocation, useNavigate, useParams } from "react-router-dom";
+import { Link, useLocation, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { toast } from "react-toastify";
 import { CompileErrors, DiffList, PlanView, StepGraphView } from "../components/PlanView";
 import { pipelineChoice } from "../lib/pipeline-choice";
@@ -44,6 +44,8 @@ const MAX_UPLOAD_BYTES = 200_000;
 export function PipelineEditorPage() {
   const params = useParams();
   const navigate = useNavigate();
+  // M75-T5: ?map=<step>: that step's mapper opened (a saved proposal's "Open its mapper").
+  const mapAt = useSearchParams()[0].get("map");
   const catalog = useCatalog();
   const [pipelineId, setPipelineId] = useState<string | undefined>(params.pipelineId);
   const existing = useLoad(() => (params.pipelineId ? api.pipelines.get(params.pipelineId) : Promise.resolve(null)), [params.pipelineId]);
@@ -372,6 +374,7 @@ export function PipelineEditorPage() {
                       sample={samples[step.id] ?? ""}
                       onSample={(text) => setSamples((all) => ({ ...all, [step.id]: text }))}
                       editable={editable}
+                      opened={mapAt === step.id}
                     />
                   )}
                   tryHere={(step) => (

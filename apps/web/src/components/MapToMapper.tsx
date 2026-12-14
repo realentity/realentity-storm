@@ -29,6 +29,7 @@ export function MapOnto({
   sample,
   onSample,
   editable,
+  opened = false,
 }: Readonly<{
   app: AppDefinition | null;
   with: Record<string, unknown>;
@@ -37,8 +38,10 @@ export function MapOnto({
   sample: string;
   onSample: (text: string) => void;
   editable: boolean;
+  /** M75-T5: open at first (a proposal's "Open its mapper" links the editor with ?map=<step>). */
+  opened?: boolean;
 }>) {
-  const [open, setOpen] = useState(false);
+  const [open, setOpen] = useState(opened);
   const typeName = typeof input.type === "string" ? input.type : "";
   const type = app && Object.hasOwn(app.types, typeName) ? app.types[typeName] : undefined;
   const fields = input.fields !== null && typeof input.fields === "object" && !Array.isArray(input.fields) ? (input.fields as Record<string, unknown>) : {};

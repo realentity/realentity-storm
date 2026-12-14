@@ -83,6 +83,12 @@ function freedSources(
   return { app: sources[0] === appSource ? whole.source : sources[0], pipelines: sources.slice(1) };
 }
 
+/** A draft saved: its App, and (M75-T5) each of its pipelines by the acronym the draft gives it. */
+export interface SavedDraft {
+  appId: string;
+  pipelines: Record<string, string>;
+}
+
 /**
  * M72-T4: a draft checked whole against what is saved now, nothing written: what Save refuses, and what it asks about
  * first. The one check of Save and of the builder's `check`, so they agree.
@@ -94,8 +100,11 @@ interface WholeCheck {
   appChanges: boolean;
   /** M74-T2c2: the App's text as Save writes it: its buttons naming its pipelines by the acronyms they are saved with. */
   appSource: string;
-  /** Its pipelines as Save writes them: a new one (no id), the next version of one, or nothing (not changed). */
-  writes: { name: string; source: string; pipelineId: string | null; changed: boolean }[];
+  /**
+   * Its pipelines as Save writes them: a new one (no id), the next version of one, or nothing (not changed). M75-T5:
+   * each by the acronym the draft gives it (`drafted`), before a free one is found for it.
+   */
+  writes: { name: string; drafted: string; source: string; pipelineId: string | null; changed: boolean }[];
   /** Its pipelines that don't compile against its App. */
   compile: CompileIssue[];
   /** Names that are another App's pipeline, and commands another pipeline has. */
@@ -242,13 +251,13 @@ export class AppDraftsService {
    * its next version when it changed), all in one transaction: saved whole or, on a refusal or a failure, not at all,
    * the draft still open. Asked first, with what it is about: the saved App or a pipeline changed since the draft began
    * (`overChanges` saves over that), and other Apps' uses it would no longer fit (`breakUses`, M72-T4). Refused when
-   * the App's saved data doesn't allow it (M72-T7e).
+   * the App's saved data doesn't allow it (M72-T7e). M75-T5: with each pipeline's id, by the acronym the draft gives it.
    */
-  save(userId: string, draftId: string, request: SaveAppDraftRequest, chatId: string | null): Promise<{ appId: string }> {
+  save(userId: string, draftId: string, request: SaveAppDraftRequest, chatId: string | null): Promise<SavedDraft> {
     return this.prisma.transaction(() => this.saveWhole(userId, draftId, request, chatId), SAVE_MS);
   }
 
-  private async saveWhole(userId: string, draftId: string, answers: SaveAppDraftRequest, chatId: string | null): Promise<{ appId: string }> {
+  private async saveWhole(userId: string, draftId: string, answers: SaveAppDraftRequest, chatId: string | null): Promise<SavedDraft> {
     // Claimed first, only while it is open: a second Save waits here for the first, then finds it saved.
     const claimed = await this.prisma.client.appDraft.updateMany({ where: { appDraftId: draftId, userId, status: "open" }, data: { status: "saved" } });
     const draft = await this.find(userId, draftId);
@@ -267,7 +276,7 @@ export class AppDraftsService {
     latest: OpenDraft,
     { overChanges, breakUses }: SaveAppDraftRequest,
     chatId: string | null,
-  ): Promise<{ appId: string }> {
+  ): Promise<SavedDraft> {
     const checked = await this.checkWhole(userId, draft, latest);
     const changedSince = overChanges ? [] : checked.changedSince;
     const usedBy = breakUses ? [] : checked.usedBy;
@@ -285,18 +294,18 @@ export class AppDraftsService {
     else if (checked.appChanges) await this.apps.save(userId, appId, checked.appSource, { savedWith: replaced, keep: true });
     // M72-T10: in this App, by its id; what they name of each other bound among themselves once all are saved.
     const saved: string[] = [];
-    for (const { source, pipelineId, changed } of checked.writes) {
+    const pipelines: Record<string, string> = {};
+    for (const { drafted, source, pipelineId, changed } of checked.writes) {
       // A save of several asks nothing: what it would ask is kept as held, and said in the version (decided 2026-12-04).
       const options = { builderChatId: chatId ?? undefined, app: appId, keep: true };
-      if (!pipelineId) saved.push((await this.pipelines.create(userId, source, options)).pipelineId);
-      else {
-        if (changed) await this.pipelines.addVersion(userId, pipelineId, source, options);
-        saved.push(pipelineId);
-      }
+      const id = pipelineId ?? (await this.pipelines.create(userId, source, options)).pipelineId;
+      if (pipelineId && changed) await this.pipelines.addVersion(userId, pipelineId, source, options);
+      saved.push(id);
+      pipelines[drafted] = id;
     }
     await this.apps.bindWithin(userId, appId, saved);
     await this.prisma.client.appDraft.update({ where: { appDraftId: draft.appDraftId }, data: { appId } });
-    return { appId };
+    return { appId, pipelines };
   }
 
   /**
@@ -361,7 +370,7 @@ export class AppDraftsService {
       const pipeline = pipelineId ? pipelines.find((p) => p.pipelineId === pipelineId) : undefined;
       const version = pipeline && versions.find((v) => v.pipelineVersionId === pipeline.currentVersionId);
       if (!pipeline || !version) {
-        writes.push({ name: definition.title, source, pipelineId: null, changed: true });
+        writes.push({ name: definition.title, drafted: pipelineAcronym(written), source, pipelineId: null, changed: true });
         continue;
       }
       const now = version.definition as unknown as CompiledDefinition;
@@ -378,7 +387,7 @@ export class AppDraftsService {
       // As saved now, the draft's own too: each is saved in turn, so one can't take another's command in the same save.
       const clash = changed ? await this.pipelines.commandTaken(userId, pipeline, definition) : null;
       if (clash) taken.push(clash);
-      writes.push({ name: definition.title, source, pipelineId: pipeline.pipelineId, changed });
+      writes.push({ name: definition.title, drafted: pipelineAcronym(written), source, pipelineId: pipeline.pipelineId, changed });
     }
 
     // Only what Save changes: an App it leaves as it is breaks nothing.

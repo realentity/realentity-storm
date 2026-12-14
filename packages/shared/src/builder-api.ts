@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { AcronymSchema } from "./app";
 import { type PipelineSuggestionView } from "./learning-api";
+import { type ProposedMapping } from "./map-to";
 import { type CompiledDefinition, type CompiledPolicy, type CompileIssue } from "./pipeline";
 import { type DefinitionDiff } from "./pipeline-api";
 import { type RunDetailView } from "./runs-api";
@@ -177,6 +178,8 @@ export interface BuilderProposalView {
   /** M72-T4: null for a proposal from before it. */
   check: BuilderCheckView | null;
   savedVersion: number | null;
+  /** M75-T5: its mappers, field by field, to check before it is saved. */
+  mappings: ProposedMapping[];
 }
 
 /**
@@ -191,7 +194,18 @@ export interface AppProposalView {
    * (`nameNow`), which the proposal may change.
    */
   app: { name: string; source: string; isNew: boolean; changes: string[]; appId: string | null; nameNow: string | null };
-  pipelines: { name: string; source: string; isNew: boolean; changes: string[]; pipelineId: string | null; nameNow: string | null }[];
+  pipelines: {
+    name: string;
+    source: string;
+    isNew: boolean;
+    changes: string[];
+    pipelineId: string | null;
+    nameNow: string | null;
+    /** M75-T5: its mappers, field by field, to check before Save all. */
+    mappings: ProposedMapping[];
+    /** M75-T5: once saved, the pipeline's id (null before, and for a proposal saved before it). */
+    savedPipelineId: string | null;
+  }[];
   /** M70-T4: what changed since the draft's last version (changed in place; M72-T2: from any chat about the App); null: the first one. */
   changedSince: string[] | null;
   /** M67-T7: what its pipelines need set up before they run (an email account, Telegram, a recipe), as said. */

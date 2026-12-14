@@ -210,3 +210,31 @@ export function mapItems(type: DataType, fields: Record<string, string>, items: 
   }
   return mapped;
 }
+
+/** M75-T5: a pipeline's mapper as a proposal lists it: its step, the type, each field with its path. */
+export interface ProposedMapping {
+  step: string;
+  type: string;
+  fields: { field: string; path: string }[];
+}
+
+/**
+ * M75-T5: the mappers (data.mapTo) of a pipeline, for the user to check field by field before it is saved: in the
+ * order of its type's fields when the App's types are given (as its mapper lists them), else as written.
+ */
+export function mappingsOf(
+  definition: { steps: readonly { id: string; type: string; with?: Record<string, unknown> }[] },
+  types?: Readonly<Record<string, DataType>>,
+): ProposedMapping[] {
+  return definition.steps
+    .filter((step) => step.type === "data.mapTo")
+    .map((step) => {
+      const input = step.with ?? {};
+      const type = typeof input.type === "string" ? input.type : "";
+      const fields = input.fields !== null && typeof input.fields === "object" && !Array.isArray(input.fields) ? (input.fields as Record<string, unknown>) : {};
+      const order = types && Object.hasOwn(types, type) ? Object.keys(types[type].fields) : [];
+      const place = (field: string) => (order.includes(field) ? order.indexOf(field) : order.length);
+      const mapped = Object.entries(fields).flatMap(([field, path]) => (typeof path === "string" ? [{ field, path }] : []));
+      return { step: step.id, type, fields: mapped.sort((a, b) => place(a.field) - place(b.field)) };
+    });
+}

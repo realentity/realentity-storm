@@ -29,7 +29,7 @@ import {
   BUILDER_MESSAGE_MAX_USD,
 } from "@realentity/storm-shared";
 import { diffApps, diffDefinitions, RecipeSchema, setupOf } from "@realentity/storm-steps";
-import { appAcronym, pipelineAcronym, readAppSource, shownPipeline, type AppDraftIds, type AppProposalView } from "@realentity/storm-shared";
+import { appAcronym, mappingsOf, pipelineAcronym, readAppSource, shownPipeline, type AppDraftIds, type AppProposalView } from "@realentity/storm-shared";
 import { AppsService } from "../apps/apps.service";
 import { BadRequestException, ConflictException, Inject, Injectable, Logger, NotFoundException, ServiceUnavailableException } from "@nestjs/common";
 import { PrismaService } from "../database/prisma.service";
@@ -38,7 +38,7 @@ import { EventsService } from "../events/events.service";
 import { PipelinesService } from "../pipelines/pipelines.service";
 import { RunsService } from "../runs/runs.service";
 import { AppDraftsService, type OpenDraft } from "./app-drafts.service";
-import { appLookupText, appsBlock, currentAppBlock, editorDraftBlock } from "./blocks";
+import { appLookupText, appsBlock, currentAppBlock, draftTypeText, editorDraftBlock } from "./blocks";
 import { Builder, chatLimit, chatState, lastPlan, tokensOf, type BuilderRuns, type DraftApp, type TurnBudget } from "./builder";
 import { estimateOf } from "./estimate";
 import { runData, runList } from "./run-data";
@@ -76,6 +76,8 @@ interface StoredAppProposal {
   check?: BuilderCheckView | null;
   /** M72-T10: what it is a version of, by id. */
   ids: AppDraftIds;
+  /** M75-T5: once saved, each of its pipelines' ids, by the acronym it gives it; missing before. */
+  savedPipelines?: Record<string, string>;
 }
 
 interface StoredProposal {
@@ -368,9 +370,10 @@ export class BuilderService {
       draftId = await this.prisma.client.$transaction((tx) => this.drafts.record(tx, userId, chatId, messageId, change));
     }
 
-    const { appId } = await this.drafts.save(userId, draftId, body, chatId);
+    const { appId, pipelines } = await this.drafts.save(userId, draftId, body, chatId);
+    const saved: StoredAppProposal = { ...stored, status: "saved", savedAppId: appId, savedPipelines: pipelines };
     await this.prisma.client.$transaction([
-      this.prisma.client.builderMessage.update({ where: { builderMessageId: messageId }, data: { proposal: json({ ...stored, status: "saved", savedAppId: appId }) } }),
+      this.prisma.client.builderMessage.update({ where: { builderMessageId: messageId }, data: { proposal: json(saved) } }),
       this.prisma.client.builderChat.update({ where: { builderChatId: chatId }, data: { appId } }),
     ]);
   }
@@ -501,7 +504,7 @@ export class BuilderService {
       draftType: async (runId, stepKey) => {
         if (!/^[0-9a-f-]{36}$/i.test(runId)) return null;
         const draft = await this.apps.draftType(userId, { runId, stepKey }).catch(() => null);
-        return draft && `Drafted from ${draft.samples} item(s):\n${draft.source}`;
+        return draft && draftTypeText(draft);
       },
     });
 
@@ -735,6 +738,8 @@ function messageView(
     // Against the current version as it is now: another version may have been saved since.
     diff: stored.status === "open" && current ? diffDefinitions(current, stored.definition) : null,
     savedVersion: stored.savedVersion,
+    // M75-T5: in its type's order (jsonb keeps none), its App the one it is in by id, else by the acronym it names.
+    mappings: mappingsOf(stored.definition, proposalApp(stored.definition, apps)?.definition.types),
   };
   return {
     messageId: message.builderMessageId,
@@ -803,6 +808,7 @@ function appProposalView(stored: StoredAppProposal, apps: SavedApp[], pipelines:
   const saved = apps.find((a) => a.appId === ids.appId);
   const current = saved?.definition;
   const open = stored.status === "open";
+  const proposed = typesOf(stored.appSource);
   return {
     status: stored.status,
     summary: stored.summary,
@@ -826,6 +832,9 @@ function appProposalView(stored: StoredAppProposal, apps: SavedApp[], pipelines:
         changes: open && before ? diffDefinitions(before, definition).summary.split("\n").filter(Boolean) : [],
         pipelineId: was?.pipelineId ?? null,
         nameNow: before?.title ?? null,
+        // As its mapper lists them: jsonb keeps no order of keys.
+        mappings: mappingsOf(definition, proposed),
+        savedPipelineId: stored.savedPipelines?.[pipelineAcronym(definition)] ?? null,
       };
     }),
     changedSince: stored.changedSince ?? null,
@@ -833,6 +842,22 @@ function appProposalView(stored: StoredAppProposal, apps: SavedApp[], pipelines:
     setup: setupOf(stored.pipelines).map((n) => n.label),
     savedAppId: stored.savedAppId,
   };
+}
+
+/** M75-T5: the saved App a pipeline proposal is in: by id, else by the acronym its text names (to show, never to write). */
+function proposalApp(definition: CompiledDefinition, apps: SavedApp[]): SavedApp | undefined {
+  const id = definition.refs?.appId;
+  if (id) return apps.find((a) => a.appId === id);
+  return definition.app ? apps.find((a) => appAcronym(a.definition) === definition.app) : undefined;
+}
+
+/** M75-T5: the types of a proposal's App, to list its mappers in their order; none when its text doesn't read. */
+function typesOf(appSource: string): AppDefinition["types"] | undefined {
+  try {
+    return readAppSource(appSource).types;
+  } catch {
+    return undefined;
+  }
 }
 
 function usageOf(message: Pick<BuilderMessage, "llmUsage">): LlmUsage | null {

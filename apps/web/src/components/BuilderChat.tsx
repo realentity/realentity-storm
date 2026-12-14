@@ -21,6 +21,7 @@ import { formatUsd } from "../lib/format";
 import { useAction, useLoad } from "../lib/use-load";
 import { CompileErrors, DiffList, PlanView, StepGraphView } from "./PlanView";
 import { ProposalCheck } from "./ProposalCheck";
+import { ProposedMappings } from "./ProposedMappings";
 import { ErrorAlert, Loading } from "./ui";
 import { AppProposal } from "./AppProposal";
 import { PlanBeside, PlanCard } from "./PlanCard";
@@ -321,6 +322,10 @@ function Proposal({
           </ul>
         )}
         {open && proposal.check && <ProposalCheck check={proposal.check} />}
+        <ProposedMappings
+          mappings={proposal.mappings ?? []}
+          editor={proposal.status === "saved" && chat.pipelineId ? `/pipelines/${chat.pipelineId}/edit` : null}
+        />
         {showPlan && (
           <>
             <StepGraphView definition={proposal.definition} catalog={catalog} />
