@@ -11,6 +11,7 @@ import {
   tokenTransforms,
 } from "@realentity/storm-shared";
 import { applyTransforms, transformsReady } from "../secrets/transforms";
+import { reported, requestTo, usingSlots } from "../runner/outside-requests";
 import { XMLParser } from "fast-xml-parser";
 import { lookup as dnsLookup } from "node:dns/promises";
 import { request as httpRequest, type IncomingMessage } from "node:http";
@@ -96,7 +97,7 @@ export class FetchRefused extends Error {}
 /** The same failure with its message masked: a refusal stays one, a read's failure keeps its kind (M75-T3). */
 function withMessage(error: unknown, message: string): Error {
   if (error instanceof FetchRefused) return new FetchRefused(message);
-  if (error instanceof ReadFailure) return new ReadFailure(error.kind, message);
+  if (error instanceof ReadFailure) return new ReadFailure(error.kind, message, error.status);
   return new Error(message);
 }
 
@@ -143,7 +144,10 @@ export class HttpFetchStep implements StepExecutor {
       ];
       const keyed = withOpened(await withCredentials(this.vault, this.type, address, sentHeaders, sentQuery, context), opened);
       try {
-        documents.push(await this.read(address, keyed, context, allowed, { itemsAt, maxBytes: maxKb * 1024, timeout: timeoutSeconds * 1000 }));
+        // M75-T4: each address read is one outside request in the log (its redirects with it).
+        const read = () => this.read(address, keyed, context, allowed, { itemsAt, maxBytes: maxKb * 1024, timeout: timeoutSeconds * 1000 });
+        const to = { ...requestTo(address), method: "GET", using: usingSlots(context, keyed.names, keyed.ids) };
+        documents.push(await reported(context, to, read, (d) => d.status));
       } catch (error) {
         if (!keyed.secrets.length) throw error;
         throw withMessage(error, keyed.mask(error instanceof Error ? error.message : String(error)));
@@ -187,7 +191,7 @@ export class HttpFetchStep implements StepExecutor {
     } else if (response.status < 200 || response.status > 299) {
       // M75-T3: 401 and 403 are the credential's; any other the request's, with a short excerpt of what it said.
       const said = excerptOf(/html/.test(contentType) ? pageText(body.toString("utf8")) : body.toString("utf8"));
-      throw new ReadFailure(statusKind(response.status), `${url} answered ${response.status}${said ? `: ${said}` : ""}`);
+      throw new ReadFailure(statusKind(response.status), `${url} answered ${response.status}${said ? `: ${said}` : ""}`, response.status);
     } else if (!keys && !response.truncated && (response.etag || response.lastModified)) {
       const data = { etag: response.etag, lastModified: response.lastModified, contentType, body: new Uint8Array(body), fetchedAt: new Date() };
       await this.prisma.httpCache.upsert({ where: { userId_url: { userId, url: keyed.target } }, create: { userId, url: keyed.target, ...data }, update: data });
@@ -295,17 +299,27 @@ export class HttpRequestStep implements StepExecutor {
       ...(data ? { "content-type": "application/json" } : {}),
       ...keyed.headers,
     };
-    let response: HttpResponse;
-    try {
-      response = await this.http.request(keyed.target, method, sent, data, context.allowedDomains ?? [], { maxBytes: 1024 * 1024, timeout: timeoutSeconds * 1000 });
-    } catch (error) {
-      throw withMessage(error, keyed.mask(error instanceof Error ? error.message : String(error)));
-    }
-    const text = keyed.mask(response.body.toString("utf8"));
-    if (response.status < 200 || response.status > 299) {
-      const said = excerptOf(text, 300);
-      throw new ReadFailure(statusKind(response.status), `${method} ${url} answered ${response.status}${said ? `: ${said}` : ""}`);
-    }
+    // M75-T4: one outside request in the log.
+    const to = { ...requestTo(url), method, using: usingSlots(context, keyed.names, keyed.ids) };
+    const { response, text } = await reported(
+      context,
+      to,
+      async () => {
+        let answered: HttpResponse;
+        try {
+          answered = await this.http.request(keyed.target, method, sent, data, context.allowedDomains ?? [], { maxBytes: 1024 * 1024, timeout: timeoutSeconds * 1000 });
+        } catch (error) {
+          throw withMessage(error, keyed.mask(error instanceof Error ? error.message : String(error)));
+        }
+        const said = keyed.mask(answered.body.toString("utf8"));
+        if (answered.status < 200 || answered.status > 299) {
+          const excerpt = excerptOf(said, 300);
+          throw new ReadFailure(statusKind(answered.status), `${method} ${url} answered ${answered.status}${excerpt ? `: ${excerpt}` : ""}`, answered.status);
+        }
+        return { response: answered, text: said };
+      },
+      (r) => r.response.status,
+    );
     let json: unknown = null;
     if (/json/.test(response.contentType) && text.trim()) {
       try {

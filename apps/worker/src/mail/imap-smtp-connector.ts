@@ -1,6 +1,7 @@
 import { type KeyRing, open } from "@realentity/storm-crypto";
 import { emailAccounts, type PrismaClient } from "@realentity/storm-db";
 import { LOCAL_MAIL_HOSTS, ReadFailure, type ReadFailureCause } from "@realentity/storm-shared";
+import { reported } from "../runner/outside-requests";
 import { type EmailMessage } from "@realentity/storm-steps";
 import { ImapFlow, type FetchMessageObject, type MessageStructureObject } from "imapflow";
 import { simpleParser, type AddressObject } from "mailparser";
@@ -53,7 +54,7 @@ export class ImapSmtpConnector implements MailConnector {
   ) {}
 
   async recent(who: MailWho, request: RecentRequest): Promise<EmailMessage[]> {
-    return this.imap(who, async (client, _user, account) => {
+    return this.imap(who, request.mailbox, async (client, _user, account) => {
       const name = request.mailbox === SENT_MAILBOX ? await sentMailbox(client) : request.mailbox;
       const lock = await client.getMailboxLock(name, { readOnly: true });
       try {
@@ -66,7 +67,7 @@ export class ImapSmtpConnector implements MailConnector {
   }
 
   async attachments(who: MailWho, request: { mailbox: string; uid: number; maxBytes: number }): Promise<MailAttachment[]> {
-    return this.imap(who, async (client) => {
+    return this.imap(who, request.mailbox, async (client) => {
       const lock = await client.getMailboxLock(request.mailbox, { readOnly: true });
       try {
         const fetched = await client.fetchOne(String(request.uid), { source: { maxLength: request.maxBytes } }, { uid: true });
@@ -82,7 +83,7 @@ export class ImapSmtpConnector implements MailConnector {
   async thread(who: MailWho, messageIds: string[]): Promise<ThreadMessage[]> {
     const wanted = new Set(messageIds);
     if (wanted.size === 0) return [];
-    return this.imap(who, async (client, user, account) => {
+    return this.imap(who, "", async (client, user, account) => {
       const boxes = await client.list();
       const all = boxes.find((box) => box.specialUse === ALL_MAILBOX)?.path;
       const sent = sentPath(boxes);
@@ -107,9 +108,14 @@ export class ImapSmtpConnector implements MailConnector {
     });
   }
 
-  /** A read-only IMAP session; errors without the password. */
-  private async imap<T>(who: MailWho, work: (client: ImapFlow, user: string, account: string) => Promise<T>): Promise<T> {
+  /** A read-only IMAP session; errors without the password. M75-T4: one outside request in the log, its mailbox the path. */
+  private async imap<T>(who: MailWho, mailbox: string, work: (client: ImapFlow, user: string, account: string) => Promise<T>): Promise<T> {
     const login = await this.account(who);
+    const to = { connection: `imap://${login.imapHost.toLowerCase()}:${login.imapPort}`, method: "READ", path: mailbox, using: [`email:${login.emailAccountId}`] };
+    return reported(who, to, () => this.session(login, work));
+  }
+
+  private async session<T>(login: Account, work: (client: ImapFlow, user: string, account: string) => Promise<T>): Promise<T> {
     const client = new ImapFlow({
       host: login.imapHost,
       port: login.imapPort,
@@ -135,7 +141,7 @@ export class ImapSmtpConnector implements MailConnector {
   }
 
   async fetch(who: MailWho, request: FetchRequest): Promise<FetchResult> {
-    return this.imap(who, async (client, _user, account) => {
+    return this.imap(who, request.mailbox, async (client, _user, account) => {
       // "Sent" is the server's Sent folder, whatever it is called there ([Gmail]/Sent Mail, a translated name).
       const name = /^sent$/i.test(request.mailbox) || request.mailbox === SENT_MAILBOX ? await sentMailbox(client) : request.mailbox;
       // Read-only: EXAMINE, so even fetching a body doesn't set \Seen.
@@ -169,6 +175,11 @@ export class ImapSmtpConnector implements MailConnector {
     if (mail.inReplyTo && mail.to.trim().toLowerCase() === login.user.trim().toLowerCase()) {
       throw new Error("Not sent: a reply to your own address (mail you sent yourself)");
     }
+    const to = { connection: `smtp://${login.smtpHost.toLowerCase()}:${login.smtpPort}`, method: "SEND", path: "", using: [`email:${login.emailAccountId}`] };
+    return reported(who, to, () => this.smtp(login, mail));
+  }
+
+  private async smtp(login: Account, mail: OutgoingMail): Promise<SentMail> {
     const transport = createTransport({
       host: login.smtpHost,
       port: login.smtpPort,

@@ -1,5 +1,5 @@
 import { payloadHash } from "@realentity/storm-crypto";
-import { createPrismaConnection, type Prisma, type PrismaConnection, type RunStatus } from "@realentity/storm-db";
+import { createPrismaConnection, outsideRequests, type Prisma, type PrismaConnection, type RunStatus } from "@realentity/storm-db";
 import { JobQueue, QUEUES } from "@realentity/storm-queue";
 import { PipelineCompiler } from "@realentity/storm-steps";
 import { TestEnvironment } from "@realentity/storm-testing";
@@ -203,6 +203,20 @@ steps:
     } finally {
       await rm(dir, { recursive: true, force: true });
     }
+  });
+
+  // M75-T4: the outside requests' log keeps 30 days, whatever the run files' retention
+  it("nightly maintenance deletes outside requests older than 30 days", async () => {
+    const at = (daysOld: number) => new Date(Date.now() - daysOld * 86_400_000);
+    const entry = { stepType: "http.fetch", dryRun: false, connection: "https://api.example.com", method: "GET", path: "/x", durationMs: 5, using: [] };
+    for (const days of [31, 29]) {
+      await outsideRequests.add(db.client, { userId }, entry);
+      await db.client.outsideRequest.updateMany({ where: { at: { gt: at(1) } }, data: { at: at(days) } });
+    }
+    const forever = new JobHandlers(db.client, runner, queue, undefined, undefined, undefined, { artifacts: new ArtifactStore(tmpdir()), days: 0 });
+    await forever.maintain();
+    expect((await db.client.outsideRequest.findMany()).map((r) => Math.round((Date.now() - r.at.getTime()) / 86_400_000))).toEqual([29]);
+    await db.client.outsideRequest.deleteMany();
   });
 
   describe("schedules", () => {

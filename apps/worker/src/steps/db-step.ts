@@ -1,5 +1,6 @@
 import { ReadFailure, type ReadFailureCause } from "@realentity/storm-shared";
 import { Client, TypeOverrides, type FieldDef, type QueryConfig } from "pg";
+import { reported, usingSlots } from "../runner/outside-requests";
 import { type StepContext, type StepExecutor } from "../runner/step-executor";
 import { type CredentialVault } from "../secrets/credential-vault";
 
@@ -57,6 +58,12 @@ export class DbQueryStep implements StepExecutor {
     const password = passwordOf(secret);
     const mask = (text: string) => [secret, ...(password.length >= 4 ? [password] : [])].reduce((m, s) => m.split(s).join("•••"), text);
 
+    // M75-T4: one outside request in the log: the server and the database, never who or with what password.
+    const to = { connection: databaseOf(secret), method: "QUERY", path: "", using: usingSlots(context, [slot]) };
+    return reported(context, to, () => this.query(secret, mask, slot, { sql, params, maxRows, timeoutSeconds }));
+  }
+
+  private async query(secret: string, mask: (text: string) => string, slot: string, { sql, params, maxRows, timeoutSeconds }: Omit<QueryInput, "connection">): Promise<unknown> {
     const timeout = timeoutSeconds * 1000;
     const client = this.open(secret, timeout);
     // A server that goes away mid-query emits an error on the client; the query's own rejection reports it.
@@ -97,6 +104,16 @@ function kindOf(error: unknown, connected: boolean): ReadFailureCause {
   const code = (error as { code?: unknown }).code;
   if (typeof code === "string" && code.startsWith("28")) return "auth";
   return connected ? "answer" : "connection";
+}
+
+/** M75-T4: a connection string as the log names it: `postgres://host:port/database`, without who or a password. */
+export function databaseOf(connectionString: string): string {
+  try {
+    const url = new URL(connectionString);
+    return `postgres://${url.hostname.toLowerCase()}:${url.port || "5432"}${url.pathname === "/" ? "" : url.pathname}`;
+  } catch {
+    return "postgres://unknown";
+  }
 }
 
 /** A connection string's password, as written in it (decoded); "" without one. */

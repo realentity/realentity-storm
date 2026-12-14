@@ -111,6 +111,13 @@ transformed only as `http.request` sends it, after its gate. A credential (`{{cr
   out, each with why in its `invalid`, and the run says how many. What looks like a secret is blanked in every step's
   error before it is kept: a URL's password, a secret's query parameter (`apikey=`, `token=`, …), an Authorization
   header, a bearer token, a connection string's `password=`.
+- **Every outside request is logged (M75-T4)**, one row each, kept 30 days: when, the App, pipeline, run and step,
+  what it reached (an address's origin, a database by its host and name, a mail server), the method and the path
+  (never the query), its status, a failure's kind, how long it took, and what it was reached with (a credential, an
+  email or Google account, by id). Written by `http.fetch`, `http.request`, `db.query` and the email, Google and
+  Telegram steps; never a secret. **Settings → Outside systems** lists each system from it, read only: the Apps and
+  pipelines that use it, what it is reached with (under its name now), when it last worked, its last failure (its
+  kind, when, a link to the run) and its failures in the last 7 days; opened, its latest requests.
 
 ### 2.3 Safety rules the compiler enforces
 

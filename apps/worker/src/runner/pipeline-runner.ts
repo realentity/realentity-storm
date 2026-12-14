@@ -3,6 +3,7 @@ import { addUsage, type LlmUsage } from "@realentity/storm-llm";
 import {
   ANY_OWNER,
   assertRuns,
+  outsideRequests,
   pipelines,
   type Prisma,
   type PrismaClient,
@@ -34,7 +35,7 @@ import { RunControls, type ControlledRun } from "./run-controls";
 import { loadBindings, type RunBindings } from "./bindings";
 import { transformsReady } from "../secrets/transforms";
 import { RunValues, sourceOf, type ItemScope } from "./run-values";
-import { NO_ATTENTION, RunStopped, type ExecutorRegistry, type StepContext } from "./step-executor";
+import { NO_ATTENTION, RunStopped, type ExecutorRegistry, type OutsideRequestReport, type StepContext } from "./step-executor";
 import { type TakeoverDesk } from "./takeovers";
 
 /** Where the runner reports progress (the web app's live updates). Must not throw; a lost event only delays a refresh. */
@@ -789,6 +790,7 @@ export class PipelineRunner {
       ...(state.definition.refs?.recipes ? { recipeIds: state.definition.refs.recipes } : {}),
       ...(state.definition.refs?.collections ? { collectionIds: state.definition.refs.collections } : {}),
       recordUsage,
+      requested: (report) => this.requested(state, row, report),
       budgetStops: () => this.controls.budgetStops(state.controlled),
       allowedDomains: [...state.policy.allowedDomains, ...approvedDomains],
       credentials: state.bindings.credentials,
@@ -879,6 +881,23 @@ export class PipelineRunner {
         });
     await this.saved(state, saved);
     await this.spent(state, llmUsage);
+  }
+
+  /** M75-T4: an outside request a step made, in the log; a log that can't be written never fails the step. */
+  private async requested(state: RunState, row: Step, report: OutsideRequestReport): Promise<void> {
+    try {
+      await outsideRequests.add(this.prisma, { userId: state.userId }, {
+        ...report,
+        appId: state.definition.refs?.appId ?? null,
+        pipelineId: state.controlled.pipelineId,
+        runId: state.runId,
+        stepKey: row.stepKey,
+        stepType: row.type,
+        dryRun: state.dryRun,
+      });
+    } catch (error) {
+      this.logger.warn(`The outside request to ${report.connection} wasn't logged: ${message(error)}`);
+    }
   }
 
   /** Keeps the run's state in step with a saved Step row, and reports it. */

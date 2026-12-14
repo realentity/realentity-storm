@@ -12,7 +12,7 @@ import { type z } from "zod";
 import { ImapSmtpConnector } from "../src/mail/imap-smtp-connector";
 import { type MailConnector } from "../src/mail/mail-connector";
 import { PipelineRunner } from "../src/runner/pipeline-runner";
-import { ExecutorRegistry, NO_ATTENTION } from "../src/runner/step-executor";
+import { ExecutorRegistry, NO_ATTENTION, type OutsideRequestReport } from "../src/runner/step-executor";
 import { coreSteps } from "../src/steps/core-steps";
 import { EmailFetchStep } from "../src/steps/email-steps";
 import { DraftFollowUpStep, EmailAwaitingStep } from "../src/steps/follow-up-steps";
@@ -231,6 +231,36 @@ describe("mail (IMAP/SMTP against GreenMail)", () => {
     // Not a read's failure: no account.
     expect(await kindOf(read(randomUUID()))).toBe("no kind");
     await db.client.emailAccount.deleteMany({ where: { emailAccountId: { in: [bad, away] } } });
+  });
+
+  // M75-T4: a session with the mail server is one outside request in the log
+  it("reports each IMAP session and each SMTP send: the server, the mailbox, the account by id, never the password", async () => {
+    const reports: OutsideRequestReport[] = [];
+    const requested = (report: OutsideRequestReport) => {
+      reports.push(report);
+      return Promise.resolve();
+    };
+    const good = (await db.client.emailAccount.findFirstOrThrow({ where: { userId, address: MAILBOX } })).emailAccountId;
+    await connector.fetch({ userId, account: good, requested }, { mailbox: "INBOX", after: null, since: since(), limit: 5 });
+    const bad = await addEmailAccount(db.client, userId, server, { address: "bad2@storm.test", password: "wrong-app-password-Zr82" });
+    await connector.fetch({ userId, account: bad, requested }, { mailbox: "INBOX", after: null, since: since(), limit: 5 }).catch(() => undefined);
+    await connector.send({ userId, account: good, requested }, { to: "ana@acme.test", subject: "Hi", body: "Hi" });
+    const imap = `imap://${server.host.toLowerCase()}:${server.imapPort}`;
+    expect(reports).toEqual([
+      { connection: imap, method: "READ", path: "INBOX", status: null, failureKind: null, durationMs: expect.any(Number) as unknown, using: [`email:${good}`] },
+      { connection: imap, method: "READ", path: "INBOX", status: null, failureKind: "auth", durationMs: expect.any(Number) as unknown, using: [`email:${bad}`] },
+      {
+        connection: `smtp://${server.host.toLowerCase()}:${server.smtpPort}`,
+        method: "SEND",
+        path: "",
+        status: null,
+        failureKind: null,
+        durationMs: expect.any(Number) as unknown,
+        using: [`email:${good}`],
+      },
+    ]);
+    expect(JSON.stringify(reports)).not.toContain("wrong-app-password-Zr82");
+    await db.client.emailAccount.deleteMany({ where: { emailAccountId: bad } });
   });
 
   describe("the recruiter-replies pipeline", () => {

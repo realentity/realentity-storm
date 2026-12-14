@@ -1,4 +1,4 @@
-import { ANY_OWNER, AppPausedError, pipelines, type PrismaClient, type RunStatus } from "@realentity/storm-db";
+import { ANY_OWNER, AppPausedError, outsideRequests, pipelines, type PrismaClient, type RunStatus } from "@realentity/storm-db";
 import { type CompiledDefinition } from "@realentity/storm-shared";
 import {
   isScheduled,
@@ -31,6 +31,9 @@ import { type TopicBackfills } from "../sources/backfill";
 import { type ProposalNotifier } from "./proposal-notifier";
 import { type MorningBrief } from "./morning-brief";
 import { type WeeklyReview } from "./weekly-review";
+
+/** M75-T4: how long the outside requests' log keeps a request. */
+export const OUTSIDE_REQUEST_DAYS = 30;
 
 export interface ConsumeOptions {
   /** Headless runs advanced at once by this process. Headed runs are always one at a time. */
@@ -109,9 +112,14 @@ export class JobHandlers {
     }
   }
 
-  /** Nightly: run files older than the retention go (the run and its steps stay). */
+  /**
+   * Nightly: run files older than the retention go (the run and its steps stay); M75-T4: the outside requests' log
+   * keeps 30 days.
+   */
   async maintain(now = new Date()): Promise<number> {
     if (!this.retention) return 0;
+    const requests = await outsideRequests.prune(this.prisma, new Date(now.getTime() - OUTSIDE_REQUEST_DAYS * 86_400_000));
+    if (requests > 0) this.logger.log(`Deleted ${requests} outside request(s) older than ${OUTSIDE_REQUEST_DAYS} days`);
     const days = await settingOf(this.retention.days);
     if (days === 0) return 0;
     const before = new Date(now.getTime() - days * 86_400_000);

@@ -48,10 +48,18 @@ export const TEST_EXECUTORS = [
   // M40-E1: the starter example reads public release feeds; here, two releases of the first feed, whatever it asks.
   {
     type: "http.fetch",
-    execute: (input: Record<string, unknown>) => {
+    execute: async (input: Record<string, unknown>, context?: { requested?: (report: Record<string, unknown>) => Promise<void> }) => {
       const source = String((input.urls as string[] | undefined)?.[0] ?? input.url);
+      // M75-T4: reported for the outside requests' log, as the real step reports it.
+      const url = new URL(source);
+      const report = (status: number | null, failureKind: string | null) =>
+        context?.requested?.({ connection: url.origin, method: "GET", path: url.pathname, status, failureKind, durationMs: 12, using: [] });
       // M75-T3: a host that isn't there can't be reached, as the real step says.
-      if (new URL(source).hostname.endsWith(".invalid")) return Promise.reject(new ReadFailure("connection", `${source}: getaddrinfo ENOTFOUND`));
+      if (url.hostname.endsWith(".invalid")) {
+        await report(null, "connection");
+        throw new ReadFailure("connection", `${source}: getaddrinfo ENOTFOUND`);
+      }
+      await report(200, null);
       const items = [1, 2].map((n) => ({
         id: `${source}#v${n}.0.0`,
         title: `v${n}.0.0`,
@@ -60,7 +68,7 @@ export const TEST_EXECUTORS = [
         summary: `Release ${n}`,
         source,
       }));
-      return Promise.resolve({ items, json: null, text: "", documents: [] });
+      return { items, json: null, text: "", documents: [] };
     },
   },
   // M47-E1: the browser stack has no Telegram; a message is taken as sent.
