@@ -47,6 +47,8 @@ export class ReadFailure extends Error {
   constructor(
     readonly kind: ReadFailureCause,
     message: string,
+    /** M75-T4: the answer's HTTP status, when there was one (the outside requests' log keeps it). */
+    readonly status?: number,
   ) {
     super(message);
     this.name = "ReadFailure";

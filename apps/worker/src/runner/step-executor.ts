@@ -1,5 +1,18 @@
 import { type LlmUsage } from "@realentity/storm-llm";
-import { type HeldTypeIds, type TriggerEventName } from "@realentity/storm-shared";
+import { type HeldTypeIds, type ReadFailureCause, type TriggerEventName } from "@realentity/storm-shared";
+
+/** M75-T4: one outside request as a step reports it. Never a secret: an origin and a path, without the query. */
+export interface OutsideRequestReport {
+  /** What it reached: https://api.example.com, postgres://db.example.com:5432/app, imap://mail.example.com:993. */
+  connection: string;
+  method: string;
+  path: string;
+  status: number | null;
+  failureKind: ReadFailureCause | null;
+  durationMs: number;
+  /** What it was reached with, by id: credential:<id>, email:<id>, google:<id>. */
+  using: string[];
+}
 
 /** What a step implementation knows about where it runs. */
 export interface StepContext {
@@ -32,6 +45,11 @@ export interface StepContext {
   recipeIds?: Readonly<Record<string, string>>;
   /** M74-T6d2: the collections the version names that were there when it was saved, acronym → id. */
   collectionIds?: Readonly<Record<string, string>>;
+  /**
+   * M75-T4: a step reports each outside request it made (an API, a database, a mail server, Google, Telegram): the
+   * runner keeps it in the outside requests' log, with the run, step, pipeline and App. Never fails the step.
+   */
+  requested?(report: OutsideRequestReport): Promise<void>;
   /** LLM steps report each call's usage; it is saved on the step (Step.llmUsage), also when the step fails. */
   recordUsage(usage: LlmUsage): void;
   /**

@@ -8,7 +8,7 @@ import { createServer, type Server } from "node:http";
 import { type Client } from "pg";
 import { type AddressInfo, BlockList } from "node:net";
 import { PipelineRunner } from "../src/runner/pipeline-runner";
-import { ExecutorRegistry, NO_ATTENTION, type StepContext } from "../src/runner/step-executor";
+import { ExecutorRegistry, NO_ATTENTION, type OutsideRequestReport, type StepContext } from "../src/runner/step-executor";
 import { CredentialVault } from "../src/secrets/credential-vault";
 import { SaveStep } from "../src/steps/data-steps";
 import { DbQueryStep } from "../src/steps/db-step";
@@ -41,6 +41,8 @@ function api(): Server {
         return json(200, { data: [{ uid: 1, vendor: "Power Co" }, { uid: 2 }] });
       case "/not-a-list":
         return json(200, { data: { id: 1 } });
+      case "/created":
+        return json(201, { id: 1 });
       case "/401":
         return json(401, { error: "invalid key" });
       case "/403":
@@ -89,6 +91,8 @@ describe("read failures by kind (M75-T3)", () => {
   let requestStep: HttpRequestStep;
   let dbStep: DbQueryStep;
   const credentials: Record<string, string> = {};
+  /** M75-T4: what the steps reported for the outside requests' log. */
+  let reports: OutsideRequestReport[] = [];
 
   const resolve = (host: string) =>
     host === "api.test" ? Promise.resolve([{ address: "127.0.0.1", family: 4 }]) : Promise.reject(Object.assign(new Error(`getaddrinfo ENOTFOUND ${host}`), { code: "ENOTFOUND" }));
@@ -125,6 +129,7 @@ describe("read failures by kind (M75-T3)", () => {
   });
 
   beforeEach(async () => {
+    reports = [];
     await store("api", KEY, ["api.test"], "API_KEY");
     const host = database().hostname.toLowerCase();
     await store("db", database().href, [host, "db.invalid"], "DATABASE");
@@ -135,6 +140,7 @@ describe("read failures by kind (M75-T3)", () => {
   });
 
   afterEach(async () => {
+    await db.client.outsideRequest.deleteMany();
     await db.client.run.deleteMany();
     await db.client.pipeline.deleteMany();
     await db.client.credential.deleteMany();
@@ -159,6 +165,10 @@ describe("read failures by kind (M75-T3)", () => {
     attention: NO_ATTENTION,
     allowedDomains: ["api.test", "nowhere.test"],
     credentials,
+    requested: (report) => {
+      reports.push(report);
+      return Promise.resolve();
+    },
   });
   const at = (path: string, host = "api.test", on = port) => `http://${host}:${on}${path}`;
   const fetch = (raw: Record<string, unknown>) => fetchStep.execute(catalog.get("http.fetch")!.input.parse(raw), context());
@@ -243,6 +253,38 @@ describe("read failures by kind (M75-T3)", () => {
     expect(said).toEqual({ kind: "connection", message: "db.query (db): no entry for password •••" });
   });
 
+  // M75-T4: every outside request a step makes, for the log
+  it("reports each request: where (never its query), how it went, how long, with what; a refusal before sending is none", async () => {
+    await fetch({ url: at("/bills"), query: { apikey: "{{cred:api}}" }, itemsAt: "data" });
+    await failure(fetch({ url: at("/401"), headers: { Authorization: "Bearer {{cred:api}}" } }));
+    await failure(fetch({ url: at("/x", "api.test", closed) }));
+    await failure(request({ url: at("/500"), body: {} }));
+    await request({ url: at("/created"), body: {} });
+    // Refused by the policy: nothing was sent.
+    await expect(fetch({ url: "http://elsewhere.test/x" })).rejects.toThrow("isn't in the pipeline's allowedDomains");
+    const origin = `http://api.test:${port}`;
+    expect(reports).toEqual([
+      { connection: origin, method: "GET", path: "/bills", status: 200, failureKind: null, durationMs: expect.any(Number) as unknown, using: [`credential:${credentials.api}`] },
+      { connection: origin, method: "GET", path: "/401", status: 401, failureKind: "auth", durationMs: expect.any(Number) as unknown, using: [`credential:${credentials.api}`] },
+      { connection: `http://api.test:${closed}`, method: "GET", path: "/x", status: null, failureKind: "connection", durationMs: expect.any(Number) as unknown, using: [] },
+      { connection: origin, method: "POST", path: "/500", status: 500, failureKind: "answer", durationMs: expect.any(Number) as unknown, using: [] },
+      { connection: origin, method: "POST", path: "/created", status: 201, failureKind: null, durationMs: expect.any(Number) as unknown, using: [] },
+    ]);
+    expect(JSON.stringify(reports)).not.toContain(KEY);
+
+    reports = [];
+    await query("db", "SELECT 1");
+    await failure(query("db-password", "SELECT 1"));
+    const url = database();
+    const named = `postgres://${url.hostname.toLowerCase()}:${url.port || "5432"}${url.pathname}`;
+    expect(reports).toEqual([
+      { connection: named, method: "QUERY", path: "", status: null, failureKind: null, durationMs: expect.any(Number) as unknown, using: [`credential:${credentials.db}`] },
+      { connection: named, method: "QUERY", path: "", status: null, failureKind: "auth", durationMs: expect.any(Number) as unknown, using: [`credential:${credentials["db-password"]}`] },
+    ]);
+    expect(JSON.stringify(reports)).not.toContain(`:${decodeURIComponent(url.password)}@`);
+    expect(JSON.stringify(reports)).not.toContain(`${url.username}@`);
+  });
+
   describe("in a run", () => {
     let runner: PipelineRunner;
 
@@ -282,6 +324,25 @@ steps:
       expect(steps.fetch).toMatchObject({ status: "FAILED", failureKind: "auth" });
       expect(steps.fetch.error).toBe(`${at("/401")}?apikey=••• answered 401: {"error":"invalid key"}`);
       expect(steps.fetch.error).not.toContain(KEY);
+      // M75-T4: in the outside requests' log, with its run, step, pipeline and App; its query left out.
+      const logged = await db.client.outsideRequest.findMany({ where: { runId: steps.fetch.runId } });
+      expect(logged).toEqual([
+        expect.objectContaining({
+          userId,
+          stepKey: "fetch",
+          stepType: "http.fetch",
+          dryRun: false,
+          connection: `http://api.test:${port}`,
+          method: "GET",
+          path: "/401",
+          status: 401,
+          failureKind: "auth",
+          using: [],
+          appId: expect.any(String) as unknown,
+          pipelineId: expect.any(String) as unknown,
+        }),
+      ]);
+      expect(JSON.stringify(logged)).not.toContain(KEY);
     });
 
     it("an answer of another shape fails the mapper as the shape's; items that can't be made into bills are left out, said why", async () => {

@@ -3,6 +3,7 @@ import { createPrismaConnection, type Prisma, type PrismaConnection, type Propos
 import { emptyUsage, ModelRouter, type LlmClient, type StructuredRequest } from "@realentity/storm-llm";
 import { type LaterJob } from "@realentity/storm-queue";
 import { GOOGLE_TOKEN_URL, ReadFailure } from "@realentity/storm-shared";
+import { type OutsideRequestReport } from "../src/runner/step-executor";
 import { defaultCatalog, PipelineCompiler } from "@realentity/storm-steps";
 import { TestEnvironment } from "@realentity/storm-testing";
 import { type z } from "zod";
@@ -390,6 +391,23 @@ describe("M14: calendar and later starts", () => {
     google.tokenError = "invalid_grant";
     build(new Reader({}));
     expect(await kindOf(list())).toBe("auth");
+  });
+
+  // M75-T4: each call to Google one outside request in the log
+  it("reports each call to Google: its origin and path, its status, the account by id", async () => {
+    const reports: OutsideRequestReport[] = [];
+    const requested = (report: OutsideRequestReport) => {
+      reports.push(report);
+      return Promise.resolve();
+    };
+    await connection.call({ userId, requested }, "GET", "/calendars/primary/events", { timeMin: "2026-11-12T00:00:00Z", timeMax: "2026-11-13T00:00:00Z" });
+    await connection.call({ userId, requested }, "GET", "/nowhere").catch(() => undefined);
+    const origin = new URL(API).origin;
+    const path = (p: string) => `${new URL(API).pathname.replace(/\/$/, "")}${p}`;
+    expect(reports).toEqual([
+      { connection: origin, method: "GET", path: path("/calendars/primary/events"), status: 200, failureKind: null, durationMs: expect.any(Number) as unknown, using: [`google:${ACCOUNT}`] },
+      { connection: origin, method: "GET", path: path("/nowhere"), status: 404, failureKind: "answer", durationMs: expect.any(Number) as unknown, using: [`google:${ACCOUNT}`] },
+    ]);
   });
 
   describe("M14-I2: flow.later", () => {

@@ -34,6 +34,7 @@ export * from "./recipes-api";
 export * from "./learning-api";
 export * from "./map-to";
 export * from "./read-failure";
+export * from "./outside-systems-api";
 export * from "./needs";
 export * from "./pipeline";
 export * from "./pipeline-api";

@@ -25,6 +25,7 @@ import { PipelinesModule } from "./pipelines/pipelines.module";
 import { ProposalsModule } from "./proposals/proposals.module";
 import { QueueModule } from "./queue/queue.module";
 import { RunsModule } from "./runs/runs.module";
+import { OutsideSystemsModule } from "./outside-systems/outside-systems.module";
 import { AppsModule } from "./apps/apps.module";
 import { StepsModule } from "./steps/steps.module";
 import { MaskSealedInterceptor } from "./mask-sealed.interceptor";
@@ -53,6 +54,7 @@ export class CoreModule {}
     PipelinesModule,
     ProposalsModule,
     RunsModule,
+    OutsideSystemsModule,
     ControlsModule,
     IntegrationsModule,
     LearningModule,

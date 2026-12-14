@@ -210,4 +210,19 @@ describe("notify.telegram", () => {
     expect(await kindOf(400)).toBe("answer");
     expect(await kindOf(500)).toBe("answer");
   });
+
+  // M75-T4: a message is one outside request in the log, never the bot's token (it is in Telegram's path)
+  it("reports each message to the Bot API, without the token", async () => {
+    const reports: unknown[] = [];
+    const logged = { ...context(), requested: (report: unknown) => (reports.push(report), Promise.resolve()) };
+    await new TelegramStep({ botToken: "123:secret-token", chatId: "42" }, jest.fn(ok)).execute({ text: "x" }, logged);
+    const down = () => Promise.reject(new TypeError("fetch failed"));
+    await new TelegramStep({ botToken: "123:secret-token", chatId: "42" }, down).execute({ text: "x" }, logged).catch(() => undefined);
+    const to = { connection: "https://api.telegram.org", method: "POST", path: "/sendMessage", status: null, using: [] };
+    expect(reports).toEqual([
+      { ...to, failureKind: null, durationMs: expect.any(Number) as unknown },
+      { ...to, failureKind: "connection", durationMs: expect.any(Number) as unknown },
+    ]);
+    expect(JSON.stringify(reports)).not.toContain("secret-token");
+  });
 });

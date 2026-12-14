@@ -1,4 +1,6 @@
 import {
+  type OutsideRequestView,
+  type OutsideSystemView,
   type AppDraftSummaryView,
   type AppDraftView,
   type RestoreListView,
@@ -168,6 +170,11 @@ export const api = {
     webhook: (pipelineId: string) => request<{ webhook: WebhookView | null }>("GET", `/pipelines/${pipelineId}/webhook`),
     rotateWebhook: (pipelineId: string) => request<WebhookView>("PUT", `/pipelines/${pipelineId}/webhook`),
     removeWebhook: (pipelineId: string) => request<void>("DELETE", `/pipelines/${pipelineId}/webhook`),
+  },
+  /** M75-T4: Settings → Outside systems, from the outside requests' log. */
+  outsideSystems: {
+    list: () => request<OutsideSystemView[]>("GET", "/outside-systems"),
+    requests: (connection: string) => request<OutsideRequestView[]>("GET", `/outside-systems/requests${query({ connection })}`),
   },
   runs: {
     list: (filter: Partial<RunFilter> = {}) => request<RunSummaryView[]>("GET", `/runs${query(filter)}`),
