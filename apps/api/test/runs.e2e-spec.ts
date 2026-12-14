@@ -409,6 +409,28 @@ describe("runs, proposals and controls", () => {
       });
     });
 
+    // M75-T3: a failed read's kind on its step; the items a mapper left out, counted on the run
+    it("shows a failed read's kind on its step, and the items its mappers left out", async () => {
+      const pipeline = await createPipeline();
+      const pipelineVersionId = pipeline.current!.pipelineVersionId;
+      const run = await db.client.run.create({ data: { userId, pipelineVersionId, trigger: "manual", status: "FAILED" } });
+      const invalid = (n: number) => Array.from({ length: n }, (_, index) => ({ index, key: null, problems: ["issuer (issuer.legalName) is missing"] }));
+      await db.client.step.create({ data: { runId: run.runId, stepKey: "a", type: "data.mapTo", status: "DONE", output: { items: [], invalid: invalid(2) } } });
+      await db.client.step.create({ data: { runId: run.runId, stepKey: "b", type: "data.mapTo", status: "DONE", output: { items: [], invalid: invalid(1) } } });
+      // Not a mapper's, or not done: not counted.
+      await db.client.step.create({ data: { runId: run.runId, stepKey: "c", type: "data.map", status: "DONE", output: { items: [], invalid: invalid(5) } } });
+      await db.client.step.create({ data: { runId: run.runId, stepKey: "d", type: "data.mapTo", status: "FAILED", output: { invalid: invalid(5) } } });
+      await db.client.step.create({ data: { runId: run.runId, stepKey: "e", type: "data.mapTo", status: "DONE", output: { items: [] } } });
+      await db.client.step.create({ data: { runId: run.runId, stepKey: "fetch", type: "http.fetch", status: "FAILED", error: "answered 401", failureKind: "auth" } });
+      // A kind that isn't one (an older or a damaged row) is none.
+      await db.client.step.create({ data: { runId: run.runId, stepKey: "other", type: "http.fetch", status: "FAILED", error: "x", failureKind: "toString" } });
+
+      const detail = (await agent.get(`/api/runs/${run.runId}`).expect(200)).body as RunDetailView;
+      expect(detail.leftOut).toBe(3);
+      const kinds = Object.fromEntries(detail.steps.map((s) => [s.stepKey, s.failureKind]));
+      expect(kinds).toEqual({ a: null, b: null, c: null, d: null, e: null, fetch: "auth", other: null });
+    });
+
     // M3-T6
     it("shows each step's LLM usage and the run's total cost", async () => {
       const { runId } = await waitingAt("review");

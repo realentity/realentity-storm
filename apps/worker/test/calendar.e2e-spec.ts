@@ -2,7 +2,7 @@ import { KeyRing, payloadHash, seal } from "@realentity/storm-crypto";
 import { createPrismaConnection, type Prisma, type PrismaConnection, type Proposal } from "@realentity/storm-db";
 import { emptyUsage, ModelRouter, type LlmClient, type StructuredRequest } from "@realentity/storm-llm";
 import { type LaterJob } from "@realentity/storm-queue";
-import { GOOGLE_TOKEN_URL } from "@realentity/storm-shared";
+import { GOOGLE_TOKEN_URL, ReadFailure } from "@realentity/storm-shared";
 import { defaultCatalog, PipelineCompiler } from "@realentity/storm-steps";
 import { TestEnvironment } from "@realentity/storm-testing";
 import { type z } from "zod";
@@ -369,6 +369,27 @@ describe("M14: calendar and later starts", () => {
     await db.client.takeover.update({ where: { takeoverId: wait.takeoverId }, data: { status: "CONTINUED", resolvedAt: new Date() } });
     expect(await advancing).toBe("DONE");
     expect(google.inserts).toHaveLength(1);
+  });
+
+  // M75-T3: Google's failures by kind
+  it("says a failed call's kind: Google not reached the connection's, access refused the credential's, an error the answer's", async () => {
+    const kindOf = (call: Promise<unknown>) => call.then(() => "worked", (e: unknown) => (e instanceof ReadFailure ? e.kind : "no kind"));
+    const list = () => connection.call({ userId }, "GET", "/calendars/primary/events", { timeMin: "2026-11-12T00:00:00Z", timeMax: "2026-11-13T00:00:00Z" });
+    expect(await kindOf(list())).toBe("worked");
+    expect(await kindOf(connection.call({ userId }, "GET", "/nowhere"))).toBe("answer");
+    // A connection is built with Google's fetch: one that can't reach it.
+    const fetching = google.fetch;
+    google.fetch = () => Promise.reject(new TypeError("fetch failed"));
+    build(new Reader({}));
+    expect(await kindOf(list())).toBe("connection");
+    // The token comes, the call doesn't.
+    google.fetch = (input: string, init) => (input === GOOGLE_TOKEN_URL ? fetching(input, init) : Promise.reject(new TypeError("fetch failed")));
+    build(new Reader({}));
+    expect(await kindOf(list())).toBe("connection");
+    google.fetch = fetching;
+    google.tokenError = "invalid_grant";
+    build(new Reader({}));
+    expect(await kindOf(list())).toBe("auth");
   });
 
   describe("M14-I2: flow.later", () => {

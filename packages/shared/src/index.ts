@@ -33,6 +33,7 @@ export * from "./documents-api";
 export * from "./recipes-api";
 export * from "./learning-api";
 export * from "./map-to";
+export * from "./read-failure";
 export * from "./needs";
 export * from "./pipeline";
 export * from "./pipeline-api";

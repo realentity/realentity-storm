@@ -1,3 +1,4 @@
+import { ReadFailure } from "@realentity/storm-shared";
 import { type StepDefinition } from "@realentity/storm-steps";
 import { z } from "zod";
 
@@ -49,6 +50,8 @@ export const TEST_EXECUTORS = [
     type: "http.fetch",
     execute: (input: Record<string, unknown>) => {
       const source = String((input.urls as string[] | undefined)?.[0] ?? input.url);
+      // M75-T3: a host that isn't there can't be reached, as the real step says.
+      if (new URL(source).hostname.endsWith(".invalid")) return Promise.reject(new ReadFailure("connection", `${source}: getaddrinfo ENOTFOUND`));
       const items = [1, 2].map((n) => ({
         id: `${source}#v${n}.0.0`,
         title: `v${n}.0.0`,

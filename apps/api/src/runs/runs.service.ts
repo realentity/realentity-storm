@@ -14,6 +14,7 @@ import {
   type CompiledDefinition,
   type CostsView,
   type FailureCountView,
+  isReadFailureKind,
   type RetryView,
   type RunDetailView,
   type RunFilter,
@@ -265,6 +266,7 @@ export class RunsService {
         size: a.size,
         dateCreated: a.dateCreated.toISOString(),
       })),
+      leftOut: leftOut(run.steps),
       steps: run.steps.map((s, index) => ({
         stepId: s.stepId,
         stepKey: s.stepKey,
@@ -274,6 +276,7 @@ export class RunsService {
         input: s.input,
         output: s.output,
         error: s.error,
+        failureKind: isReadFailureKind(s.failureKind) ? s.failureKind : null,
         startedAt: s.startedAt?.toISOString() ?? null,
         finishedAt: s.finishedAt?.toISOString() ?? null,
         llmUsage: usage[index] ?? null,
@@ -295,6 +298,16 @@ export function takeoverView(takeover: Takeover, timeoutMinutes: number): Takeov
     requestedAt: takeover.requestedAt.toISOString(),
     expiresAt: new Date(takeover.requestedAt.getTime() + timeoutMinutes * 60_000).toISOString(),
   };
+}
+
+/** M75-T3: the items a run's data.mapTo steps left out, each said in its step's `invalid`. */
+function leftOut(steps: readonly { type: string; status: string; output: Prisma.JsonValue }[]): number {
+  return steps
+    .filter((s) => s.type === "data.mapTo" && s.status === "DONE")
+    .reduce((count, s) => {
+      const invalid = s.output && typeof s.output === "object" && !Array.isArray(s.output) ? s.output.invalid : undefined;
+      return count + (Array.isArray(invalid) ? invalid.length : 0);
+    }, 0);
 }
 
 function dayAfter(day: string): Date {

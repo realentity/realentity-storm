@@ -12,6 +12,8 @@ import {
 } from "@realentity/storm-db";
 import {
   AUTO_APPROVED,
+  blankSecrets,
+  failureKindOf,
   canonicalJson,
   isSealed,
   maskSealed,
@@ -21,6 +23,7 @@ import {
   type CompiledPolicy,
   type CompiledStep,
   type ProposalStatusName,
+  type ReadFailureCause,
 } from "@realentity/storm-shared";
 import { type EventJob } from "@realentity/storm-queue";
 import { referencesIn, type StepCatalog, type StepDefinition } from "@realentity/storm-steps";
@@ -537,7 +540,8 @@ export class PipelineRunner {
         lastError = error;
       }
     }
-    await this.fail(state, step, running, scope, `${message(lastError)}${attempts > 1 ? ` (after ${attempts} attempts)` : ""}`, usage);
+    const failed = `${message(lastError)}${attempts > 1 ? ` (after ${attempts} attempts)` : ""}`;
+    await this.fail(state, step, running, scope, failed, usage, failureKindOf(lastError));
     return { kind: "failed" };
   }
 
@@ -744,7 +748,7 @@ export class PipelineRunner {
       return { kind: "done", output };
     } catch (error) {
       // Never retried automatically (docs/design.md §2.6).
-      await this.fail(state, step, running, scope, message(error));
+      await this.fail(state, step, running, scope, message(error), undefined, failureKindOf(error));
       await this.setProposalStatus(state, proposal.proposalId, "FAILED");
       return { kind: "failed" };
     }
@@ -864,8 +868,10 @@ export class PipelineRunner {
     scope: ItemScope | undefined,
     error: string,
     llmUsage?: LlmUsage,
+    failureKind: ReadFailureCause | null = null,
   ): Promise<void> {
-    const data = { status: "FAILED" as const, error, finishedAt: new Date(), ...usageData(llmUsage) };
+    // M75-T3: what failed by kind, when a read did; never a secret in what is kept (an outside system's own words).
+    const data = { status: "FAILED" as const, error: blankSecrets(error), failureKind, finishedAt: new Date(), ...usageData(llmUsage) };
     const saved = row
       ? await this.prisma.step.update({ where: { stepId: row.stepId }, data })
       : await this.prisma.step.create({

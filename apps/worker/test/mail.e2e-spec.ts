@@ -2,6 +2,7 @@ import { exampleYaml, testFixture } from "@realentity/storm-shared/example-files
 import { KeyRing, payloadHash } from "@realentity/storm-crypto";
 import { createPrismaConnection, type Prisma, type PrismaConnection, type Proposal } from "@realentity/storm-db";
 import { emptyUsage, ModelRouter, type LlmClient, type LlmUsage, type StructuredRequest } from "@realentity/storm-llm";
+import { ReadFailure } from "@realentity/storm-shared";
 import { defaultCatalog, type EmailMessage } from "@realentity/storm-steps";
 import { TestEnvironment } from "@realentity/storm-testing";
 import { ImapFlow } from "imapflow";
@@ -213,6 +214,23 @@ describe("mail (IMAP/SMTP against GreenMail)", () => {
       connector.fetch({ userId, account: randomUUID() }, { mailbox: "INBOX", after: null, since: since(), limit: 5 }),
     ).rejects.toThrow(/no longer yours/);
     await db.client.emailAccount.deleteMany({ where: { emailAccountId: { in: [bad, plain] } } });
+  });
+
+  // M75-T3: a failed read by kind: the login refused the credential's, a server not reached the connection's
+  it("says a failed IMAP or SMTP read's kind: the credential's, the connection's, the answer's", async () => {
+    const kindOf = (read: Promise<unknown>) => read.then(() => "worked", (e: unknown) => (e instanceof ReadFailure ? e.kind : "no kind"));
+    const read = (account: string, mailbox = "INBOX") => connector.fetch({ userId, account }, { mailbox, after: null, since: since(), limit: 5 });
+    const bad = await addEmailAccount(db.client, userId, server, { address: "bad@storm.test", password: "wrong-app-password-Zr81" });
+    expect(await kindOf(read(bad))).toBe("auth");
+    const away = await addEmailAccount(db.client, userId, { ...server, imapPort: 1, smtpPort: 1 }, { address: "away@storm.test" });
+    expect(await kindOf(read(away))).toBe("connection");
+    expect(await kindOf(connector.send({ userId, account: away }, { to: "ana@acme.test", subject: "Hi", body: "Hi" }))).toBe("connection");
+    // Logged in, the mailbox isn't there: the answer's.
+    const good = (await db.client.emailAccount.findFirstOrThrow({ where: { userId, address: MAILBOX } })).emailAccountId;
+    expect(await kindOf(read(good, "No such folder"))).toBe("answer");
+    // Not a read's failure: no account.
+    expect(await kindOf(read(randomUUID()))).toBe("no kind");
+    await db.client.emailAccount.deleteMany({ where: { emailAccountId: { in: [bad, away] } } });
   });
 
   describe("the recruiter-replies pipeline", () => {

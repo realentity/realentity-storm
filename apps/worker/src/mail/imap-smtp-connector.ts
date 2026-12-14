@@ -1,6 +1,6 @@
 import { type KeyRing, open } from "@realentity/storm-crypto";
 import { emailAccounts, type PrismaClient } from "@realentity/storm-db";
-import { LOCAL_MAIL_HOSTS } from "@realentity/storm-shared";
+import { LOCAL_MAIL_HOSTS, ReadFailure, type ReadFailureCause } from "@realentity/storm-shared";
 import { type EmailMessage } from "@realentity/storm-steps";
 import { ImapFlow, type FetchMessageObject, type MessageStructureObject } from "imapflow";
 import { simpleParser, type AddressObject } from "mailparser";
@@ -120,11 +120,15 @@ export class ImapSmtpConnector implements MailConnector {
       greetingTimeout: TIMEOUT_MS,
       socketTimeout: 5 * TIMEOUT_MS,
     });
+    // M75-T3: a login refused is the credential's; anything else before it worked, the connection's; after, the answer's.
+    let connected = false;
     try {
       await client.connect();
+      connected = true;
       return await work(client, login.user, login.emailAccountId);
     } catch (error) {
-      throw new Error(`IMAP: ${withoutSecret(message(error), login.pass)}`);
+      const kind: ReadFailureCause = (error as { authenticationFailed?: boolean }).authenticationFailed ? "auth" : connected ? "answer" : "connection";
+      throw new ReadFailure(kind, `IMAP: ${withoutSecret(message(error), login.pass)}`);
     } finally {
       await client.logout().catch(() => client.close());
     }
@@ -190,7 +194,7 @@ export class ImapSmtpConnector implements MailConnector {
       const accepted = (info.accepted as (string | { address: string })[]).map((a) => (typeof a === "string" ? a : a.address));
       return { messageId: String(info.messageId), accepted, from: login.user };
     } catch (error) {
-      throw new Error(`SMTP: ${withoutSecret(message(error), login.pass)}`);
+      throw new ReadFailure(smtpKind(error), `SMTP: ${withoutSecret(message(error), login.pass)}`);
     } finally {
       transport.close();
     }
@@ -283,6 +287,14 @@ export function attachmentsOf(node: MessageStructureObject): EmailMessage["attac
   const isText = node.type === "text/plain" || node.type === "text/html";
   if (node.disposition !== "attachment" && (filename === null || isText)) return [];
   return [{ filename, contentType: node.type, size: node.size ?? 0 }];
+}
+
+/** M75-T3: nodemailer's error codes by kind: EAUTH the credential's, reaching the server the connection's. */
+const SMTP_CONNECTION = new Set(["ECONNECTION", "ETIMEDOUT", "ESOCKET", "EDNS", "ETLS", "ECONNREFUSED", "ENOTFOUND", "ECONNRESET"]);
+function smtpKind(error: unknown): ReadFailureCause {
+  const code = (error as { code?: unknown }).code;
+  if (code === "EAUTH" || code === "ENOAUTH") return "auth";
+  return typeof code === "string" && SMTP_CONNECTION.has(code) ? "connection" : "answer";
 }
 
 function message(error: unknown): string {

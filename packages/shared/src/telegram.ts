@@ -1,3 +1,5 @@
+import { ReadFailure, statusKind } from "./read-failure";
+
 export interface TelegramConfig {
   botToken?: string;
   chatId?: string;
@@ -146,11 +148,15 @@ async function callBot(botToken: string, method: string, body: Record<string, un
       signal: AbortSignal.timeout(15_000),
     });
   } catch {
-    throw new Error("Telegram could not be reached");
+    throw new ReadFailure("connection", "Telegram could not be reached");
   }
   const answer = (await response.json().catch(() => ({}))) as { ok?: boolean; description?: string; result?: unknown };
+  // M75-T3: a bot token Telegram doesn't take (401, 404 for a token it doesn't know) is the credential's.
   if (!response.ok || !answer.ok)
-    throw new Error(`Telegram refused the message (${response.status}${answer.description ? `: ${answer.description}` : ""})`);
+    throw new ReadFailure(
+      response.status === 404 ? "auth" : statusKind(response.status),
+      `Telegram refused the message (${response.status}${answer.description ? `: ${answer.description}` : ""})`,
+    );
   return answer.result;
 }
 

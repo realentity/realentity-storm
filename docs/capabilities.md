@@ -97,6 +97,20 @@ transformed only as `http.request` sends it, after its gate. A credential (`{{cr
   still run; that item's later steps over the same list are skipped. The run ends done, its summary saying which
   failed ("2 items failed: put #3, put #7"). Without it, the first failure fails the run. On the step's card: *If an
   item fails, go on with the others*.
+- **A failed read says what went wrong (M75-T3)**, on its step in the run, beside its message:
+  - *Can't reach it* (`connection`): DNS, a refused connection, a timeout, TLS, a wrong host or database;
+  - *The credential doesn't work* (`auth`): HTTP 401 or 403, a password or a role the database refuses, a mailbox's
+    login refused, Google's access revoked;
+  - *The request failed* (`answer`): another 4xx or a 5xx, with its status and a short excerpt of what it said; an SQL
+    error;
+  - *The answer can't be read* (`shape`): not JSON, `itemsAt` not there or not a list, an answer `data.mapTo` finds
+    none of its paths in.
+
+  `http.fetch`, `http.request` and `db.query` say all four; the email, Google and Telegram steps the first three.
+  Items `data.mapTo` can't make into data items are no failure (*Items can't be made of it*, `mapping`): they are left
+  out, each with why in its `invalid`, and the run says how many. What looks like a secret is blanked in every step's
+  error before it is kept: a URL's password, a secret's query parameter (`apikey=`, `token=`, …), an Authorization
+  header, a bearer token, a connection string's `password=`.
 
 ### 2.3 Safety rules the compiler enforces
 
@@ -788,7 +802,8 @@ it (`http.fetch`, `db.query`, ...) reads.
   whose value isn't there, or is null or empty, is left out, so a save keeps what it had. An item whose key or a
   required field is missing, or whose value isn't its kind, is left out and said in `invalid`, never saved by a guess.
   When no item has the key's path, or a required field's, the answer has most likely changed shape: the step fails,
-  saying which, rather than leaving out every item.
+  saying which, rather than leaving out every item (M75-T3: *the answer can't be read*). A run says how many items
+  its mappers left out.
 - Checked when the pipeline is saved: each name a field of the type, never one of yours (`mine`), its stage, a file or
   a credential; each path a path; the key mapped (unless Storm makes it, `auto`); the type the App's own, not a use
   (M66) or a type of yours. Its items have the fields it maps, by their kinds, so `{{item.<field>}}` over them is
@@ -855,7 +870,9 @@ a little further so a value going back and forth isn't told every time. A dry ru
 #### `http.fetch`
 Reads addresses with a plain GET (no cookies, no browser). RSS/Atom becomes `items` (title, url, published, summary,
 id, source). JSON is `json`; a list (or the list at `itemsAt`) also becomes `items`. Anything else is `text`. A page
-that hasn't changed since the last read (ETag / Last-Modified) is not downloaded again.
+that hasn't changed since the last read (ETag / Last-Modified) is not downloaded again. An answer without what
+`itemsAt` names, where it isn't a list, or that isn't JSON fails the step (M75-T3: *the answer can't be read*): most
+likely it has changed.
 - In: `url` or `urls` (up to 25), `headers`, `query`, `itemsAt`, `maxItems` [100], `maxKb` [1024],
   `timeoutSeconds` [20].
 - Out: `items`, `json`, `text`, `documents` (status, title, … per address).
@@ -965,6 +982,9 @@ is rolled back, and is stopped after `timeoutSeconds`. Still, give it a database
 - In: `connection` (`{{cred:name}}`), `sql`, `params` (the values of `$1`, `$2`, …; never paste values into the SQL),
   `maxRows` [500], `timeoutSeconds` [10].
 - Out: `items`, `rows`, `truncated` (there were more than `maxRows`), `columns`.
+- A failure says its kind (§2.2): a host or a database that isn't there, or no answer, *can't reach it*; a password
+  or a role refused, *the credential doesn't work*; an SQL error, *the request failed*. Neither the connection string
+  nor its password is ever in the message.
 
 ```yaml
 # Row counts per table, kept as a trend and told when one grows faster than usual
