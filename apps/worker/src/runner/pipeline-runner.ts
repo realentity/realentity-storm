@@ -4,6 +4,7 @@ import {
   ANY_OWNER,
   assertRuns,
   outsideRequests,
+  approvedTargets,
   pipelines,
   type Prisma,
   type PrismaClient,
@@ -30,7 +31,7 @@ import { type EventJob } from "@realentity/storm-queue";
 import { referencesIn, type StepCatalog, type StepDefinition } from "@realentity/storm-steps";
 import { Logger } from "@nestjs/common";
 import { inputError } from "./input-errors";
-import { PolicyGuard, PolicyViolation, type TargetCheck } from "./policy-guard";
+import { PolicyGuard, PolicyViolation, type KnownTargets, type TargetCheck } from "./policy-guard";
 import { RunControls, type ControlledRun } from "./run-controls";
 import { loadBindings, type RunBindings } from "./bindings";
 import { transformsReady } from "../secrets/transforms";
@@ -571,7 +572,9 @@ export class PipelineRunner {
       payload = targetDefinition.input.parse(
         withoutHandles(targetDefinition, state.values.resolve(target.with, scope) as Record<string, unknown>),
       );
-      targets = PolicyGuard.enforce(state.policy, targetDefinition, target.id, payload, (path) => state.values.lookup(path, scope));
+      // M59-T5: a target from data the App has approved before is known; one it hasn't waits for the user, marked new.
+      const known = await this.knownTargets(state, targetDefinition, target.id, payload, scope);
+      targets = PolicyGuard.atGate(state.policy, targetDefinition, target.id, payload, (path) => state.values.lookup(path, scope), [], known);
     } catch (error) {
       await this.fail(
         state,
@@ -714,15 +717,17 @@ export class PipelineRunner {
     }
 
     let input: Record<string, unknown>;
+    let targets: TargetCheck[];
     try {
       input = definition.input.parse(payload);
-      PolicyGuard.enforce(
+      targets = PolicyGuard.enforce(
         state.policy,
         definition,
         step.id,
         input,
         (path) => state.values.lookup(path, scope),
         proposal.approvedNewTargets,
+        await this.knownTargets(state, definition, step.id, input, scope),
       );
     } catch (error) {
       await this.fail(
@@ -742,10 +747,13 @@ export class PipelineRunner {
     const running = await this.markRunning(state, step, row, scope, input);
     await this.setProposalStatus(state, proposal.proposalId, "EXECUTING");
     try {
-      const context = this.context(state, running, undefined, proposal.approvedNewTargets);
+      // A known host from data is reached as one ticked at this gate is (M59-T5).
+      const known = targets.filter((t) => t.basis === "known" && t.kind === "domain").map((t) => t.value);
+      const context = this.context(state, running, undefined, [...proposal.approvedNewTargets, ...known]);
       const output = definition.output.parse(await this.executor(step).execute(input, context));
       await this.finish(state, running, output);
       await this.setProposalStatus(state, proposal.proposalId, "DONE");
+      await this.keepApproved(state, proposal.proposalId, targets);
       return { kind: "done", output };
     } catch (error) {
       // Never retried automatically (docs/design.md §2.6).
@@ -884,6 +892,35 @@ export class PipelineRunner {
   }
 
   /** M75-T4: an outside request a step made, in the log; a log that can't be written never fails the step. */
+  /** M59-T5: the App's approvals of the targets from data a payload has; none without any, or outside an App. */
+  private async knownTargets(
+    state: RunState,
+    definition: StepDefinition,
+    stepId: string,
+    payload: Record<string, unknown>,
+    scope: ItemScope | undefined,
+  ): Promise<KnownTargets> {
+    const appId = state.definition.refs?.appId;
+    const fromData = PolicyGuard.check(state.policy, definition, stepId, payload, (path) => state.values.lookup(path, scope)).filter((t) => t.from);
+    if (!appId || fromData.length === 0) return new Map();
+    return approvedTargets.known(this.prisma, { userId: state.userId }, appId, fromData.map(({ kind, value }) => ({ kind, value })));
+  }
+
+  /**
+   * M59-T5: a side effect done: the targets from data it was approved with become known to the App (a known one, again
+   * now). A failure to keep them is warned, never the step's: it was done.
+   */
+  private async keepApproved(state: RunState, proposalId: string, targets: readonly TargetCheck[]): Promise<void> {
+    const appId = state.definition.refs?.appId;
+    const kept = targets.filter((t) => t.from && (t.basis === "approved" || t.basis === "known"));
+    if (!appId || kept.length === 0) return;
+    try {
+      await approvedTargets.keep(this.prisma, { userId: state.userId }, appId, proposalId, kept.map(({ kind, value }) => ({ kind, value })));
+    } catch (error) {
+      this.logger.warn(`The approved targets of proposal ${proposalId} weren't kept: ${message(error)}`);
+    }
+  }
+
   private async requested(state: RunState, row: Step, report: OutsideRequestReport): Promise<void> {
     try {
       await outsideRequests.add(this.prisma, { userId: state.userId }, {

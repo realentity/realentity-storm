@@ -8,6 +8,7 @@ export * from "./topic-costs";
 export * from "./email-senders";
 export * from "./try-event";
 export * from "./outside-requests";
+export * from "./approved-targets";
 export * from "./resources/resolver";
 export * from "./resources/apps";
 export * from "./resources/pipelines";

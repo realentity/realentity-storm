@@ -228,8 +228,9 @@ describe("forms, stages and buttons (M32)", () => {
       ).toEqual(["trigger.stage: company has no stages"]);
     });
 
-    // M32-S1: a target only from what the user entered, an entity of a type of mine
-    it("take a target only from an entity of a type of mine", () => {
+    // M32-S1: a target from what the user entered, an entity of a type of mine; M59-T5: or a field of one pipelines
+    // write, as a target from data (approved once in Storm, then known to the App)
+    it("take a target from an entity of a type of mine, or from a field of one pipelines write as a target from data", () => {
       const mail = (to: string) => ({
         id: "mail",
         type: "email.send",
@@ -239,12 +240,17 @@ describe("forms, stages and buttons (M32)", () => {
       ok(
         compiler.compile(inApp([{ id: "read", type: "data.read", with: { type: "company" } }, mail("{{item.email}}")]), { app: jobSearch }),
       );
-      expect(
-        errorsOf(
-          compiler.compile(inApp([{ id: "read", type: "data.read", with: { type: "job" } }, mail("{{item.contact}}")]), { app: jobSearch }),
-        ),
-      ).toEqual([
-        "steps[1].with.to: {{item.contact}} can't be a target: job is written by pipelines, from what pages, feeds or emails said; only a type of mine can be",
+      const fromData = compiler.compile(inApp([{ id: "read", type: "data.read", with: { type: "job" } }, mail("{{item.contact}}")]), { app: jobSearch });
+      ok(fromData);
+      expect(fromData.ok && fromData.policy.provenance).toEqual([{ stepId: "mail", field: "to", kind: "recipient", source: "item.contact", data: "job" }]);
+      // Not over data.read's items: a data.mapTo's are what was just read, not data the App keeps.
+      const mapped = {
+        id: "shape",
+        type: "data.mapTo",
+        with: { items: [{ link: "https://jobs.example.com/1", title: "Dev", mail: "hr@example.com" }], type: "job", fields: { url: "link", title: "title", contact: "mail" } },
+      };
+      expect(errorsOf(compiler.compile(inApp([mapped, { ...mail("{{item.contact}}"), forEach: "{{shape.items}}" }]), { app: jobSearch }))).toEqual([
+        "steps[1].with.to: {{item.contact}} can't be a target: job is written by pipelines, from what pages, feeds or emails said; only a field of it ({{item.<field>}} over data.read's items), approved at the gate in Storm, or a type of mine can be",
       ]);
       const send = (to: string, type: string) =>
         compiler.compile(
@@ -254,9 +260,22 @@ describe("forms, stages and buttons (M32)", () => {
           { app: jobSearch },
         );
       ok(send("{{trigger.item.email}}", "company"));
-      expect(errorsOf(send("{{trigger.item.contact}}", "job"))).toEqual([
-        "steps[0].with.to: {{trigger.item.contact}} can't be a target: a data item holds what a pipeline read from pages, feeds or emails (only a type of mine can be)",
+      const triggered = send("{{trigger.item.contact}}", "job");
+      ok(triggered);
+      expect(triggered.ok && triggered.policy.provenance).toEqual([{ stepId: "mail", field: "to", kind: "recipient", source: "trigger.item.contact", data: "job" }]);
+      // What it was before isn't the item now: never a target.
+      const before = compiler.compile(
+        inApp([{ id: "mail", type: "email.send", with: { to: "{{trigger.before.contact}}", subject: "Hi", body: "Hello" } }], {
+          trigger: { on: "entity.changed", type: "job" },
+        }),
+        { app: jobSearch },
+      );
+      expect(errorsOf(before)).toEqual([
+        "steps[0].with.to: {{trigger.before.contact}} can't be a target: a data item holds what a pipeline read from pages, feeds or emails (only a field of it, {{trigger.item.<field>}}, approved at the gate in Storm, or a type of mine can be)",
       ]);
+      // A type of mine's is checked by its source as before: not a target from data.
+      const mine = send("{{trigger.item.email}}", "company");
+      expect(mine.ok && mine.policy.provenance).toEqual([{ stepId: "mail", field: "to", kind: "recipient", source: "trigger.item.email" }]);
     });
   });
 });
@@ -308,7 +327,7 @@ describe("entities kept by me and pipelines together (M45)", () => {
     ]);
   });
 
-  it("refuses a complete save of a type added by hand, and never takes a target from it", () => {
+  it("refuses a complete save of a type added by hand, and takes a target from it only as a target from data (M59-T5)", () => {
     const save = (complete: boolean) =>
       compiler.compile(
         {
@@ -324,23 +343,19 @@ describe("entities kept by me and pipelines together (M45)", () => {
     expect(errorsOf(save(true))).toEqual([
       "steps[0].with.complete: task is added by hand too: a pipeline's list isn't the whole of it, so it can't be complete",
     ]);
-    expect(
-      errorsOf(
-        compiler.compile(
-          {
-            title: "P",
-            app: "tasks",
-            steps: [
-              { id: "read", type: "data.read", with: { type: "task" } },
-              { id: "mail", type: "email.send", forEach: "{{read.items}}", with: { to: "{{item.owner}}", subject: "Due", body: "Hi" } },
-            ],
-          },
-          { app: tasks },
-        ),
-      ),
-    ).toEqual([
-      "steps[1].with.to: {{item.owner}} can't be a target: task is written by pipelines, from what pages, feeds or emails said; only a type of mine can be",
-    ]);
+    const mail = compiler.compile(
+      {
+        title: "P",
+        app: "tasks",
+        steps: [
+          { id: "read", type: "data.read", with: { type: "task" } },
+          { id: "mail", type: "email.send", forEach: "{{read.items}}", with: { to: "{{item.owner}}", subject: "Due", body: "Hi" } },
+        ],
+      },
+      { app: tasks },
+    );
+    ok(mail);
+    expect(mail.ok && mail.policy.provenance).toEqual([{ stepId: "mail", field: "to", kind: "recipient", source: "item.owner", data: "task" }]);
   });
 });
 
