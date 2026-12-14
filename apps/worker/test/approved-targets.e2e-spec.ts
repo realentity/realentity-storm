@@ -142,7 +142,7 @@ describe("targets from an App's data", () => {
     expect([later.proposalId, later.firstApprovedAt, later.lastApprovedAt > kept.lastApprovedAt]).toEqual([asked.proposalId, kept.firstApprovedAt, true]);
 
     // Forgotten, it is new again.
-    expect(await approvedTargets.forget(db.client, { userId }, later.approvedTargetId)).toBe(true);
+    expect(await approvedTargets.forget(db.client, { userId }, appId, later.approvedTargetId)).toBe(true);
     const third = await runner.start(versionId, { trigger: "manual" });
     expect(await runner.advance(third)).toBe("WAITING_FOR_USER");
     expect(((await proposalsOf(third))[0].targets as unknown as TargetView[])[0]).toMatchObject({ basis: null, isNew: true });

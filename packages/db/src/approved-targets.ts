@@ -35,14 +35,18 @@ export const approvedTargets = {
     }
   },
 
-  /** The App's approved targets, the latest first. */
-  list(db: Db, owner: UserOwner, appId: string): Promise<ApprovedTarget[]> {
-    return db.approvedTarget.findMany({ where: { ...ownerWhere(owner), appId }, orderBy: { lastApprovedAt: "desc" } });
+  /** The App's approved targets, the latest first, with the run of the proposal that first approved each. */
+  list(db: Db, owner: UserOwner, appId: string): Promise<(ApprovedTarget & { proposal: { runId: string } | null })[]> {
+    return db.approvedTarget.findMany({
+      where: { ...ownerWhere(owner), appId },
+      orderBy: [{ lastApprovedAt: "desc" }, { value: "asc" }],
+      include: { proposal: { select: { runId: true } } },
+    });
   },
 
-  /** Forgets one: new again at the next gate. False when the user has no such one. */
-  async forget(db: Db, owner: UserOwner, approvedTargetId: string): Promise<boolean> {
-    const { count } = await db.approvedTarget.deleteMany({ where: { ...ownerWhere(owner), approvedTargetId } });
+  /** Forgets one of the App's: new again at the next gate. False when the user's App has no such one. */
+  async forget(db: Db, owner: UserOwner, appId: string, approvedTargetId: string): Promise<boolean> {
+    const { count } = await db.approvedTarget.deleteMany({ where: { ...ownerWhere(owner), appId, approvedTargetId } });
     return count > 0;
   },
 };

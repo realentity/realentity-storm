@@ -10,7 +10,7 @@ import { ErrorAlert, Json, Loading, Modal, PageHeader, StatusBadge } from "../co
 import { api } from "../lib/endpoints";
 import { EMAIL_STEPS } from "../lib/email-payload";
 import { formatDateTime } from "../lib/format";
-import { changedFields, editableText, newTargets, readEdits } from "../lib/payload";
+import { changedFields, editableText, fromText, newTargets, readEdits, toTick } from "../lib/payload";
 import { useAction, useLoad } from "../lib/use-load";
 
 /**
@@ -88,7 +88,7 @@ function Targets({ targets }: { targets: TargetView[] }) {
       ) : (
         <ul className="list-group list-group-flush" data-testid="targets">
           {targets.map((t) => (
-            <li key={`${t.field}:${t.value}`} className={`list-group-item ${t.isNew ? "bg-orange-lt" : ""}`}>
+            <li key={`${t.field}:${t.value}`} className={`list-group-item ${t.isNew ? "bg-orange-lt" : ""}`} data-testid="target">
               <div className="d-flex justify-content-between gap-2">
                 <span className="text-break fw-bold">{t.value}</span>
                 {t.isNew && (
@@ -98,8 +98,8 @@ function Targets({ targets }: { targets: TargetView[] }) {
                   </span>
                 )}
               </div>
-              <div className="small text-secondary">
-                {t.field} · {basisText(t.basis)}
+              <div className="small text-secondary" data-testid="target-basis">
+                {t.field} · {t.from ? fromText(t) : basisText(t.basis)}
               </div>
             </li>
           ))}
@@ -113,6 +113,7 @@ function basisText(basis: TargetView["basis"]): string {
   if (basis === "static") return "in the pipeline's allowlist";
   if (basis === "provenance") return "comes from the run's own data";
   if (basis === "approved") return "approved by you";
+  if (basis === "known") return "approved before";
   return "not allowed yet";
 }
 
@@ -169,13 +170,15 @@ function ActPanel({ proposal, pending, onDecided }: { proposal: ProposalView; pe
   const payload = edit.ok ? edit.payload : original;
   const changed = edit.ok ? changedFields(original, edit.payload) : [];
   const introduced = edit.ok ? newTargets(proposal.targets, edit.payload) : [];
-  const missingApproval = introduced.filter((t) => !approvedTargets.includes(t));
+  // M59-T5: a target from the App's data not approved before: ticked here, then known to the App.
+  const fromData = toTick(proposal.targets, payload).filter((t) => !introduced.includes(t.value));
+  const missingApproval = [...introduced, ...fromData.map((t) => t.value)].filter((t) => !approvedTargets.includes(t));
 
   const act = async () => {
     const result = await action.run(() =>
       api.proposals.approve(proposal.proposalId, {
         ...(changed.length > 0 ? { payload } : {}),
-        approveNewTargets: introduced,
+        approveNewTargets: [...introduced, ...fromData.map((t) => t.value)],
       }),
     );
     setConfirming(false);
@@ -260,6 +263,25 @@ function ActPanel({ proposal, pending, onDecided }: { proposal: ProposalView; pe
           <PayloadFields payload={payload} changed={changed} />
         )}
 
+        {fromData.length > 0 && (
+          <div className="alert alert-warning mt-3 mb-0" data-testid="from-data">
+            <div className="fw-bold mb-1">Not approved before: from the App&apos;s data, which a pipeline wrote</div>
+            {fromData.map((t) => (
+              <label key={t.value} className="form-check">
+                <input
+                  type="checkbox"
+                  className="form-check-input"
+                  checked={approvedTargets.includes(t.value)}
+                  onChange={(e) => setApprovedTargets((all) => (e.target.checked ? [...all, t.value] : all.filter((v) => v !== t.value)))}
+                  data-testid="from-data-tick"
+                />
+                <span className="form-check-label">
+                  Approve <strong>{t.value}</strong> ({t.kind === "domain" ? "a site" : "an address"} from a {t.from}): its App knows it from now on
+                </span>
+              </label>
+            ))}
+          </div>
+        )}
         {introduced.length > 0 && (
           <div className="alert alert-warning mt-3 mb-0">
             <div className="fw-bold mb-1">The edit adds targets the pipeline wasn't allowed to use</div>

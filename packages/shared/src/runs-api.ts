@@ -71,6 +71,18 @@ export interface TargetView {
   knownSince?: string;
 }
 
+/** M59-T5: a target from an App's data approved in Storm and sent to: known to the App's later gates, until forgotten. */
+export interface ApprovedTargetView {
+  approvedTargetId: string;
+  kind: TargetKind;
+  /** The address, in lowercase, or the host. */
+  value: string;
+  firstApprovedAt: string;
+  lastApprovedAt: string;
+  /** The run whose gate first approved it; null once it is deleted. */
+  runId: string | null;
+}
+
 export interface ProposalView {
   proposalId: string;
   runId: string;
