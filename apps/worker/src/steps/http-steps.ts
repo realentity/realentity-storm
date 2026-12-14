@@ -7,6 +7,8 @@ import {
   MASK,
   ReadFailure,
   SEALED_TOKEN,
+  sessionAt,
+  sessionOf,
   statusKind,
   tokenTransforms,
 } from "@realentity/storm-shared";
@@ -332,6 +334,79 @@ export class HttpRequestStep implements StepExecutor {
   }
 }
 
+interface SessionInput {
+  url: string;
+  headers?: Record<string, string>;
+  body?: Record<string, unknown>;
+  keep: string[];
+  timeoutSeconds: number;
+}
+
+/**
+ * http.session (M59-T8): a login for this run. One POST of what the user typed (the compiler saw to that), its secret
+ * opened only as it is sent; of the answer only the fields named in `keep`, each sealed for this run and the host that
+ * gave it (sessionAt): the rest (an email, a refresh token) is never kept. No gate: it changes nothing. A request opens a
+ * kept field only in this run and only for that host (openToken). A login without a secret is refused, nothing sent.
+ */
+export class HttpSessionStep implements StepExecutor {
+  readonly type = "http.session";
+  private readonly http: PublicHttp;
+
+  constructor(options: HttpFetchOptions = {}, private readonly vault?: CredentialVault) {
+    this.http = new PublicHttp(options);
+  }
+
+  async execute(input: Record<string, unknown>, context: StepContext): Promise<unknown> {
+    const { url, headers: given = {}, body: written = {}, keep, timeoutSeconds } = input as unknown as SessionInput;
+    if (!this.vault) throw new Error("http.session can't keep a session here: no key to seal it with");
+    await transformsReady();
+    const opened: Opened = { values: [], credentials: [] };
+    const host = new URL(url).hostname.toLowerCase();
+    const unseal = (value: unknown) => openTokens(this.vault, value, opened, context, host);
+    const headers = (await unseal(given)) as Record<string, string>;
+    const body = await unseal(written);
+    const keyed = withOpened(await withCredentials(this.vault, this.type, url, headers, {}, context), opened);
+    if (keyed.secrets.length === 0) {
+      throw new Error("http.session is a login: nothing secret was sent (an encrypted field, a credential field or {{cred:name}}); nothing sent");
+    }
+    const data = Buffer.from(JSON.stringify(body));
+    const sent: Record<string, string> = { "user-agent": USER_AGENT, accept: "application/json", "content-type": "application/json", ...keyed.headers };
+    const to = { ...requestTo(url), method: "POST", using: usingSlots(context, keyed.names, keyed.ids) };
+    const answer = await reported(
+      context,
+      to,
+      async () => {
+        let answered: HttpResponse;
+        try {
+          answered = await this.http.request(keyed.target, "POST", sent, data, context.allowedDomains ?? [], { maxBytes: 256 * 1024, timeout: timeoutSeconds * 1000 });
+        } catch (error) {
+          throw withMessage(error, keyed.mask(error instanceof Error ? error.message : String(error)));
+        }
+        if (answered.status < 200 || answered.status > 299) {
+          // Its excerpt masked: what was sent, and whatever looks like the answer's tokens, never shown.
+          const excerpt = excerptOf(keyed.mask(answered.body.toString("utf8")), 300);
+          throw new ReadFailure(statusKind(answered.status), `POST ${url} answered ${answered.status}${excerpt ? `: ${excerpt}` : ""}`, answered.status);
+        }
+        return answered;
+      },
+      (r) => r.status,
+    );
+    let json: unknown;
+    try {
+      json = JSON.parse(answer.body.toString("utf8")) as unknown;
+    } catch {
+      throw new ReadFailure("shape", `POST ${url} answered, but not with JSON`);
+    }
+    const kept: Record<string, unknown> = {};
+    for (const field of keep) {
+      const value = json && typeof json === "object" && !Array.isArray(json) ? (json as Record<string, unknown>)[field] : undefined;
+      if (typeof value !== "string" && typeof value !== "number") throw new ReadFailure("shape", `POST ${url} answered without ${field}`);
+      kept[field] = this.vault.sealFor(sessionAt(context.runId, host, field), String(value));
+    }
+    return kept;
+  }
+}
+
 /**
  * M52: every {{sealed:…}} token in the value (its strings, deep), opened by the vault; what was opened is collected.
  * M57: a credential's handle opens to its id, and the vault reveals that credential for `host` only (one of the user's,
@@ -373,6 +448,10 @@ async function openToken(
   const sealed = fromSealedToken(encoded);
   if (!sealed) throw new Error("An encrypted value in the request is damaged");
   if (!vault) throw new Error("This step can't open an encrypted value here");
+  // M59-T8: a session's token only in its own run, only to the host that gave it; refused before anything is sent.
+  const session = sessionOf(sealed);
+  if (session && session.runId !== asker.runId) throw new FetchRefused("A session's token is its run's: log in again in this run (http.session)");
+  if (session && session.host !== host) throw new FetchRefused(`A session's token goes only to ${session.host}, not ${host}`);
   let text = vault.openSealed(sealed);
   if (isCredentialHandle(sealed)) {
     const id = text;

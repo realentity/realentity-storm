@@ -16,7 +16,7 @@ Ready-made pipelines to copy are in [examples/](../examples/). This document exp
 | --- | --- | --- |
 | Lists of data | Deduplicate, filter, save and compare with last time, read back an App's data items, track a number over time, reshape an API's JSON, map items of another shape onto a data type, tell once when a number crosses a line | `data.dedupe`, `data.filter`, `data.save`, `data.read`, `data.history`, `data.map`, `data.mapTo`, `data.alert` |
 | Databases | Read your own PostgreSQL database with one query, read-only | `db.query` |
-| The web without a browser | Read RSS/Atom feeds, JSON APIs (with a key) and pages; change something at an API after you approve; read product prices | `http.fetch`, `http.request`, `shop.product` |
+| The web without a browser | Read RSS/Atom feeds, JSON APIs (with a key) and pages; log in to an API for a run; change something at an API after you approve; read product prices | `http.fetch`, `http.session`, `http.request`, `shop.product` |
 | Uptime | Check whether a web address, a port or a host answers, how fast, and when its certificate expires; on your network too | `http.check`, `net.check` |
 | LLM | Label, score, write, summarize, pull fields out of text | `llm.classify`, `llm.score`, `llm.generate`, `llm.summarize`, `llm.extract` |
 | Email | Read new mail, triage it, read its attachments' text, draft replies, find unanswered emails, draft follow-ups, send | `email.fetch`, `email.classify`, `email.attachments`, `email.draftReply`, `email.awaiting`, `email.draftFollowUp`, `email.send` |
@@ -154,6 +154,12 @@ transformed only as `http.request` sends it, after its gate. A credential (`{{cr
 - **Credentials only go where a step takes them.** `{{cred:…}}` is accepted only by `browser.open` (for its `login`),
   `http.fetch`'s and `http.request`'s `headers` and `query`, and `db.query`'s `connection`, and opened only on the
   hosts the credential allows. LLM steps never see one, nor its name (§2.6).
+- **A session's token stays the run's (M59-T8).** `http.session` sends only what you typed (literals, fields of a type
+  of mine, settings, and a secret: an encrypted or credential field, or `{{cred:…}}`), never outside data, another
+  step's output or LLM text, and must send a secret: it is a login, not a request that changes something (that is
+  `http.request`, behind its gate). Of its answer it keeps only the fields `keep` names, sealed; those go only into
+  `http.request`'s and `http.fetch`'s `headers` and `query`, are opened only for the host that gave them and only in
+  the same run, and are shown as `***`.
 - **Budget.** Steps that call the LLM stop once the monthly LLM budget is spent, unless the pipeline is marked
   *essential*.
 - **One headed browser.** Runs that use the watchable (headed) browser run one at a time.
@@ -961,6 +967,50 @@ steps:
       url: https://api.github.com/repos/<owner>/<repo>/issues
       headers: { Authorization: "Bearer {{cred:github}}", Accept: application/vnd.github+json }
       body: { title: "Storm: {{trigger.pipeline}} failed", body: "{{trigger.summary}}", labels: [storm] }
+```
+
+#### `http.session`
+Logs in to an API for this run (M59-T8): one `POST`, `body` sent as JSON, then the answer's fields named in `keep`,
+each sealed for this run and this host. Bluesky's way: a session from your handle and an app password, then each
+request with its token. No gate: it changes nothing anyone sees, and it runs in a dry run too, so *Try* shows the next
+request as it would be sent.
+- **What it sends is yours.** In `headers` and `body`, only literals, fields of a type of mine (`{{item.handle}}` over
+  `data.read`'s items, or a `data.map` of only such), settings, and a secret: an encrypted field or a credential field
+  (opened only as it is sent), or `{{cred:name}}` in `headers`. Outside data, another step's output or LLM text is
+  refused, and so is a login without a secret (also at run time, when a `data.map` hid it): nothing is sent.
+- **What it keeps is sealed.** Only the fields `keep` names, each `***` wherever it is shown (the run, a gate, *Try*);
+  the rest of the answer (an email, a refresh token) is never kept. A kept field goes only into `http.request`'s or
+  `http.fetch`'s `headers` or `query` (`Authorization: "Bearer {{session.accessJwt}}"`), only to the host that gave it
+  (another host is refused before anything is sent) and only in this run.
+- Only hosts in `policy.allowedDomains`, never a private or VPN address. Its failures say their kind: a wrong
+  password is `auth`; an answer without a field to keep, or not JSON, is `shape`. It is in the outside requests' log
+  like any request (method and path, never the body).
+- In: `url`, `headers`, `body`, `keep` (1 to 5 of the answer's top-level fields), `timeoutSeconds` [20].
+- Out: each field of `keep`, sealed.
+
+```yaml
+# A post to Bluesky: a session from the account's app password, then the post with its token
+policy: { allowedDomains: [bsky.social] }
+steps:
+  - id: accounts
+    type: data.read
+    with: { type: bluesky, limit: 1 }
+  - id: account
+    type: data.map
+    with: { from: "{{accounts.items}}", expression: "$[0]" }
+  - id: session
+    type: http.session
+    with:
+      url: https://bsky.social/xrpc/com.atproto.server.createSession
+      body: { identifier: "{{account.value.handle}}", password: "{{account.value.app_password}}" }
+      keep: [accessJwt]
+  - id: post
+    type: http.request
+    with:
+      method: POST
+      url: https://bsky.social/xrpc/com.atproto.repo.createRecord
+      headers: { Authorization: "Bearer {{session.accessJwt}}" }
+      body: { repo: "{{account.value.handle}}", collection: app.bsky.feed.post, record: { text: "Hello" } }
 ```
 
 #### `http.check`
