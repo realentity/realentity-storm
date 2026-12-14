@@ -14,7 +14,7 @@ Ready-made pipelines to copy are in [examples/](../examples/). This document exp
 
 | Area | What it can do | Steps |
 | --- | --- | --- |
-| Lists of data | Deduplicate, filter, save and compare with last time, read back an App's data items, track a number over time, reshape an API's JSON, tell once when a number crosses a line | `data.dedupe`, `data.filter`, `data.save`, `data.read`, `data.history`, `data.map`, `data.alert` |
+| Lists of data | Deduplicate, filter, save and compare with last time, read back an App's data items, track a number over time, reshape an API's JSON, map items of another shape onto a data type, tell once when a number crosses a line | `data.dedupe`, `data.filter`, `data.save`, `data.read`, `data.history`, `data.map`, `data.mapTo`, `data.alert` |
 | Databases | Read your own PostgreSQL database with one query, read-only | `db.query` |
 | The web without a browser | Read RSS/Atom feeds, JSON APIs (with a key) and pages; change something at an API after you approve; read product prices | `http.fetch`, `http.request`, `shop.product` |
 | Uptime | Check whether a web address, a port or a host answers, how fast, and when its certificate expires; on your network too | `http.check`, `net.check` |
@@ -97,6 +97,27 @@ transformed only as `http.request` sends it, after its gate. A credential (`{{cr
   still run; that item's later steps over the same list are skipped. The run ends done, its summary saying which
   failed ("2 items failed: put #3, put #7"). Without it, the first failure fails the run. On the step's card: *If an
   item fails, go on with the others*.
+- **A failed read says what went wrong (M75-T3)**, on its step in the run, beside its message:
+  - *Can't reach it* (`connection`): DNS, a refused connection, a timeout, TLS, a wrong host or database;
+  - *The credential doesn't work* (`auth`): HTTP 401 or 403, a password or a role the database refuses, a mailbox's
+    login refused, Google's access revoked;
+  - *The request failed* (`answer`): another 4xx or a 5xx, with its status and a short excerpt of what it said; an SQL
+    error;
+  - *The answer can't be read* (`shape`): not JSON, `itemsAt` not there or not a list, an answer `data.mapTo` finds
+    none of its paths in.
+
+  `http.fetch`, `http.request` and `db.query` say all four; the email, Google and Telegram steps the first three.
+  Items `data.mapTo` can't make into data items are no failure (*Items can't be made of it*, `mapping`): they are left
+  out, each with why in its `invalid`, and the run says how many. What looks like a secret is blanked in every step's
+  error before it is kept: a URL's password, a secret's query parameter (`apikey=`, `token=`, …), an Authorization
+  header, a bearer token, a connection string's `password=`.
+- **Every outside request is logged (M75-T4)**, one row each, kept 30 days: when, the App, pipeline, run and step,
+  what it reached (an address's origin, a database by its host and name, a mail server), the method and the path
+  (never the query), its status, a failure's kind, how long it took, and what it was reached with (a credential, an
+  email or Google account, by id). Written by `http.fetch`, `http.request`, `db.query` and the email, Google and
+  Telegram steps; never a secret. **Settings → Outside systems** lists each system from it, read only: the Apps and
+  pipelines that use it, what it is reached with (under its name now), when it last worked, its last failure (its
+  kind, when, a link to the run) and its failures in the last 7 days; opened, its latest requests.
 
 ### 2.3 Safety rules the compiler enforces
 
@@ -176,7 +197,7 @@ types:
   `in_review`), at most 64 characters, never changed. Another form (`Job`, `dueDate`, `In review`) is refused, and the
   check says so. Pipelines, pages and uses name them by these keys. An item `data.save` keeps fills a field only
   under that exact key: what an API or a site gives (`dueDate`, `issuer.legalName`) is mapped to the type's keys
-  first (`data.map`), never matched by a guess (see `data.save`).
+  first (`data.mapTo`, M75), never matched by a guess (see `data.save`).
 - **Titles (M74-T4b1):** a type's `title` is what you read for it, a field's `label`, a stage's state's title under
   `titles` (below); one without is shown by its key in words (`due_date`: Due date). Changing one renames it and
   nothing else. A type's `titleField` is the field a data item is named by: the link on its list, the heading of its page.
@@ -697,7 +718,7 @@ what changed since the last save; each field as its kind, your (`mine`) fields n
 `removed`. `collection` and `key` are retired (§2.4).
   An item's keys fill the fields of exactly those names (M74-T4b2); a key of another shape fills nothing and is kept
   as it came, and where it would be a field's (`dueDate` for `due_date`) the item's `invalid` problems say so:
-  `due_date isn't given: the item has "dueDate"; map it to due_date before the save (data.map)`. The key field given
+  `due_date isn't given: the item has "dueDate"; map it to due_date before the save (data.mapTo)`. The key field given
   only so: the item isn't saved.
   `stage` (M33) moves every item to that stage, as the type's moves allow a pipeline (`stage: skipped` for the agencies).
   All its items or none (M72). It never runs during a save of the App: one waits for the other, and it saves by the
@@ -776,6 +797,59 @@ pipeline.
   with: { from: "{{forecast.json}}", expression: '{ "place": "Sofia", "min": $min(hourly.temperature_2m) }' }
 ```
 
+#### `data.mapTo`
+Puts items of another shape (an API's answer, a database's rows, a feed's items, an llm step's values) onto a data type
+of the pipeline's App (M75): for each field of the type, the path of its value in an item. Written from the type's
+side; nothing guessed, nothing computed (a sum, a join or a condition is `data.map`'s). It only maps: the read before
+it (`http.fetch`, `db.query`, ...) reads.
+- In: `items` (e.g. `{{fetch.items}}`), `type`, `fields` (each field by its path).
+- A path: keys with dots (`issuer.legalName`), an element by index (`lines[0].amount`), every element (`labels[]`,
+  once, only for a list field: one value from each).
+- Each value is read as its field's kind, by the rule `data.save` has (`"84.20"` a number, `"no"` for yes/no). A field
+  whose value isn't there, or is null or empty, is left out, so a save keeps what it had. An item whose key or a
+  required field is missing, or whose value isn't its kind, is left out and said in `invalid`, never saved by a guess.
+  When no item has the key's path, or a required field's, the answer has most likely changed shape: the step fails,
+  saying which, rather than leaving out every item (M75-T3: *the answer can't be read*). A run says how many items
+  its mappers left out.
+- Checked when the pipeline is saved: each name a field of the type, never one of yours (`mine`), its stage, a file or
+  a credential; each path a path; the key mapped (unless Storm makes it, `auto`); the type the App's own, not a use
+  (M66) or a type of yours. Its items have the fields it maps, by their kinds, so `{{item.<field>}}` over them is
+  checked too, and a field renamed or removed in the type shows, before the App is saved, as the pipeline it would
+  break. What it maps is outside data: never a side effect's target.
+- Out: `items` (in the type's shape, for `data.save`), `invalid` (`index` in `items`, `key` when it was read,
+  `problems`).
+- On the editor's cards, *Map onto* opens its mapper (M75-T2): the type's fields on the left, each with its path (one
+  it can't map says why); a sample item as a tree on the right, where a value clicked is the path of the field picked
+  (for a list field, every element's). The sample is what `items` names in the last *Try up to here*, or JSON you
+  paste, kept in the browser only, never saved. Under them, the sample's items as the type's pages show them, each
+  field by its control, the ones left out with why, and the paths none of them has (the step would fail). It writes
+  `fields` into the YAML, in the type's order.
+- The builder maps outside data onto a type with it (M75-T5), and asks you first whether to propose the mapping or
+  leave it to you. Its `draft_type` gives each field's path in a dry run's items, with the type it drafts. A proposal
+  lists each mapper field by field (`due_date ← dueDate`), to check before you save; once saved, *Open its mapper*
+  opens it on the pipeline's editor.
+
+```yaml
+- id: fetch
+  type: http.fetch
+  with: { url: "https://api.example.com/bills", headers: { Authorization: "Bearer {{cred:billing}}" }, itemsAt: data }
+- id: bills
+  type: data.mapTo
+  with:
+    items: "{{fetch.items}}"
+    type: bill
+    fields:
+      bill_key: id
+      issuer: issuer.legalName
+      amount: total.amount
+      currency: total.currency
+      due_date: dueDate
+      tags: "labels[].name"
+- id: save
+  type: data.save
+  with: { type: bill, items: "{{bills.items}}" }
+```
+
 #### `data.alert`
 Tells once when a number crosses a line, and once when it is back. Each item's `value` is checked against `below` or
 `above`; what is past the line is remembered between runs (per pipeline, step and `key`), so an hourly check sends
@@ -807,7 +881,9 @@ a little further so a value going back and forth isn't told every time. A dry ru
 #### `http.fetch`
 Reads addresses with a plain GET (no cookies, no browser). RSS/Atom becomes `items` (title, url, published, summary,
 id, source). JSON is `json`; a list (or the list at `itemsAt`) also becomes `items`. Anything else is `text`. A page
-that hasn't changed since the last read (ETag / Last-Modified) is not downloaded again.
+that hasn't changed since the last read (ETag / Last-Modified) is not downloaded again. An answer without what
+`itemsAt` names, where it isn't a list, or that isn't JSON fails the step (M75-T3: *the answer can't be read*): most
+likely it has changed.
 - In: `url` or `urls` (up to 25), `headers`, `query`, `itemsAt`, `maxItems` [100], `maxKb` [1024],
   `timeoutSeconds` [20].
 - Out: `items`, `json`, `text`, `documents` (status, title, … per address).
@@ -917,6 +993,9 @@ is rolled back, and is stopped after `timeoutSeconds`. Still, give it a database
 - In: `connection` (`{{cred:name}}`), `sql`, `params` (the values of `$1`, `$2`, …; never paste values into the SQL),
   `maxRows` [500], `timeoutSeconds` [10].
 - Out: `items`, `rows`, `truncated` (there were more than `maxRows`), `columns`.
+- A failure says its kind (§2.2): a host or a database that isn't there, or no answer, *can't reach it*; a password
+  or a role refused, *the credential doesn't work*; an SQL error, *the request failed*. Neither the connection string
+  nor its password is ever in the message.
 
 ```yaml
 # Row counts per table, kept as a trend and told when one grows faster than usual

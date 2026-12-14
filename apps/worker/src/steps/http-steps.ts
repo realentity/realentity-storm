@@ -1,6 +1,17 @@
 import { type PrismaClient } from "@realentity/storm-db";
-import { fromSealedToken, hostMatches, isCredentialHandle, MASK, SEALED_TOKEN, tokenTransforms } from "@realentity/storm-shared";
+import {
+  excerptOf,
+  fromSealedToken,
+  hostMatches,
+  isCredentialHandle,
+  MASK,
+  ReadFailure,
+  SEALED_TOKEN,
+  statusKind,
+  tokenTransforms,
+} from "@realentity/storm-shared";
 import { applyTransforms, transformsReady } from "../secrets/transforms";
+import { reported, requestTo, usingSlots } from "../runner/outside-requests";
 import { XMLParser } from "fast-xml-parser";
 import { lookup as dnsLookup } from "node:dns/promises";
 import { request as httpRequest, type IncomingMessage } from "node:http";
@@ -83,6 +94,13 @@ interface Document {
 /** Refused before anything was sent: the step fails with this, the reason in plain words. */
 export class FetchRefused extends Error {}
 
+/** The same failure with its message masked: a refusal stays one, a read's failure keeps its kind (M75-T3). */
+function withMessage(error: unknown, message: string): Error {
+  if (error instanceof FetchRefused) return new FetchRefused(message);
+  if (error instanceof ReadFailure) return new ReadFailure(error.kind, message, error.status);
+  return new Error(message);
+}
+
 const CREDENTIAL = /\{\{\s*cred:([a-z0-9][a-z0-9_-]{0,39})\s*\}\}/g;
 
 /**
@@ -126,11 +144,13 @@ export class HttpFetchStep implements StepExecutor {
       ];
       const keyed = withOpened(await withCredentials(this.vault, this.type, address, sentHeaders, sentQuery, context), opened);
       try {
-        documents.push(await this.read(address, keyed, context, allowed, { itemsAt, maxBytes: maxKb * 1024, timeout: timeoutSeconds * 1000 }));
+        // M75-T4: each address read is one outside request in the log (its redirects with it).
+        const read = () => this.read(address, keyed, context, allowed, { itemsAt, maxBytes: maxKb * 1024, timeout: timeoutSeconds * 1000 });
+        const to = { ...requestTo(address), method: "GET", using: usingSlots(context, keyed.names, keyed.ids) };
+        documents.push(await reported(context, to, read, (d) => d.status));
       } catch (error) {
         if (!keyed.secrets.length) throw error;
-        const masked = keyed.mask(error instanceof Error ? error.message : String(error));
-        throw error instanceof FetchRefused ? new FetchRefused(masked) : new Error(masked);
+        throw withMessage(error, keyed.mask(error instanceof Error ? error.message : String(error)));
       }
     }
     return {
@@ -169,7 +189,9 @@ export class HttpFetchStep implements StepExecutor {
       body = Buffer.from(cached.body);
       contentType = cached.contentType;
     } else if (response.status < 200 || response.status > 299) {
-      throw new Error(`${url} answered ${response.status}`);
+      // M75-T3: 401 and 403 are the credential's; any other the request's, with a short excerpt of what it said.
+      const said = excerptOf(/html/.test(contentType) ? pageText(body.toString("utf8")) : body.toString("utf8"));
+      throw new ReadFailure(statusKind(response.status), `${url} answered ${response.status}${said ? `: ${said}` : ""}`, response.status);
     } else if (!keys && !response.truncated && (response.etag || response.lastModified)) {
       const data = { etag: response.etag, lastModified: response.lastModified, contentType, body: new Uint8Array(body), fetchedAt: new Date() };
       await this.prisma.httpCache.upsert({ where: { userId_url: { userId, url: keyed.target } }, create: { userId, url: keyed.target, ...data }, update: data });
@@ -277,15 +299,27 @@ export class HttpRequestStep implements StepExecutor {
       ...(data ? { "content-type": "application/json" } : {}),
       ...keyed.headers,
     };
-    let response: HttpResponse;
-    try {
-      response = await this.http.request(keyed.target, method, sent, data, context.allowedDomains ?? [], { maxBytes: 1024 * 1024, timeout: timeoutSeconds * 1000 });
-    } catch (error) {
-      const masked = keyed.mask(error instanceof Error ? error.message : String(error));
-      throw error instanceof FetchRefused ? new FetchRefused(masked) : new Error(masked);
-    }
-    const text = keyed.mask(response.body.toString("utf8"));
-    if (response.status < 200 || response.status > 299) throw new Error(`${method} ${url} answered ${response.status}${text ? `: ${text.slice(0, 300)}` : ""}`);
+    // M75-T4: one outside request in the log.
+    const to = { ...requestTo(url), method, using: usingSlots(context, keyed.names, keyed.ids) };
+    const { response, text } = await reported(
+      context,
+      to,
+      async () => {
+        let answered: HttpResponse;
+        try {
+          answered = await this.http.request(keyed.target, method, sent, data, context.allowedDomains ?? [], { maxBytes: 1024 * 1024, timeout: timeoutSeconds * 1000 });
+        } catch (error) {
+          throw withMessage(error, keyed.mask(error instanceof Error ? error.message : String(error)));
+        }
+        const said = keyed.mask(answered.body.toString("utf8"));
+        if (answered.status < 200 || answered.status > 299) {
+          const excerpt = excerptOf(said, 300);
+          throw new ReadFailure(statusKind(answered.status), `${method} ${url} answered ${answered.status}${excerpt ? `: ${excerpt}` : ""}`, answered.status);
+        }
+        return { response: answered, text: said };
+      },
+      (r) => r.response.status,
+    );
     let json: unknown = null;
     if (/json/.test(response.contentType) && text.trim()) {
       try {
@@ -416,7 +450,7 @@ export class PublicHttp {
       const location = response.headers.location;
       if ([301, 302, 303, 307, 308].includes(response.statusCode ?? 0) && location) {
         response.resume();
-        if (hop >= MAX_REDIRECTS) throw new Error(`${start}: more than ${MAX_REDIRECTS} redirects`);
+        if (hop >= MAX_REDIRECTS) throw new ReadFailure("answer", `${start}: more than ${MAX_REDIRECTS} redirects`);
         url = new URL(location, url);
         continue;
       }
@@ -472,7 +506,8 @@ export class PublicHttp {
     return new Promise((resolve, reject) => {
       const req = request(url, { method, headers, lookup, timeout, agent: false }, resolve);
       req.on("timeout", () => req.destroy(new Error(`${url.origin} didn't answer within ${timeout / 1000} s`)));
-      req.on("error", (error) => reject(error instanceof FetchRefused ? error : new Error(`${url.origin}: ${error.message}`)));
+      // M75-T3: anything before an answer (DNS, refused, a timeout, TLS) is the connection's.
+      req.on("error", (error) => reject(error instanceof FetchRefused ? error : new ReadFailure("connection", `${url.origin}: ${error.message}`)));
       req.end(body ?? undefined);
     });
   }
@@ -500,13 +535,20 @@ async function readBody(response: IncomingMessage, maxBytes: number): Promise<{ 
     encoding === "gzip" ? response.pipe(createGunzip()) : encoding === "deflate" ? response.pipe(createInflate()) : encoding === "br" ? response.pipe(createBrotliDecompress()) : response;
   const chunks: Buffer[] = [];
   let size = 0;
-  for await (const chunk of stream as AsyncIterable<Buffer>) {
-    chunks.push(chunk);
-    size += chunk.length;
-    if (size > maxBytes) {
-      response.destroy();
-      return { body: Buffer.concat(chunks).subarray(0, maxBytes), truncated: true };
+  try {
+    for await (const chunk of stream as AsyncIterable<Buffer>) {
+      chunks.push(chunk);
+      size += chunk.length;
+      if (size > maxBytes) {
+        response.destroy();
+        return { body: Buffer.concat(chunks).subarray(0, maxBytes), truncated: true };
+      }
     }
+  } catch (error) {
+    // M75-T3: a body that can't be decompressed is the answer's shape; one that broke off, the connection's.
+    const code = (error as NodeJS.ErrnoException).code ?? "";
+    const why = error instanceof Error ? error.message : String(error);
+    throw code.startsWith("Z_") ? new ReadFailure("shape", `the answer can't be decompressed (${encoding}): ${why}`) : new ReadFailure("connection", `the answer broke off: ${why}`);
   }
   return { body: Buffer.concat(chunks), truncated: false };
 }
@@ -518,19 +560,24 @@ function parse(url: string, body: Buffer, contentType: string, truncated: boolea
   const raw = body.toString("utf8");
   const start = raw.trimStart().slice(0, 200).toLowerCase();
   if (/json/.test(contentType) || (!/html|xml/.test(contentType) && /^[[{]/.test(start))) {
-    if (truncated) throw new Error(`${url}: the JSON is larger than maxKb`);
+    // M75-T3: an answer that can't be read is its shape's failure.
+    if (truncated) throw new ReadFailure("shape", `${url}: the JSON is larger than maxKb`);
     let json: unknown;
     try {
       json = JSON.parse(raw) as unknown;
     } catch {
-      throw new Error(`${url}: not valid JSON`);
+      throw new ReadFailure("shape", `${url}: not valid JSON`);
     }
     const list = itemsAt ? valueAt(json as Item, itemsAt) : json;
+    // Where the items are said to be, they are: not there, or not a list, the answer has changed.
+    if (itemsAt && list === undefined) throw new ReadFailure("shape", `${url}: the answer has no ${itemsAt} (itemsAt)`);
+    if (itemsAt && !Array.isArray(list)) throw new ReadFailure("shape", `${url}: ${itemsAt} (itemsAt) isn't a list`);
     const items = Array.isArray(list) ? (list as unknown[]).map((entry) => ({ ...(isObject(entry) ? entry : { value: entry }), source: url })) : [];
     return { items, json, text: raw.slice(0, MAX_TEXT), title: null };
   }
+  if (itemsAt) throw new ReadFailure("shape", `${url}: the answer isn't JSON (${contentType || "no content type"}), so its ${itemsAt} (itemsAt) can't be read`);
   if (/rss|atom|xml/.test(contentType) || /^(<\?xml|<rss|<feed)/.test(start)) {
-    if (truncated) throw new Error(`${url}: the feed is larger than maxKb`);
+    if (truncated) throw new ReadFailure("shape", `${url}: the feed is larger than maxKb`);
     const feed = feedOf(url, xml.parse(raw) as Item);
     if (feed) return { ...feed, json: null, text: "" };
   }

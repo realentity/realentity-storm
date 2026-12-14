@@ -61,7 +61,7 @@ import {
   type EntityListView,
   type EntityQuery,
 } from "@realentity/storm-shared";
-import { dataIssues, diffApps, draftField, draftType, leafValues, PipelineCompiler, type CompileContext } from "@realentity/storm-steps";
+import { dataIssues, diffApps, draftField, draftMapping, leafValues, PipelineCompiler, type CompileContext } from "@realentity/storm-steps";
 import { BadRequestException, ConflictException, Injectable, NotFoundException, UnprocessableEntityException } from "@nestjs/common";
 import { parse as parseYaml, parseDocument, stringify } from "yaml";
 import { PrismaService } from "../database/prisma.service";
@@ -895,10 +895,11 @@ function parseApp(source: string): AppDefinition {
   throw new BadRequestException(refusal);
 }
 
-/** The draft from items, with a few of each field's values. */
+/** The draft from items, with a few of each field's values and (M75-T5) where each is in an item. */
 function drafted(items: Item[]): DraftTypeView {
-  const type = draftType(items);
-  if (!type) throw new UnprocessableEntityException("Nothing to draft from: no list of items, or no field that tells them apart");
+  const draft = draftMapping(items);
+  if (!draft) throw new UnprocessableEntityException("Nothing to draft from: no list of items, or no field that tells them apart");
+  const { type } = draft;
   const examples: Record<string, string[]> = {};
   for (const name of Object.keys(type.fields)) {
     const values = items.map((item) => entityValueAt(item, name)).filter((v) => v !== undefined && v !== null && v !== "");
@@ -906,7 +907,7 @@ function drafted(items: Item[]): DraftTypeView {
       .slice(0, 3)
       .map((v) => v.slice(0, 80));
   }
-  return { type, samples: items.length, source: stringify({ Item: authoredType(type) }, { lineWidth: 0 }), examples };
+  return { type, samples: items.length, source: stringify({ Item: authoredType(type) }, { lineWidth: 0 }), examples, paths: draft.paths };
 }
 
 /** A type as one would write it: without the defaults (required: false, mine: false). */

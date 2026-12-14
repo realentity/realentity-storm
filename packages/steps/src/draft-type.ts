@@ -1,4 +1,4 @@
-import { DataTypeSchema, ENTITY_FIELD, keyAcronym, type DataType, type EntityField, type FieldKind } from "@realentity/storm-shared";
+import { DataTypeSchema, ENTITY_FIELD, keyAcronym, mapPathTo, type DataType, type EntityField, type FieldKind } from "@realentity/storm-shared";
 
 type Item = Record<string, unknown>;
 
@@ -14,12 +14,22 @@ const TITLE_NAMES = ["title", "name", "position", "subject", "label", "headline"
  * decision: names and which fields matter are the user's to choose.
  */
 export function draftType(items: Item[]): DataType | null {
+  return draftMapping(items)?.type ?? null;
+}
+
+/**
+ * M75-T5: a draft type and, for each of its fields, where its value is in an item (`issuer.legalName` for
+ * `issuer.legal_name`): data.mapTo's `fields`, so the type and its mapper come together. A field whose keys no path
+ * says (a dot or a bracket in one) has none.
+ */
+export function draftMapping(items: Item[]): { type: DataType; paths: Record<string, string> } | null {
   const samples = items.filter((item) => item && typeof item === "object" && !Array.isArray(item)).slice(0, 500);
   if (samples.length === 0) return null;
 
   const seen = new Map<string, unknown[]>();
   const money = new Map<string, string>();
-  for (const item of samples) collect(item, "", 0, seen, money);
+  const places = new Map<string, string[]>();
+  for (const item of samples) collect(item, "", 0, seen, money, keyAcronym, [], places);
 
   const fields: Record<string, EntityField> = {};
   for (const [name, values] of seen) {
@@ -65,7 +75,13 @@ export function draftType(items: Item[]): DataType | null {
 
   // M74-T4b1: the field it is named by is its titleField.
   const parsed = DataTypeSchema.safeParse({ key, ...(titleField ? { titleField } : {}), fields });
-  return parsed.success ? parsed.data : null;
+  if (!parsed.success) return null;
+  const paths: Record<string, string> = {};
+  for (const name of Object.keys(parsed.data.fields)) {
+    const path = mapPathTo(places.get(name) ?? [], false);
+    if (path) paths[name] = path;
+  }
+  return { type: parsed.data, paths };
 }
 
 function leaf(name: string): string {
@@ -74,7 +90,8 @@ function leaf(name: string): string {
 
 /**
  * Leaf values by dotted path, each key read as its acronym (M74-T4b2: `dueDate` is `due_date`, as data.save reads it);
- * `{ amount, currency }` noted as money (amount's path → currency's path).
+ * `{ amount, currency }` noted as money (amount's path → currency's path); each name's keys as they came, the first
+ * time it is seen (M75-T5).
  */
 function collect(
   value: Item,
@@ -83,6 +100,8 @@ function collect(
   seen: Map<string, unknown[]>,
   money: Map<string, string>,
   read: (key: string) => string | null = keyAcronym,
+  place: string[] = [],
+  places?: Map<string, string[]>,
 ): void {
   const entries = Object.entries(value);
   const amount = entries.find(([k, v]) => /^(amount|value|price)$/i.test(k) && valueKind(v) === "number");
@@ -92,9 +111,10 @@ function collect(
     const name = `${prefix}${read(key) ?? ""}`;
     if (!ENTITY_FIELD.test(name)) continue;
     if (inner && typeof inner === "object" && !Array.isArray(inner) && depth < 3) {
-      collect(inner as Item, `${name}.`, depth + 1, seen, money, read);
+      collect(inner as Item, `${name}.`, depth + 1, seen, money, read, [...place, key], places);
       continue;
     }
+    if (places && !places.has(name)) places.set(name, [...place, key]);
     const values = seen.get(name) ?? [];
     values.push(inner);
     seen.set(name, values);

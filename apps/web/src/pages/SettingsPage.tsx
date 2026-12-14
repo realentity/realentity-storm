@@ -14,6 +14,7 @@ import { Navigate, NavLink, useLocation, useParams } from "react-router-dom";
 import { toast } from "react-toastify";
 import { EmailAccountsCard } from "../components/EmailAccountsCard";
 import { ModelServersCard } from "../components/ModelServersCard";
+import { OutsideSystemsCard } from "../components/OutsideSystemsCard";
 import { GoogleAccountsCard } from "../components/GoogleAccountsCard";
 import { TelegramCommandsCard } from "../components/TelegramCommandsCard";
 import { TelegramConnectionCard } from "../components/TelegramConnectionCard";
@@ -34,13 +35,14 @@ const SECTIONS = [
   { key: "google", label: "Google" },
   { key: "telegram", label: "Telegram" },
   { key: "runs", label: "Runs & browser" },
+  { key: "outside", label: "Outside systems" },
 ] as const;
 type Section = (typeof SECTIONS)[number]["key"];
 
 /**
  * Settings, in pages (M61): AI (model servers, model per task, the budget, spending; docs/design.md §5), Email, Google
  * (the OAuth client, the accounts), Telegram (the Storm bot, the hooks address, approvals, commands, the brief and the
- * review), Runs & browser (the run limits, global rate limits, §2.2).
+ * review), Runs & browser (the run limits, global rate limits, §2.2), Outside systems (M75-T4: what the steps reach).
  */
 export function SettingsPage() {
   const { section } = useParams();
@@ -71,11 +73,12 @@ export function SettingsPage() {
 function SectionPage({ section }: { section: Section }) {
   if (section === "email") return <EmailAccountsCard />;
   if (section === "google") return <GoogleAccountsCard />;
+  if (section === "outside") return <OutsideSystemsCard />;
   return <WithSettings section={section} />;
 }
 
 /** The pages that show the settings themselves. */
-function WithSettings({ section }: { section: Exclude<Section, "email" | "google"> }) {
+function WithSettings({ section }: { section: Exclude<Section, "email" | "google" | "outside"> }) {
   const settings = useLoad(() => api.settings.get(), []);
   const spending = useLoad(() => (section === "ai" ? api.settings.spending() : Promise.resolve(undefined)), [section, settings.data?.monthlyBudgetUsd]);
   const catalog = useCatalog();

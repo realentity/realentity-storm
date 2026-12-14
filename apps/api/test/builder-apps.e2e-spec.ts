@@ -288,7 +288,7 @@ describe("the builder and Apps", () => {
         stepKey: "feed",
         type: "http.fetch",
         status: "DONE",
-        output: { items: [1, 2].map((n) => ({ url: `https://books.example.org/${n}`, title: `Book ${n}`, published: `2026-11-0${n}` })) },
+        output: { items: [1, 2].map((n) => ({ url: `https://books.example.org/${n}`, title: `Book ${n}`, publishedAt: `2026-11-0${n}` })) },
       },
     });
     llm.answer(
@@ -297,6 +297,40 @@ describe("the builder and Apps", () => {
     );
     await send((await newChat()).chatId, "What does the feed give?");
     expect(toolResults(llm.requests[1])[0].content).toContain("Drafted from 2 item(s):\nItem:\n  key: url");
+    // M75-T5: and where each field is, for the mapper.
+    expect(toolResults(llm.requests[1])[0].content).toContain(
+      "Where each field is in an item (data.mapTo's fields):\nfields:\n  url: url\n  title: title\n  published_at: publishedAt\n",
+    );
+  });
+
+  // M75-T5
+  it("a proposal lists each mapper field by field, before it is saved and after, then with the pipeline it opens in", async () => {
+    const mapped = {
+      ...COLLECT,
+      steps: [
+        COLLECT.steps[0],
+        { id: "books", type: "data.mapTo", with: { items: "{{feed.items}}", type: "book", fields: { url: "link", title: "title.text", author: "authors[0].name" } } },
+        { id: "save", type: "data.save", with: { items: "{{books.items}}", type: "book" } },
+      ],
+    };
+    // Another App's pipeline has its acronym (book_feed): it is saved under a free one, and still found by id.
+    await agent
+      .post("/api/pipelines")
+      .send(inApp(JSON.stringify({ ...COLLECT, app: undefined, steps: [COLLECT.steps[0]] })))
+      .expect(201);
+    llm.answer(proposeApp(READING, [mapped]), say("A reading list, its books mapped from the feed."));
+    const chat = await briefedChat();
+    const message = (await send(chat.chatId, "Propose the mapping.")).messages.at(-1)!;
+    const fields = [
+      { field: "url", path: "link" },
+      { field: "title", path: "title.text" },
+      { field: "author", path: "authors[0].name" },
+    ];
+    expect(message.appProposal!.pipelines).toMatchObject([{ name: "Book feed", savedPipelineId: null, mappings: [{ step: "books", type: "book", fields }] }]);
+    const saved = (await agent.post(`/api/builder/chats/${chat.chatId}/messages/${message.messageId}/save-app`).expect(201)).body as BuilderChatView;
+    const pipeline = await db.client.pipeline.findFirstOrThrow({ where: { userId, name: "Book feed", appId: saved.appId! } });
+    expect(pipeline.acronym).toBe("book_feed_2");
+    expect(saved.messages.at(-1)!.appProposal!.pipelines).toMatchObject([{ savedPipelineId: pipeline.pipelineId, mappings: [{ step: "books", fields }] }]);
   });
 
   it("a pipeline the builder proposes in an App compiles against it", async () => {

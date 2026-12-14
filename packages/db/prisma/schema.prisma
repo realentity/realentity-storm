@@ -104,6 +104,7 @@ model User {
   recipes          Recipe[]
   recipeVersions   RecipeVersion[]
   runs             Run[]
+  outsideRequests  OutsideRequest[]
   proposals        Proposal[]
   rules            Rule[]
   examples         Example[]
@@ -235,14 +236,15 @@ model Pipeline {
   dateCreated          DateTime @default(now())
   dateUpdated          DateTime @updatedAt
 
-  versions     PipelineVersion[]
-  builderChats BuilderChat[]
-  mailCursors  MailCursor[]
-  suggestions  PipelineSuggestion[]
-  webhook      Webhook?
-  bindings     Binding[]
-  scheduled    ScheduledStart[]
-  alertStates  AlertState[]
+  versions        PipelineVersion[]
+  builderChats    BuilderChat[]
+  mailCursors     MailCursor[]
+  suggestions     PipelineSuggestion[]
+  webhook         Webhook?
+  bindings        Binding[]
+  scheduled       ScheduledStart[]
+  alertStates     AlertState[]
+  outsideRequests OutsideRequest[]
 
   @@unique([appId, acronym])
   @@index([userId])
@@ -444,11 +446,12 @@ model Run {
   resumeAt          DateTime?
   summary           String?
 
-  steps     Step[]
-  proposals Proposal[]
-  artifacts Artifact[]
-  takeovers Takeover[]
-  questions Question[]
+  steps           Step[]
+  proposals       Proposal[]
+  artifacts       Artifact[]
+  takeovers       Takeover[]
+  questions       Question[]
+  outsideRequests OutsideRequest[]
 
   @@index([userId, status])
   @@map("Runs")
@@ -487,20 +490,22 @@ model Takeover {
 }
 
 model Step {
-  stepId     String     @id @default(uuid()) @db.Uuid
-  runId      String     @db.Uuid
-  run        Run        @relation(fields: [runId], references: [runId], onDelete: Cascade)
-  stepKey    String // id from the definition, e.g. "score"
-  itemIndex  Int? // for forEach fan-out
-  type       String // e.g. "llm.score"
-  status     StepStatus @default(PENDING)
-  input      Json?
-  output     Json?
-  llmUsage   Json? // model, input/output/cached tokens
-  screenshot String?
-  error      String?
-  startedAt  DateTime?
-  finishedAt DateTime?
+  stepId      String     @id @default(uuid()) @db.Uuid
+  runId       String     @db.Uuid
+  run         Run        @relation(fields: [runId], references: [runId], onDelete: Cascade)
+  stepKey     String // id from the definition, e.g. "score"
+  itemIndex   Int? // for forEach fan-out
+  type        String // e.g. "llm.score"
+  status      StepStatus @default(PENDING)
+  input       Json?
+  output      Json?
+  llmUsage    Json? // model, input/output/cached tokens
+  screenshot  String?
+  error       String?
+  /// M75-T3: a failed read's kind: connection, auth, answer, shape (READ_FAILURE_KINDS); null for any other failure.
+  failureKind String?
+  startedAt   DateTime?
+  finishedAt  DateTime?
 
   proposals Proposal[]
 
@@ -865,23 +870,24 @@ model App {
   dateCreated      DateTime  @default(now())
   dateUpdated      DateTime  @updatedAt
 
-  versions     AppVersion[]
-  entities     DataEntity[]
-  builderChats BuilderChat[]
-  files        AppFile[]
-  drafts       AppDraft[]
-  savePoints   AppSavePoint[]
+  versions        AppVersion[]
+  entities        DataEntity[]
+  builderChats    BuilderChat[]
+  files           AppFile[]
+  drafts          AppDraft[]
+  savePoints      AppSavePoint[]
   /// M72-T7e: its data actions, newest last.
-  dataActions  AppDataAction[]
-  bindings     Binding[]
+  dataActions     AppDataAction[]
+  bindings        Binding[]
   /// M66: the other Apps' types it uses, and which App fills each.
-  uses         AppUse[]        @relation("AppUses")
+  uses            AppUse[]         @relation("AppUses")
   /// M66: the uses its types fill in other Apps.
-  usedBy       AppUse[]        @relation("AppUsedBy")
+  usedBy          AppUse[]         @relation("AppUsedBy")
   /// M74: the pipelines its current versions are in.
-  pipelines    Pipeline[]
+  pipelines       Pipeline[]
   /// M74-T4a: its data types, as its current version has them.
-  types        AppType[]
+  types           AppType[]
+  outsideRequests OutsideRequest[]
 
   @@unique([userId, acronym])
   @@unique([userId, systemKey])
@@ -1804,4 +1810,40 @@ model AppDataAction {
 
   @@index([appId, dateCreated])
   @@map("AppDataActions")
+}
+
+/// M75-T4: every outside request a step made (an API, a database, a mail server, Google, Telegram), one row each, for
+/// Settings → Outside systems. Never a secret: an origin and a path without its query; what it was reached with by id.
+/// Kept 30 days (the worker's nightly maintenance). An App, pipeline or run deleted leaves its rows, unlinked.
+model OutsideRequest {
+  requestId   String    @id @default(uuid()) @db.Uuid
+  userId      String    @db.Uuid
+  user        User      @relation(fields: [userId], references: [userId], onDelete: Cascade)
+  at          DateTime  @default(now())
+  appId       String?   @db.Uuid
+  app         App?      @relation(fields: [appId], references: [appId], onDelete: SetNull)
+  pipelineId  String?   @db.Uuid
+  pipeline    Pipeline? @relation(fields: [pipelineId], references: [pipelineId], onDelete: SetNull)
+  runId       String?   @db.Uuid
+  run         Run?      @relation(fields: [runId], references: [runId], onDelete: SetNull)
+  stepKey     String?
+  stepType    String
+  dryRun      Boolean   @default(false)
+  /// What it reached: https://api.example.com, postgres://db.example.com:5432/app, imap://mail.example.com:993.
+  connection  String
+  /// GET, POST, …; QUERY for a database; FETCH and SEND for mail.
+  method      String
+  /// The path, never its query; a mailbox for IMAP; empty for a database.
+  path        String
+  /// The HTTP status, when there was one.
+  status      Int?
+  /// A failed request's kind (READ_FAILURE_KINDS); null: it worked.
+  failureKind String?
+  durationMs  Int
+  /// What it was reached with, by id: credential:<id>, email:<id>, google:<id>.
+  using       String[]
+
+  @@index([userId, connection, at])
+  @@index([at])
+  @@map("OutsideRequests")
 }

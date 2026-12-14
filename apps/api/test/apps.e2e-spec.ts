@@ -435,6 +435,8 @@ describe("apps", () => {
         "",
       ].join("\n"),
     );
+    // M75-T5: where each field is in an item.
+    expect(draft.paths).toEqual({ link: "link", title: "title", posted: "posted" });
     await agent.post("/api/apps/draft-type").send({ runId: run.runId, stepKey: "nope" }).expect(404);
   });
 
@@ -455,6 +457,9 @@ describe("apps", () => {
     expect(fromList.examples?.name).toEqual(["WD Purple 8TB", "Seagate SkyHawk 8TB"]);
 
     expect((await draft({ total: 2, results: items })).samples).toBe(2);
+    // M75-T5: each field's path, by the keys as they came.
+    const nested = [1, 2].map((n) => ({ billId: `b-${n}`, issuer: { legalName: `Acme ${n}` }, dueDate: `2026-12-0${n}` }));
+    expect((await draft(nested)).paths).toEqual({ bill_id: "billId", "issuer.legal_name": "issuer.legalName", due_date: "dueDate" });
     expect((await draft(items[0])).samples).toBe(1);
     await agent.post("/api/apps/draft-type/sample").send({ sample: "just text" }).expect(422);
   });

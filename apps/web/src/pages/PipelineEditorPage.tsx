@@ -1,5 +1,6 @@
 import {
   setPipelineProperty,
+  setStepInput,
   type CompilePipelineResponse,
   type DryRunPipelineResponse,
   type PipelineDetailView,
@@ -10,12 +11,14 @@ import {
 import { IconArrowBackUp, IconChecks, IconDeviceFloppy, IconEye, IconTrash, IconUpload } from "@tabler/icons-react";
 import { useEffect, useRef, useState, type ChangeEvent } from "react";
 import { parseDocument } from "yaml";
-import { Link, useLocation, useNavigate, useParams } from "react-router-dom";
+import { Link, useLocation, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { toast } from "react-toastify";
 import { CompileErrors, DiffList, PlanView, StepGraphView } from "../components/PlanView";
 import { pipelineChoice } from "../lib/pipeline-choice";
 import { StepCards } from "../components/StepCards";
 import { TryHere } from "../components/TryHere";
+import { MapOnto } from "../components/MapToMapper";
+import { triedItems } from "../lib/map-to";
 import { BuilderMarksBanner, EditorChat } from "../components/EditorChat";
 import { ReferenceQuestions } from "../components/ReferenceQuestions";
 import { focusOf } from "../lib/focus";
@@ -41,6 +44,8 @@ const MAX_UPLOAD_BYTES = 200_000;
 export function PipelineEditorPage() {
   const params = useParams();
   const navigate = useNavigate();
+  // M75-T5: ?map=<step>: that step's mapper opened (a saved proposal's "Open its mapper").
+  const mapAt = useSearchParams()[0].get("map");
   const catalog = useCatalog();
   const [pipelineId, setPipelineId] = useState<string | undefined>(params.pipelineId);
   const existing = useLoad(() => (params.pipelineId ? api.pipelines.get(params.pipelineId) : Promise.resolve(null)), [params.pipelineId]);
@@ -71,6 +76,8 @@ export function PipelineEditorPage() {
   const triggerData = useLoad(() => api.steps.triggers(), []);
   // M37-T3: the last "try up to here": its run, kept while editing, so the cards after it pick from what it gave.
   const [tried, setTried] = useState<{ runId: string; stopAfter: string } | null>(null);
+  // M75-T2: each mapper's pasted sample, by its step: in the browser only, never saved.
+  const [samples, setSamples] = useState<Record<string, string>>({});
   // M38-T5: what the user is on (sent to the builder), and what its proposal changed once used here.
   const [focus, setFocus] = useState<string | undefined>(undefined);
   const [marks, setMarks] = useState<BuilderMarks | null>(null);
@@ -358,6 +365,18 @@ export function PipelineEditorPage() {
                     );
                     return <DataPicker offers={offers} insert={kind === "insert"} onPick={onPick} label={input} />;
                   }}
+                  mapTo={(step, index) => (
+                    <MapOnto
+                      app={app.data?.definition ?? null}
+                      with={step.with}
+                      onFields={(fields) => edit((s) => setStepInput(s, index, "fields", fields))}
+                      tried={triedItems(step.with.items, outputsOf(triedRun.data))}
+                      sample={samples[step.id] ?? ""}
+                      onSample={(text) => setSamples((all) => ({ ...all, [step.id]: text }))}
+                      editable={editable}
+                      opened={mapAt === step.id}
+                    />
+                  )}
                   tryHere={(step) => (
                     <TryHere
                       stepId={step.id}

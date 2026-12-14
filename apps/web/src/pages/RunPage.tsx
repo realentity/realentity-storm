@@ -1,4 +1,4 @@
-import { type RunDetailView, type RunStepView } from "@realentity/storm-shared";
+import { READ_FAILURE_TITLES, type RunDetailView, type RunStepView } from "@realentity/storm-shared";
 import { Fragment, useMemo, useState } from "react";
 import { IconMessageQuestion, IconRefresh } from "@tabler/icons-react";
 import { Link, useParams } from "react-router-dom";
@@ -86,6 +86,12 @@ export function RunPage() {
           )}
         </div>
       )}
+      {r.leftOut > 0 && (
+        <div className="alert alert-warning" data-testid="run-left-out">
+          {r.leftOut === 1 ? "1 item was" : `${r.leftOut} items were`} left out: {READ_FAILURE_TITLES.mapping.toLowerCase()} (a key or a required
+          field missing, a value not its kind). Each is listed with why in its data.mapTo step&apos;s <code>invalid</code>.
+        </div>
+      )}
       {r.resumeAt && <div className="alert alert-info">Held back by a rate limit; continues {formatDateTime(r.resumeAt)}.</div>}
       {r.retry && <Retry runId={r.runId} retry={r.retry} onRetried={run.reload} />}
       {r.triggerData != null && (
@@ -111,6 +117,16 @@ export function RunPage() {
       <Timeline steps={r.steps} />
       {r.artifacts.length > 0 && <Artifacts run={r} />}
     </>
+  );
+}
+
+/** M75-T3: a failed read's kind, before its message. */
+function FailureKind({ step }: Readonly<{ step: RunStepView }>) {
+  if (!step.failureKind) return null;
+  return (
+    <span className="badge bg-red-lt me-1" data-testid="failure-kind" data-kind={step.failureKind}>
+      {READ_FAILURE_TITLES[step.failureKind]}
+    </span>
   );
 }
 
@@ -277,6 +293,7 @@ function Timeline({ steps }: { steps: RunStepView[] }) {
                         )}
                         {step.error && (
                           <div className="small text-danger text-truncate" style={{ maxWidth: 480 }}>
+                            <FailureKind step={step} />
                             {step.error}
                           </div>
                         )}
@@ -297,7 +314,10 @@ function Timeline({ steps }: { steps: RunStepView[] }) {
                           <div className="row g-3">
                             {step.error && (
                               <div className="col-12" data-testid="step-error">
-                                <div className="fw-bold mb-1">{step.status === "SKIPPED" ? "Why it was skipped" : "Error"}</div>
+                                <div className="fw-bold mb-1">
+                                  {step.status === "SKIPPED" ? "Why it was skipped" : "Error"}
+                                  {step.failureKind && `: ${READ_FAILURE_TITLES[step.failureKind].toLowerCase()}`}
+                                </div>
                                 <div className="text-danger text-break" style={{ whiteSpace: "pre-wrap" }}>
                                   {step.error}
                                 </div>

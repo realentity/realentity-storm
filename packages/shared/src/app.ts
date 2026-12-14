@@ -1587,7 +1587,7 @@ export function checkEntity(type: DataType, item: Record<string, unknown>): Chec
  * M74-T4b2: the keys an item gives a field under, in another shape: at the level where the field's path isn't there,
  * the keys whose acronym is its part (`dueDate` for `due_date`, `issuer.legalName` for `issuer.legal_name`). Only to
  * say so: data.save matches an item's keys to the fields exactly, never by a guess; a key of another shape is mapped
- * before the save (data.map). None when the item gives the field, or nothing like it.
+ * before the save (data.mapTo). None when the item gives the field, or nothing like it.
  */
 export function givenAs(item: Record<string, unknown>, path: string): string[] {
   let current: unknown = item;
@@ -1654,7 +1654,7 @@ export function nextValue(
       // M74-T4b2: given under a key of another shape, it isn't taken; said, so it is mapped before the save.
       const others = givenAs(item, name);
       if (others.length > 0) {
-        problems.push(`${name} isn't given: the item has ${others.map((k) => `"${k}"`).join(" and ")}; map it to ${name} before the save (data.map)`);
+        problems.push(`${name} isn't given: the item has ${others.map((k) => `"${k}"`).join(" and ")}; map it to ${name} before the save (data.mapTo)`);
         said.add(name);
       }
       keep();
@@ -1971,6 +1971,8 @@ export interface DraftTypeView {
   samples: number;
   /** M35-T4: a few of each field's values, as they came. */
   examples?: Record<string, string[]>;
+  /** M75-T5: where each field's value is in an item, as data.mapTo's `fields` say it; a field no path says isn't in it. */
+  paths?: Record<string, string>;
 }
 
 /**
