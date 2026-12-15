@@ -40,6 +40,9 @@ import { describeSchema, formatType, isAssignable, isOptional, navigate, UNKNOWN
 
 const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
+/** M59-T8: the steps a session's token may go into (in headers or query). */
+const SESSION_TAKERS = ["http.request", "http.fetch"];
+
 interface CompiledStepInfo {
   definition: StepDefinition;
   /** The forEach source path ("search.items"), when the step fans out. */
@@ -50,6 +53,11 @@ interface CompiledStepInfo {
   untrusted?: string;
   /** data.read (M47): the type its items are, so a check knows a field of mine in them. */
   entityType?: string;
+  /**
+   * M59-T8: its whole output is the user's own: data.read of a type of mine, or a data.map of only such (and of fields
+   * of mine, settings and literals). What http.session may send.
+   */
+  mine?: boolean;
 }
 
 /** What a pipeline is compiled against besides the catalog: its App's current version (M30), found by the caller. */
@@ -159,10 +167,13 @@ export class PipelineCompiler {
 
       this.checkInputs(scope, known, errors);
       const entities = this.checkEntitySteps(scope, Boolean(definition.app), known, errors);
+      const session = step.type === "http.session" ? this.checkSession(scope, known, errors) : {};
+      // M59-T8: a data.map of only what is the user's own is the user's own.
+      const mapped = step.type === "data.map" && referencesIn(step.with.from).every((r) => this.isOwnReference(r, scope, known)) ? { mine: true } : {};
       if (stepDefinition.sideEffect) this.collectTargets(scope, known, policy, errors);
       if (stepDefinition.checks && this.checkAddress(scope, stepDefinition.checks, known, errors)) privateHosts.push(step.id);
       if (stepDefinition.ownAddress && this.isOwnAddress(scope, stepDefinition.ownAddress, known)) ownHosts.push(step.id);
-      known.set(step.id, { definition: stepDefinition, forEach: scope.forEach, ...entities });
+      known.set(step.id, { definition: stepDefinition, forEach: scope.forEach, ...entities, ...session, ...mapped });
     });
 
     for (const [type] of Object.entries(definition.limits)) {
@@ -217,8 +228,16 @@ export class PipelineCompiler {
       for (const reference of referencesIn(value)) {
         hasReferences = true;
         const resolved = this.resolve(reference, scope, known);
+        const from = known.get(reference.split(".")[0] ?? "");
         if (!resolved.ok) errors.push({ path: fieldPath, message: resolved.message });
         else if (resolved.credential) credentialUsed = true;
+        // M59-T8: a session's token only where it is sent, to the host that gave it (the worker checks the host).
+        else if (from?.definition.type === "http.session" && !(SESSION_TAKERS.includes(scope.step.type) && ["headers", "query"].includes(key))) {
+          errors.push({
+            path: fieldPath,
+            message: `{{${reference}}} is a session's token: it goes only in http.request's or http.fetch's headers or query, to the host that gave it`,
+          });
+        }
         // M52: an encrypted field's value only where the step opens it as it sends, or keeps it sealed.
         else if (resolved.type.kind === "sealed" && !sealedFields(scope.definition).includes(key)) {
           const accepts = sealedFields(scope.definition);
@@ -294,7 +313,7 @@ export class PipelineCompiler {
     inApp: boolean,
     known: Map<string, CompiledStepInfo>,
     errors: CompileIssue[],
-  ): Pick<CompiledStepInfo, "output" | "untrusted" | "entityType"> {
+  ): Pick<CompiledStepInfo, "output" | "untrusted" | "entityType" | "mine"> {
     const { step, path } = scope;
     if (step.type === "file.keep") {
       this.checkFileKeep(scope, inApp, errors);
@@ -412,7 +431,7 @@ export class PipelineCompiler {
     }
     return {
       output: { kind: "object", fields: { items: { kind: "array", element: entityTypeInfo(type) }, count: { kind: "number" } } },
-      ...(type.mine ? {} : { untrusted: typeName }),
+      ...(type.mine ? { mine: true } : { untrusted: typeName }),
       entityType: typeName,
     };
   }
@@ -444,6 +463,52 @@ export class PipelineCompiler {
    * M59-T6: a read's address (http.fetch's url) that is exactly a field of mine of an App entity, as a check's may be:
    * its host is then read though not in allowedDomains. Anything else is read as before, on allowedDomains only.
    */
+  /**
+   * M59-T8: http.session sends only what the user typed: in headers and body, literals, a secret (a credential, an
+   * encrypted or credential field) and the user's own data; at least one secret, so it is a login (a POST that does
+   * something is http.request, behind its gate). Its output: each field of `keep`, sealed.
+   */
+  private checkSession(scope: Scope, known: Map<string, CompiledStepInfo>, errors: CompileIssue[]): Pick<CompiledStepInfo, "output"> {
+    let secret = false;
+    for (const key of ["headers", "body"] as const) {
+      for (const reference of referencesIn(scope.step.with[key])) {
+        const resolved = this.resolve(reference, scope, known);
+        if (!resolved.ok) continue; // said by checkInputs
+        if (resolved.credential || resolved.type.kind === "sealed") secret = true;
+        // Through a data.map its kind isn't known here: it may be the secret (the worker refuses a login without one).
+        else if (resolved.type.kind === "unknown" && this.isOwnReference(reference, scope, known)) secret = true;
+        else if (!this.isOwnReference(reference, scope, known)) {
+          errors.push({
+            path: `${scope.path}.with.${key}`,
+            message: `{{${reference}}} isn't yours: http.session sends only what you typed (literals, fields of a type of mine, an encrypted field or a credential), never outside data, another step's output or LLM text`,
+          });
+        }
+      }
+    }
+    if (!secret) {
+      errors.push({
+        path: `${scope.path}.with.body`,
+        message: "http.session is a login: it needs a secret in body or headers (an encrypted field, a credential field or {{cred:name}}); a request that changes something is http.request, behind its gate",
+      });
+    }
+    const keep = Array.isArray(scope.step.with.keep) ? scope.step.with.keep.filter((k): k is string => typeof k === "string") : [];
+    return { output: { kind: "object", fields: Object.fromEntries(keep.map((k) => [k, { kind: "sealed" }])) } };
+  }
+
+  /**
+   * M59-T8: a reference to what is the user's own: a setting, a field of mine ({{item.x}} over data.read's items,
+   * {{trigger.item.x}}), or a step whose whole output is theirs (`mine`), an item of it too.
+   */
+  private isOwnReference(reference: string, scope: Scope, known: Map<string, CompiledStepInfo>): boolean {
+    const root = reference.split(".")[0] ?? "";
+    if (root === "setting") return true;
+    if (root === "item" || root === "trigger") {
+      if (this.isMineField(reference, scope, known)) return true;
+      return root === "item" && known.get((scope.forEach ?? "").split(".")[0] ?? "")?.mine === true;
+    }
+    return known.get(root)?.mine === true;
+  }
+
   private isOwnAddress(scope: Scope, field: string, known: Map<string, CompiledStepInfo>): boolean {
     const value = scope.step.with[field];
     const whole = typeof value === "string" ? WHOLE_REFERENCE.exec(value)?.[1]?.trim() : undefined;

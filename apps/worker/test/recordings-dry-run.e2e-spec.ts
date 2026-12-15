@@ -64,8 +64,8 @@ describe("every recorded answer installs and runs as a dry run", () => {
   afterAll(() => runs.stop());
 
   it("has the recordings, and every known failure is a recording's", () => {
-    // M59-T5c: Hiring's and Tenders' to be recorded again (builder-recordings.spec.ts, NOT_YET).
-    expect(recordings.length).toBeGreaterThanOrEqual(36);
+    // M59-T5c: Hiring's and Tenders' to be recorded again (builder-recordings.spec.ts, NOT_YET); M59-T8b: Announcements'.
+    expect(recordings.length).toBeGreaterThanOrEqual(35);
     expect(Object.keys(KNOWN).filter((name) => !recordings.some((r) => r.name === name))).toEqual([]);
   });
 

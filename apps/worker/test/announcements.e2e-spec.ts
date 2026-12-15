@@ -1,13 +1,13 @@
 import { KeyRing, payloadHash } from "@realentity/storm-crypto";
 import { createPrismaConnection, type Prisma, type PrismaConnection } from "@realentity/storm-db";
-import { acronymFromTitle, entityItem, readAppSource, sealedAt } from "@realentity/storm-shared";
+import { acronymFromTitle, entityItem, readAppSource, sealedAt, sessionAt } from "@realentity/storm-shared";
 import { exampleYaml } from "@realentity/storm-shared/example-files";
 import { defaultCatalog, PipelineCompiler } from "@realentity/storm-steps";
 import { TestEnvironment } from "@realentity/storm-testing";
 import { createServer, type Server } from "node:http";
 import { type AddressInfo, BlockList } from "node:net";
 import { PipelineRunner } from "../src/runner/pipeline-runner";
-import { ExecutorRegistry } from "../src/runner/step-executor";
+import { ExecutorRegistry, type StepContext } from "../src/runner/step-executor";
 import { CredentialVault } from "../src/secrets/credential-vault";
 import { DedupeStep, SaveStep } from "../src/steps/data-steps";
 import { ReadStep } from "../src/steps/entity-steps";
@@ -19,6 +19,7 @@ import { createRow, keepTypes, placeOf, readItems, saveRow, typeIdOf } from "./s
 jest.setTimeout(60_000);
 
 const TOKEN = "made-up-token";
+const APP_PASSWORD = "abcd-efgh-ijkl-mnop";
 
 /** A Mastodon server's statuses API: what it was sent. */
 class Mastodon {
@@ -56,6 +57,10 @@ describe("examples/apps/announcements.yaml", () => {
   let mastodon: Mastodon;
   let feeds: Counting;
   let draft: Counting;
+  let session: Counting;
+  /** M59-T8: what was posted to Bluesky (https: a stand-in, as the session; http.session's own test reaches a server). */
+  let skeets: { url: string; authorization?: string; body: Record<string, unknown> }[];
+  let vault: CredentialVault;
   let runner: PipelineRunner;
 
   beforeAll(async () => {
@@ -72,7 +77,7 @@ describe("examples/apps/announcements.yaml", () => {
     await db.client.app.update({ where: { appId: app.appId }, data: { currentVersionId: version.appVersionId } });
     await keepTypes(db.client, app.appId);
     appId = app.appId;
-    const vault = new CredentialVault(db.client, keys);
+    vault = new CredentialVault(db.client, keys);
     await saveRow(db.client, appId, "project", { key: "acme/tool", value: { repository: "acme/tool" }, mine: { hashtags: "#opensource" } });
     const token = vault.sealFor(sealedAt({ ...(await placeOf(db.client, appId, "account", "token")), key: "@me@social.test" }), TOKEN);
     await createRow(db.client, {
@@ -95,10 +100,23 @@ describe("examples/apps/announcements.yaml", () => {
     }));
     draft = new Counting("llm.generate", () => ({ text: "acme/tool v1.4.0 is out: faster builds. https://github.com/acme/tool/releases/tag/v1.4.0 #opensource" }));
     const resolve = (host: string) => (host === "social.test" ? Promise.resolve([{ address: "127.0.0.1", family: 4 }]) : Promise.reject(new Error(`ENOTFOUND ${host}`)));
+    // The session's token as http.session keeps it: sealed for its run and bsky.social.
+    session = new Counting("http.session", () => ({ accessJwt: vault.sealFor(sessionAt("run", "bsky.social", "accessJwt"), "bsky-session-token") }));
+    skeets = [];
+    const mastodonRequests = new HttpRequestStep({ resolve, blocked: new BlockList() }, vault);
+    const requests = {
+      type: "http.request",
+      execute: (input: Record<string, unknown>, context: StepContext) => {
+        const { url, headers, body } = input as { url: string; headers?: Record<string, string>; body: Record<string, unknown> };
+        if (!url.startsWith("https://bsky.social/")) return mastodonRequests.execute(input, context);
+        skeets.push({ url, authorization: headers?.Authorization, body });
+        return Promise.resolve({ status: 200, json: { uri: "at://did:plc:abc123/app.bsky.feed.post/3kxyz", cid: "bafy" }, text: "" });
+      },
+    };
     runner = new PipelineRunner(
       db.client,
       defaultCatalog(),
-      new ExecutorRegistry([new ReadStep(db.client), new SaveStep(db.client), new MapStep(), new DedupeStep(db.client), new HttpRequestStep({ resolve, blocked: new BlockList() }, vault), feeds, draft]),
+      new ExecutorRegistry([new ReadStep(db.client), new SaveStep(db.client), new MapStep(), new DedupeStep(db.client), requests, session, feeds, draft]),
     );
   });
 
@@ -168,5 +186,83 @@ describe("examples/apps/announcements.yaml", () => {
     await decide(await run());
     expect(draft.calls).toEqual([]);
     expect(mastodon.received).toEqual([]);
+  });
+
+  // M59-T8: with a Bluesky account, a shorter post for it and its own gate, sent with the session's token
+  describe("with a Bluesky account", () => {
+    beforeEach(async () => {
+      const password = vault.sealFor(sealedAt({ ...(await placeOf(db.client, appId, "bluesky", "app_password")), key: "me.bsky.test" }), APP_PASSWORD);
+      await createRow(db.client, {
+        data: { appId, typeId: await typeIdOf(db.client, appId, "bluesky"), key: "me.bsky.test", value: { handle: "me.bsky.test" }, mine: { app_password: password } },
+      });
+    });
+
+    it("a post for Bluesky too, the release as its card, at its own gate; the login only when there is one; the Release keeps its link", async () => {
+      const runId = await run();
+      expect(await runner.advance(runId)).toBe("WAITING_FOR_USER");
+      expect(draft.calls).toHaveLength(2);
+      // Mastodon's gate first; approved, the run logs in and waits at Bluesky's.
+      expect(session.calls).toEqual([]);
+      const [first] = await db.client.proposal.findMany({ where: { runId } });
+      await db.client.proposal.update({
+        where: { proposalId: first.proposalId },
+        data: { status: "APPROVED", finalPayload: first.originalPayload as Prisma.InputJsonValue, payloadHash: payloadHash(first.originalPayload), approvedNewTargets: ["social.test"] },
+      });
+      expect(await runner.advance(runId)).toBe("WAITING_FOR_USER");
+      expect(draft.calls[1].instruction).toContain("at most 280 characters");
+      // Logged in with the account's handle and its app password, sealed until it is sent.
+      expect(session.calls).toHaveLength(1);
+      expect(session.calls[0]).toMatchObject({ url: "https://bsky.social/xrpc/com.atproto.server.createSession", keep: ["accessJwt"], body: { identifier: "me.bsky.test" } });
+      expect(JSON.stringify(session.calls[0])).not.toContain(APP_PASSWORD);
+
+      const gates = await db.client.proposal.findMany({ where: { runId }, orderBy: { stepKey: "asc" } });
+      expect(gates.map((g) => g.stepKey)).toEqual(["post", "skeetPost"]);
+      const skeet = gates[1].originalPayload as { url: string; headers: Record<string, string>; body: { repo: string; record: Record<string, unknown> } };
+      expect(skeet.url).toBe("https://bsky.social/xrpc/com.atproto.repo.createRecord");
+      expect(skeet.headers.Authorization).toMatch(/^Bearer \{\{sealed:/);
+      expect(JSON.stringify(skeet)).not.toContain("bsky-session-token");
+      expect(skeet.body).toMatchObject({
+        repo: "me.bsky.test",
+        record: {
+          $type: "app.bsky.feed.post",
+          text: expect.stringContaining("acme/tool v1.4.0") as string,
+          createdAt: expect.any(String) as string,
+          embed: {
+            $type: "app.bsky.embed.external",
+            external: { uri: "https://github.com/acme/tool/releases/tag/v1.4.0", title: "acme/tool v1.4.0", description: "Faster builds." },
+          },
+        },
+      });
+
+      await decide(runId);
+      expect(skeets).toHaveLength(1);
+      expect(skeets[0].authorization).toMatch(/^Bearer \{\{sealed:/);
+      expect(mastodon.received).toHaveLength(1);
+      expect((await releases())["https://github.com/acme/tool/releases/tag/v1.4.0"]).toMatchObject({
+        stage: "posted",
+        link: "https://social.test/@me/1",
+        bluesky_post: expect.stringContaining("acme/tool v1.4.0") as string,
+        bluesky_link: "https://bsky.app/profile/me.bsky.test/post/3kxyz",
+      });
+
+      // The next hour, nothing new: no login.
+      await decide(await run());
+      expect(session.calls).toHaveLength(1);
+    });
+
+    it("Bluesky alone: no Mastodon account, only its post", async () => {
+      await db.client.dataEntity.deleteMany({ where: { appId, type: { acronym: "account" } } });
+      await decide(await run());
+      expect(draft.calls).toHaveLength(1);
+      expect(mastodon.received).toEqual([]);
+      expect(skeets).toHaveLength(1);
+      expect((await releases())["https://github.com/acme/tool/releases/tag/v1.4.0"]).toMatchObject({ stage: "posted", bluesky_link: "https://bsky.app/profile/me.bsky.test/post/3kxyz" });
+    });
+
+    it("its post rejected at the gate: not posted, no link", async () => {
+      await decide(await run(), false);
+      expect(skeets).toEqual([]);
+      expect((await releases())["https://github.com/acme/tool/releases/tag/v1.4.0"]).toMatchObject({ stage: "drafted" });
+    });
   });
 });

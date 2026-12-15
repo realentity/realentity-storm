@@ -19,6 +19,8 @@ export class OwnCredentialMissingError extends Error {
 /** Who asks for a credential (a step's context): the user, and the run's slots bound to credentials by id (M50). */
 export interface CredentialAsker {
   userId: string;
+  /** M59-T8: the run asking: a session's token opens only in the run that logged in. */
+  runId?: string;
   credentials?: Readonly<Record<string, string>>;
 }
 

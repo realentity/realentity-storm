@@ -63,6 +63,23 @@ export function isCredentialHandle(value: SealedValue): boolean {
   return value.$sealed.at.startsWith(CREDENTIAL_AT);
 }
 
+const SESSION_AT = "session:";
+
+/**
+ * M59-T8: where a session's answer belongs (http.session's kept fields): its run and the host that gave it. It opens
+ * only for a request of that run to that host; a field's place is a UUID and a credential's starts with "cred:".
+ */
+export function sessionAt(runId: string, host: string, field: string): string {
+  return `${SESSION_AT}${runId}/${host.toLowerCase()}/${encodeURIComponent(field)}`;
+}
+
+/** M59-T8: the run and host a session's handle is bound to, or null when it isn't one. */
+export function sessionOf(value: SealedValue): { runId: string; host: string } | null {
+  if (!value.$sealed.at.startsWith(SESSION_AT)) return null;
+  const [runId, host] = value.$sealed.at.slice(SESSION_AT.length).split("/");
+  return runId && host ? { runId, host } : null;
+}
+
 /** The value with every sealed value in it as `***`: for anything shown or sent to the LLM. */
 export function maskSealed<T>(value: T): T {
   return mask(value, 0) as T;

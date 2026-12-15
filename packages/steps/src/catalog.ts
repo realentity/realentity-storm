@@ -738,6 +738,35 @@ export const CORE_STEPS: StepDefinition[] = [
     output: z.object({ status: z.number().int(), json: z.unknown(), text: z.string() }),
   },
   {
+    type: "http.session",
+    description:
+      "Logs in to an API for this run: one POST, `body` sent as JSON, holding what the user typed: literals, " +
+      "fields of a type of mine, and a secret (an encrypted field, a credential field, or {{cred:name}} in `headers`), " +
+      "never outside data or LLM text. Of the answer it keeps only the fields named in `keep`, each sealed (*** " +
+      "wherever shown); the rest (an email, a refresh token) is dropped. A kept field goes only into http.request's or " +
+      "http.fetch's `headers` or `query` (Authorization: \"Bearer {{session.accessJwt}}\"), only to the host that gave it, " +
+      "only in this run. No gate: it changes nothing. Only hosts in policy.allowedDomains, never a private address. A " +
+      "wrong password fails as auth.",
+    sideEffect: false,
+    saasSafe: true,
+    reads: ["url"],
+    acceptsCredentials: ["headers"],
+    acceptsSealed: ["headers", "body"],
+    input: z.object({
+      url: z.url({ protocol: /^https?$/ }),
+      headers: HttpHeaders,
+      body: z.record(z.string(), z.unknown()).optional().describe("sent as JSON, e.g. { identifier: ..., password: ... }"),
+      keep: z
+        .array(z.string().regex(/^[A-Za-z_][A-Za-z0-9_]*$/, "a field of the answer, by its name"))
+        .min(1)
+        .max(5)
+        .describe("the answer's top-level fields to keep, sealed, e.g. [accessJwt]"),
+      timeoutSeconds: z.number().int().min(2).max(60).default(20),
+    }),
+    // Each field of `keep`, sealed: typed by the compiler from it.
+    output: z.object({}).catchall(z.unknown()),
+  },
+  {
     type: "http.check",
     description:
       "Checks whether a web address answers (an uptime monitor): `state` up or down, the HTTP `status`, `ms` to " +
