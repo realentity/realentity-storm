@@ -25,6 +25,7 @@ import {
   startMailServer,
   type TestMailServer,
 } from "./support/greenmail";
+import { report } from "./support/delivery-report";
 import { createVersion } from "./support/test-steps";
 
 /** Claude stand-in: keeps every email, and drafts whatever `draft` writes (it may "obey" an email). */
@@ -590,6 +591,39 @@ describe("mail (IMAP/SMTP against GreenMail)", () => {
       );
     });
   });
+
+  // M59-T7: a list's email and what comes back from it
+  describe("sending to a list", () => {
+    it("an email with List-Unsubscribe carries the header, as its recipient's mail app reads it", async () => {
+      const sent = await connector.send({ userId }, { to: OTHER_MAILBOX, subject: "Weekly links", body: "This week", listUnsubscribe: "mailto:me@storm.test?subject=unsubscribe" });
+      const headers = await headersOf(OTHER_MAILBOX, OTHER_PASSWORD, sent.messageId);
+      expect(headers).toMatch(/^List-Unsubscribe: <mailto:me@storm\.test\?subject=unsubscribe>$/m);
+    });
+
+    it("email.fetch says a bounce: the recipient and status of the report; an ordinary message none", async () => {
+      await server.deliverRaw(report("Final-Recipient: rfc822; gone@example.com\nAction: failed\nStatus: 5.1.1").replace(/\n/g, "\r\n"));
+      await server.deliver({ from: "ana@acme.test", subject: "Plain", text: "Final-Recipient: rfc822; x@example.com\nAction: failed\nStatus: 5.1.1" });
+      const read = await connector.fetch({ userId }, { mailbox: "INBOX", after: null, since: since(), limit: 200 });
+      expect(read.messages.find((m) => m.subject === "Undelivered Mail Returned to Sender")?.bounce).toEqual({ recipient: "gone@example.com", status: "5.1.1", permanent: true });
+      expect(read.messages.find((m) => m.subject === "Plain")?.bounce).toBeNull();
+    });
+  });
+
+  /** A message's headers as its recipient's mailbox has them. */
+  async function headersOf(user: string, pass: string, messageId: string): Promise<string> {
+    const client = new ImapFlow({ host: server.host, port: server.imapPort, secure: false, auth: { user, pass }, logger: false });
+    await client.connect();
+    const lock = await client.getMailboxLock("INBOX");
+    try {
+      for await (const message of client.fetch("1:*", { envelope: true, headers: true })) {
+        if (message.envelope?.messageId === messageId) return message.headers?.toString("utf8") ?? "";
+      }
+      return "";
+    } finally {
+      lock.release();
+      await client.logout();
+    }
+  }
 
   async function seenFlags(): Promise<boolean[]> {
     const client = new ImapFlow({

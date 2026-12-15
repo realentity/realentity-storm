@@ -27,6 +27,8 @@ export interface TestMailServer {
     references?: string[];
     attachments?: { filename: string; content: string }[];
   }): Promise<string>;
+  /** M59-T7: a message as it is written (a delivery report), into the user's mailbox. */
+  deliverRaw(raw: string): Promise<void>;
   stop(): Promise<void>;
 }
 
@@ -92,6 +94,14 @@ export async function startMailServer(): Promise<TestMailServer> {
       try {
         const info = await transport.sendMail({ to: MAILBOX, ...mail });
         return String(info.messageId);
+      } finally {
+        transport.close();
+      }
+    },
+    async deliverRaw(raw) {
+      const transport = createTransport({ host, port: smtpPort, secure: false, ignoreTLS: true });
+      try {
+        await transport.sendMail({ envelope: { from: "mailer-daemon@mx.example", to: MAILBOX }, raw });
       } finally {
         transport.close();
       }

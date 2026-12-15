@@ -85,6 +85,8 @@ export interface OutgoingMail {
   references?: string[];
   /** M59-T1: files of an App, as approved. */
   attachments?: OutgoingAttachment[];
+  /** M59-T7: a list's mailto: address, sent as the List-Unsubscribe header. */
+  listUnsubscribe?: string;
 }
 
 export interface OutgoingAttachment {
