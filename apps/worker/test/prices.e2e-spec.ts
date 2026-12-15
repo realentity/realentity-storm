@@ -13,7 +13,8 @@ import { ReadStep } from "../src/steps/entity-steps";
 import { HistoryStep } from "../src/steps/history-step";
 import { type HttpFetchOptions } from "../src/steps/http-steps";
 import { AlertStep, MapStep } from "../src/steps/map-alert-steps";
-import { ProductStep } from "../src/steps/product-step";
+import { ExtractStep } from "../src/steps/llm-steps";
+import { PageDataStep } from "../src/steps/page-data-step";
 import { Counting, createVersion } from "./support/test-steps";
 import { keepTypes, readItems, readRow, saveRow } from "./support/type-ids";
 
@@ -64,7 +65,7 @@ blocked.addSubnet("10.0.0.0", 8, "ipv4");
 
 const NO_LLM: LlmClient = { structured: () => Promise.reject(new Error("no LLM in this test")) };
 
-// M24, M33; M71: the Prices App on generic steps only (data.read, shop.product, data.map, data.save, data.history, data.alert)
+// M24, M33; M71, M78: the Prices App on generic steps only (data.read, page.data, data.map, llm.extract, data.save, data.history, data.alert)
 describe("examples/apps/prices.yaml", () => {
   const source = exampleYaml("apps/prices.yaml");
   const app = readAppSource(source);
@@ -99,7 +100,8 @@ describe("examples/apps/prices.yaml", () => {
       new ExecutorRegistry([
         new ReadStep(db.client),
         new MapStep(),
-        new ProductStep(NO_LLM, new ModelRouter(() => Promise.resolve(null)), { blocked, resolve }),
+        new PageDataStep({ blocked, resolve }),
+        new ExtractStep(NO_LLM, new ModelRouter(() => Promise.resolve(null))),
         new SaveStep(db.client),
         new FilterStep(),
         new HistoryStep(db.client),
@@ -187,7 +189,7 @@ describe("examples/apps/prices.yaml", () => {
     expect((await offers()).map((o) => o.removedAt === null)).toEqual([true, false]);
   });
 
-  it("a shop's variant goes to shop.product; a page it can't read keeps the last price, with the problem, and is told; a paused product isn't read", async () => {
+  it("a shop's variant is chosen from its page's data; a page it can't read keeps the last price, with the problem, and is told; a paused product isn't read", async () => {
     shops.set("one.localhost", "/kettle", 49.9);
     shops.set("one.localhost", "/jacket", 320);
     await product("Kettle");
