@@ -862,6 +862,53 @@ export const CORE_STEPS: StepDefinition[] = [
     output: z.object({ items: Items, rows: z.number().int(), truncated: z.boolean(), columns: z.array(z.string()) }),
   },
   {
+    type: "page.data",
+    description:
+      "A page's machine-readable data, any schema.org type (a Product and its offers, an Event, a Recipe, a JobPosting): " +
+      "one item per page with `data` (its JSON-LD nodes: `type` is the @type's name, an enumeration its name, e.g. " +
+      "availability InStock), `meta` (its meta and itemprop values by name: og:title, product:price:amount), `text` " +
+      "(the page's text, for llm.extract when there is no data), `title`, `source` (page or browser; null: not read) " +
+      "and `problem`. Read without a browser first; a page that refuses that, or holds no JSON-LD (of `types`, when " +
+      "given) nor itemprop values, opens in the headless browser. Choosing from the data (a variant, the cheapest " +
+      "offer) is data.map's. Only hosts in policy.allowedDomains, never private addresses; a `url` that is a field of " +
+      "mine ({{item.url}} over data.read's items of a type of mine) is read on its own host too.",
+    sideEffect: false,
+    saasSafe: true,
+    reads: ["url", "urls"],
+    ownAddress: "url",
+    primary: ["url"],
+    input: z.object({
+      url: z.string().url().optional(),
+      urls: z.array(z.string().url()).min(1).max(25).optional(),
+      types: z
+        .array(z.string().regex(/^[A-Z][A-Za-z]{1,60}$/, "a schema.org type, e.g. Product"))
+        .min(1)
+        .max(10)
+        .optional()
+        .describe("the schema.org types looked for, e.g. [Product, ProductGroup]: a page without them opens in the browser"),
+      browser: z.enum(["fallback", "always", "never"]).default("fallback"),
+      timeoutSeconds: z.number().int().min(5).max(120).default(30),
+      failWhenNone: z
+        .boolean()
+        .default(true)
+        .describe("false: no page read at all is still items, each with its problem, not a failure (a forEach over pages)"),
+    }),
+    output: z.object({
+      items: z.array(
+        z.object({
+          url: z.string(),
+          title: z.string().nullable(),
+          data: z.array(z.record(z.string(), z.unknown())),
+          meta: z.record(z.string(), z.string()),
+          text: z.string(),
+          source: z.enum(["page", "browser"]).nullable(),
+          problem: z.string().nullable(),
+        }),
+      ),
+      problems: z.array(z.string()),
+    }),
+  },
+  {
     type: "shop.product",
     description:
       "The price of a product, or of one variant (select: { size: M, color: Black }), from its page: one item per " +

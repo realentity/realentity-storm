@@ -88,8 +88,9 @@ describe("an address of mine to read (M59-T6)", () => {
   });
 });
 
-// M71: shop.product reads a Shop's page you typed on its host (examples/apps/prices.yaml), as http.fetch reads a Feed's
-describe("a shop's page of mine to read (M71)", () => {
+// M71: shop.product reads a Shop's page you typed on its host (examples/apps/prices.yaml), as http.fetch reads a Feed's;
+// M78-T1: page.data too.
+describe.each(["shop.product", "page.data"])("a shop's page of mine to read (M71), with %s", (reader) => {
   const prices = AppDefinitionSchema.parse(parseYaml(exampleYaml("apps/prices.yaml")));
   const read = (type: string, url: string) =>
     compiler.compile(
@@ -98,7 +99,7 @@ describe("a shop's page of mine to read (M71)", () => {
         app: "prices",
         steps: [
           { id: "shops", type: "data.read", with: { type } },
-          { id: "price", type: "shop.product", forEach: "{{shops.items}}", with: { url } },
+          { id: "price", type: reader, forEach: "{{shops.items}}", with: { url } },
         ],
       },
       { app: prices },
