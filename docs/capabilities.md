@@ -16,7 +16,7 @@ Ready-made pipelines to copy are in [examples/](../examples/). This document exp
 | --- | --- | --- |
 | Lists of data | Deduplicate, filter, save and compare with last time, read back an App's data items, track a number over time, reshape an API's JSON, map items of another shape onto a data type, tell once when a number crosses a line | `data.dedupe`, `data.filter`, `data.save`, `data.read`, `data.history`, `data.map`, `data.mapTo`, `data.alert` |
 | Databases | Read your own PostgreSQL database with one query, read-only | `db.query` |
-| The web without a browser | Read RSS/Atom feeds, JSON APIs (with a key) and pages; log in to an API for a run; change something at an API after you approve; read product prices | `http.fetch`, `http.session`, `http.request`, `shop.product` |
+| The web without a browser | Read RSS/Atom feeds, JSON APIs (with a key) and pages; read a page's machine-readable data (the browser only when the page needs it); log in to an API for a run; change something at an API after you approve; read product prices | `http.fetch`, `page.data`, `http.session`, `http.request`, `shop.product` |
 | Uptime | Check whether a web address, a port or a host answers, how fast, and when its certificate expires; on your network too | `http.check`, `net.check` |
 | LLM | Label, score, write, summarize, pull fields out of text | `llm.classify`, `llm.score`, `llm.generate`, `llm.summarize`, `llm.extract` |
 | Email | Read new mail, triage it, read its attachments' text, draft replies, find unanswered emails, draft follow-ups, send | `email.fetch`, `email.classify`, `email.attachments`, `email.draftReply`, `email.awaiting`, `email.send` |
@@ -1076,6 +1076,42 @@ is rolled back, and is stopped after `timeoutSeconds`. Still, give it a database
     connection: "{{cred:app-db}}"
     sql: SELECT id, placed_at FROM orders WHERE status = $1 AND placed_at < now() - interval '30 minutes'
     params: [PENDING]
+```
+
+#### `page.data`
+A page's machine-readable data, whatever it describes (M78): a product and its offers, an event, a recipe, a job
+posting. One item per page:
+- `data`: its JSON-LD nodes, any schema.org type (the top-level ones, those in `@graph`, and a node's `mainEntity` on
+  its own too), each with what it holds. Written as an expression reads them: `@type` is `type` (its name:
+  `ProductGroup`; a list when it has several), `@id` is `id`, and an enumeration is its name (`availability:
+  InStock`, not `https://schema.org/InStock`).
+- `meta`: its `<meta>` values by property or name (`og:title`, `product:price:amount`) and its microdata (`itemprop`)
+  values, lowercase, the first of each.
+- `text`: the page's text (12,000 characters), for `llm.extract` when the page has no data; `title`; `source`
+  (`page` or `browser`; null: not read); `problem` (a page gone, a check page, no data).
+
+It reads the page without a browser first. A page that refuses that (a bot wall) or holds no data, no JSON-LD (of
+`types`, when given) and no `itemprop` value, opens in the headless browser, where scripts add theirs; meta tags alone
+don't count, since nearly every page has some. Choosing from the data (a variant, the cheapest offer in stock) is
+`data.map`'s; reading a price from the text, `llm.extract`'s. The same hosts as `http.fetch`: `allowedDomains`, a
+`url` that is a field of mine on its own host, never a private address, and in the browser every request and redirect
+checked against them.
+- In: `url` or `urls` (25), `types` (e.g. `[Product, ProductGroup]`), `browser` [`fallback`, or `always`/`never`],
+  `timeoutSeconds` [30], `failWhenNone` [true: no page read at all fails the step; false: each page with its
+  `problem`, for a `forEach` over pages].
+- Out: `items` (url, title, data, meta, text, source, problem), `problems`.
+
+```yaml
+policy: { allowedDomains: [tickets.example] }
+steps:
+  - id: page
+    type: page.data
+    with: { url: https://tickets.example/spring-concert, types: [Event] }
+  - id: event
+    type: data.map
+    with:
+      from: "{{page.items}}"
+      expression: '$.data[type = "Event"][0].{ "name": name, "starts": startDate, "status": eventStatus }'
 ```
 
 #### `shop.product` 🧠

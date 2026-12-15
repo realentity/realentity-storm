@@ -1,13 +1,11 @@
 import { type LlmClient, type ModelRouter } from "@realentity/storm-llm";
-import { hostMatches } from "@realentity/storm-shared";
 import { z } from "zod";
-import { SendGuard } from "../browser/agent-page";
-import { blockingState } from "../browser/blocking";
 import { type BrowserPool } from "../browser/browser-pool";
 import { type StepContext } from "../runner/step-executor";
 import { numberIn } from "./history-step";
-import { FetchRefused, pageText, PublicHttp, USER_AGENT, type HttpFetchOptions } from "./http-steps";
+import { pageText, type HttpFetchOptions } from "./http-steps";
 import { DATA_ONLY, LlmStep } from "./llm-steps";
+import { PageReader } from "./page-reader";
 
 type Item = Record<string, unknown>;
 type Select = Record<string, string>;
@@ -59,8 +57,6 @@ export interface ProductData {
   source: "schema.org" | "meta tags";
 }
 
-/** Product pages are large (a shop's page with its variants: over 500 KB). */
-const MAX_BYTES = 4 * 1024 * 1024;
 /** The page text the LLM reads when nothing else gives a price. */
 const MAX_PAGE_TEXT = 12_000;
 const IN_STOCK = new Set(["InStock", "LimitedAvailability", "OnlineOnly", "InStoreOnly"]);
@@ -91,16 +87,11 @@ const SYSTEM =
  */
 export class ProductStep extends LlmStep {
   readonly type = "shop.product";
-  private readonly http: PublicHttp;
+  private readonly pages: PageReader;
 
-  constructor(
-    llm: LlmClient,
-    router: ModelRouter,
-    options: HttpFetchOptions = {},
-    private readonly pool?: BrowserPool,
-  ) {
+  constructor(llm: LlmClient, router: ModelRouter, options: HttpFetchOptions = {}, pool?: BrowserPool) {
     super(llm, router);
-    this.http = new PublicHttp(options);
+    this.pages = new PageReader(options, pool);
   }
 
   async execute(input: Record<string, unknown>, context: StepContext): Promise<unknown> {
@@ -137,55 +128,22 @@ export class ProductStep extends LlmStep {
     options: { browser: ProductInput["browser"]; llm: boolean; timeout: number },
     context: StepContext,
   ): Promise<Item> {
-    let why = "browser: always";
-    if (options.browser !== "always") {
-      try {
-        const response = await this.http.get(url, HEADERS, allowed, { maxBytes: MAX_BYTES, timeout: options.timeout });
-        if (response.status === 404 || response.status === 410) return unread(url, select, `the page is gone (${response.status})`);
-        if (response.status >= 200 && response.status <= 299) {
-          const found = productOf(response.body.toString("utf8"));
-          if (found) return itemOf(url, select, found);
-          why = "the page has no product data";
-        } else why = `the site answered ${response.status}`;
-      } catch (error) {
-        if (error instanceof FetchRefused) throw error;
-        why = error instanceof Error ? error.message : String(error);
+    // M78-T1: the page as page.data reads it, looking for a product in its data.
+    const read = await this.pages.read(url, allowed, options, (html) => productOf(html) !== null, context);
+    switch (read.kind) {
+      case "found": {
+        const item = itemOf(url, select, productOf(read.html)!);
+        return read.source === "browser" ? { ...item, source: `${String(item.source)}, in the browser` } : item;
       }
-      if (options.browser === "never") return unread(url, select, `${why} (browser: never)`);
-    }
-    if (!this.pool) return unread(url, select, `${why}, and this worker has no browser`);
-    return this.inBrowser(url, select, allowed, options, context, why);
-  }
-
-  /** The page in the headless browser: its data once scripts ran, else the cheap model on its text. */
-  private async inBrowser(
-    url: string,
-    select: Select,
-    allowed: readonly string[],
-    options: { llm: boolean; timeout: number },
-    context: StepContext,
-    why: string,
-  ): Promise<Item> {
-    await this.http.assertPublic(url, allowed);
-    const lease = await this.pool!.lease(false, { acceptDownloads: false });
-    try {
-      const guard = new SendGuard((host) => hostMatches(host, allowed), "explore");
-      await guard.install(lease.context);
-      const page = await lease.context.newPage();
-      await page.goto(url, { waitUntil: "domcontentloaded", timeout: options.timeout }).catch((error: unknown) => {
-        throw guard.refusedHost ? new FetchRefused(`Refused: ${guard.refusedHost} isn't in the pipeline's allowedDomains`) : error;
-      });
-      if (guard.refusedHost) throw new FetchRefused(`Refused: ${guard.refusedHost} isn't in the pipeline's allowedDomains`);
-      await page.waitForLoadState("networkidle", { timeout: 5_000 }).catch(() => undefined);
-      const blocked = await blockingState(page);
-      if (blocked) return unread(url, select, `${why}; in the browser, the site shows a check: ${blocked}`);
-      const found = productOf(await page.content());
-      if (found) return { ...itemOf(url, select, found), source: `${found.source}, in the browser` };
-      if (!options.llm) return unread(url, select, `${why}, also in the browser (llm: false)`);
-      const text = (await page.locator("body").innerText({ timeout: options.timeout })).replace(/\s+/g, " ").slice(0, MAX_PAGE_TEXT);
-      return await this.fromText(url, select, text, context);
-    } finally {
-      await lease.close();
+      case "gone":
+        return unread(url, select, `the page is gone (${read.status})`);
+      case "skipped":
+        return unread(url, select, read.reason === "never" ? `${prose(read.why)} (browser: never)` : `${prose(read.why)}, and this worker has no browser`);
+      case "blocked":
+        return unread(url, select, `${prose(read.why)}; in the browser, the site shows a check: ${read.check}`);
+      case "none":
+        if (!options.llm) return unread(url, select, `${prose(read.why)}, also in the browser (llm: false)`);
+        return this.fromText(url, select, read.text.slice(0, MAX_PAGE_TEXT), context);
     }
   }
 
@@ -211,7 +169,8 @@ export class ProductStep extends LlmStep {
   }
 }
 
-const HEADERS = { "user-agent": USER_AGENT, accept: "text/html,application/xhtml+xml;q=0.9,*/*;q=0.8", "accept-encoding": "gzip, deflate, br" };
+/** The reader says a page without data generically; shop.product's problems say product data, as they did. */
+const prose = (why: string): string => (why === "the page has no data" ? "the page has no product data" : why);
 
 /** The item for a product: the cheapest matching offer in stock (else the cheapest matching one). */
 export function itemOf(url: string, select: Select, data: ProductData): Item {

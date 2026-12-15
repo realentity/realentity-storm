@@ -22,6 +22,7 @@ import { HistoryStep } from "./history-step";
 import { HttpFetchStep, HttpRequestStep, HttpSessionStep, type HttpFetchOptions } from "./http-steps";
 import { AlertStep, MapStep } from "./map-alert-steps";
 import { MapToStep } from "./map-to-step";
+import { PageDataStep } from "./page-data-step";
 import { ProductStep } from "./product-step";
 import { FlowCancelStep, FlowLaterStep } from "./flow-steps";
 import { ClassifyStep, ExtractStep, GenerateStep, ScoreStep, SummarizeStep } from "./llm-steps";
@@ -95,6 +96,7 @@ export function coreSteps(deps: CoreStepDependencies): StepExecutor[] {
     new HttpCheckStep(deps.checks),
     new NetCheckStep(deps.checks),
     new DbQueryStep(deps.vault),
+    new PageDataStep(deps.http, deps.browser?.pool),
     product,
     new ClassifyStep(deps.llm, deps.router, deps.learning),
     new ScoreStep(deps.llm, deps.router, deps.learning),
