@@ -16,7 +16,7 @@ Ready-made pipelines to copy are in [examples/](../examples/). This document exp
 | --- | --- | --- |
 | Lists of data | Deduplicate, filter, save and compare with last time, read back an App's data items, track a number over time, reshape an API's JSON, map items of another shape onto a data type, tell once when a number crosses a line | `data.dedupe`, `data.filter`, `data.save`, `data.read`, `data.history`, `data.map`, `data.mapTo`, `data.alert` |
 | Databases | Read your own PostgreSQL database with one query, read-only | `db.query` |
-| The web without a browser | Read RSS/Atom feeds, JSON APIs (with a key) and pages; read a page's machine-readable data (the browser only when the page needs it); log in to an API for a run; change something at an API after you approve; read product prices | `http.fetch`, `page.data`, `http.session`, `http.request`, `shop.product` |
+| The web without a browser | Read RSS/Atom feeds, JSON APIs (with a key) and pages; read a page's machine-readable data (the browser only when the page needs it); log in to an API for a run; change something at an API after you approve | `http.fetch`, `page.data`, `http.session`, `http.request` |
 | Uptime | Check whether a web address, a port or a host answers, how fast, and when its certificate expires; on your network too | `http.check`, `net.check` |
 | LLM | Label, score, write, summarize, pull fields out of text | `llm.classify`, `llm.score`, `llm.generate`, `llm.summarize`, `llm.extract` |
 | Email | Read new mail, triage it, read its attachments' text, draft replies, find unanswered emails, draft follow-ups, send | `email.fetch`, `email.classify`, `email.attachments`, `email.draftReply`, `email.awaiting`, `email.send` |
@@ -145,7 +145,7 @@ transformed only as `http.request` sends it, after its gate. A credential (`{{cr
   written keeps nothing. The App's page lists them under **Approved addresses** (when first approved, by which run,
   and last); **Forget** (it asks first) makes one new again at the next gate. Another App's data (`uses:`), a
   `data.mapTo`'s items and `trigger.before` stay refused.
-- **Domains are allowlisted.** `http.fetch`, `shop.product` and the browser steps only go to hosts the pipeline names
+- **Domains are allowlisted.** `http.fetch`, `page.data` and the browser steps only go to hosts the pipeline names
   in `policy.allowedDomains` (or a host literally written in the step). Private and VPN addresses are never read.
 - **Checks reach only addresses you chose (M47).** `http.check`'s and `net.check`'s address is written in the pipeline
   or is exactly a field of mine of an App's data item (a Monitor's address you typed); never from emails, pages, webhooks or
@@ -1093,7 +1093,8 @@ posting. One item per page:
 It reads the page without a browser first. A page that refuses that (a bot wall) or holds no data, no JSON-LD (of
 `types`, when given) and no `itemprop` value, opens in the headless browser, where scripts add theirs; meta tags alone
 don't count, since nearly every page has some. Choosing from the data (a variant, the cheapest offer in stock) is
-`data.map`'s; reading a price from the text, `llm.extract`'s. The same hosts as `http.fetch`: `allowedDomains`, a
+`data.map`'s; reading a price from the text, `llm.extract`'s: the Prices App does both (`shop.product`, the step that did, is
+refused, saying so). The same hosts as `http.fetch`: `allowedDomains`, a
 `url` that is a field of mine on its own host, never a private address, and in the browser every request and redirect
 checked against them.
 - In: `url` or `urls` (25), `types` (e.g. `[Product, ProductGroup]`), `browser` [`fallback`, or `always`/`never`],
@@ -1112,32 +1113,6 @@ steps:
     with:
       from: "{{page.items}}"
       expression: '$.data[type = "Event"][0].{ "name": name, "starts": startDate, "status": eventStatus }'
-```
-
-#### `shop.product` 🧠
-The price of a product, or of one variant (`select: { size: M, color: Black }`, or the same as text: `"size: M,
-color: Black"`), read from its page. It uses the page's schema.org data or price meta tags; if there are none, it opens
-the page in the headless browser, and as a last resort the cheap model reads the price from the text. A `url` that is a
-field of mine (`{{item.url}}` in a `forEach` over `data.read`'s items of a type of mine, M71) is read on its own host
-without listing it in `allowedDomains`, as `http.fetch` reads one (§4.2).
-- In: `url`, `urls` or `products` (each with its own `select`), `browser` [`fallback`, or `always`/`never`], `llm` [true],
-  `timeoutSeconds` [30], `failWhenNone` [true: no price at all fails the step; false: each product with its `problem`,
-  for a `forEach` over shops].
-- Out: `items` (id, url, title, brand, price, currency, availability, inStock, variant, problem), `problems`, `report`.
-- `id` identifies product + variant: use it as the `key` for `data.history`.
-
-```yaml
-policy: { allowedDomains: [www.bergfreunde.eu] }
-steps:
-  - id: products
-    type: shop.product
-    with:
-      products:
-        - url: https://www.bergfreunde.eu/fjaellraeven-skogsoe-padded-jacket-casual-jacket/
-          select: { size: M, color: Black }
-  - id: prices
-    type: data.history
-    with: { items: "{{products.items}}", collection: product_prices, key: id, value: price }
 ```
 
 ### 4.3 LLM

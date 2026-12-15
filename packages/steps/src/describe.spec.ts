@@ -9,8 +9,8 @@ describe("describeIndex and describeSteps", () => {
     const lines = describeIndex(catalog).split("\n");
     expect(lines).toHaveLength(catalog.list().length);
     expect(lines).toContain("- data.filter: Keeps items matching every condition (items, where)");
-    // Not cut inside brackets: "(select: { size: M, … })" stays whole.
-    expect(lines.find((l) => l.startsWith("- shop.product:"))).toContain("(select: { size: M, color: Black }), from its page (url?,");
+    // Not cut inside brackets: "(an acronym, e.g. prices; …)" stays whole.
+    expect(lines.find((l) => l.startsWith("- data.history:"))).toContain("(an acronym, e.g. prices; the first run that records makes it) by `key`, and adds");
     expect(lines.find((l) => l.startsWith("- email.send"))).toMatch(/^- email\.send \[side effect\]: .* \(to, subject, body, inReplyTo\?/);
     expect(lines.every((l) => l.length < 400)).toBe(true);
   });

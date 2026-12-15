@@ -16,10 +16,8 @@ describe("the worker's steps name no App type", () => {
 
   it("finds none of the examples' type names as a string literal", () => {
     // A step's own vocabulary, not an App's (M74-T4b2: a type's name is snake_case, as these words are): where an
-    // agent's or a form's answer came from, a link's role, a passage's path, a memory's quote; a product page's
-    // schema.org "@type": "Product".
+    // agent's or a form's answer came from, a link's role, a passage's path, a memory's quote.
     const source: Record<string, string[]> = {
-      "product-step.ts": ["Product"],
       "agent-steps.ts": ["profile", "link"],
       "form-steps.ts": ["profile"],
       "teach-step.ts": ["link", "role"],

@@ -447,9 +447,8 @@ export class PipelineRunner {
   }
 
   /**
-   * A run with steps skipped by `when` says why, and what it read (catalog `reports`): "Done, nothing to tell:
-   * cheaper.items was empty, so lines and tell were skipped." + "Jacket (M, Black): 343.16 EUR, in stock". "Nothing to
-   * tell" only when no message or side effect ran.
+   * A run with steps skipped by `when` says why: "Done, nothing to tell: cheaper.items was empty, so lines and tell
+   * were skipped." "Nothing to tell" only when no message or side effect ran.
    */
   private quietSummary(state: RunState): string {
     const list = (values: string[]) => (values.length > 1 ? `${values.slice(0, -1).join(", ")} and ${values.at(-1)!}` : values[0]);
@@ -458,16 +457,10 @@ export class PipelineRunner {
     const told = state.definition.steps.some(
       (step) => (step.type.startsWith("notify.") || this.catalog.get(step.type)?.sideEffect) && !state.skippedSteps.has(step.id),
     );
-    const reports = state.definition.steps.flatMap((step) => {
-      const field = this.catalog.get(step.type)?.reports;
-      const value = field && !step.forEach ? state.values.lookup(`${step.id}.${field}`) : undefined;
-      return typeof value === "string" && value.trim() ? [value.trim()] : [];
-    });
     return (
       `${told ? "Done." : "Done, nothing to tell:"} ${list(whens)} ${whens.length > 1 ? "were" : "was"} empty` +
       (skipped.length ? `, so ${list(skipped)} ${skipped.length > 1 ? "were" : "was"} skipped.` : ", so some items were skipped.") +
-      (state.dryRun ? " A dry run saves nothing, so each one starts from scratch." : "") +
-      (reports.length ? `\n${reports.join("\n")}` : "")
+      (state.dryRun ? " A dry run saves nothing, so each one starts from scratch." : "")
     );
   }
 
