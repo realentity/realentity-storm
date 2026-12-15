@@ -1217,7 +1217,12 @@ whatever it is called there (`[Gmail]/Sent Mail`, a translated name): the emails
   read, their **Mailbox** sources, and the default account for a topic without one; default: the default account). Each
   account it reads keeps its own place.
 - Out: `messages` (uid, messageId, threadId, from, fromName, replyTo, to, cc, subject, date, text, attachments,
-  account, …).
+  account, bounce, …).
+- **A bounce (M59-T7):** a delivery report from a mail server (a message that couldn't be delivered) has `bounce`:
+  `{ recipient, status, permanent }`, read from the report's own part (RFC 3464), never from the text around it or by
+  the LLM; `permanent` when it failed for good (a 5.x.x status: no such address), not for a delay or a full mailbox
+  (4.x.x, which the server tries again). Every other message has `null`. Anyone can send a report, so it is a reason
+  to stop sending to the address it names, not proof of anything else.
 
 ```yaml
 - id: fetch
@@ -1287,8 +1292,12 @@ or a list of them (a `data.map` of the papers picked: `[papers.document]`); a da
 most 20, 18 MB together, or the run stops before the gate and says so. The gate shows each by name and size, on the
 web and on Telegram, and only those files go: each is read from the App when it is sent, and one changed since it
 was approved (its name, type, size or content) or not the App's (another App's, a made-up id) sends nothing.
+`listUnsubscribe` (M59-T7), for a list's email (a newsletter): a `mailto:` address
+(`mailto:{{setting.list_address}}?subject=unsubscribe`), sent as the `List-Unsubscribe` header, so the recipient's mail
+app shows its own *Unsubscribe* button, which emails that address; the gate shows it. Only `mailto:`: the one-click
+kind needs an https address Storm would answer per recipient.
 - In: `to`, `subject`, `body`, `inReplyTo`, `references`, `attachments`, `account` (an email slot, or
-  `{{item.account}}`; default: the default account).
+  `{{item.account}}`; default: the default account), `listUnsubscribe`.
 - Out: `messageId`, `accepted`, `from` (the address it went from).
 
 ```yaml

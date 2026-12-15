@@ -181,6 +181,11 @@ export const EmailMessageSchema = z.object({
   attachments: z.array(z.object({ filename: z.string().nullable(), contentType: z.string(), size: z.number().int() })),
   /** M50-T7: the email account (its id) it was read from: a reply goes out from it. */
   account: z.string().nullable().optional(),
+  /**
+   * M59-T7: a delivery report (a bounce): the address it is about, its status, and whether it failed for good (5.x.x).
+   * Read from the report itself; null for any other message.
+   */
+  bounce: z.object({ recipient: z.string(), status: z.string(), permanent: z.boolean() }).nullable().optional(),
 });
 export type EmailMessage = z.infer<typeof EmailMessageSchema>;
 
@@ -1360,7 +1365,8 @@ export const CORE_STEPS: StepDefinition[] = [
       "account {{item.message.account}} (or the item's own `account`). `attachments`: files kept in the " +
       "pipeline's App, a data item's file field or a list of them (a receipt: {{trigger.item.document}}; the papers picked: " +
       "{{pick.selected.document}}), at most 20 and 18 MB together; the gate shows them by name and size, and only " +
-      "those files go.",
+      "those files go. `listUnsubscribe` (a list's email, e.g. a newsletter): a mailto: address, sent as the " +
+      "List-Unsubscribe header, so the recipient's mail app shows its own Unsubscribe button, which emails that address.",
     sideEffect: true,
     targets: { to: "recipient" },
     saasSafe: true,
@@ -1372,6 +1378,12 @@ export const CORE_STEPS: StepDefinition[] = [
       references: z.array(z.string()).max(100).optional(),
       attachments: Attachments,
       account: EmailAccount,
+      listUnsubscribe: z
+        .string()
+        .max(500)
+        .regex(/^mailto:[^\s<>,]+$/i, "a mailto: address, e.g. mailto:news@example.com?subject=unsubscribe")
+        .optional()
+        .describe("List-Unsubscribe: a mailto: address, e.g. mailto:news@example.com?subject=unsubscribe"),
     }),
     output: z.object({ messageId: z.string(), accepted: z.array(z.string()), from: z.string().describe("the address it went from") }),
   },

@@ -230,7 +230,7 @@ export class EmailSendStep implements StepExecutor {
   ) {}
 
   async execute(input: Record<string, unknown>, context: StepContext): Promise<unknown> {
-    const { to, subject, body, inReplyTo, references, attachments, account } = input as {
+    const { to, subject, body, inReplyTo, references, attachments, account, listUnsubscribe } = input as {
       to: string;
       subject: string;
       body: string;
@@ -238,6 +238,7 @@ export class EmailSendStep implements StepExecutor {
       references?: string[];
       attachments?: FileRef[];
       account?: string | null;
+      listUnsubscribe?: string;
     };
     // Never a reply to an address nobody reads, whatever the pipeline says (the user's own address: the connector refuses).
     if (inReplyTo && isNoReplyAddress(to)) throw new Error(`Not sent: ${to} is a no-reply address, nobody reads replies to it`);
@@ -251,6 +252,7 @@ export class EmailSendStep implements StepExecutor {
       inReplyTo,
       references: thread,
       ...(files ? { attachments: files } : {}),
+      ...(listUnsubscribe ? { listUnsubscribe } : {}),
     });
   }
 
