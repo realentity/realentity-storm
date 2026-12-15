@@ -147,6 +147,14 @@ steps:
       ]);
     });
 
+    it("refuses a retired step type with what to write instead (email.draftFollowUp: email.draftReply's nudge)", () => {
+      const nudge = { id: "a", type: "email.draftFollowUp", with: { message: "{{trigger.item}}" } };
+      expect(errorsOf(compiler.compile(pipeline([nudge])))).toEqual([
+        "steps[0].type: no longer a step type: a follow-up is email.draftReply with an instruction asking for one (message: " +
+          "{{item.message}}, instruction: A short, friendly nudge in two or three sentences.)",
+      ]);
+    });
+
     it("rejects unknown parameters and missing required ones", () => {
       const errors = errorsOf(compiler.compile(pipeline([{ id: "a", type: "llm.generate", with: { prompt: "x" } }])));
       expect(errors).toEqual(

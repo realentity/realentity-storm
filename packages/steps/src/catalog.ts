@@ -93,6 +93,17 @@ export interface StepDefinition {
   output: z.ZodObject;
 }
 
+/**
+ * Step types there are no more, each with what to write instead: a pipeline that still names one is refused with that,
+ * rather than as an unknown type.
+ */
+export const RETIRED_STEP_TYPES: Readonly<Record<string, string>> = {
+  // A nudge is a draft with its own instruction.
+  "email.draftFollowUp":
+    "a follow-up is email.draftReply with an instruction asking for one (message: {{item.message}}, instruction: " +
+    "A short, friendly nudge in two or three sentences.)",
+};
+
 export class StepCatalog {
   private readonly steps = new Map<string, StepDefinition>();
 
@@ -1281,10 +1292,11 @@ export const CORE_STEPS: StepDefinition[] = [
   {
     type: "email.draftReply",
     description:
-      "Drafts a reply to `message` in the user's voice, in the email's language, without inventing facts. It reads the " +
-      "thread's earlier messages from the mailbox (its References) to know what was said before, and with `topic` " +
-      "(default auto: the email's linked or confirmed topics) what the user's approved memory of the topic says is true " +
-      "now; `drewOn` lists the facts it used, which the gate shows.",
+      "Drafts a reply to `message` in the user's voice, in the email's language, without inventing facts; or a " +
+      "follow-up, when `instruction` asks for one: a short nudge on `message`, the user's own email that got no answer " +
+      "(email.awaiting's), in the same thread. It reads the thread's earlier messages from the mailbox (its References) " +
+      "to know what was said before, and with `topic` (default auto: the email's linked or confirmed topics) what the " +
+      "user's approved memory of the topic says is true now; `drewOn` lists the facts it used, which the gate shows.",
     sideEffect: false,
     llm: true,
     llmOutput: true,
@@ -1307,8 +1319,8 @@ export const CORE_STEPS: StepDefinition[] = [
     description:
       "The user's sent emails that got no answer: threads whose last message is the user's (the Sent folder), older than " +
       "`afterDays`, with nothing from the other side in `mailbox` since. Every such thread, each run: keeping track is the " +
-      "pipeline's (an App's type; data.dedupe against it). Draft the nudge with email.draftFollowUp (message: " +
-      "{{item.message}}) and send it with email.send to {{item.to}}, inReplyTo {{item.message.messageId}}, " +
+      "pipeline's (an App's type; data.dedupe against it). Draft the nudge with email.draftReply (message: " +
+      "{{item.message}}, an instruction asking for a short follow-up) and send it with email.send to {{item.to}}, inReplyTo {{item.message.messageId}}, " +
       "references {{item.references}}. Read-only.",
     sideEffect: false,
     saasSafe: true,
@@ -1335,26 +1347,6 @@ export const CORE_STEPS: StepDefinition[] = [
         }),
       ),
     }),
-  },
-  {
-    type: "email.draftFollowUp",
-    description:
-      "Drafts a short, polite follow-up to `message`, the user's own email that got no answer: in its language, asking " +
-      "whether they had a chance to look, without new facts or pressure. It reads the thread's earlier messages too, and " +
-      "the memory of its thread's topics (`topic`, as email.draftReply).",
-    sideEffect: false,
-    llm: true,
-    llmOutput: true,
-    learns: "body",
-    saasSafe: true,
-    input: z.object({
-      message: EmailMessageSchema,
-      instruction: z.string().min(1).default("A short, friendly nudge: two or three sentences."),
-      daysWaiting: z.number().int().optional(),
-      signature: z.string().max(500).optional(),
-      topic: Topic,
-    }),
-    output: z.object({ subject: z.string(), body: z.string(), language: z.string(), drewOn: DrewOn }),
   },
   {
     type: "email.send",

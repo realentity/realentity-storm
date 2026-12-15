@@ -308,7 +308,7 @@ export interface DefinitionRefs {
 
 /** M74-T6a2: the steps that name topics: a list of them (`topics:`), or the one a draft uses (`topic:`). */
 const TOPIC_LISTS = ["topic.match", "topic.extract", "topic.tidy", "git.changes", "drive.changes"];
-const TOPIC_ONE = ["email.draftReply", "email.draftFollowUp"];
+const TOPIC_ONE = ["email.draftReply"];
 
 /** M74-T6a2: the topics a definition names, by acronym, each with where (a draft's "auto" and "none" name none). */
 export function namedTopics(definition: Pick<PipelineDefinition, "steps">): { acronym: string; path: string }[] {

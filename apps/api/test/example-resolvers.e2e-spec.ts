@@ -179,7 +179,7 @@ describe("the resolver of examples: only the owner's (M74)", () => {
     await example(mine, "a", { stepType: "llm.generate" });
     await example(mine, "b", { stepType: "email.draftReply" });
     await example(mine, "c", { stepType: "llm.generate" });
-    await example(theirs, "d", { stepType: "email.draftFollowUp" });
+    await example(theirs, "d", { stepType: "llm.summarize" });
     expect((await examples.countsByStepType(db.client, mine)).map((c) => [c.stepType, c._count._all])).toEqual([
       ["email.draftReply", 1],
       ["llm.generate", 2],

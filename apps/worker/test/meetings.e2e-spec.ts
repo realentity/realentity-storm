@@ -90,7 +90,6 @@ describe("examples/apps/meetings.yaml", () => {
       })),
       telegram: new Counting("notify.telegram", () => ({ sent: true })),
       awaiting: new Counting("email.awaiting", () => ({ threads: [] })),
-      nudge: new Counting("email.draftFollowUp", () => ({ subject: "Re: Can we meet?", body: "Did one of the times suit you?", language: "en", drewOn: [] })),
     };
     runner = new PipelineRunner(db.client, defaultCatalog(), new ExecutorRegistry([new ReadStep(db.client), new SaveStep(db.client), new MapStep(), ...Object.values(steps)]));
   });
@@ -192,7 +191,14 @@ describe("examples/apps/meetings.yaml", () => {
     const runId = await start("meeting_nudge");
     expect(await runner.advance(runId)).toBe("WAITING_FOR_USER");
     expect(steps.awaiting.calls[0]).toMatchObject({ afterDays: 3, maxFollowUps: 1 });
-    expect(steps.nudge.calls).toHaveLength(1);
+    // The nudge: email.draftReply on my own email, only for the proposed Meeting's thread, asking for a follow-up.
+    expect(steps.reply.calls).toEqual([
+      expect.objectContaining({
+        message: expect.objectContaining({ messageId: "<mine-ana@client.example>" }) as object,
+        context: "No answer for 3 days.",
+        instruction: expect.stringContaining("A follow-up to my email") as string,
+      }),
+    ]);
     await approveAll(runId);
     await finish(runId);
     expect(steps.send.calls.map((c) => c.to)).toEqual(["ana@client.example"]);

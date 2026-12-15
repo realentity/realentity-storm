@@ -14,8 +14,8 @@ import { type MailConnector } from "../src/mail/mail-connector";
 import { PipelineRunner } from "../src/runner/pipeline-runner";
 import { ExecutorRegistry, NO_ATTENTION, type OutsideRequestReport } from "../src/runner/step-executor";
 import { coreSteps } from "../src/steps/core-steps";
-import { EmailFetchStep } from "../src/steps/email-steps";
-import { DraftFollowUpStep, EmailAwaitingStep } from "../src/steps/follow-up-steps";
+import { DraftReplyStep, EmailFetchStep } from "../src/steps/email-steps";
+import { EmailAwaitingStep } from "../src/steps/follow-up-steps";
 import {
   addEmailAccount,
   APP_PASSWORD,
@@ -582,8 +582,8 @@ describe("mail (IMAP/SMTP against GreenMail)", () => {
       // The follow-up to E's second email sees the first.
       const llm = new FakeLlm(() => "Hi Eve, any news on the quote? Best");
       const e2 = (await connector.thread({ userId }, ["<e2@storm.test>"]))[0].message;
-      await new DraftFollowUpStep(llm, new ModelRouter(() => Promise.resolve(null)), undefined, connector).execute(
-        { message: e2, instruction: "A short nudge" },
+      await new DraftReplyStep(llm, new ModelRouter(() => Promise.resolve(null)), undefined, connector).execute(
+        { message: e2, instruction: "A follow-up to my email: a short nudge" },
         { ...baseContext(userId, randomUUID()), runId: randomUUID(), dryRun: true },
       );
       expect(llm.requests[0]?.prompt).toMatch(

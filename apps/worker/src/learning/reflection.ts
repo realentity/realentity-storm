@@ -519,7 +519,7 @@ export function unlinkedBlock(unlinked: { from: string; subject: string; date: D
 }
 
 /** The draft steps whose edits can state facts (M44-T3). */
-const DRAFT_STEPS = ["email.draftReply", "email.draftFollowUp"];
+const DRAFT_STEPS = ["email.draftReply"];
 /** A topic's current facts shown with an edit, at most. */
 const TOPIC_FACTS = 20;
 

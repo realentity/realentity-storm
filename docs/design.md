@@ -132,7 +132,7 @@ The builder can only use these (the full list, with every input: [capabilities.m
 
 | Group | Steps | Side effect? |
 | --- | --- | --- |
-| Email | `email.fetch`, `email.classify`, `email.attachments` (the text of each email's PDFs and documents), `email.draftReply`, `email.awaiting`, `email.draftFollowUp`, `email.send` | `send` |
+| Email | `email.fetch`, `email.classify`, `email.attachments` (the text of each email's PDFs and documents), `email.draftReply` (a reply, or a follow-up its instruction asks for), `email.awaiting`, `email.send` | `send` |
 | Browser | `browser.open`, `browser.extract`, `browser.download`, `browser.mapForm`, `browser.fillAndSubmit`, `browser.upload`, `browser.agent`, `browser.submit` | `fillAndSubmit`, `upload`, `submit`* |
 | LLM | `llm.classify`, `llm.score`, `llm.generate`, `llm.summarize`, `llm.extract` (named fields out of an email or page: times as ISO 8601 with their offset); `llm.score` with `examples` calibrates on earlier items and what came of them (Job Search: your Jobs' outcomes, read with `data.read`'s `stageDates`) | no |
 | Data | `data.dedupe`, `data.filter`, `data.save` (an App's type, or a collection of yours, with `added` / `changed` / `removed`), `data.history` (a number per key over time: previous, change, min, max, lowest, the usual change and this one against it, the median and this value against it), `data.map` (JSONata over an API's JSON into items: what computes), `data.mapTo` (M75: items of another shape onto a data type, field by field, each by its path), `data.alert` (once when a number crosses a line, once when it is back), `data.read` (an App's entities) | no (internal DB only) |
@@ -152,7 +152,7 @@ The builder can only use these (the full list, with every input: [capabilities.m
 
 New capabilities are added by writing a new step class, never by the LLM.
 
-**Follow-ups (M22):** `email.awaiting` reads the Sent folder (the one the server marks `\Sent`, else one named like it) and the inbox, read-only, and lists your emails whose thread got nothing back for `afterDays`, matched by Message-ID, In-Reply-To and References, never by subject; automatic addresses (no-reply and the like) are left out, and so is a thread with `maxFollowUps` follow-ups in a row already. It remembers nothing (M71): the pipeline keeps track; the Follow-ups and Meetings Apps keep track in their data items. `email.draftFollowUp` writes the nudge in the email's language and learns from your edits like `email.draftReply`; `email.send` sends it in the thread. See `examples/apps/follow-ups.yaml`.
+**Follow-ups (M22):** `email.awaiting` reads the Sent folder (the one the server marks `\Sent`, else one named like it) and the inbox, read-only, and lists your emails whose thread got nothing back for `afterDays`, matched by Message-ID, In-Reply-To and References, never by subject; automatic addresses (no-reply and the like) are left out, and so is a thread with `maxFollowUps` follow-ups in a row already. It remembers nothing (M71): the pipeline keeps track; the Follow-ups and Meetings Apps keep track in their data items. `email.draftReply` writes the nudge, its instruction asking for a follow-up, in the email's language, and learns from your edits as for a reply (`email.draftFollowUp`, a second draft step with another instruction, is refused, saying so); `email.send` sends it in the thread. See `examples/apps/follow-ups.yaml`.
 
 **Prices (M24):** the **Prices** App (M33, `examples/apps/prices.yaml`) keeps the products you watch, as a `mine` type (a name, a target price and its currency), and the Shops that sell each, another `mine` type: the product, its page and the variant in the page's own words (`size: M, color: Black`). Its pipeline is generic steps only (M71): `data.read` reads the watched products' Shops, `shop.product` reads each Shop's page (schema.org data, the browser, the cheap model), `data.map` makes each an Offer (keeping its last price when a page can't be read, with the problem), `data.save` keeps them (a Shop you remove takes its Offer off), `data.history` keeps 90 prices per Offer, `data.alert` tells once when one crosses the target, and `data.map` writes only what's new: a shop at or under the target, the lowest in 90 days, back in stock, naming a cheaper shop when there is one; nothing when nothing changed. Each Offer is listed by product with its price now, and its own page charts its prices. The addresses are yours, entered on the Shop's form, so the pipeline needs no allowedDomains: a field of mine read as it is (`{{item.url}}`) goes to its own host only (§7).
 
@@ -379,7 +379,7 @@ LLM work uses the Claude API (`@anthropic-ai/sdk`), or models on servers of your
 | --- | --- | --- |
 | Pipeline builder (chat → definition, diffs) | **Claude Opus 5.5** (`claude-opus-5-5`) | Low volume, needs careful reasoning and correct structured output |
 | Reflection (rules, pipeline improvements) | **Claude Opus 5.5** via Batch API | Runs nightly, not latency-sensitive, batch pricing |
-| `email.draftReply`, `email.draftFollowUp`, `llm.generate` (CV, cover letter), `llm.summarize` | **Claude Sonnet 5.5** (`claude-sonnet-5-5`) | Writing quality in your voice, moderate volume |
+| `email.draftReply`, `llm.generate` (CV, cover letter), `llm.summarize` | **Claude Sonnet 5.5** (`claude-sonnet-5-5`) | Writing quality in your voice, moderate volume |
 | `browser.mapForm` field mapping, `browser.agent` | **Claude Sonnet 5.5** | Good speed/intelligence balance for multi-step tool use; escalate to Opus 5.5 on repeated failure |
 | `email.classify`, `llm.classify`, `llm.score`, extraction | **Claude Haiku 5.5** (`claude-haiku-5-5`) | High volume, cheap and fast |
 
@@ -608,7 +608,7 @@ go there. A topic is **merged into** another: a fact the other says the same abo
 something else puts both in dispute, and the merged topic is archived. Each is one change on both topics' history (a
 `moves` list); Undo moves everything back, and a split's new topic goes if nothing else is in it.
 
-**Using a topic.** `email.draftReply` and `email.draftFollowUp` take `topic: auto | none | <a topic>`. `auto` (the
+**Using a topic.** `email.draftReply` takes `topic: auto | none | <a topic>`. `auto` (the
 default) uses the email's links that aren't waiting for you, else (the user's own email, a follow-up) its thread's.
 The step gets:
 
