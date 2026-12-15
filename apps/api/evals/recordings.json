@@ -1,40 +1,5 @@
 [
   {
-    "name": "Announcements",
-    "problems": [],
-    "timeZone": "Europe/Sofia",
-    "turns": [
-      {
-        "text": "",
-        "proposal": null,
-        "appProposal": null,
-        "brief": {
-          "cannot": [
-            "You can't edit the text at the gate: it shows the exact request, and you approve or decline it. Alternative: Announce only drafts. You reword the post on the Release's form, and a \"Post\" button on the Release sends that text (still behind Act).",
-            "No report pages, as you asked: only the Projects, Accounts and Releases lists."
-          ]
-        }
-      },
-      {
-        "text": "",
-        "proposal": null,
-        "appProposal": {
-          "source": "{\"title\": \"Announcements\", \"description\": \"Your GitHub releases, drafted as Mastodon posts and posted when you approve\", \"icon\": \"bell\", \"types\": {\"project\": {\"mine\": true, \"key\": \"repository\", \"titleField\": \"repository\", \"fields\": {\"repository\": {\"type\": \"text\", \"required\": true, \"label\": \"Repository\", \"help\": \"owner/name, as in github.com/owner/name\"}, \"hashtags\": {\"type\": \"text\", \"label\": \"Hashtags\", \"help\": \"e.g. #rust #cli\"}, \"about\": {\"type\": \"text\", \"label\": \"About\", \"help\": \"One sentence on what it is\"}}}, \"account\": {\"mine\": true, \"key\": \"name\", \"titleField\": \"name\", \"fields\": {\"name\": {\"type\": \"text\", \"required\": true, \"help\": \"e.g. @me@mastodon.example\"}, \"post_url\": {\"type\": \"url\", \"required\": true, \"label\": \"Post address\", \"help\": \"Your server's statuses address, e.g. https://mastodon.example/api/v1/statuses\"}, \"token\": {\"type\": \"longtext\", \"encrypted\": true, \"required\": true, \"label\": \"Access token\", \"help\": \"Mastodon: Preferences \\u2192 Development \\u2192 New application, scope write:statuses. Encrypted when saved; never shown again\"}}}, \"release\": {\"key\": \"url\", \"titleField\": \"title\", \"stages\": {\"field\": \"status\", \"initial\": \"drafted\", \"states\": [\"drafted\", \"posted\", \"skipped\"], \"moves\": [{\"from\": \"drafted\", \"to\": [\"posted\"], \"by\": [\"me\", \"pipeline\"]}, {\"from\": \"drafted\", \"to\": [\"skipped\"], \"by\": [\"me\"]}, {\"from\": \"skipped\", \"to\": [\"drafted\"], \"by\": [\"me\"]}]}, \"fields\": {\"url\": {\"type\": \"url\", \"required\": true}, \"title\": {\"type\": \"text\", \"required\": true}, \"project\": {\"type\": \"ref\", \"to\": \"project\", \"label\": \"Project\"}, \"published\": {\"type\": \"datetime\"}, \"post\": {\"type\": \"longtext\", \"label\": \"Drafted post\"}, \"posted_at\": {\"type\": \"datetime\", \"label\": \"Posted\"}, \"post_url\": {\"type\": \"url\", \"label\": \"Post\"}}}}, \"pages\": [{\"list\": \"project\", \"menu\": {\"label\": \"Projects\", \"icon\": \"bell\"}, \"add\": true, \"columns\": [\"repository\", \"hashtags\", \"about\"]}, {\"form\": \"project\", \"fields\": [\"hashtags\", \"about\"]}, {\"list\": \"account\", \"menu\": {\"label\": \"Accounts\", \"icon\": \"lock\"}, \"add\": true, \"columns\": [\"name\", \"post_url\"]}, {\"form\": \"account\", \"fields\": [\"post_url\", \"token\"]}, {\"list\": \"release\", \"menu\": {\"label\": \"Releases\", \"icon\": \"package\"}, \"columns\": [\"title\", \"project\", \"published\", \"status\", \"posted_at\"], \"filters\": [\"status\", \"project\"], \"sort\": \"-published\", \"moves\": true, \"actions\": [{\"label\": \"Check now\", \"run\": \"announce\"}]}, {\"view\": \"release\", \"fields\": [\"title\", \"project\", \"published\", \"url\", \"post\", \"posted_at\", \"post_url\"]}]}",
-          "pipelines": [
-            "title: Announce\ndescription: Every hour, your Projects' new releases drafted as Mastodon posts and posted when you approve.\napp: announcements\ntrigger:\n  schedule: 0 * * * *\n  tz: Europe/Sofia\nlimits:\n  http.request: 10/day\npolicy:\n  allowedDomains:\n    - github.com\nsteps:\n  - id: projects\n    type: data.read\n    with:\n      type: project\n      limit: 1000\n  - id: accounts\n    type: data.read\n    with:\n      type: account\n      limit: 1\n  - id: account\n    type: data.map\n    when: \"{{accounts.items}}\"\n    with:\n      from: \"{{accounts.items}}\"\n      expression: $[0]\n  - id: urls\n    type: data.map\n    when: \"{{projects.items}}\"\n    with:\n      from: \"{{projects.items}}\"\n      expression: '[$map($, function($p) { \"https://github.com/\" & $p.repository & \"/releases.atom\" })]'\n  - id: feeds\n    type: http.fetch\n    retries: 2\n    with:\n      urls: \"{{urls.value}}\"\n      maxItems: 200\n  - id: recent\n    type: data.map\n    with:\n      from:\n        entries: \"{{feeds.items}}\"\n        projects: \"{{projects.items}}\"\n      expression: '( $cut := $millis() - 3 * 24 * 60 * 60 * 1000; $projects := projects; [entries[$toMillis(published) > $cut].( $repo := $substringBefore($substringAfter(url, \"github.com/\"), \"/releases\"); $p := $projects[$lowercase(repository) = $lowercase($repo)][0]; { \"url\": url, \"title\": title, \"published\": published, \"summary\": $substring($string(summary), 0, 1500), \"project\": $p ? $p.repository : $repo, \"hashtags\": $p.hashtags, \"about\": $p.about } )] )'\n  - id: fresh\n    type: data.dedupe\n    with:\n      from: \"{{recent.items}}\"\n      key: url\n      againstType: release\n  - id: draft\n    type: llm.generate\n    forEach: \"{{fresh.items}}\"\n    when: \"{{account.value}}\"\n    with:\n      instruction: Write a short, friendly Mastodon post announcing this release, at most 450 characters in total. Include the version, what's new in a few words (from the summary), the release link exactly as given, and the project's hashtags at the end if it has any. No invented features. Plain text, no Markdown.\n      context: \"{{item}}\"\n      format: text\n  - id: saveDraft\n    type: data.save\n    forEach: \"{{fresh.items}}\"\n    with:\n      type: release\n      items:\n        - url: \"{{item.url}}\"\n          title: \"{{item.title}}\"\n          project: \"{{item.project}}\"\n          published: \"{{item.published}}\"\n          post: \"{{draft.text}}\"\n  - id: post\n    type: http.request\n    forEach: \"{{fresh.items}}\"\n    with:\n      method: POST\n      url: \"{{account.value.post_url}}\"\n      headers:\n        Authorization: Bearer {{account.value.token}}\n        Idempotency-Key: \"{{item.url}}\"\n      body:\n        status: \"{{draft.text}}\"\n        visibility: public\n  - id: markPosted\n    type: data.save\n    forEach: \"{{fresh.items}}\"\n    with:\n      type: release\n      stage: posted\n      items:\n        - url: \"{{item.url}}\"\n          title: \"{{item.title}}\"\n          project: \"{{item.project}}\"\n          published: \"{{item.published}}\"\n          post: \"{{draft.text}}\"\n          posted_at: \"{{post.json.created_at}}\"\n          post_url: \"{{post.json.url}}\"\n"
-          ]
-        },
-        "brief": null
-      },
-      {
-        "text": "",
-        "proposal": null,
-        "appProposal": null,
-        "brief": null
-      }
-    ]
-  },
-  {
     "name": "Apartments",
     "problems": [],
     "timeZone": "Europe/Sofia",

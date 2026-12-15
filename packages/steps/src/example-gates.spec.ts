@@ -74,7 +74,8 @@ describe("M58's example Apps: their gates", () => {
   });
 
   it("Announcements and Newsletter", () => {
-    expect(gatesOf("announcements")).toEqual({ announce: { review: [], act: ["post"] } });
+    // M59-T8: and its Bluesky post, its own gate.
+    expect(gatesOf("announcements")).toEqual({ announce: { review: [], act: ["post", "skeetPost"] } });
     expect(gatesOf("newsletter")).toEqual({ "collect_links": none, "newsletter_issue": { review: ["pick"], act: ["send"] } });
   });
 });
