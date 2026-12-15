@@ -41,7 +41,7 @@ export function RecipesPage() {
       <p className="text-secondary">
         <code>browser.extract</code> reads a site's list (job ads, a shop's search results) with its latest recipe, headless and without an LLM.
         To teach one, the live browser opens the site, you show it the list, and the LLM writes the selectors once; you check what it reads
-        before it is saved. To watch one product's price, no recipe is needed: <code>shop.product</code> reads product pages.
+        before it is saved. To watch one product's price, no recipe is needed: <code>page.data</code> reads a product page's own data (the Prices App).
       </p>
       <ErrorAlert error={recipes.error} />
       {!recipes.data && recipes.loading && <Loading />}

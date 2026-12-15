@@ -491,7 +491,7 @@ export interface HttpResponse {
 }
 
 /**
- * GETs to public addresses only (http.fetch, shop.product): the host must be on the allowed list, its name is resolved
+ * GETs to public addresses only (http.fetch, page.data): the host must be on the allowed list, its name is resolved
  * here and the connection goes to the address checked (no second lookup to rebind); every redirect is checked again.
  */
 export class PublicHttp {

@@ -9,7 +9,7 @@ import { type AddressInfo, BlockList } from "node:net";
 import { type z } from "zod";
 import { BrowserPool } from "../src/browser/browser-pool";
 import { PipelineRunner } from "../src/runner/pipeline-runner";
-import { ExecutorRegistry, NO_ATTENTION, type StepContext } from "../src/runner/step-executor";
+import { ExecutorRegistry } from "../src/runner/step-executor";
 import { FilterStep, SaveStep } from "../src/steps/data-steps";
 import { ReadStep } from "../src/steps/entity-steps";
 import { HistoryStep } from "../src/steps/history-step";
@@ -17,7 +17,6 @@ import { type HttpFetchOptions } from "../src/steps/http-steps";
 import { ExtractStep } from "../src/steps/llm-steps";
 import { AlertStep, MapStep } from "../src/steps/map-alert-steps";
 import { PageDataStep } from "../src/steps/page-data-step";
-import { ProductStep } from "../src/steps/product-step";
 import { Counting, createVersion } from "./support/test-steps";
 import { keepTypes, readItems, saveRow } from "./support/type-ids";
 
@@ -64,6 +63,7 @@ const PAGES: Record<string, (agent: string) => { status: number; body: string }>
     ),
   "/aggregate": () =>
     page(ld({ "@type": "Product", name: "Kettle", offers: { "@type": "AggregateOffer", offers: [offer(59, "OutOfStock"), offer(70), offer(64.5)] } })),
+  "/low": () => page(ld({ "@type": "Product", name: "Disk", offers: { "@type": "AggregateOffer", lowPrice: "1.299,00", priceCurrency: "BGN" } })),
   "/spec": () =>
     page(ld({ "@type": "Product", name: "Sofa", offers: { "@type": "Offer", availability: "InStock", priceSpecification: { "@type": "UnitPriceSpecification", price: "1.299,00", priceCurrency: "BGN" } } })),
   "/named": () => page(ld([{ "@type": "Product", name: "Jacket - Black | M", offers: offer(210) }, { "@type": "Product", name: "Jacket - Green | M", offers: offer(205) }])),
@@ -89,36 +89,41 @@ function page(head: string, body = ""): { status: number; body: string } {
   return { status: 200, body: `<html><head>${head}</head><body>${body}</body></html>` };
 }
 
-/** Each Shop of the comparison: its page, the variant wanted (as the user types it), and what both must read. */
-const SHOPS: { path: string; variant?: string }[] = [
-  { path: "/group", variant: "size: M, color: Black" },
-  { path: "/group", variant: "color: Green" },
-  { path: "/group" },
-  { path: "/group", variant: "size: XL" },
-  { path: "/group", variant: "size: M, fit" },
-  { path: "/graph", variant: "colour: green, size: L" },
-  { path: "/aggregate" },
-  { path: "/spec" },
-  { path: "/named", variant: "color: Black, size: M" },
-  { path: "/meta" },
-  { path: "/meta", variant: "size: M" },
-  { path: "/itemprop" },
-  { path: "/soldout" },
-  { path: "/guarded", variant: "size: M, color: Black" },
-  { path: "/breadcrumbs" },
-  { path: "/text" },
-  { path: "/gone" },
+type Read = { price: number | null; currency: string | null; in_stock: boolean | null; title: string | null; problem: string | null };
+const priced = (price: number, currency: string, in_stock: boolean | null, title: string): Read => ({ price, currency, in_stock, title, problem: null });
+const unpriced = (problem: string): Read => ({ price: null, currency: null, in_stock: null, title: null, problem });
+
+/**
+ * Each Shop: its page, the variant wanted (as the user types it), and what Prices reads of it: what shop.product read
+ * of the same pages before it went (M78-T2 compared the two on them), but for the problems' words.
+ */
+const SHOPS: { path: string; variant?: string; read: Read }[] = [
+  { path: "/group", variant: "size: M, color: Black", read: priced(343.16, "EUR", true, "Padded Jacket") },
+  { path: "/group", variant: "color: Green", read: priced(400, "EUR", true, "Padded Jacket") },
+  { path: "/group", read: priced(343.16, "EUR", true, "Padded Jacket") },
+  { path: "/group", variant: "size: XL", read: unpriced("no variant with size XL (size: M, L)") },
+  { path: "/group", variant: "size: M, fit", read: unpriced('"size: M, fit" isn\'t a variant: attribute: value, e.g. size: M, color: Black') },
+  { path: "/graph", variant: "colour: green, size: L", read: priced(129.95, "EUR", true, "Regenjacke") },
+  { path: "/aggregate", read: priced(64.5, "EUR", true, "Kettle") },
+  { path: "/spec", read: priced(1299, "BGN", true, "Sofa") },
+  { path: "/low", read: priced(1299, "BGN", null, "Disk") },
+  { path: "/named", variant: "color: Black, size: M", read: priced(210, "EUR", true, "Jacket - Black | M") },
+  { path: "/meta", read: priced(49.9, "EUR", true, "Steel Kettle") },
+  { path: "/meta", variant: "size: M", read: unpriced("no variant with size M (the variants have no size)") },
+  { path: "/itemprop", read: priced(19.99, "EUR", false, "Lamp") },
+  { path: "/soldout", read: priced(25, "EUR", false, "Tent") },
+  { path: "/guarded", variant: "size: M, color: Black", read: priced(343.16, "EUR", true, "Padded Jacket") },
+  { path: "/breadcrumbs", read: priced(343.16, "EUR", true, "Padded Jacket") },
+  { path: "/text", read: priced(49.99, "EUR", true, "Steel kettle") },
+  { path: "/gone", read: unpriced("the page is gone (404)") },
 ];
 
-/** The cheap model reading a page's text, for either step: shop.product's answer, or llm.extract's fields. */
+/** The cheap model reading a page's text: llm.extract's fields. */
 class PageModel implements LlmClient {
   calls = 0;
   structured<S extends z.ZodObject>(request: StructuredRequest<S>) {
     this.calls++;
-    const answer =
-      "found" in request.schema.shape
-        ? { found: true, title: "Steel kettle", price: 49.99, currency: "EUR", inStock: true, note: "the current price" }
-        : { values: Object.entries({ title: "Steel kettle", price: "49.99", currency: "eur", in_stock: "yes" }).map(([name, value]) => ({ name, value })) };
+    const answer = { values: Object.entries({ title: "Steel kettle", price: "49.99", currency: "eur", in_stock: "yes" }).map(([name, value]) => ({ name, value })) };
     return Promise.resolve({ output: request.schema.parse(answer), usage: { ...emptyUsage(), calls: 1, costUsd: 0.001 } });
   }
 }
@@ -128,8 +133,8 @@ const resolve: HttpFetchOptions["resolve"] = (host) =>
 const blocked = new BlockList();
 blocked.addSubnet("10.0.0.0", 8, "ipv4");
 
-// M78-T2: before shop.product goes, the Prices App on page.data reads every shop page as it did.
-describe("Prices on page.data reads the shop pages as shop.product did", () => {
+// M78: the Prices App on page.data, on shop pages of the shapes shops use (compared with shop.product in M78-T2).
+describe("Prices reads the shop pages shops make", () => {
   let db: PrismaConnection;
   let userId: string;
   let server: Server;
@@ -159,34 +164,8 @@ describe("Prices on page.data reads the shop pages as shop.product did", () => {
     await db.close();
   });
 
-  /** shop.product's reading of each shop: what Prices kept of it (a title only with a price, as an Offer keeps it). */
-  const before = async (): Promise<Record<string, unknown>[]> => {
-    const step = new ProductStep(new PageModel(), new ModelRouter(() => Promise.resolve(null)), { blocked, resolve }, pool);
-    const context: StepContext = {
-      runId: "00000000-0000-4000-8000-000000000001",
-      userId,
-      pipelineId: "00000000-0000-4000-8000-000000000002",
-      stepId: "s",
-      stepKey: "k",
-      itemIndex: null,
-      dryRun: false,
-      recordUsage: () => undefined,
-      attention: NO_ATTENTION,
-      allowedDomains: ["shop.localhost"],
-    };
-    const input = defaultCatalog().get("shop.product")!.input;
-    const read: Record<string, unknown>[] = [];
-    for (const shop of SHOPS) {
-      const out = (await step.execute(input.parse({ url: base + shop.path, select: shop.variant ?? null, failWhenNone: false }), context)) as { items: Record<string, unknown>[] };
-      const r = out.items[0];
-      const priced = typeof r.price === "number";
-      read.push({ price: r.price, currency: priced ? r.currency : null, in_stock: priced ? r.inStock : null, title: priced ? r.title : null, problem: r.problem !== null });
-    }
-    return read;
-  };
-
-  /** The Prices App's run over the same shops, on page.data: its Offers. */
-  const after = async (model: PageModel): Promise<Record<string, unknown>[]> => {
+  /** The Prices App's run over the shops: what its Offers say. */
+  const run = async (model: PageModel): Promise<Read[]> => {
     const source = exampleYaml("apps/prices.yaml");
     const created = await db.client.app.create({ data: { userId, name: "Prices", acronym: acronymFromTitle("Prices")! } });
     const version = await db.client.appVersion.create({ data: { appId: created.appId, version: 1, definition: {}, source } });
@@ -222,18 +201,16 @@ describe("Prices on page.data reads the shop pages as shop.product did", () => {
     const offers = await readItems(db.client, appId, "offer");
     return SHOPS.map((shop, i) => {
       const o = offers.find((row) => (row.value as { product: string }).product === `P${i}`)!.value;
-      return { price: o.price ?? null, currency: o.currency ?? null, in_stock: o.in_stock ?? null, title: o.title ?? null, problem: typeof o.problem === "string" };
+      return { price: o.price ?? null, currency: o.currency ?? null, in_stock: o.in_stock ?? null, title: o.title ?? null, problem: o.problem ?? null } as Read;
     });
   };
 
-  it("the same price, currency, stock, title and problem for each shop; the model only for the page with text", async () => {
-    const was = await before();
+  it("each shop's price, currency, stock and title, or its problem; the model only for the page with text alone", async () => {
     const model = new PageModel();
-    const now = await after(model);
-    expect(now.map((row, i) => ({ shop: SHOPS[i], ...row }))).toEqual(was.map((row, i) => ({ shop: SHOPS[i], ...row })));
+    const read = await run(model);
+    expect(read.map((r, i) => ({ shop: SHOPS[i].path, variant: SHOPS[i].variant, ...r }))).toEqual(
+      SHOPS.map((shop) => ({ shop: shop.path, variant: shop.variant, ...shop.read })),
+    );
     expect(model.calls).toBe(1);
-    // What the pages gave, so the comparison isn't of two empty readings.
-    expect(was.map((r) => r.price)).toEqual([343.16, 400, 343.16, null, null, 129.95, 64.5, 1299, 210, 49.9, null, 19.99, 25, 343.16, 343.16, 49.99, null]);
-    expect(was.map((r) => r.in_stock)).toEqual([true, true, true, null, null, true, true, true, true, true, null, false, false, true, true, true, null]);
   });
 });

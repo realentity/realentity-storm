@@ -28,7 +28,7 @@ export type PageRead =
 /**
  * M78-T1: one page, first without a browser, then (when it refuses a plain request or doesn't hold what is looked
  * for) in the headless browser, whose requests go only to the allowed hosts. Only hosts on `allowed`, never private
- * addresses (PublicHttp); the plain request is in the outside requests' log. Shared by page.data and shop.product.
+ * addresses (PublicHttp); the plain request is in the outside requests' log (page.data).
  */
 export class PageReader {
   private readonly http: PublicHttp;

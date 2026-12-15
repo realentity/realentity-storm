@@ -325,7 +325,7 @@ export async function markAttached(page: Page, fileCss: string, document: string
 export class SendGuard {
   private readonly typed = new Set<string>();
   private events: string[] = [];
-  /** The first site a page was kept from (shop.product's error names it). */
+  /** The first site a page was kept from (page.data's error names it). */
   refusedHost: string | null = null;
 
   constructor(
