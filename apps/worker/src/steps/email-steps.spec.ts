@@ -260,6 +260,14 @@ describe("email steps", () => {
       "Not sent: messaging-digest-noreply@linkedin.com is a no-reply address",
     );
     expect(sent).toHaveLength(2);
+
+    // M59-T7: a list's email carries its List-Unsubscribe address; only a mailto: one.
+    const list = { to: "ana@acme.test", subject: "Weekly links", body: "This week", listUnsubscribe: "mailto:news@storm.test?subject=unsubscribe" };
+    await step.execute(input("email.send", list), context);
+    expect(sent[2]?.listUnsubscribe).toBe("mailto:news@storm.test?subject=unsubscribe");
+    expect(sent[1]?.listUnsubscribe).toBeUndefined();
+    expect(() => input("email.send", { ...list, listUnsubscribe: "https://news.example.com/stop" })).toThrow("a mailto: address");
+    expect(() => input("email.send", { ...list, listUnsubscribe: "mailto:a@x.test, mailto:b@x.test" })).toThrow("a mailto: address");
   });
 
   it("email.classify for replies: a no-reply sender or one from the user to themselves is never kept, and never asked about", async () => {

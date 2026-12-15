@@ -5,6 +5,7 @@ import { reported } from "../runner/outside-requests";
 import { type EmailMessage } from "@realentity/storm-steps";
 import { ImapFlow, type FetchMessageObject, type MessageStructureObject } from "imapflow";
 import { simpleParser, type AddressObject } from "mailparser";
+import { bounceOf } from "./bounce";
 import { createTransport } from "nodemailer";
 import {
   boundedText,
@@ -201,6 +202,8 @@ export class ImapSmtpConnector implements MailConnector {
         ...(mail.attachments?.length
           ? { attachments: mail.attachments.map((a) => ({ filename: a.filename, contentType: a.contentType, content: a.content })) }
           : {}),
+        // M59-T7: a list's email: the recipient's mail app shows its Unsubscribe button.
+        ...(mail.listUnsubscribe ? { headers: { "List-Unsubscribe": `<${mail.listUnsubscribe}>` } } : {}),
       });
       const accepted = (info.accepted as (string | { address: string })[]).map((a) => (typeof a === "string" ? a : a.address));
       return { messageId: String(info.messageId), accepted, from: login.user };
@@ -276,6 +279,7 @@ async function toEmailMessage(fetched: FetchMessageObject): Promise<EmailMessage
     date: new Date(parsed.date ?? fetched.internalDate ?? 0).toISOString(),
     text: boundedText(parsed.text ?? ""),
     attachments: fetched.bodyStructure ? attachmentsOf(fetched.bodyStructure) : [],
+    bounce: bounceOf(fetched.source ?? ""),
   };
 }
 
