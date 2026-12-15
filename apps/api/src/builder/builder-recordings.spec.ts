@@ -25,6 +25,8 @@ const NOT_YET = [
   "Meetings",
   // M59-T7b: List-Unsubscribe, bounces kept as Bounced, sent 100 an hour; recorded again from a paid run.
   "Newsletter",
+  // M78-T2: its shops' pages read with page.data, the offer chosen in data.map; recorded again from a paid run.
+  "Prices watched across shops",
   // M59-T5c: a new Tender's Apply button; recorded again from a paid run.
   "Tenders scored against my profile, forms filled for me",
   // Its recorded answer put a number in http.fetch's query (count: 1), which the compiler now refuses (M67-I1): it
