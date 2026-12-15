@@ -223,12 +223,14 @@ pipelines:
           from: { threads: "{{waiting.threads}}", open: "{{open.items}}" }
           expression: '[threads[threadId in $$.open.thread_id]]'
       - id: draft
-        type: email.draftFollowUp
+        type: email.draftReply
         forEach: "{{due.items}}"
         with:
           message: "{{item.message}}"
-          daysWaiting: "{{item.daysWaiting}}"
-          instruction: Ask kindly whether one of the times I proposed suits them, or which other time would.
+          context: "No answer for {{item.daysWaiting}} days."
+          instruction: >-
+            A follow-up to my email, which got no answer. Ask kindly whether one of the times I proposed suits them,
+            or which other time would.
       - id: send
         type: email.send
         forEach: "{{due.items}}"

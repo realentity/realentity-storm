@@ -19,7 +19,7 @@ Ready-made pipelines to copy are in [examples/](../examples/). This document exp
 | The web without a browser | Read RSS/Atom feeds, JSON APIs (with a key) and pages; log in to an API for a run; change something at an API after you approve; read product prices | `http.fetch`, `http.session`, `http.request`, `shop.product` |
 | Uptime | Check whether a web address, a port or a host answers, how fast, and when its certificate expires; on your network too | `http.check`, `net.check` |
 | LLM | Label, score, write, summarize, pull fields out of text | `llm.classify`, `llm.score`, `llm.generate`, `llm.summarize`, `llm.extract` |
-| Email | Read new mail, triage it, read its attachments' text, draft replies, find unanswered emails, draft follow-ups, send | `email.fetch`, `email.classify`, `email.attachments`, `email.draftReply`, `email.awaiting`, `email.draftFollowUp`, `email.send` |
+| Email | Read new mail, triage it, read its attachments' text, draft replies, find unanswered emails, draft follow-ups, send | `email.fetch`, `email.classify`, `email.attachments`, `email.draftReply`, `email.awaiting`, `email.send` |
 | Topics | Sort email into the subjects you keep a memory of (a project, a customer), and keep what is true about each, with your approval; read their documents where they live (GitHub, Google Drive) for drafts to quote | `topic.match`, `topic.extract`, `topic.apply`, `topic.tidy`, `git.changes`, `drive.changes`, `topic.index`, `topic.attachments` |
 | Google Calendar | Find events, create events (with invites and Meet links) | `calendar.find`, `calendar.create` |
 | Browser | Open pages (with sign-in), read lists with recipes and each item's own page, teach recipes, read and fill forms, let an agent work a page, download and upload files | `browser.open`, `browser.extract`, `browser.details`, `browser.teach`, `browser.mapForm`, `browser.fillAndSubmit`, `browser.agent`, `browser.submit`, `browser.download`, `browser.upload` |
@@ -1277,6 +1277,11 @@ the gate's "Why" lists the facts the draft used, each with its source. `topic`: 
 that aren't waiting for you, else its thread's), `none`, or a topic's acronym. What neither the memory nor the email says
 is still a placeholder. With a topic that has sources, the passages closest to the email go in too, and a passage it
 used is cited at the gate (`docs/adr/0012-database.md @ a1b2c3d`). It never decides the recipient. Edits you make at the gate teach it your style.
+
+It drafts follow-ups too: when the `instruction` asks for one, `message` is your own email that got no answer
+(`email.awaiting`'s `{{item.message}}`), and the draft is a short, polite nudge on it in the same thread, without new
+facts or pressure (see `email.awaiting`). `email.draftFollowUp`, the step that did this before, is refused with what
+to write instead.
 - In: `message`, `instruction`, `context` (what it may draw on: availability, rates, links), `signature`, `topic`.
 - Out: `subject`, `body`, `language`, `drewOn` (the facts it used; empty without a topic).
 
@@ -1327,20 +1332,17 @@ other side since: every such thread, each run. It remembers nothing (M71): the p
   `maxFollowUps` [1], `limit` [5], `account` (an email slot; default: the default account).
 - Out: `threads` (threadId, to, subject, sentAt, daysWaiting, followUps, message, references).
 
-#### `email.draftFollowUp` 🧠
-Drafts a short, polite follow-up to your own unanswered email, in its language, without new facts or pressure. It
-reads the thread's earlier messages too, and the memory of the thread's topics (`topic`, as for `email.draftReply`).
-- In: `message`, `instruction`, `daysWaiting`, `signature`, `topic`.
-- Out: `subject`, `body`, `language`, `drewOn`.
-
 ```yaml
 - id: waiting
   type: email.awaiting
   with: { afterDays: 5 }
-- id: draft
-  type: email.draftFollowUp
+- id: draft                     # the nudge: email.draftReply, its instruction asking for a follow-up
+  type: email.draftReply
   forEach: "{{waiting.threads}}"
-  with: { message: "{{item.message}}", daysWaiting: "{{item.daysWaiting}}" }
+  with:
+    message: "{{item.message}}"
+    context: "No answer for {{item.daysWaiting}} days."
+    instruction: A follow-up to my email, which got no answer. A short, friendly nudge in two or three sentences.
 - id: send
   type: email.send
   forEach: "{{waiting.threads}}"
@@ -1352,6 +1354,7 @@ reads the thread's earlier messages too, and the memory of the thread's topics (
     references: "{{item.references}}"
     account: "{{item.message.account}}"   # from the account the thread is in
 ```
+
 
 #### `topic.match` 🧠
 Which of your topics (the Topics page; docs/design.md §8.1) each email belongs to. The directions you gave come first,
@@ -1888,8 +1891,8 @@ What the steps add up to, with the pipeline that does it:
 | Track answers to your applications | `data.read` (the open ones) → `email.fetch` → `email.classify` → `llm.extract` (which Job, what it says) → `data.map` → `data.save` (its stage) → `notify.telegram` | [application_replies](../examples/apps/job-search.yaml) |
 | Keep what is true about your topics (a project, a customer) from your email, with your approval, for your drafts to use | `email.fetch` (INBOX, and Sent: what you wrote) → `email.classify` → `topic.match` → `topic.attachments`; `git.changes`, `drive.changes` → `topic.index`; → `topic.extract` → `gate.review` → `topic.apply` (drafts: `email.draftReply` with `topic: auto`) | [topic-upkeep.yaml](../examples/system/topics/topic-upkeep.yaml) |
 | Each week, merge your topics' overlapping facts and retire stale ones, with your approval | `topic.tidy` → `gate.review` → `topic.apply` | [topic-tidy.yaml](../examples/system/topics/topic-tidy.yaml) |
-| Your emails nobody answered, listed; every Monday a nudge for each, approved as one batch (the ones you untick snoozed for two weeks); Snooze or Drop a row, at most two nudges a thread | `schedule` → `email.awaiting` → `data.read` → `data.map` → `data.save` → `email.draftFollowUp` → `email.send` (one batch at the gate) → `data.save { stage }`; `entity.changed { stage: snoozed }` → `flow.later`; `{ on: flow.later }` → `data.read` → `data.save { stage }` | the Follow-ups App ([follow_ups](../examples/apps/follow-ups.yaml)) with [follow_ups](../examples/apps/follow-ups.yaml), [snooze.yaml](../examples/apps/follow-ups.yaml), [wake.yaml](../examples/apps/follow-ups.yaml) |
-| Emails asking to meet answered with three times your calendar has free; the time they choose booked as an event with them invited (a Meet link); one nudge when they don't answer in 3 days; each reply, event and nudge approved first | `schedule` → `email.fetch` → `data.read` → `data.map` → `email.classify` → `calendar.find` → `email.draftReply` → `email.send` → `data.save`; their answer → `llm.extract` → `calendar.create` (attendees from the email) → `data.save { stage }`, `notify.telegram` without a time; `schedule` → `email.awaiting` → `data.read` → `data.map` → `email.draftFollowUp` → `email.send` | the Meetings App ([meetings.yaml](../examples/apps/meetings.yaml)) with [meetings.yaml](../examples/apps/meetings.yaml), [meeting_nudge](../examples/apps/meetings.yaml) |
+| Your emails nobody answered, listed; every Monday a nudge for each, approved as one batch (the ones you untick snoozed for two weeks); Snooze or Drop a row, at most two nudges a thread | `schedule` → `email.awaiting` → `data.read` → `data.map` → `data.save` → `email.draftReply` (a nudge) → `email.send` (one batch at the gate) → `data.save { stage }`; `entity.changed { stage: snoozed }` → `flow.later`; `{ on: flow.later }` → `data.read` → `data.save { stage }` | the Follow-ups App ([follow_ups](../examples/apps/follow-ups.yaml)) with [follow_ups](../examples/apps/follow-ups.yaml), [snooze.yaml](../examples/apps/follow-ups.yaml), [wake.yaml](../examples/apps/follow-ups.yaml) |
+| Emails asking to meet answered with three times your calendar has free; the time they choose booked as an event with them invited (a Meet link); one nudge when they don't answer in 3 days; each reply, event and nudge approved first | `schedule` → `email.fetch` → `data.read` → `data.map` → `email.classify` → `calendar.find` → `email.draftReply` → `email.send` → `data.save`; their answer → `llm.extract` → `calendar.create` (attendees from the email) → `data.save { stage }`, `notify.telegram` without a time; `schedule` → `email.awaiting` → `data.read` → `data.map` → `email.draftReply` (a nudge) → `email.send` | the Meetings App ([meetings.yaml](../examples/apps/meetings.yaml)) with [meetings.yaml](../examples/apps/meetings.yaml), [meeting_nudge](../examples/apps/meetings.yaml) |
 | A request for quotes sent to the suppliers you pick (one batch); their answers read into quotes (price, delivery, terms), side by side on the request's page; the one you accept told and the others thanked, each email approved first and only to your suppliers' addresses | `entity.action` → `data.read` (a `mine` type: the addresses) → `data.map` → `email.send` (one batch) → `data.save`; `schedule` → `email.fetch` → `data.read` → `data.map` (an answer by its thread) → `llm.extract` → `data.save { stage }` → `notify.telegram`; `entity.action` → `data.read` → `email.send` (accept), `email.send` (the others) → `data.save { stage }` | the Quotes App ([quotes.yaml](../examples/apps/quotes.yaml)) with [quote_ask](../examples/apps/quotes.yaml), [quote_read](../examples/apps/quotes.yaml), [quote_accept](../examples/apps/quotes.yaml) |
 | People applying by email, their CVs kept and each scored against your open roles; every working day you pick who to invite; the invitations and a kind no to the others approved as two batches; one candidate invited later from its button; candidates by stage | `schedule` → `email.fetch` → `data.read` (your roles) → `email.classify` → `file.keep` → `data.save` (the CV attached) → `file.read` → `llm.extract` (the role) → `llm.score` (against the role, one applicant at a time) → `data.save` → `gate.review` → `llm.generate` → `email.send` (invitations), `email.send` (the others) → `data.save { stage }`; a new candidate's Invite button: `entity.action` → `data.map` → `llm.generate` → `email.send` (to the candidate's address: a target from data, ticked the first time) → `data.save { stage }` | the Hiring App ([hiring.yaml](../examples/apps/hiring.yaml)) with [applications.yaml](../examples/apps/hiring.yaml), [invite_candidate](../examples/apps/hiring.yaml) |
 | Open tenders and grant calls from a portal (a recipe) and a feed, the new ones scored against your profile; you pick the ones to apply to, each form found and filled from your profile and your company document, and you press the final button; one tender applied to later from its button | `schedule` → `browser.extract` (a recipe), `http.fetch` (a feed) → `data.map` → `data.dedupe` → `data.read` (your profile) → `llm.extract` → `llm.score` (against your profile) → `data.save` → `data.filter` → `gate.review` → `browser.mapForm` (`about` the call, `document`) → `browser.fillAndSubmit { stopBeforeSubmit }` → `data.save { stage }`; a new tender's Apply button: `entity.action` → `data.read` (your profile) → `browser.mapForm` → `browser.fillAndSubmit { stopBeforeSubmit }` → `data.save { stage }` | the Tenders App ([tenders.yaml](../examples/apps/tenders.yaml)) with [tenders.yaml](../examples/apps/tenders.yaml), [apply_tender](../examples/apps/tenders.yaml) and a portal's recipe ([example-tenders.yaml](../recipes/example-tenders.yaml)) |

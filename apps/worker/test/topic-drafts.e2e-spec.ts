@@ -15,7 +15,6 @@ import { z } from "zod";
 import { PipelineRunner } from "../src/runner/pipeline-runner";
 import { ExecutorRegistry, NO_ATTENTION, type StepContext } from "../src/runner/step-executor";
 import { DraftReplyStep } from "../src/steps/email-steps";
-import { DraftFollowUpStep } from "../src/steps/follow-up-steps";
 import { PASSAGES, topicMemory } from "../src/steps/topic-context";
 import { catalog as testCatalog, Counting, createVersion } from "./support/test-steps";
 
@@ -296,8 +295,8 @@ describe("drafting with a topic", () => {
     await link(theirs);
     const mine = email({ from: "me@storm.test", fromName: null, threadId: theirs.threadId, subject: "Re: When do we launch?" });
     const llm = new DraftLlm(["F1"]);
-    const draft = (await new DraftFollowUpStep(llm, router, undefined, undefined, db.client).execute(
-      { message: mine, instruction: "A short nudge." },
+    const draft = (await new DraftReplyStep(llm, router, undefined, undefined, db.client).execute(
+      { message: mine, instruction: "A follow-up to my email: a short nudge." },
       context(),
     )) as { drewOn: string[] };
     expect(llm.requests[0]?.cachedPrompt).toContain("Launch date: March");

@@ -97,12 +97,12 @@ pipelines:
         type: data.save
         with: { items: "{{rows.items}}", type: follow_up }
       - id: draft
-        type: email.draftFollowUp
+        type: email.draftReply
         forEach: "{{due.items}}"
         with:
           message: "{{item.message}}"
-          daysWaiting: "{{item.daysWaiting}}"
-          instruction: A short, friendly nudge in two or three sentences.
+          context: "No answer for {{item.daysWaiting}} days."
+          instruction: A follow-up to my email, which got no answer. A short, friendly nudge in two or three sentences.
       - id: send                 # one batch at the gate: untick the ones you don't want, then Approve
         type: email.send
         forEach: "{{due.items}}"

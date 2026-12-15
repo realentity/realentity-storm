@@ -51,7 +51,7 @@ passed, a status a later fact overtook), each with why. You pick at its gate wha
 a retired fact stays in the history, and what you leave out isn't proposed again. Topics whose facts all fit aren't
 read.
 
-Your existing drafting pipelines use topics too. `email.draftReply` and `email.draftFollowUp` take `topic: auto` by
+Your existing drafting pipelines use topics too. `email.draftReply`, for replies and follow-ups, takes `topic: auto` by
 default, so any email already linked to a topic gets the topic's knowledge.
 
 ## Which email belongs to a topic

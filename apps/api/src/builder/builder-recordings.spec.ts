@@ -14,11 +14,15 @@ const NOT_YET = [
   // Scores leads with llm.score, and a Lead's client is a ref to the Client where the example keeps its name as text:
   // three runs alike, both Storm capabilities the example doesn't use (for the example Apps' review).
   "Clients",
+  // Its nudge is email.draftReply with a follow-up instruction (email.draftFollowUp retired); recorded again from a paid run.
+  "Follow-ups",
   // M59-T5c: a new Candidate's Invite button, its address a target from data; recorded again from a paid run.
   "Hiring",
   // No longer cut off (64,000 tokens, streamed); one request's URL taken from its item where the example's map
   // builds it: the same design, which the eval doesn't see through yet.
   "Lockbox",
+  // Its nudge is email.draftReply with a follow-up instruction (email.draftFollowUp retired); recorded again from a paid run.
+  "Meetings",
   // M59-T7b: List-Unsubscribe, bounces kept as Bounced, sent 100 an hour; recorded again from a paid run.
   "Newsletter",
   // M59-T5c: a new Tender's Apply button; recorded again from a paid run.

@@ -74,7 +74,7 @@ describe("examples/apps/follow-ups.yaml", () => {
     appId = app.appId;
     threads = [thread(1, "ana@client.example"), thread(2, "bo@client.example"), thread(3, "cy@client.example")];
     awaiting = new Counting("email.awaiting", () => ({ threads }));
-    draft = new Counting("email.draftFollowUp", (input) => ({
+    draft = new Counting("email.draftReply", (input) => ({
       subject: `Re: ${(input.message as { subject: string }).subject}`,
       body: "Did you have a chance to look at it?",
       language: "en",
@@ -132,6 +132,12 @@ describe("examples/apps/follow-ups.yaml", () => {
   it("lists the unanswered emails, a nudge each in one batch; the approved ones sent in their thread, the unticked one snoozed", async () => {
     const runId = await weekly();
     expect(awaiting.calls[0]).toMatchObject({ maxFollowUps: 2 });
+    // The nudge is email.draftReply on my own email, its instruction asking for a follow-up.
+    expect(draft.calls[0]).toMatchObject({
+      message: { messageId: "<sent-1@mail.example>", from: "me@mail.example" },
+      context: "No answer for 11 days.",
+      instruction: expect.stringContaining("A follow-up to my email") as string,
+    });
     expect(await rows()).toEqual({ "<thread-1@mail.example>": "waiting", "<thread-2@mail.example>": "waiting", "<thread-3@mail.example>": "waiting" });
     expect(send.calls).toEqual([]);
 

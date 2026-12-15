@@ -33,7 +33,7 @@ import {
 } from "@realentity/storm-shared";
 import { parse as parseYaml } from "yaml";
 import { type z } from "zod";
-import { defaultCatalog, type StepCatalog, type StepDefinition } from "./catalog";
+import { defaultCatalog, RETIRED_STEP_TYPES, type StepCatalog, type StepDefinition } from "./catalog";
 import { triggerDataSchema, triggerTargetIssue } from "./triggers";
 import { entityTypeInfo, entityTypeOf, mappedTypeInfo } from "./entity-types";
 import { describeSchema, formatType, isAssignable, isOptional, navigate, UNKNOWN, type TypeInfo } from "./type-info";
@@ -126,7 +126,8 @@ export class PipelineCompiler {
 
       const stepDefinition = this.catalog.get(step.type);
       if (!stepDefinition) {
-        errors.push({ path: `${path}.type`, message: `unknown step type "${step.type}"` });
+        const instead = Object.hasOwn(RETIRED_STEP_TYPES, step.type) ? RETIRED_STEP_TYPES[step.type] : undefined;
+        errors.push({ path: `${path}.type`, message: instead ? `no longer a step type: ${instead}` : `unknown step type "${step.type}"` });
         return;
       }
 

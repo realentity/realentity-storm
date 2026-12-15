@@ -12,7 +12,7 @@ import { type StepLearning } from "../learning/learning";
 import { emailBlock } from "./email-block";
 import { readThread, THREAD_RULE } from "./email-thread";
 import { EmailAttachmentsStep } from "./attachment-steps";
-import { DraftFollowUpStep, EmailAwaitingStep } from "./follow-up-steps";
+import { EmailAwaitingStep } from "./follow-up-steps";
 import { DATA_ONLY, EXAMPLES_RULE, LlmStep } from "./llm-steps";
 import { drewOn, MEMORY_RULE, topicMemory, UsedFacts } from "./topic-context";
 
@@ -127,7 +127,8 @@ export class EmailClassifyStep extends LlmStep {
 /**
  * email.draftReply: a reply to one email (Sonnet by default), with the thread's earlier messages read from the mailbox
  * (M41-T1). Only a body: the subject is the original's with "Re:", and the recipient is never the LLM's to choose (it
- * comes from the fetched email at email.send).
+ * comes from the fetched email at email.send). A follow-up too, a nudge on the user's own email that got
+ * no answer (email.awaiting's), which its instruction asks for: email.draftFollowUp was this step with another one.
  */
 export class DraftReplyStep extends LlmStep {
   readonly type = "email.draftReply";
@@ -162,15 +163,19 @@ export class DraftReplyStep extends LlmStep {
       recordUsage: (usage) => context.recordUsage(usage),
     });
     const system = [
-      "You draft email replies for the user, to be reviewed and sent by them. Rules:",
-      "- Reply in the language the email is written in.",
-      "- Reply to <email>, the latest message. Use only facts from it, its thread, <memory>, the instruction and the user's background. Never invent dates, prices, rates, " +
+      "You draft emails for the user in a thread, to be reviewed and sent by them: a reply to <email>, the latest " +
+        "message, or, when the instruction asks for a follow-up, a nudge on <email>, the user's own email that got no " +
+        "answer, in the same thread to its recipient. Rules:",
+      "- Write in the language <email> is written in.",
+      "- Use only facts from <email>, its thread, <memory>, the instruction and the user's background. Never invent dates, prices, rates, " +
         "availability, names, links or commitments; where one is needed and unknown, write a placeholder like [date] " +
         "for the user to fill in.",
       "- Never accept, confirm or propose a date, time, rate or term on the user's behalf (not even one the sender " +
         "offered): leave it to the user with a placeholder like [my available times] or [my rate].",
       "- Don't state anything about the user (their experience, skills, situation, what they have read or done) beyond " +
         "their background, and don't promise follow-ups with a deadline.",
+      "- A follow-up is short: a greeting, two or three sentences, a sign-off. It refers to <email> without repeating " +
+        'it, politely and without pressure: no guilt, no deadline, no "just checking in" filler twice.',
       "- Plain text, no subject line, no quoted original. Start with the greeting.",
       signature ? "- End with the user's signature exactly as given." : "- End with a short sign-off, without a name.",
       `- ${THREAD_RULE}`,
@@ -185,7 +190,7 @@ export class DraftReplyStep extends LlmStep {
     ].join("\n");
     const schema = z.object({
       body: z.string().min(1),
-      language: z.string().min(2).max(16).describe("ISO 639-1 code of the reply's language, e.g. en, bg"),
+      language: z.string().min(2).max(16).describe("ISO 639-1 code of the draft's language, e.g. en, bg"),
       ...(memory.block ? { used: UsedFacts } : {}),
     });
     const email = emailBlock(message);
@@ -289,7 +294,6 @@ export function emailSteps(deps: EmailStepDependencies): StepExecutor[] {
     new EmailClassifyStep(deps.llm, deps.router, deps.learning),
     new DraftReplyStep(deps.llm, deps.router, deps.learning, deps.mail, deps.prisma, deps.embeddings),
     new EmailAwaitingStep(deps.mail),
-    new DraftFollowUpStep(deps.llm, deps.router, deps.learning, deps.mail, deps.prisma, deps.embeddings),
     new EmailAttachmentsStep(deps.mail),
     new EmailSendStep(deps.mail, deps.appFiles ? { prisma: deps.prisma, store: deps.appFiles } : undefined),
   ];

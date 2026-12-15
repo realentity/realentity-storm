@@ -14,7 +14,7 @@ describe("namedTopics", () => {
           { type: "git.changes", with: { topics: ["code"] } },
           { type: "drive.changes", with: { topics: ["docs"] } },
           { type: "email.draftReply", with: { topic: "acme" } },
-          { type: "email.draftFollowUp", with: { topic: "billing" } },
+          { type: "email.draftReply", with: { topic: "billing" } },
         ),
       }),
     ).toEqual([
@@ -34,7 +34,7 @@ describe("namedTopics", () => {
       namedTopics({
         steps: steps(
           { type: "email.draftReply", with: { topic: "auto" } },
-          { type: "email.draftFollowUp", with: { topic: "none" } },
+          { type: "email.draftReply", with: { topic: "none" } },
           { type: "email.draftReply", with: {} },
           { type: "topic.match", with: {} },
           { type: "topic.apply", with: { topics: ["acme"], topic: "acme" } },

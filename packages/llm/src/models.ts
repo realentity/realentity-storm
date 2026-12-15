@@ -37,7 +37,6 @@ const GROUP_OF_TASK: Record<string, keyof typeof GROUPS> = {
   // Which of a topic's facts say one thing together, and which no longer hold (M44-T8).
   "topic.tidy": "writing",
   "email.draftReply": "writing",
-  "email.draftFollowUp": "writing",
   reflection: "reflection",
   builder: "builder",
   // Selectors from a page outline: Sonnet does it at half Opus's price (M13 follow-up; Settings can choose Opus).

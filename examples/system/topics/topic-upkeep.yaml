@@ -4,7 +4,7 @@
 # topic's GitHub repositories and Google Drive folders are checked for changed files (one call each when nothing changed), which are indexed for your
 # drafts to quote, like the attachments (PDFs, text files) of your topics' emails. What the emails and changed files state that is worth remembering is proposed, and you pick at the
 # gate what goes into memory. Nothing is written without you, and every change can be undone on the Topics page. Your
-# drafts (email.draftReply, email.draftFollowUp: topic auto) then use what the memory says is true now, and the passages
+# drafts (email.draftReply, replies and follow-ups: topic auto) then use what the memory says is true now, and the passages
 # closest to the email. The Topics page sets it up for you (Keep topics up to date).
 title: Topic upkeep
 app: topics

@@ -64,8 +64,9 @@ describe("every recorded answer installs and runs as a dry run", () => {
   afterAll(() => runs.stop());
 
   it("has the recordings, and every known failure is a recording's", () => {
-    // M59-T5c: Hiring's and Tenders' to be recorded again (builder-recordings.spec.ts, NOT_YET); M59-T8b: Announcements'; M59-T7b: Newsletter's.
-    expect(recordings.length).toBeGreaterThanOrEqual(34);
+    // M59-T5c: Hiring's and Tenders' to be recorded again (builder-recordings.spec.ts, NOT_YET); M59-T8b: Announcements'; M59-T7b: Newsletter's;
+    // Follow-ups' and Meetings', their nudge now email.draftReply.
+    expect(recordings.length).toBeGreaterThanOrEqual(32);
     expect(Object.keys(KNOWN).filter((name) => !recordings.some((r) => r.name === name))).toEqual([]);
   });
 

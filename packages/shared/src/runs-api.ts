@@ -394,7 +394,6 @@ export interface KillSwitchView {
 export const LLM_TASKS = [
   "email.classify",
   "email.draftReply",
-  "email.draftFollowUp",
   "llm.classify",
   "llm.score",
   "llm.generate",
