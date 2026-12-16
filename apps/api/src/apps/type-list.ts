@@ -1,7 +1,6 @@
 import { type DataItem } from "@realentity/storm-db";
 import {
   actionApplies,
-  caselessFields,
   isTextList,
   entityItem,
   entityValueAt,
@@ -15,6 +14,7 @@ import {
   filterMatches,
   filterValues,
   sourceItems,
+  throughRef,
   LIST_FILTER_KINDS,
   controlOf,
   filterMatch,
@@ -26,6 +26,7 @@ import {
   type AppPageHeader,
   type AppUseChoiceView,
   type DataType,
+  type EntityField,
   type EntityGroup,
   type PageSource,
   type ResolvedListPage,
@@ -85,6 +86,7 @@ export function sourceViews(
 /**
  * A type's rows as its list page shows them: the tab's, filtered, searched, sorted, in groups with totals, then paged;
  * M65: with what its sources return (`rowsOf`: a source's rows; `sourceOf`: its type, none for a use not chosen).
+ * M68-T3: the rows hold what they read through a ref (`through`); `uses`: the chosen types of the uses it reaches.
  */
 export function listOf(
   definition: AppDefinition,
@@ -93,9 +95,15 @@ export function listOf(
   query: AppListQueryParsed,
   rowsOf: (from: string) => ViewRow[],
   sourceOf: (from: string) => SourceOf | undefined,
+  uses: Record<string, DataType> = {},
 ): Omit<AppListView, keyof AppPageHeader | "chart"> {
-  const resolved = listPageOf(definition, type);
+  const resolved = listPageOf(definition, type, uses);
   const dataType = definition.types[type];
+  // M68-T3: a field of the type, or the one a path reaches through a ref.
+  const fieldAt = (path: string): EntityField | undefined => {
+    const through = throughRef(definition, dataType, path, uses);
+    return through ? through.target?.fields[through.field] : dataType?.fields[path];
+  };
   // Days in the instance's time zone (TZ).
   const zone = defaultTimeZone();
   const counts = { current: rows.filter((r) => !r.removedAt).length, removed: rows.filter((r) => r.removedAt).length };
@@ -137,16 +145,16 @@ export function listOf(
   let shown = matching;
   if (page.group) {
     const { by, period } = page.group;
-    const byField = dataType?.fields[by.field];
+    const byField = fieldAt(by.field);
     if (byField && isTextList(byField)) {
       // M65-T8: a list field's groups: a row under each of its values (a task under each tag), one without under "No …".
-      const spelling = listSpellings(dataType, by.field, matching);
+      const spelling = listSpellings(byField, by.field, matching);
       const valuesOf = (row: ViewRow): (string | null)[] => {
         const values = [...new Set(listTexts(fieldOf(row, by.field)).map((v) => spelling(v)))];
         return values.length > 0 ? values : [null];
       };
       const placed = matching.flatMap((row) => valuesOf(row).map((group) => ({ ...row, group })));
-      const order = groupOrder(definition, page, placed.map((r) => r.group));
+      const order = groupOrder(byField, page, placed.map((r) => r.group));
       groups = order.map((value) => ({
         ...groupOf(
           page,
@@ -159,7 +167,7 @@ export function listOf(
       shown = placed;
     } else {
       const valueOf = (row: ViewRow) => groupValue(fieldOf(row, by.field), period);
-      const order = groupOrder(definition, page, matching.map(valueOf));
+      const order = groupOrder(byField, page, matching.map(valueOf));
       groups = order.map((value) =>
         groupOf(
           page,
@@ -187,9 +195,9 @@ function listTexts(value: unknown): string[] {
   return (Array.isArray(value) ? value : [value]).map(text).filter((v): v is string => v !== null && v !== "");
 }
 
-/** M65-T8: a list of text matched without case groups its spellings as one: the first one seen names it. */
-function listSpellings(type: DataType | undefined, field: string, rows: ViewRow[]): (value: string) => string {
-  if (!type || !caselessFields(type).has(field)) return (value) => value;
+/** M65-T8: a list of text matched without case (as caselessFields) groups its spellings as one: the first one seen names it. */
+function listSpellings(list: EntityField, field: string, rows: ViewRow[]): (value: string) => string {
+  if (list.caseSensitive === true) return (value) => value;
   const first = new Map<string, string>();
   for (const row of rows) for (const value of listTexts(fieldOf(row, field))) if (!first.has(value.toLowerCase())) first.set(value.toLowerCase(), value);
   return (value) => first.get(value.toLowerCase()) ?? value;
@@ -214,9 +222,8 @@ export function rowOf(entity: DataItem, type: DataType): ViewRow {
  * Groups in order: an enum's values as written, yes before no, months and years newest first, anything else
  * alphabetically; entities without a value last.
  */
-function groupOrder(app: AppDefinition, page: ResolvedListPage, values: (string | null)[]): (string | null)[] {
+function groupOrder(field: EntityField | undefined, page: ResolvedListPage, values: (string | null)[]): (string | null)[] {
   const distinct = [...new Set(values)];
-  const field = app.types[page.type]?.fields[page.group!.by.field];
   const rank = (value: string): number => {
     if (field?.type === "enum") return field.values?.indexOf(value) ?? 0;
     if (field?.type === "yesno") return value === "Yes" ? 0 : 1;

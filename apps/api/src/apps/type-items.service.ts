@@ -6,10 +6,13 @@ import {
   isRefField,
   listPageOf,
   readAppSource,
+  throughPaths,
+  throughRef,
   type AppDefinition,
   type AppListQueryParsed,
   type AppListView,
   type AppPageHeader,
+  type DataType,
   type PageFilter,
   type PageSource,
   type ViewChart,
@@ -48,13 +51,60 @@ export class TypeItemsService {
 
   async list(userId: string, appId: string, type: string, query: AppListQueryParsed): Promise<AppListView> {
     const { header, definition } = await this.header(userId, appId, type);
-    const rows = await this.withTitles(userId, appId, definition, type, await this.rows(userId, appId, definition, type));
+    const titled = await this.withTitles(userId, appId, definition, type, await this.rows(userId, appId, definition, type));
+    const { rows, uses } = await this.withThrough(userId, appId, definition, type, titled);
     const { read, sourced } = await this.sourcesRead(userId, appId, definition, Object.values(listPageOf(definition, type).sources), new Map([[type, rows]]));
-    const listed = listOf(definition, type, rows, query, (from) => read.get(from) ?? [], (from) => sourced.get(from));
+    const listed = listOf(definition, type, rows, query, (from) => read.get(from) ?? [], (from) => sourced.get(from), uses);
     const chart = listed.page.chart ? await this.chart(userId, listed.page.chart.history, rows, listed.page.title) : null;
     // M55: a ref filter's values are the entities of its type.
     const filters = await this.withRefValues(userId, appId, definition, listed.page.filters);
     return { ...header, ...listed, page: { ...listed.page, filters }, chart };
+  }
+
+  /**
+   * M68-T3: the rows with what their list reads through a ref: the field of the data item each one points at (a use's:
+   * the chosen App's, its declared fields only; nothing until one is chosen). `uses`: the chosen types of the uses it
+   * reaches, by which their columns are formatted.
+   */
+  async withThrough(
+    userId: string,
+    appId: string,
+    definition: AppDefinition,
+    type: string,
+    rows: ViewRow[],
+  ): Promise<{ rows: ViewRow[]; uses: Record<string, DataType> }> {
+    const reached = throughPaths(definition, type, listPageOf(definition, type)).map((path) => throughRef(definition, definition.types[type], path)!);
+    if (reached.length === 0) return { rows, uses: {} };
+    const declared = definition.uses ?? {};
+    const used = reached.some((r) => Object.hasOwn(declared, r.to)) ? await this.uses.chosen(userId, appId, definition) : new Map<string, ChosenUse>();
+    const uses: Record<string, DataType> = {};
+    const byKey = new Map<string, Map<string, ViewRow>>();
+    for (const to of new Set(reached.map((r) => r.to))) {
+      let theirs: ViewRow[] = [];
+      const use = used.get(to);
+      if (use) {
+        uses[to] = use.type;
+        theirs = await this.useRows(userId, use);
+      } else if (Object.hasOwn(definition.types, to)) theirs = (await this.rows(userId, appId, definition, to)).filter((r) => !r.removedAt);
+      byKey.set(to, new Map(theirs.map((r) => [r.key, r])));
+    }
+    // Once a use's type is known, a money column's currency is one more path.
+    const paths = throughPaths(definition, type, listPageOf(definition, type, uses));
+    return {
+      uses,
+      rows: rows.map((row) => {
+        const through: Record<string, unknown> = {};
+        for (const path of paths) {
+          const { ref, to, field } = throughRef(definition, definition.types[type], path)!;
+          const key = text(fieldOf(row, ref));
+          // One that points at nothing (any more) shows nothing.
+          const theirs = key === null ? undefined : byKey.get(to)?.get(key);
+          const value = theirs ? fieldOf(theirs, field) : undefined;
+          if (value !== undefined) through[path] = value;
+        }
+        return Object.keys(through).length > 0 ? { ...row, through } : row;
+      }),
+    };
   }
 
   /** M65: the rows of the other types sources read; M66: of a use, the chosen App's (none until chosen). */
