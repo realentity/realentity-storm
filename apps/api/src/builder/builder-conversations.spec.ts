@@ -115,6 +115,30 @@ describe("the builder's conversation cases (M67-T2)", () => {
     );
   });
 
+  // M68-T5: a list that reaches through a ref
+  it("a list through a ref: the column of what a paper points at shown, the list page the only change", () => {
+    const c = named("merchant's email");
+    const papers = readAppPackage(exampleFiles().papers).documents[0].source;
+    const columns = "columns: [ document, title, kind, merchant, amount, date, { field: warranty_until, due: { days: 30 } }, { field: ends_on, due: { days: 60 } } ]";
+    const withColumns = (to: string) => {
+      expect(papers).toContain(columns);
+      return readAppSource(papers.replace(columns, to));
+    };
+    const shown = withColumns("columns: [document, title, kind, merchant, seller.email, amount, date, { field: warranty_until, due: { days: 30 } }]");
+    expect(judge(c, outcome({ app: { app: shown, pipelines: [] } }))).toEqual([]);
+    // Another column instead (the ref itself, which shows the merchant's name): not what was asked.
+    const named_ = withColumns("columns: [document, title, kind, merchant, seller, amount, date, { field: warranty_until, due: { days: 30 } }]");
+    expect(judge(c, outcome({ app: { app: named_, pipelines: [] } }))).toEqual([
+      "the list of paper doesn't show seller.email (it shows document, title, kind, merchant, seller, amount, date, warranty_until)",
+    ]);
+    expect(judge(c, outcome({}))).toEqual(["no proposal", "the list of paper doesn't show seller.email (it shows nothing)"]);
+    // Another App proposed, with no papers at all.
+    expect(judge(c, outcome({ app: { app: tasksApp(), pipelines: [] } }))).toEqual([
+      expect.stringMatching(/^proposed another App/),
+      "the list of paper doesn't show seller.email (it shows nothing)",
+    ]);
+  });
+
   it("a new idea: asked or said back first, a brief before the App", () => {
     const c = named("vague words");
     const problems = judge(c, outcome({ order: { proposedFirst: true, briefBefore: false } }));
