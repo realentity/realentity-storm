@@ -25,6 +25,7 @@ import { Body, Controller, Delete, Get, HttpCode, Param, ParseIntPipe, ParseUUID
 import { CurrentUser, type AuthenticatedUser } from "../auth/public.decorator";
 import { ZodBodyPipe } from "../common/zod-body.pipe";
 import { AppPagesService } from "./app-pages.service";
+import { TypeItemsService } from "./type-items.service";
 import { EntityActionsService } from "./entity-actions.service";
 
 /** An App's pages (M31): the menu, a type's list, an entity's page. Registered before AppsController: /apps/menu. */
@@ -32,6 +33,7 @@ import { EntityActionsService } from "./entity-actions.service";
 export class AppPagesController {
   constructor(
     private readonly pages: AppPagesService,
+    private readonly items: TypeItemsService,
     private readonly actions: EntityActionsService,
   ) {}
 
@@ -79,7 +81,7 @@ export class AppPagesController {
     @Param("type") type: string,
     @Query(new ZodBodyPipe(AppListQuerySchema)) query: AppListQueryParsed,
   ): Promise<AppListView> {
-    return this.pages.list(user.userId, appId, type, query);
+    return this.items.list(user.userId, appId, type, query);
   }
 
   /** M76-T3: a select's choices on a form (`match`: the form's value of the field it matches). */
