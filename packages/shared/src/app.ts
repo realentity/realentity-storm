@@ -712,7 +712,8 @@ export const ListPageSchema = z
       )
       .min(1)
       .max(8)
-      .optional(),
+      .optional()
+      .describe("fields, or one step through a ref, a field of what it points at: merchant.email (also sort and group.by)"),
     // M65: lists and dates
     filters: z
       .array(PageFilterEntry)
@@ -1015,6 +1016,30 @@ export function narrowedType(type: DataType, use: Pick<AppUse, "fields">): DataT
   };
 }
 
+/**
+ * M68-T3: a list's path through a ref field, one step: "merchant.email" is the email of the data item `merchant` points
+ * at. `target`: what it points at, the App's own type, else the use's chosen type when `uses` gives it (the api's: a
+ * use's fields are known once an App is chosen for it); null when neither is known. Null: not a path through a ref.
+ */
+export function throughRef(
+  app: { types: Record<string, DataType> },
+  type: DataType | undefined,
+  path: string,
+  uses: Record<string, DataType> = {},
+): { ref: string; to: string; field: string; target: DataType | null } | null {
+  const dot = path.indexOf(".");
+  if (dot < 0 || !type) return null;
+  const ref = path.slice(0, dot);
+  const field = Object.hasOwn(type.fields, ref) ? type.fields[ref] : undefined;
+  if (field?.type !== "ref" || !field.to) return null;
+  const to = field.to;
+  const target = Object.hasOwn(app.types, to) ? app.types[to] : Object.hasOwn(uses, to) ? uses[to] : null;
+  return { ref, to, field: path.slice(dot + 1), target };
+}
+
+/** M68-T3: what a list can't show through a ref: what is sealed or kept as a file stays on its own page, a ref of a ref is one step too far. */
+const NOT_THROUGH_KINDS: readonly FieldKind[] = ["credential", "file", "image", "ref"];
+
 /** M66: only a use's declared fields of an entity, at their paths. */
 export function declaredOnly(item: Record<string, unknown>, fields: readonly string[]): Record<string, unknown> {
   const out: Record<string, unknown> = {};
@@ -1149,6 +1174,33 @@ function checkPages(
       field(name, path);
       if (type.fields[name]?.encrypted) issue(path, `${typeName}.${name} is encrypted: it can't be ${where}`);
     };
+    // M68-T3: a list's column, sort and groups may reach one step through a ref: to a field of the type it points at,
+    // or a declared one of a use (its kind is the chosen App's, known only once one is chosen).
+    const listed = (name: string, path: (string | number)[], where: string, kinds?: readonly FieldKind[], what?: string) => {
+      const many = type.fields[name.split(".")[0]];
+      if (name.includes(".") && many?.type === "list" && many.of === "ref")
+        return issue(path, `${typeName}.${name.split(".")[0]} is a list of refs: a list reaches through a single ref`);
+      const through = throughRef(app, type, name);
+      if (!through) {
+        field(name, path, kinds, what);
+        if (type.fields[name]?.encrypted) issue(path, `${typeName}.${name} is encrypted: it can't be ${where}`);
+        return;
+      }
+      const { to, field: theirs, target } = through;
+      if (theirs.includes(".")) return issue(path, `"${name}" goes through more than one ref: a list reaches through one`);
+      const use = app.uses && Object.hasOwn(app.uses, to) ? app.uses[to] : undefined;
+      if (use) {
+        if (!use.fields.includes(theirs)) issue(path, `${to} is a use: "${theirs}" isn't one of its fields (${use.fields.join(", ")})`);
+        return;
+      }
+      // A ref to no type is said on the ref.
+      if (!target) return;
+      const f = Object.hasOwn(target.fields, theirs) ? target.fields[theirs] : undefined;
+      if (!f) issue(path, `${to} has no field "${theirs}"`);
+      else if (f.encrypted) issue(path, `${to}.${theirs} is encrypted: it can't be ${where}`);
+      else if (NOT_THROUGH_KINDS.includes(f.type)) issue(path, `${to}.${theirs} is a ${f.type}: it can't be shown through a ref`);
+      else if (kinds && !kinds.includes(f.type)) issue(path, `${what}: "${name}" is ${f.type}`);
+    };
     const key = `${kind}:${typeName}`;
     if (seen.has(key)) issue(at, `${typeName} already has a ${kind} page`);
     seen.add(key);
@@ -1180,10 +1232,9 @@ function checkPages(
       if (page.sources !== undefined) issue([...at, "sources"], `no longer a page's: ${RETIRED_KEYS.sources}`);
       if (page.controls !== undefined) issue([...at, "controls"], `no longer a page's: ${RETIRED_KEYS.controls}`);
       page.columns?.forEach((c, j) => {
-        if (typeof c === "string") return shown(c, [...at, "columns", j], "a column");
+        if (typeof c === "string") return listed(c, [...at, "columns", j], "a column");
         if (c.control !== undefined) issue([...at, "columns", j, "control"], `no longer a page's: ${RETIRED_KEYS.column}`);
-        field(c.field, [...at, "columns", j], c.due ? PERIOD_KINDS : undefined, "a due badge is on a date field");
-        if (type.fields[c.field]?.encrypted) issue([...at, "columns", j], `${typeName}.${c.field} is encrypted: it can't be a column`);
+        listed(c.field, [...at, "columns", j], "a column", c.due ? PERIOD_KINDS : undefined, "a due badge is on a date field");
         for (const name of Object.keys(c.due?.unless ?? {})) field(name, [...at, "columns", j, "due", "unless", name]);
       });
       if (page.moves && !type.stages) issue([...at, "moves"], `${typeName} has no stages to move`);
@@ -1204,10 +1255,12 @@ function checkPages(
         if (listed?.type === "list" && !isTextList(listed)) issue([...at, "search", j], `search looks in text fields: "${f}" is a list, not of text`);
         if (type.fields[f]?.encrypted) issue([...at, "search", j], `${typeName}.${f} is encrypted: it can't be searched`);
       });
-      if (page.sort) shown(page.sort.replace(/^-/, ""), [...at, "sort"], "sorted by");
+      if (page.sort) listed(page.sort.replace(/^-/, ""), [...at, "sort"], "sorted by");
       if (page.group) {
-        shown(page.group.by, [...at, "group", "by"], "grouped by");
-        if (page.group.period) field(page.group.by, [...at, "group", "period"], PERIOD_KINDS, "a period groups a date field");
+        listed(page.group.by, [...at, "group", "by"], "grouped by");
+        const period = [...at, "group", "period"];
+        if (page.group.period && throughRef(app, type, page.group.by)) listed(page.group.by, period, "grouped by", PERIOD_KINDS, "a period groups a date field");
+        else if (page.group.period) field(page.group.by, period, PERIOD_KINDS, "a period groups a date field");
         page.group.totals.forEach((t, j) => {
           field(typeof t === "string" ? t : t.field, [...at, "group", "totals", j], TOTAL_KINDS, "a total is a number or money field");
           if (typeof t !== "string") for (const name of Object.keys(t.when ?? {})) field(name, [...at, "group", "totals", j, "when", name]);

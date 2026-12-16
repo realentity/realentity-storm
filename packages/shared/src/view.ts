@@ -72,6 +72,8 @@ export interface ViewRow {
   titles?: Record<string, string>;
   /** M65-T8: in a list grouped by a list of text, the group this row is shown under (a row in each of its values'). */
   group?: string | null;
+  /** M68-T3: what a list reads through a ref field, by path ("merchant.email"): the value of the data item it points at. */
+  through?: Record<string, unknown>;
 }
 
 /** A column's value: a field of the row's value by dotted path, or @key / @firstSeen / @lastSeen. */
@@ -79,6 +81,7 @@ export function fieldOf(row: ViewRow, path: string): unknown {
   if (path === "@key") return row.key;
   if (path === "@firstSeen") return row.firstSeenAt;
   if (path === "@lastSeen") return row.lastSeenAt;
+  if (row.through && Object.hasOwn(row.through, path)) return row.through[path];
   let current: unknown = row.value;
   for (const segment of path.split(".")) {
     if (current === null || typeof current !== "object" || Array.isArray(current)) return undefined;
