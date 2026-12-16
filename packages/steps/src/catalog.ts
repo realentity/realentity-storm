@@ -68,11 +68,6 @@ export interface StepDefinition {
    */
   learns?: string;
   /**
-   * An output field holding a short plain-text account of what the step read (shop.product: each product's price): a
-   * run that ends with nothing to tell (its message skipped by `when`) shows it in its summary.
-   */
-  reports?: string;
-  /**
    * Input fields that are addresses the step reads from (http.fetch, M13): a literal one must be on the pipeline's
    * `policy.allowedDomains`, and at run time every one is checked against it.
    */
@@ -102,6 +97,10 @@ export const RETIRED_STEP_TYPES: Readonly<Record<string, string>> = {
   "email.draftFollowUp":
     "a follow-up is email.draftReply with an instruction asking for one (message: {{item.message}}, instruction: " +
     "A short, friendly nudge in two or three sentences.)",
+  // M78: a shop's page is a page's data; choosing the offer is the pipeline's.
+  "shop.product":
+    "read the page with page.data (types: [Product, ProductGroup]), choose the offer from its data with data.map " +
+    "(the Prices App's offered and chosen steps), and read a page without data with llm.extract on its text",
 };
 
 export class StepCatalog {
@@ -116,9 +115,6 @@ export class StepCatalog {
     if (definition.targets && !definition.sideEffect) throw new Error(`${definition.type}: only side-effect steps have targets`);
     for (const field of Object.keys(definition.targets ?? {})) {
       if (!(field in definition.input.shape)) throw new Error(`${definition.type}: target "${field}" is not an input field`);
-    }
-    if (definition.reports && !(definition.reports in definition.output.shape)) {
-      throw new Error(`${definition.type}: reports "${definition.reports}" is not an output field`);
     }
     if (definition.learns && !(definition.learns in definition.output.shape)) {
       throw new Error(`${definition.type}: learns "${definition.learns}" is not an output field`);
@@ -373,8 +369,6 @@ const TimeZone = z
   .default(defaultTimeZone)
   .refine(isTimeZone, "an IANA time zone, e.g. Europe/London")
   .describe("for times without an offset (default: the server's time zone)");
-/** A product variant by its attributes (shop.product), e.g. { size: "M", color: "Black" }. */
-const Select = z.record(z.string().min(1).max(40), z.string().min(1).max(100));
 
 /**
  * A collection of the user's own for data.save and data.history (M13), by its acronym (M74-T6d2), e.g. "prices": a saved
@@ -862,47 +856,50 @@ export const CORE_STEPS: StepDefinition[] = [
     output: z.object({ items: Items, rows: z.number().int(), truncated: z.boolean(), columns: z.array(z.string()) }),
   },
   {
-    type: "shop.product",
+    type: "page.data",
     description:
-      "The price of a product, or of one variant (select: { size: M, color: Black }), from its page: one item per " +
-      "product (id, url, title, brand, price as a number, currency, availability, inStock, variant, problem). Reads the " +
-      "page's schema.org data or price meta tags without a browser; a page without them, or one that refuses, opens in " +
-      "the headless browser, and with no data there either the cheap model reads the price from its text. `id` is the " +
-      "product and the variant asked for: the key for data.history. Only hosts in policy.allowedDomains; a `url` that is " +
-      "a field of mine ({{item.url}} over data.read's items of a type of mine) is read on its own host too. A price " +
-      "watch of chosen products is this, then data.history keyed on id; browser.extract only for a whole search's results.",
+      "A page's machine-readable data, any schema.org type (a Product and its offers, an Event, a Recipe, a JobPosting): " +
+      "one item per page with `data` (its JSON-LD nodes: `type` is the @type's name, an enumeration its name, e.g. " +
+      "availability InStock), `meta` (its meta and itemprop values by name: og:title, product:price:amount), `text` " +
+      "(the page's text, for llm.extract when there is no data), `title`, `source` (page or browser; null: not read) " +
+      "and `problem`. Read without a browser first; a page that refuses that, or holds no JSON-LD (of `types`, when " +
+      "given) nor itemprop values, opens in the headless browser. Choosing from the data (a variant, the cheapest " +
+      "offer) is data.map's. Only hosts in policy.allowedDomains, never private addresses; a `url` that is a field of " +
+      "mine ({{item.url}} over data.read's items of a type of mine) is read on its own host too.",
     sideEffect: false,
-    llm: true,
     saasSafe: true,
-    reads: ["url", "urls", "products"],
+    reads: ["url", "urls"],
     ownAddress: "url",
-    reports: "report",
+    primary: ["url"],
     input: z.object({
       url: z.string().url().optional(),
       urls: z.array(z.string().url()).min(1).max(25).optional(),
-      products: z
-        .array(z.object({ url: z.string().url(), select: Select.optional() }))
+      types: z
+        .array(z.string().regex(/^[A-Z][A-Za-z]{1,60}$/, "a schema.org type, e.g. Product"))
         .min(1)
-        .max(25)
+        .max(10)
         .optional()
-        .describe("products with their own variant each"),
-      select: z
-        .union([Select, z.string().max(300)])
-        .nullable()
-        .optional()
-        .describe('the variant, for url / urls: attribute: value, e.g. { size: M, color: Black } or "size: M, color: Black"'),
+        .describe("the schema.org types looked for, e.g. [Product, ProductGroup]: a page without them opens in the browser"),
       browser: z.enum(["fallback", "always", "never"]).default("fallback"),
-      llm: z.boolean().default(true).describe("no product data even in the browser: the cheap model reads the page's text"),
       timeoutSeconds: z.number().int().min(5).max(120).default(30),
       failWhenNone: z
         .boolean()
         .default(true)
-        .describe("false: no price read at all is still items, each with its problem, not a failure (a forEach over shops)"),
+        .describe("false: no page read at all is still items, each with its problem, not a failure (a forEach over pages)"),
     }),
     output: z.object({
-      items: Items,
+      items: z.array(
+        z.object({
+          url: z.string(),
+          title: z.string().nullable(),
+          data: z.array(z.record(z.string(), z.unknown())),
+          meta: z.record(z.string(), z.string()),
+          text: z.string(),
+          source: z.enum(["page", "browser"]).nullable(),
+          problem: z.string().nullable(),
+        }),
+      ),
       problems: z.array(z.string()),
-      report: z.string().describe('one line per product: "Jacket (M, Black): 343.16 EUR, in stock"'),
     }),
   },
   {

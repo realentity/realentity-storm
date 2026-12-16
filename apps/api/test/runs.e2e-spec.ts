@@ -575,7 +575,6 @@ describe("runs, proposals and controls", () => {
         reflection: { model: "claude-opus-5-5", effort: "high", source: "built-in" },
         builder: { model: "claude-opus-5-5", effort: "high", source: "built-in" },
         "browser.teach": { model: "claude-sonnet-5-5", effort: "medium", source: "built-in" },
-        "shop.product": { model: "claude-haiku-5-5", effort: "low", source: "built-in" },
         "browser.mapForm": { model: "claude-sonnet-5-5", effort: "medium", source: "built-in" },
         "browser.agent": { model: "claude-sonnet-5-5", effort: "medium", source: "built-in" },
         "browser.agent.escalation": { model: "claude-opus-5-5", effort: "high", source: "built-in" },

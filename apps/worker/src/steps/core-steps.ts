@@ -22,7 +22,7 @@ import { HistoryStep } from "./history-step";
 import { HttpFetchStep, HttpRequestStep, HttpSessionStep, type HttpFetchOptions } from "./http-steps";
 import { AlertStep, MapStep } from "./map-alert-steps";
 import { MapToStep } from "./map-to-step";
-import { ProductStep } from "./product-step";
+import { PageDataStep } from "./page-data-step";
 import { FlowCancelStep, FlowLaterStep } from "./flow-steps";
 import { ClassifyStep, ExtractStep, GenerateStep, ScoreStep, SummarizeStep } from "./llm-steps";
 import { BrowserDetailsStep, BrowserExtractStep } from "./recipe-steps";
@@ -63,7 +63,7 @@ export interface CoreStepDependencies {
   appFiles?: AppFileStore;
   /** http.check and net.check (M47); tests narrow the addresses and stand in for ping. */
   checks?: CheckOptions;
-  /** http.fetch's and shop.product's address checks and DNS; tests reach their local server through them. */
+  /** http.fetch's and page.data's address checks and DNS; tests reach their local server through them. */
   http?: HttpFetchOptions;
   /** http.fetch's and http.request's API keys, db.query's connections (M29); without it, steps using {{cred:…}} fail. */
   vault?: CredentialVault;
@@ -78,7 +78,6 @@ export interface CoreStepDependencies {
 /** Implementations of the catalog's steps (gates need none: the runner handles them). */
 export function coreSteps(deps: CoreStepDependencies): StepExecutor[] {
   const telegram = new TelegramStep(deps.telegram, deps.fetch);
-  const product = new ProductStep(deps.llm, deps.router, deps.http, deps.browser?.pool);
   const drive = deps.drive ?? (deps.google ? new DriveClient(deps.google) : undefined);
   return [
     new DedupeStep(deps.prisma),
@@ -95,7 +94,7 @@ export function coreSteps(deps: CoreStepDependencies): StepExecutor[] {
     new HttpCheckStep(deps.checks),
     new NetCheckStep(deps.checks),
     new DbQueryStep(deps.vault),
-    product,
+    new PageDataStep(deps.http, deps.browser?.pool),
     new ClassifyStep(deps.llm, deps.router, deps.learning),
     new ScoreStep(deps.llm, deps.router, deps.learning),
     new GenerateStep(deps.llm, deps.router, deps.learning),

@@ -16,7 +16,7 @@ Ready-made pipelines to copy are in [examples/](../examples/). This document exp
 | --- | --- | --- |
 | Lists of data | Deduplicate, filter, save and compare with last time, read back an App's data items, track a number over time, reshape an API's JSON, map items of another shape onto a data type, tell once when a number crosses a line | `data.dedupe`, `data.filter`, `data.save`, `data.read`, `data.history`, `data.map`, `data.mapTo`, `data.alert` |
 | Databases | Read your own PostgreSQL database with one query, read-only | `db.query` |
-| The web without a browser | Read RSS/Atom feeds, JSON APIs (with a key) and pages; log in to an API for a run; change something at an API after you approve; read product prices | `http.fetch`, `http.session`, `http.request`, `shop.product` |
+| The web without a browser | Read RSS/Atom feeds, JSON APIs (with a key) and pages; read a page's machine-readable data (the browser only when the page needs it); log in to an API for a run; change something at an API after you approve | `http.fetch`, `page.data`, `http.session`, `http.request` |
 | Uptime | Check whether a web address, a port or a host answers, how fast, and when its certificate expires; on your network too | `http.check`, `net.check` |
 | LLM | Label, score, write, summarize, pull fields out of text | `llm.classify`, `llm.score`, `llm.generate`, `llm.summarize`, `llm.extract` |
 | Email | Read new mail, triage it, read its attachments' text, draft replies, find unanswered emails, draft follow-ups, send | `email.fetch`, `email.classify`, `email.attachments`, `email.draftReply`, `email.awaiting`, `email.send` |
@@ -145,7 +145,7 @@ transformed only as `http.request` sends it, after its gate. A credential (`{{cr
   written keeps nothing. The App's page lists them under **Approved addresses** (when first approved, by which run,
   and last); **Forget** (it asks first) makes one new again at the next gate. Another App's data (`uses:`), a
   `data.mapTo`'s items and `trigger.before` stay refused.
-- **Domains are allowlisted.** `http.fetch`, `shop.product` and the browser steps only go to hosts the pipeline names
+- **Domains are allowlisted.** `http.fetch`, `page.data` and the browser steps only go to hosts the pipeline names
   in `policy.allowedDomains` (or a host literally written in the step). Private and VPN addresses are never read.
 - **Checks reach only addresses you chose (M47).** `http.check`'s and `net.check`'s address is written in the pipeline
   or is exactly a field of mine of an App's data item (a Monitor's address you typed); never from emails, pages, webhooks or
@@ -1078,30 +1078,41 @@ is rolled back, and is stopped after `timeoutSeconds`. Still, give it a database
     params: [PENDING]
 ```
 
-#### `shop.product` 🧠
-The price of a product, or of one variant (`select: { size: M, color: Black }`, or the same as text: `"size: M,
-color: Black"`), read from its page. It uses the page's schema.org data or price meta tags; if there are none, it opens
-the page in the headless browser, and as a last resort the cheap model reads the price from the text. A `url` that is a
-field of mine (`{{item.url}}` in a `forEach` over `data.read`'s items of a type of mine, M71) is read on its own host
-without listing it in `allowedDomains`, as `http.fetch` reads one (§4.2).
-- In: `url`, `urls` or `products` (each with its own `select`), `browser` [`fallback`, or `always`/`never`], `llm` [true],
-  `timeoutSeconds` [30], `failWhenNone` [true: no price at all fails the step; false: each product with its `problem`,
-  for a `forEach` over shops].
-- Out: `items` (id, url, title, brand, price, currency, availability, inStock, variant, problem), `problems`, `report`.
-- `id` identifies product + variant: use it as the `key` for `data.history`.
+#### `page.data`
+A page's machine-readable data, whatever it describes (M78): a product and its offers, an event, a recipe, a job
+posting. One item per page:
+- `data`: its JSON-LD nodes, any schema.org type (the top-level ones, those in `@graph`, and a node's `mainEntity` on
+  its own too), each with what it holds. Written as an expression reads them: `@type` is `type` (its name:
+  `ProductGroup`; a list when it has several), `@id` is `id`, and an enumeration is its name (`availability:
+  InStock`, not `https://schema.org/InStock`).
+- `meta`: its `<meta>` values by property or name (`og:title`, `product:price:amount`) and its microdata (`itemprop`)
+  values, lowercase, the first of each.
+- `text`: the page's text (12,000 characters), for `llm.extract` when the page has no data; `title`; `source`
+  (`page` or `browser`; null: not read); `problem` (a page gone, a check page, no data).
+
+It reads the page without a browser first. A page that refuses that (a bot wall) or holds no data, no JSON-LD (of
+`types`, when given) and no `itemprop` value, opens in the headless browser, where scripts add theirs; meta tags alone
+don't count, since nearly every page has some. Choosing from the data (a variant, the cheapest offer in stock) is
+`data.map`'s; reading a price from the text, `llm.extract`'s: the Prices App does both (`shop.product`, the step that did, is
+refused, saying so). The same hosts as `http.fetch`: `allowedDomains`, a
+`url` that is a field of mine on its own host, never a private address, and in the browser every request and redirect
+checked against them.
+- In: `url` or `urls` (25), `types` (e.g. `[Product, ProductGroup]`), `browser` [`fallback`, or `always`/`never`],
+  `timeoutSeconds` [30], `failWhenNone` [true: no page read at all fails the step; false: each page with its
+  `problem`, for a `forEach` over pages].
+- Out: `items` (url, title, data, meta, text, source, problem), `problems`.
 
 ```yaml
-policy: { allowedDomains: [www.bergfreunde.eu] }
+policy: { allowedDomains: [tickets.example] }
 steps:
-  - id: products
-    type: shop.product
+  - id: page
+    type: page.data
+    with: { url: https://tickets.example/spring-concert, types: [Event] }
+  - id: event
+    type: data.map
     with:
-      products:
-        - url: https://www.bergfreunde.eu/fjaellraeven-skogsoe-padded-jacket-casual-jacket/
-          select: { size: M, color: Black }
-  - id: prices
-    type: data.history
-    with: { items: "{{products.items}}", collection: product_prices, key: id, value: price }
+      from: "{{page.items}}"
+      expression: '$.data[type = "Event"][0].{ "name": name, "starts": startDate, "status": eventStatus }'
 ```
 
 ### 4.3 LLM
@@ -1910,7 +1921,7 @@ What the steps add up to, with the pipeline that does it:
 | Receipts, warranties and contracts read from their photo or PDF (sent from your phone too), a warranty's end in your calendar, a claim (its receipt attached) or a cancellation to the merchant you chose, a reminder before a contract's notice runs out, last month's expenses to your accountant with their documents (and the month's bills, from your Bills App when you have one: `uses:`) | `telegram.command` → `file.keep { telegram }` → `data.save`; `entity.changed { field: document }` → `llm.extract { files }` → `data.map` (what it can't read as `null`, to clear it) → `data.save`; `entity.changed { field: warranty_until }` → `data.map` → `calendar.create`; `entity.action` → `data.read` (a `mine` type: its address may be a target) → `data.map` → `flow.later` / `flow.cancel`; `schedule` → `data.read` → `data.map` → `gate.review` → `data.map` → `email.send` (to `{{setting.accountant}}`, `attachments`) | the Papers App ([papers.yaml](../examples/apps/papers.yaml)) with [paper_from_telegram](../examples/apps/papers.yaml), [read_paper](../examples/apps/papers.yaml), [warranty_in_calendar](../examples/apps/papers.yaml), [warranty_claim](../examples/apps/papers.yaml), [contract_cancel](../examples/apps/papers.yaml), [contract_watch](../examples/apps/papers.yaml), [contract_reminder](../examples/apps/papers.yaml), [expense_report](../examples/apps/papers.yaml) |
 | Your projects' GitHub variables and secrets kept here (secrets encrypted) by path and environment, sent to a repository, one of its environments, an organisation or Dependabot when you press Sync, with the token of its GitHub owner (a credential field); a later path overrides an earlier one; never deletes | `entity.action` → `data.read` → `data.map` → `http.fetch` (the public key, the variables there) → `http.request` with `{{item.secret \| sealedBox: key.json.key}}`, `onError: continue`, auto-approved (§2.3) | the Lockbox App ([lockbox.yaml](../examples/apps/lockbox.yaml)) with [lockbox_sync](../examples/apps/lockbox.yaml) |
 | Your monitors (web addresses, ports, ping; on your network too) checked every five minutes, with their response times; incidents on what you run, each resolved when its cause is gone: a monitor down, a database check above 0, the database out of reach; a monitor's runbooks (your restart or redeploy webhook) proposed when it goes down; a GitHub issue after you approve it, in the monitor's repository (or the default one) with its GitHub owner's token, and the week in numbers | `schedule` → `data.read` → `http.check`, `net.check` → `data.map` → `data.save`, `data.history`; `{ webhook: token }` → `data.read` → `data.map` → `data.save`; `db.query` → `data.alert` → `data.map` → `data.save`; `run.finished { status: [FAILED] }` → `data.save`; `entity.action` → `data.read` (repositories, GitHub owners with a credential field) → `data.map` → `http.request` → `data.save { stage }`, `notify.telegram` when there is none; `entity.changed { stage: open }`, `entity.action` → `data.read` (a `mine` type, its encrypted token in a header) → `http.request` → `notify.telegram` → `data.save { stage }` | the Server ops App ([server-ops.yaml](../examples/apps/server-ops.yaml)) with [check_monitors](../examples/apps/server-ops.yaml), [monitor_alerts](../examples/apps/server-ops.yaml), [database_check](../examples/apps/server-ops.yaml), [database_down](../examples/apps/server-ops.yaml), [incident_issue](../examples/apps/server-ops.yaml), [ops_week](../examples/apps/server-ops.yaml), [fix_offer](../examples/apps/server-ops.yaml), [fix](../examples/apps/server-ops.yaml) |
-| Tell you when a watched product is worth buying: a shop at or under your target, the lowest in 90 days, back in stock, with the cheapest shop named | `data.read` (your Products and Shops, `mine` types) → `shop.product` (forEach, a Shop's page: no `allowedDomains`) → `data.map` → `data.save` → `data.history` → `data.alert` → `data.map` → `notify.telegram` | the Prices App ([prices.yaml](../examples/apps/prices.yaml)) with [prices.yaml](../examples/apps/prices.yaml) |
+| Tell you when a watched product is worth buying: a shop at or under your target, the lowest in 90 days, back in stock, with the cheapest shop named | `data.read` (your Products and Shops, `mine` types) → `page.data` (forEach, a Shop's page: no `allowedDomains`) → `data.map` (what each page offers) → `data.map` (the variant wanted, the cheapest in stock) → `llm.extract` (only a page without product data) → `data.map` → `data.save` → `data.history` → `data.alert` → `data.map` → `notify.telegram` | the Prices App ([prices.yaml](../examples/apps/prices.yaml)) with [prices.yaml](../examples/apps/prices.yaml) |
 | New releases of your stack, with a page and buttons | `http.fetch` → `data.save` → `llm.summarize` → `notify.telegram` | [release_watch](../examples/apps/releases.yaml), [release_notes](../examples/apps/releases.yaml) |
 | Open a GitHub issue when a pipeline fails, after you approve it | `http.request` on a `run.finished` trigger | the Releases App ([releases.yaml](../examples/apps/releases.yaml)) |
 | Tell you when a table grows much faster than usual | `db.query` → `data.history` → `data.alert` → `notify.telegram` | [table_growth](../examples/apps/tables.yaml) |

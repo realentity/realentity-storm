@@ -1,6 +1,6 @@
 # M33: the Prices App. You add the Products to watch, and the Shops that sell each (its page, and the variant you
-# want); every morning each shop's page is read (shop.product), kept as an Offer with its price history, and you are
-# told only what is new. M71: generic steps only, each in the pipeline below.
+# want); every morning each shop's page is read (page.data), its offer chosen from the page's data, kept as an Offer
+# with its price history, and you are told only what is new. M71, M78: generic steps only, each in the pipeline below.
 app:
   title: Prices
   description: Products you watch, and what each shop asks for them
@@ -81,22 +81,169 @@ pipelines:
       - id: shops
         type: data.read
         with: { type: shop, where: [{ field: product, op: in, value: "{{watched.value}}" }], sort: name, limit: 1000 }
+      # M78: each shop's page as data (its JSON-LD, meta and text; the browser only when the page needs it).
       - id: read
-        type: shop.product
+        type: page.data
         forEach: "{{shops.items}}"
-        with: { url: "{{item.url}}", select: "{{item.variant}}", failWhenNone: false }
+        with: { url: "{{item.url}}", types: [Product, ProductGroup], failWhenNone: false }
+      # What each page offers, from its data: a ProductGroup's variants, else its Products' offers, else its price meta
+      # tags; each offer's price, currency, availability and attributes (size, color).
+      - id: offered
+        type: data.map
+        with:
+          from: "{{read.items}}"
+          expression: |-
+            (
+              $list := function($v) { $exists($v) and $v != null ? ($type($v) = "array" ? $v : [$v]) : [] };
+              $text := function($v) {
+                $type($v) = "string" ? ($trim($v) != "" ? $trim($v) : null) :
+                $type($v) = "number" ? $string($v) :
+                $type($v) = "object" ? $text($exists($v.name) ? $v.name : $v.`@value`) : null
+              };
+              $num := function($v) {
+                $type($v) = "number" ? $v : $type($v) != "string" ? null : (
+                  $m := $match($v, /-?\d[\d\s.,'\u00a0\u202f]*/)[0].match;
+                  $exists($m) ? (
+                    $t := $replace($replace($m, /[\s'\u00a0\u202f]/, ""), /[.,]+$/, "");
+                    $dot := $max($match($t, /\./).index);
+                    $comma := $max($match($t, /,/).index);
+                    $parts := $split($t, $exists($dot) ? "." : ",");
+                    $number(
+                      $exists($dot) and $exists($comma) ? ($dot > $comma ? $replace($t, ",", "") : $replace($replace($t, ".", ""), ",", ".")) :
+                      $exists($dot) or $exists($comma) ? $join($parts, $count($parts) > 2 or ($length($parts[1]) = 3 and $not($exists($match($parts[0], /^-?0$/)))) ? "" : ".") :
+                      $t
+                    )
+                  ) : null
+                )
+              };
+              $is := function($n, $t) { $t in $n.type };
+              $offersOf := function($p) {(
+                $named := $map(["color", "size", "material", "pattern"], function($k) { $text($lookup($p, $k)) ? { $k: $text($lookup($p, $k)) } : {} });
+                $props := $map($list($p.additionalProperty), function($a) { $text($a.name) and $text($a.value) ? { $lowercase($text($a.name)): $text($a.value) } : {} });
+                $attributes := $merge($append([{}], $append($named, $props)));
+                $offer := function($o) {(
+                  $spec := $list($o.priceSpecification)[0];
+                  {
+                    "price": $num($exists($o.price) ? $o.price : $exists($o.lowPrice) ? $o.lowPrice : $spec.price),
+                    "currency": $text($o.priceCurrency) ? $text($o.priceCurrency) : $text($spec.priceCurrency),
+                    "availability": $text($o.availability) ? $split($text($o.availability), "/")[-1] : null,
+                    "attributes": $attributes,
+                    "name": $text($p.name) ? $text($p.name) : $text($o.name)
+                  }
+                )};
+                $append([], $list($p.offers).($is($, "AggregateOffer") and $exists(offers) ? $list(offers).$offer($) : $offer($)))
+              )};
+              $pick := function($meta, $keys) { $append([], $map($keys, function($k) { $lookup($meta, $k) }))[0] };
+              $map($, function($reads) {(
+                $page := $reads[0];
+                $nodes := $list($page.data);
+                $groups := $append([], $nodes[$is($, "ProductGroup")].(
+                  $os := $append([], $list(hasVariant).$offersOf($));
+                  $count($os) > 0 ? { "title": $text(name), "offers": $os } : undefined
+                ));
+                $products := $append([], $nodes[$is($, "Product") and $count($offersOf($)) > 0]);
+                $price := $num($pick($page.meta, ["product:price:amount", "og:price:amount", "price"]));
+                $stock := $replace($lowercase($string($pick($page.meta, ["product:availability", "og:availability", "availability"]))), /[^a-z]/, "");
+                $title := $exists($lookup($page.meta, "og:title")) ? $lookup($page.meta, "og:title") : $page.title;
+                $product :=
+                  $count($groups) > 0 ? $groups[0] :
+                  $count($products) > 0 ? { "title": $text($products[0].name), "offers": $append([], $products.$offersOf($)) } :
+                  $type($price) = "number" ? {
+                    "title": $title,
+                    "offers": [{
+                      "price": $price,
+                      "currency": $pick($page.meta, ["product:price:currency", "og:price:currency", "pricecurrency"]),
+                      "availability": $substring($stock, -7) = "instock" ? "InStock" : ($contains($stock, "outofstock") or $stock = "oos") ? "OutOfStock" : $substring($stock, -8) = "preorder" ? "PreOrder" : null,
+                      "attributes": {},
+                      "name": $title
+                    }]
+                  } : null;
+                { "read": $page.source ? true : false, "found": $product ? true : false, "title": $product ? $product.title : $page.title, "offers": $append([], $product.offers), "problem": $page.problem, "text": $page.text }
+              )})
+            )
+      # Each shop's offer: the variant asked for (size: M, color: Black), the cheapest in stock, else the cheapest.
+      - id: chosen
+        type: data.map
+        with:
+          from: { shops: "{{shops.items}}", offered: "{{offered.items}}" }
+          expression: |-
+            (
+              $all := $;
+              $IN := ["InStock", "LimitedAvailability", "OnlineOnly", "InStoreOnly"];
+              $ALIAS := { "colour": "color", "farbe": "color", "größe": "size", "groesse": "size" };
+              $norm := function($v) { $lowercase($trim($string($v))) };
+              $canon := function($n) {( $k := $norm($n); $exists($lookup($ALIAS, $k)) ? $lookup($ALIAS, $k) : $k )};
+              $attr := function($attributes, $key) { $append([], $each($attributes, function($v, $k) { $canon($k) = $canon($key) ? $v : undefined }))[0] };
+              $fits := function($o, $s) {(
+                $a := $attr($o.attributes, $s.name);
+                $exists($a) ? $norm($a) = $norm($s.value) : $count($filter($split($o.name ? $o.name : "", /[|,\/()]| - /), function($part) { $norm($part) = $norm($s.value) })) > 0
+              )};
+              $map($all.shops, function($s, $i) {(
+                $page := $all.offered[$i];
+                $pairs := $append([], $filter($split($s.variant ? $s.variant : "", ","), function($p) { $trim($p) != "" }).(
+                  $x := $split($, ":", 2);
+                  { "name": $trim($x[0]), "value": $exists($x[1]) ? $trim($x[1]) : "" }
+                ));
+                $wrong := $count($pairs[name = "" or value = ""]) > 0;
+                $offers := $page.offers;
+                $matching := $append([], $offers[($o := $; $count($filter($pairs, function($w) { $not($fits($o, $w)) })) = 0)]);
+                $priced := $append([], $matching[$type(price) = "number"]);
+                $in := $append([], $priced[availability in $IN]);
+                $best := $sort($count($in) > 0 ? $in : $priced, function($a, $b) { $a.price > $b.price })[0];
+                $available := $join($pairs.(
+                  $k := name;
+                  $values := $distinct($append([], $offers.$attr(attributes, $k)));
+                  $count($values) > 0 ? $k & ": " & $join($values[[0..29]], ", ") : "the variants have no " & $k
+                ), "; ");
+                {
+                  "wanted": $s.variant ? $s.variant : "",
+                  "title": $page.title,
+                  "price": $wrong or $not($page.found) ? null : $best.price,
+                  "currency": $wrong ? null : $best.currency,
+                  "inStock": $wrong or $not($best.availability) ? null : $best.availability in $IN,
+                  "problem":
+                    $wrong ? '"' & $s.variant & "\" isn't a variant: attribute: value, e.g. size: M, color: Black" :
+                    $not($page.read) ? $page.problem :
+                    $not($page.found) ? null :
+                    $count($pairs) > 0 and $count($matching) = 0 ? "no variant with " & $join($pairs.(name & " " & value), ", ") & " (" & $available & ")" :
+                    $count($priced) = 0 ? "its product data has no price" : null,
+                  "needsText": $page.read and $not($wrong) and $not($page.found) ? true : false,
+                  "text": $page.text
+                }
+              )})
+            )
+      # A page without product data: the cheap model reads its price from the text (only those pages).
+      - id: fromText
+        type: llm.extract
+        forEach: "{{chosen.items}}"
+        when: "{{item.needsText}}"
+        with:
+          content: "{{item.text}}"
+          fields:
+            title: the product's name
+            price: "the current selling price as a plain number, e.g. 49.99: not a crossed-out price, an instalment or a shipping cost"
+            currency: "its currency as an ISO code, e.g. EUR"
+            in_stock: "yes when it can be ordered now, no when it is sold out; empty when the page doesn't say"
+          instruction: "One product from a shop's page. With prices per variant, the price of this one: {{item.wanted}}"
       - id: before
         type: data.read
         with: { type: offer, limit: 1000 }
       - id: offers
         type: data.map
         with:
-          from: { shops: "{{shops.items}}", reads: "{{read.items}}", products: "{{products.items}}", before: "{{before.items}}" }
+          from: { shops: "{{shops.items}}", chosen: "{{chosen.items}}", texts: "{{fromText.values}}", products: "{{products.items}}", before: "{{before.items}}" }
           expression: |-
             (
               $all := $;
               $map(shops, function($s, $i) {(
-                $r := $all.reads[$i][0];
+                $c := $all.chosen[$i];
+                $t := $all.texts[$i];
+                $tp := $c.needsText and $exists($match($string($t.price), /^\d+(\.\d+)?$/)) ? $number($t.price) : null;
+                $r := $c.needsText
+                  ? ($type($tp) = "number"
+                      ? { "price": $tp, "currency": $t.currency ? $uppercase($t.currency) : null, "inStock": $t.in_stock = "yes" ? true : $t.in_stock = "no" ? false : null, "title": $t.title ? $t.title : $c.title }
+                      : { "problem": "no price on the page" })
+                  : $c;
                 $p := $all.products[name = $s.product];
                 $key := $s.product & " | " & $s.url & ($s.variant ? " | " & $s.variant : "");
                 $last := $all.before[offer = $key];

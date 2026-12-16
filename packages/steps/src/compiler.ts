@@ -987,13 +987,10 @@ export function rawReferencesIn(value: unknown): string[] {
   return [];
 }
 
-/** The literal URLs of a field (text without references), with their index in a list. */
-/** The literal addresses in a reads field, with where each is: a string, a list of them, or a list of { url } (shop.product). */
+/** The literal addresses in a reads field (text without references): a string or a list of them, with where each is. */
 function literalUrls(value: unknown): [string, string][] {
   const values = Array.isArray(value) ? value.map((v, i): [string, unknown] => [`[${i}]`, v]) : [["", value] as [string, unknown]];
-  return values
-    .map(([at, v]): [string, unknown] => (typeof v === "object" && v !== null && "url" in v ? [`${at}.url`, v.url] : [at, v]))
-    .filter((entry): entry is [string, string] => typeof entry[1] === "string" && referencesIn(entry[1]).length === 0);
+  return values.filter((entry): entry is [string, string] => typeof entry[1] === "string" && referencesIn(entry[1]).length === 0);
 }
 
 function referencePath(wholeReference: string): string {

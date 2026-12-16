@@ -155,6 +155,13 @@ steps:
       ]);
     });
 
+    it("refuses shop.product with what to write instead (M78: page.data, the offer chosen in data.map)", () => {
+      expect(errorsOf(compiler.compile(pipeline([{ id: "a", type: "shop.product", with: { url: "https://shop.example/p" } }])))).toEqual([
+        "steps[0].type: no longer a step type: read the page with page.data (types: [Product, ProductGroup]), choose the offer " +
+          "from its data with data.map (the Prices App's offered and chosen steps), and read a page without data with llm.extract on its text",
+      ]);
+    });
+
     it("rejects unknown parameters and missing required ones", () => {
       const errors = errorsOf(compiler.compile(pipeline([{ id: "a", type: "llm.generate", with: { prompt: "x" } }])));
       expect(errors).toEqual(
@@ -636,15 +643,15 @@ steps:
       expect(errorsOf(compiler.compile(fetch(["https://github.com/a", "https://evil.test/b"])))).toEqual([
         "steps[0].with.urls[1]: evil.test isn't in policy.allowedDomains: add it there to read from it",
       ]);
-    });
-
-    it("checks shop.product's addresses inside products too", () => {
-      const product = (products: unknown[]) =>
-        pipeline([{ id: "product", type: "shop.product", with: { products } }], { policy: { allowedDomains: ["www.bergfreunde.eu"] } });
-      ok(compiler.compile(product([{ url: "https://www.bergfreunde.eu/jacket/", select: { size: "M", color: "Black" } }])));
-      expect(errorsOf(compiler.compile(product([{ url: "https://www.bergfreunde.eu/a/" }, { url: "https://shop.test/b" }])))).toEqual([
-        "steps[0].with.products[1].url: shop.test isn't in policy.allowedDomains: add it there to read from it",
-      ]);
+      // An address built from a reference is checked as it is read (its host, every redirect), not here.
+      const built = pipeline(
+        [
+          { id: "first", type: "http.fetch", with: { url: "https://github.com/a" } },
+          { id: "then", type: "http.fetch", with: { url: "https://elsewhere.test/{{first.text}}" } },
+        ],
+        { policy: { allowedDomains: ["github.com"] } },
+      );
+      ok(compiler.compile(built));
     });
 
     it("checks when's reference, and gives an inserted gate the same when", () => {
