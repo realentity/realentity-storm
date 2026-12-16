@@ -1,4 +1,4 @@
-import { createPrismaConnection, type PrismaConnection } from "@realentity/storm-db";
+import { apps as appResources, createPrismaConnection, type PrismaConnection } from "@realentity/storm-db";
 import { acronymFromTitle, type AppDetailView, type DataTypesView } from "@realentity/storm-shared";
 import type request from "supertest";
 import { createTestApp, type TestApp } from "./support/test-app";
@@ -92,9 +92,10 @@ describe("GET /data (M68-T1)", () => {
     const imports = await pipeline(IMPORT);
     const report = await pipeline(REPORT);
 
+    // Storm's own Apps are there (made here: a fresh database has none yet), and not listed.
+    const me = await db.client.user.findFirstOrThrow({ orderBy: { dateCreated: "asc" } });
+    expect(await appResources.ensureSystem(db.client, { userId: me.userId })).not.toHaveLength(0);
     const view = await data();
-    // Storm's own Apps are there, and not listed.
-    expect(await db.client.app.count({ where: { kind: "SYSTEM" } })).toBeGreaterThan(0);
     expect(view.apps.map((a) => a.app)).toEqual(["Bills", "Expenses"]);
     const [bill] = view.apps[0].types;
     expect(bill).toMatchObject({ type: "bill", title: "Bill", count: 2, mine: false });
