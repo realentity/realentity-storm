@@ -4,6 +4,7 @@ import {
   IconChevronDown,
   IconChevronRight,
   IconCoin,
+  IconDatabase,
   IconHeartbeat,
   IconHistory,
   IconHome,
@@ -39,6 +40,7 @@ const NAVIGATION = [
   { to: "/history", label: "History", icon: IconHistory },
   { to: "/pipelines", label: "Pipelines", icon: IconRoute },
   { to: "/apps", label: "Apps", icon: IconApps },
+  { to: "/data", label: "Data", icon: IconDatabase },
 ];
 
 /** Storm's own setup, folded under Settings: open while you are on one of them. */
