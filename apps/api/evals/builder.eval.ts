@@ -1,7 +1,7 @@
 import { exampleFiles, exampleYaml, testFixture } from "@realentity/storm-shared/example-files";
 import { config } from "dotenv";
 import { readAppPackage, readAppSource, systemAppDefinition, systemAppOfAcronym } from "@realentity/storm-shared";
-import { acronymFromTitle, appAcronym, defaultTimeZone, type AppDefinition, type CompiledDefinition } from "@realentity/storm-shared";
+import { acronymFromTitle, appAcronym, defaultTimeZone, listPageOf, type AppDefinition, type CompiledDefinition } from "@realentity/storm-shared";
 import {
   appDifferences,
   capabilities,
@@ -56,6 +56,8 @@ export interface Case {
    * patterns, and the ones that may (`alsoFine`); nothing else may change. Pipelines by short name.
    */
   changes?: { app?: string[]; alsoFine?: string[]; pipelines?: Record<string, string[]> };
+  /** M68-T5: with `changes`, the columns each type's list must show once changed (by field, a ref's "seller.email" too). */
+  columns?: Record<string, string[]>;
   /** M70-V3: the pipeline of `file`'s App (short name) that must be added to the installed App, not a second App. */
   pipeline?: string;
   /**
@@ -236,6 +238,11 @@ export function judge(c: Case, outcome: Outcome): string[] {
   const installed = installedOf(c);
   if (installed && c.changes) {
     problems.push(...editDifferences(installed, c.changes, outcome));
+    for (const [type, wanted] of Object.entries(c.columns ?? {})) {
+      const shown = outcome.app && Object.hasOwn(outcome.app.app.types, type) ? listPageOf(outcome.app.app, type).columns.map((col) => col.field) : [];
+      const lacking = wanted.filter((field) => !shown.includes(field));
+      if (lacking.length > 0) problems.push(`the list of ${type} doesn't show ${lacking.join(", ")} (it shows ${shown.join(", ") || "nothing"})`);
+    }
   } else if (installed && c.pipeline && c.file) {
     problems.push(...addedPipelineDifferences(installed, exampleApp(c.file), c.pipeline, outcome));
   } else if (c.file?.startsWith("apps/")) {

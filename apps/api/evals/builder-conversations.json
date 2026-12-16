@@ -52,5 +52,14 @@
         "Papers due": ["^step (left: with\\.expression|soon: with\\.text|urgent: with\\.text|renewed: with\\.text) ", "^\\s"]
       }
     }
+  },
+  {
+    "name": "a list that shows a field of what its items point at: the merchant's email beside each paper (M68-T5)",
+    "file": null,
+    "installed": { "file": "apps/papers.yaml" },
+    "about": true,
+    "description": "In my Papers list, show the email address of the merchant I write to about each paper, beside the paper.",
+    "changes": { "app": ["^list page of paper changed$"] },
+    "columns": { "paper": ["seller.email"] }
   }
 ]

@@ -65,6 +65,10 @@ Apps are typed and versioned, so they keep working as they grow:
 - Types point at each other: an entry's project and path are picked from lists (only the paths of that project), a
   project's page lists its entries grouped by path, each group with its own Add buttons, and deleting a project in use
   asks first.
+- Lists reach across types: a column can show a field of what a data item points at, in the same App or in another
+  App of yours it reads (each payment beside its bill's amount and due date), and the list sorts and groups by it.
+  You pick these columns in the designer, no YAML needed. Every list copies or downloads as CSV, as filtered and
+  searched.
 - Forms show a field only when it applies (a repository's name only when the destination is a repository), with help
   under it.
 - A field can hold a secret, encrypted like a credential and shown nowhere, or point at one of your credentials; a
@@ -76,6 +80,10 @@ Each App's page maps how it connects: what starts its pipelines, which types the
 show them. The Trips App:
 
 ![The Trips App's map: six pipelines, what starts each, the Trip and Booking types they write and read, and its pages](docs/images/app-map.png)
+
+The **Data** page shows all your data in one place: every type of every App, with how many items it has, its
+fields, the Apps that read it and the pipelines that read and write it. Open a type to see its items as its App lists
+them.
 
 ### Topics: replies that know the subject
 
