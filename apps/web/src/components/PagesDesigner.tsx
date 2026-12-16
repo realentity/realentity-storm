@@ -4,6 +4,7 @@ import {
   moveListPage,
   removePage,
   setPageProperty,
+  throughFields,
   typeTitle,
   viewPageOf,
   VIEW_ICONS,
@@ -154,6 +155,10 @@ function TypePages({
   const option = (name: string): Option => ({ name, label: fieldLabel(def, name) });
   const all = fields.map(([name]) => option(name));
   const seen = [option("@firstSeen"), option("@lastSeen")];
+  // M68-T4: a ref opens what it points at: its fields as columns, the sort and groups, one step ("Account › Bank").
+  const reached = throughFields(definition, type);
+  const through = reached.map(({ field, label }) => ({ name: field, label }));
+  const kindOf = (name: string): string => def.fields[name]?.type ?? reached.find((r) => r.field === name)?.kind ?? "";
   const of = (...kinds: string[]) => fields.filter(([, f]) => kinds.includes(f.type)).map(([name]) => option(name));
   const written = (kind: PageKind) => {
     const index = app.pages.findIndex((p) => p[kind] === type);
@@ -217,12 +222,12 @@ function TypePages({
       set("list", "columns", keepWritten(rawColumns, names));
     },
     onSort: (field) => {
-      const desc = list.sort.by === field ? !list.sort.desc : !textKinds.has(def.fields[field]?.type ?? "");
+      const desc = list.sort.by === field ? !list.sort.desc : !textKinds.has(kindOf(field));
       set("list", "sort", `${desc ? "-" : ""}${field}`);
     },
     onGroup: (field) => {
       if (!field) set("list", "group", undefined);
-      else setGroup({ by: field, period: dateKinds.has(def.fields[field]?.type ?? "") || field.startsWith("@") ? "month" : undefined });
+      else setGroup({ by: field, period: dateKinds.has(kindOf(field)) || field.startsWith("@") ? "month" : undefined });
     },
   };
   const pageIssues = (page: { index: number } | null) =>
@@ -308,7 +313,7 @@ function TypePages({
           <Row label="Columns" help={HELP.pageColumns}>
             <FieldChips
               value={list.columns.map((c) => c.field)}
-              options={[...all, ...seen]}
+              options={[...all, ...seen, ...through]}
               max={8}
               editable={editable}
               onChange={(names) => set("list", "columns", keepWritten(rawList.columns, names))}
@@ -357,7 +362,7 @@ function TypePages({
                 aria-label="Sorted by"
                 data-testid="page-sort"
               >
-                {[...all, ...seen].map((o) => (
+                {[...all, ...seen, ...through].map((o) => (
                   <option key={o.name} value={o.name}>
                     {o.label}
                   </option>
@@ -388,13 +393,13 @@ function TypePages({
                   data-testid="page-group"
                 >
                   <option value="">no groups</option>
-                  {[...all, ...seen].map((o) => (
+                  {[...all, ...seen, ...through].map((o) => (
                     <option key={o.name} value={o.name}>
                       {o.label}
                     </option>
                   ))}
                 </select>
-                {groupBy && (dateKinds.has(def.fields[groupBy]?.type ?? "") || groupBy.startsWith("@")) && (
+                {groupBy && (dateKinds.has(kindOf(groupBy)) || groupBy.startsWith("@")) && (
                   <select
                     className="form-select form-select-sm w-auto"
                     value={text(group.period)}

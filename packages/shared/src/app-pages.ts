@@ -9,6 +9,7 @@ import {
   isRefField,
   isTextList,
   movesFrom,
+  NOT_THROUGH_KINDS,
   type AppDefinition,
   type DataType,
   type EntityActionDef,
@@ -255,6 +256,28 @@ export function listColumn(app: AppDefinition, type: DataType, path: string, lab
     // Its currency is the same data item's.
     ...(theirs.currency ? { currency: `${ref}.${theirs.currency}` } : {}),
   };
+}
+
+/**
+ * M68-T4: what a list may show through a ref, as the designer offers it: each ref's target's fields (a use's: its
+ * declared ones, their kind the chosen App's), but those the check refuses. `kind`: the field's, when the App has it.
+ */
+export function throughFields(app: AppDefinition, typeName: string): { field: string; label: string; kind?: FieldKind }[] {
+  const type = app.types[typeName];
+  return Object.entries(type.fields).flatMap(([ref, f]) => {
+    if (f.type !== "ref" || !f.to) return [];
+    const target = Object.hasOwn(app.types, f.to) ? app.types[f.to] : undefined;
+    const use = app.uses && Object.hasOwn(app.uses, f.to) ? app.uses[f.to] : undefined;
+    const names = target
+      ? Object.entries(target.fields)
+          .filter(([, t]) => !t.encrypted && !NOT_THROUGH_KINDS.includes(t.type))
+          .map(([name]) => name)
+      : (use?.fields.filter((name) => !name.includes(".")) ?? []);
+    return names.map((name) => {
+      const field = `${ref}.${name}`;
+      return { field, label: listColumn(app, type, field).label, ...(target ? { kind: target.fields[name].type } : {}) };
+    });
+  });
 }
 
 /** M68-T3: the paths a list reads through a ref: its columns' (and their currencies'), its sort's and its groups'. */
@@ -544,10 +567,12 @@ export const AppListQuerySchema = z
       }),
     offset: z.coerce.number().int().min(0).default(0),
     limit: z.coerce.number().int().min(1).max(200).default(50),
+    /** M68-T4: csv: every row the tab, search and filters give (up to the list's 5000), not a page of them. */
+    format: z.enum(["json", "csv"]).default("json"),
   })
   .strict();
 /** As the web app sends it: offset and limit as numbers (the schema reads them from the query string). */
-export type AppListQuery = Omit<z.input<typeof AppListQuerySchema>, "offset" | "limit"> & { offset?: number; limit?: number };
+export type AppListQuery = Omit<z.input<typeof AppListQuerySchema>, "offset" | "limit" | "format"> & { offset?: number; limit?: number; format?: "json" | "csv" };
 export type AppListQueryParsed = z.output<typeof AppListQuerySchema>;
 
 export interface AppPageHeader {

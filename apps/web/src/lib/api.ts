@@ -62,6 +62,17 @@ export function query(params: Record<string, string | number | boolean | undefin
   return text ? `?${text}` : "";
 }
 
+/** M68-T4: an answer as text (a list's CSV), refused as `request` refuses one. */
+export async function requestText(path: string): Promise<string> {
+  const response = await fetch(`/api${path}`, { credentials: "same-origin" });
+  if (!response.ok) {
+    if (response.status === 401) unauthorizedListeners.forEach((listener) => listener());
+    throw new ApiError(response.status, response.statusText || `HTTP ${response.status}`, [], null);
+  }
+  // A byte order mark is dropped as the text is read.
+  return response.text();
+}
+
 /** A readable message for any error a request can throw. */
 export function errorMessage(error: unknown): string {
   if (error instanceof ApiError) return error.message;

@@ -60,7 +60,8 @@ export const HELP = {
   pageMenu: "A tab at the top of the App. Off: reached only from the App's page and from links.",
   pageMenuLabel: "Its name on the tab; by default the type's name.",
   pageMenuIcon: "Its icon on the tab; by default the App's.",
-  pageColumns: "The columns of the list, in order: move them with the arrows, add one from the list. At most 8.",
+  pageColumns:
+    "The columns of the list, in order: move them with the arrows, add one from the list. At most 8. A field that points at another data item offers its fields too (Account › Bank): shown beside each row, and the list may be sorted and grouped by them.",
   pageDue: "A date column's badge: overdue, today, or in N days; not shown while the entity is as 'unless' says (paid).",
   pageDueDays: "How many days before the date the badge shows.",
   pageFilters:

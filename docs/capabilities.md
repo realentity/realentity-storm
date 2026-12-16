@@ -394,7 +394,16 @@ reaches (money with that data item's currency). The ref may point at a type of t
 only a declared field, formatted as the type of the App chosen for it has it, and nothing until one is chosen. A field
 that is encrypted, a credential, a file or an image, or is itself a ref (a ref of a ref), can't be shown through a ref,
 nor a list of refs reached through; filters, search and totals stay on the type's own fields. A data item that points
-at nothing, or at one removed, shows nothing there.
+at nothing, or at one removed, shows nothing there. In the App designer, a ref field's target's fields are offered in
+the pages' column, sort and group pickers ("Bill › Amount"), and the preview shows them from the App's data.
+
+**CSV (M68).** Every list (an App's, and a type's on the Data page) has *Copy as CSV* and *Download CSV*: every row its
+tab, search and filters give (not only the page shown; up to the list's 5000), in its order, with a heading of its
+columns. Values are as the list shows them: a ref by its title, a stage by its state's title, money with its currency
+(`82.40 EUR`), yes/no, a list's values joined, a file by its name, a date as its day (`2026-11-25`), a sealed value
+`***`; a grouped list starts each row with its group. UTF-8 with a byte order mark, so a spreadsheet opens it as such;
+a value that would start a formula (`=`, `+`, `-`, `@`) is kept as text with a `'` before it. From the api:
+`GET /api/apps/:appId/pages/:type?format=csv` (`text/csv`, a download), with the list's `tab`, `q` and `filter`.
 
 **Controls (M76).** How a field is read, entered and filtered is its control, built into Storm and set once on the
 field: it is drawn so on every page (a list's column, its filter, a view, a form). Every field has its kind's default

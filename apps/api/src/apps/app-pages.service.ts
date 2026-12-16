@@ -160,11 +160,14 @@ export class AppPagesService {
     if (!definition) throw new BadRequestException(errors[0]?.message ?? "The App has problems");
     if (!Object.hasOwn(definition.types, request.type)) throw new NotFoundException(`"${definition.title}" has no type "${request.type}"`);
     let rows: ViewRow[] = [];
+    let uses: Record<string, DataType> = {};
     let version = 0;
     if (request.appId) {
       const app = await appResources.tryGet(this.prisma.client, { userId }, { kind: "app", id: request.appId });
       if (!app) throw new NotFoundException();
       rows = (await this.items.rows(userId, app.appId, definition, request.type)).filter((r) => !r.removedAt);
+      // M68-T4: with what its columns read through a ref, as the list will show them.
+      ({ rows, uses } = await this.items.withThrough(userId, app.appId, definition, request.type, rows));
       version = (await appResources.versions.count(this.prisma.client, { userId }, { appId: app.appId })) + 1;
     }
     const sample = rows.length === 0;
@@ -173,9 +176,10 @@ export class AppPagesService {
       definition,
       request.type,
       rows,
-      { tab: "current", filter: {}, offset: 0, limit: PREVIEW_ROWS },
+      { tab: "current", filter: {}, offset: 0, limit: PREVIEW_ROWS, format: "json" },
       (from) => (from === request.type ? rows : []),
       (from) => (Object.hasOwn(definition.types, from) ? { type: definition.types[from], title: listPageOf(definition, from).title } : undefined),
+      uses,
     );
     const first = listed.rows[0];
     return {

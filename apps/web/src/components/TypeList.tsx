@@ -1,5 +1,9 @@
 import { type ViewRow } from "@realentity/storm-shared";
+import { IconCopy, IconDownload } from "@tabler/icons-react";
 import { useState, type ReactNode } from "react";
+import { toast } from "react-toastify";
+import { errorMessage } from "../lib/api";
+import { api } from "../lib/endpoints";
 import { FILTER_PARAM, PAGE, type TypeListState } from "../lib/type-list";
 import { FilterControl } from "./FilterControls";
 import { ListTable } from "./ListTable";
@@ -18,7 +22,7 @@ export function TypeListCard({
   rowLink: (row: ViewRow) => string | null;
   moves?: (row: ViewRow, to: string) => ReactNode;
 }) {
-  const { appId, type, list, state, go } = view;
+  const { appId, type, list, state, go, shown: query } = view;
   const { tab, q, offset, filter } = state;
   const [search, setSearch] = useState(q ?? "");
   // Another list, or the link's search changed (back, a link): the box shows the link's.
@@ -45,6 +49,13 @@ export function TypeListCard({
     />
   );
   const calendars = page.filters.filter((f) => f.control === "calendar");
+  // M68-T4: every row the tab, search and filters give, as CSV, from the api.
+  const copyCsv = () =>
+    void api.apps
+      .pageCsv(appId, type, query)
+      .then((csv) => navigator.clipboard.writeText(csv))
+      .then(() => toast.success(`Copied ${total} as CSV`))
+      .catch((error: unknown) => toast.error(errorMessage(error)));
 
   return (
     <div className={calendars.length ? "row g-3" : undefined}>
@@ -69,6 +80,18 @@ export function TypeListCard({
                 </li>
               ))}
             </ul>
+            {total > 0 && (
+              <div className="card-actions btn-list">
+                <button type="button" className="btn btn-sm" onClick={copyCsv} data-testid="list-copy-csv">
+                  <IconCopy size={16} className="me-1" />
+                  Copy as CSV
+                </button>
+                <a className="btn btn-sm" href={api.apps.pageCsvUrl(appId, type, query)} download data-testid="list-download-csv">
+                  <IconDownload size={16} className="me-1" />
+                  Download CSV
+                </a>
+              </div>
+            )}
           </div>
           <div className="card-body border-bottom py-2 d-flex flex-wrap gap-2 align-items-center">
             {page.filters.filter((f) => f.control !== "calendar").map(control)}
