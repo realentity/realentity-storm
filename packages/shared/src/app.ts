@@ -1038,7 +1038,7 @@ export function throughRef(
 }
 
 /** M68-T3: what a list can't show through a ref: what is sealed or kept as a file stays on its own page, a ref of a ref is one step too far. */
-const NOT_THROUGH_KINDS: readonly FieldKind[] = ["credential", "file", "image", "ref"];
+export const NOT_THROUGH_KINDS: readonly FieldKind[] = ["credential", "file", "image", "ref"];
 
 /** M66: only a use's declared fields of an entity, at their paths. */
 export function declaredOnly(item: Record<string, unknown>, fields: readonly string[]): Record<string, unknown> {

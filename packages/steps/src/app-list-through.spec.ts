@@ -1,4 +1,12 @@
-import { AppDefinitionSchema, DataTypeSchema, fieldOf, listPageOf, throughPaths, type ViewRow } from "@realentity/storm-shared";
+import {
+  AppDefinitionSchema,
+  DataTypeSchema,
+  fieldOf,
+  listPageOf,
+  throughFields,
+  throughPaths,
+  type ViewRow,
+} from "@realentity/storm-shared";
 
 const types = {
   account: {
@@ -30,7 +38,7 @@ const types = {
     },
   },
 };
-const uses = { bill: { from: { app: "bills", type: "bill" }, fields: ["bill_key", "issuer", "due_date"] } };
+const uses = { bill: { from: { app: "bills", type: "bill" }, fields: ["bill_key", "issuer", "due_date", "meta.ref"] } };
 
 const parse = (page: Record<string, unknown>) =>
   AppDefinitionSchema.safeParse({ title: "Payments", types, uses, pages: [{ list: "payment", ...page }] });
@@ -77,7 +85,7 @@ describe("a list through a ref (M68)", () => {
       "pages.0.columns.4: account.bank is a ref: it can't be shown through a ref",
       'pages.0.columns.5: "account.bank.name" goes through more than one ref: a list reaches through one',
       "pages.0.columns.6: payment.accounts is a list of refs: a list reaches through a single ref",
-      'pages.0.columns.7: bill is a use: "account_number" isn\'t one of its fields (bill_key, issuer, due_date)',
+      'pages.0.columns.7: bill is a use: "account_number" isn\'t one of its fields (bill_key, issuer, due_date, meta.ref)',
       'pages.0.sort: payment has no field "note.length"',
     ]);
   });
@@ -147,6 +155,23 @@ describe("a list through a ref (M68)", () => {
       { field: "bill.issuer", label: "Bill › Paid to", as: "text" },
       { field: "bill.due_date", label: "Bill › Due date", as: "date" },
     ]);
+  });
+
+  // M68-T4: the designer's column picker
+  it("offers what a list may show through each ref: the target's fields but those refused, a use's declared ones", () => {
+    const offered = throughFields(app({}), "payment");
+    expect(offered).toEqual([
+      { field: "account.id", label: "Account › Id", kind: "text" },
+      { field: "account.name", label: "Account › Name", kind: "text" },
+      { field: "account.opened", label: "Account › Opened", kind: "date" },
+      { field: "account.balance", label: "Account › Balance", kind: "money" },
+      { field: "account.currency", label: "Account › Currency", kind: "text" },
+      { field: "bill.bill_key", label: "Bill › Bill key" },
+      { field: "bill.issuer", label: "Bill › Issuer" },
+      { field: "bill.due_date", label: "Bill › Due date" },
+    ]);
+    // Each one the check takes.
+    expect(issues({ columns: offered.slice(0, 8).map((o) => o.field) })).toEqual([]);
   });
 
   it("reads a value through a ref from the row's `through`, before its own value", () => {

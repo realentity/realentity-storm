@@ -28,19 +28,18 @@ export function useTypeList(appId: string, type: string) {
   const [params, setParams] = useSearchParams();
   const state = listState(params);
   const { tab, q, offset, filter } = state;
+  // What the list shows, but its page: M68-T4: its CSV is of every row.
+  const shown = {
+    tab,
+    q,
+    filter: Object.keys(filter).length
+      ? JSON.stringify(
+          Object.fromEntries(Object.entries(filter).map(([field, values]) => [field, values.length === 1 ? values[0] : values])),
+        )
+      : undefined,
+  };
   const list = useLoad(
-    () =>
-      api.apps.page(appId, type, {
-        tab,
-        q,
-        offset,
-        limit: PAGE,
-        filter: Object.keys(filter).length
-          ? JSON.stringify(
-              Object.fromEntries(Object.entries(filter).map(([field, values]) => [field, values.length === 1 ? values[0] : values])),
-            )
-          : undefined,
-      }),
+    () => api.apps.page(appId, type, { ...shown, offset, limit: PAGE }),
     [appId, type, params.toString()],
     (signal) => signal.type === "run" && (signal.status === "DONE" || signal.status === "FAILED"),
   );
@@ -51,7 +50,7 @@ export function useTypeList(appId: string, type: string) {
     change(next);
     setParams(next);
   };
-  return { appId, type, list, state, go };
+  return { appId, type, list, state, go, shown };
 }
 
 export type TypeListState = ReturnType<typeof useTypeList>;

@@ -1,5 +1,5 @@
 import { createPrismaConnection, type PrismaConnection } from "@realentity/storm-db";
-import { type AppDetailView, type AppListView } from "@realentity/storm-shared";
+import { type AppDetailView, type AppListView, type AppPreviewView } from "@realentity/storm-shared";
 import type request from "supertest";
 import { createTestApp, type TestApp } from "./support/test-app";
 import { saveRow } from "./support/type-ids";
@@ -176,6 +176,44 @@ describe("a list through a ref (M68)", () => {
       ["p4", undefined],
       ["p1", { "account.bank": "First Bank" }],
       ["p2", { "account.bank": "Second Bank" }],
+    ]);
+  });
+
+  // M68-T4: the list as CSV, from the api
+  it("gives the list as CSV: every row its search and filters give, not a page, values as shown, a download", async () => {
+    const { payments } = await install2(
+      "    columns: [note, account, account.bank, bill.amount, bill.due_date]\n    sort: note\n    filters: [account]",
+    );
+    const csv = await agent.get(`/api/apps/${payments}/pages/payment?format=csv&limit=1`).expect(200);
+    expect(csv.headers["content-type"]).toBe("text/csv; charset=utf-8");
+    expect(csv.headers["content-disposition"]).toBe('attachment; filename="payment.csv"');
+    const text = Buffer.isBuffer(csv.body) ? csv.body.toString("utf8") : csv.text;
+    expect(text.replace(/^\uFEFF/, "").split("\r\n")).toEqual([
+      "Note,Account,Account › Bank,Bill › Amount,Bill › Due date",
+      "Gas,Everyday,First Bank,,",
+      "Power,Everyday,First Bank,82.40 EUR,2026-11-20",
+      "Water,Rainy day,Second Bank,21.00 EUR,2026-11-25",
+      "",
+    ]);
+    const filtered = await agent
+      .get(`/api/apps/${payments}/pages/payment?format=csv&filter=${encodeURIComponent('{"account":"a1"}')}&q=pow`)
+      .expect(200);
+    const lines = (Buffer.isBuffer(filtered.body) ? filtered.body.toString("utf8") : filtered.text).split("\r\n");
+    expect(lines.slice(1)).toEqual(["Power,Everyday,First Bank,82.40 EUR,2026-11-20", ""]);
+    // Refused as the list is: a filter it doesn't have.
+    await agent.get(`/api/apps/${payments}/pages/payment?format=csv&filter=${encodeURIComponent('{"note":"x"}')}`).expect(400);
+  });
+
+  it("previews a draft's list with what its columns read through a ref, from the App's data", async () => {
+    const { payments } = await install2("    columns: [note]");
+    const body = { appId: payments, type: "payment", source: PAYMENTS("    columns: [note, account.bank, bill.amount]\n    sort: note") };
+    const preview = (await agent.post("/api/apps/preview").send(body).expect(200)).body as AppPreviewView;
+    expect(preview.sample).toBe(false);
+    expect(preview.list.page.columns.at(-1)).toMatchObject({ field: "bill.amount", as: "money", currency: "bill.currency" });
+    expect(preview.list.rows.map((r) => [r.key, r.through?.["account.bank"], r.through?.["bill.amount"]])).toEqual([
+      ["p3", "First Bank", undefined],
+      ["p1", "First Bank", 82.4],
+      ["p2", "Second Bank", 21],
     ]);
   });
 });

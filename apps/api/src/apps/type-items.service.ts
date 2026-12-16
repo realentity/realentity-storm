@@ -21,6 +21,7 @@ import {
 import { Injectable, NotFoundException } from "@nestjs/common";
 import { PrismaService } from "../database/prisma.service";
 import { AppUsesService, type ChosenUse } from "./app-uses.service";
+import { listCsv } from "./type-csv";
 import { choicesOf, listOf, MAX_ROWS, rowOf, text, type SourceOf } from "./type-list";
 
 /**
@@ -105,6 +106,12 @@ export class TypeItemsService {
         return Object.keys(through).length > 0 ? { ...row, through } : row;
       }),
     };
+  }
+
+  /** M68-T4: the list as CSV: every row its tab, search and filters give (up to MAX_ROWS), in its order, not a page. */
+  async csv(userId: string, appId: string, type: string, query: AppListQueryParsed): Promise<{ name: string; text: string }> {
+    const view = await this.list(userId, appId, type, { ...query, offset: 0, limit: MAX_ROWS });
+    return { name: `${type}.csv`, text: listCsv(view) };
   }
 
   /** M65: the rows of the other types sources read; M66: of a use, the chosen App's (none until chosen). */

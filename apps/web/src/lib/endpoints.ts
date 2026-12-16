@@ -124,7 +124,7 @@ import {
   type WebhookView,
   type UpdateRuleRequest,
 } from "@realentity/storm-shared";
-import { query, request } from "./api";
+import { query, request, requestText } from "./api";
 import type { SaveAnswers } from "./draft-conflict";
 
 /** Every api route the web app uses, typed with the shared DTOs. */
@@ -369,6 +369,11 @@ export const api = {
     runData: (appId: string, action: DataAction, expect: DataActionCounts) => request<DataActionPreview>("POST", `/apps/${appId}/data`, { action, expect }),
     page: (appId: string, type: string, q: Partial<AppListQuery> = {}) =>
       request<AppListView>("GET", `/apps/${appId}/pages/${encodeURIComponent(type)}${query(q)}`),
+    // M68-T4: the list as CSV (every row its tab, search and filters give), to copy, or its address, to download.
+    pageCsv: (appId: string, type: string, q: Partial<AppListQuery> = {}) =>
+      requestText(`/apps/${appId}/pages/${encodeURIComponent(type)}${query({ ...q, format: "csv" })}`),
+    pageCsvUrl: (appId: string, type: string, q: Partial<AppListQuery> = {}) =>
+      `/api/apps/${appId}/pages/${encodeURIComponent(type)}${query({ ...q, format: "csv" })}`,
     /** `days` left out: the page's first period; null: all time. */
     report: (appId: string, type: string, days?: number | null) =>
       request<AppReportView>("GET", `/apps/${appId}/reports/${encodeURIComponent(type)}${query({ days: days === null ? "all" : days })}`),
