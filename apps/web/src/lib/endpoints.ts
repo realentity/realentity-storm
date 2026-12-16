@@ -60,6 +60,7 @@ import {
   type EntityQuery,
   type HealthView,
   type CostsView,
+  type DataTypesView,
   type ApproveProposalRequest,
   type BatchDecisionView,
   type DecideBatchRequest,
@@ -300,6 +301,10 @@ export const api = {
   },
   costs: {
     get: (days: number) => request<CostsView>("GET", `/costs?days=${days}`),
+  },
+  /** M68: my data across my Apps: every type, its fields, counts, uses and pipelines. */
+  data: {
+    types: () => request<DataTypesView>("GET", "/data"),
   },
   health: {
     get: () => request<HealthView>("GET", "/health/checks"),
