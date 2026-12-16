@@ -29,6 +29,7 @@ export * from "./google";
 export * from "./integrations-api";
 export * from "./connections-api";
 export * from "./health-api";
+export * from "./data-api";
 export * from "./documents-api";
 export * from "./recipes-api";
 export * from "./learning-api";

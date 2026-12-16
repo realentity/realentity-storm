@@ -1,7 +1,8 @@
 import { StormNotFoundError } from "@realentity/storm-db";
 import { StormLookupError } from "@realentity/storm-shared";
-import { ConflictException, NotFoundException } from "@nestjs/common";
+import { BadRequestException, ConflictException, NotFoundException } from "@nestjs/common";
 import { firstValueFrom, of, throwError } from "rxjs";
+import { ListQueryRefused } from "./apps/type-list";
 import { StormLookupsInterceptor } from "./storm-lookups.interceptor";
 
 // M74-T2b: what a resolver doesn't find is a 404; a title several have, a 409; anything else passes as it is.
@@ -24,6 +25,13 @@ describe("StormLookupsInterceptor", () => {
     const thrown = await answer(several).catch((error: unknown) => error);
     expect(thrown).toBeInstanceOf(ConflictException);
     expect((thrown as Error).message).toBe('More than one pipeline titled "Draft": "draft", "draft_2"');
+  });
+
+  // M68-T1: the list logic's refusal of a query, with why
+  it("a list query refused: 400, saying why", async () => {
+    await expect(answer(new ListQueryRefused('This page has no filter "payee"'))).rejects.toThrow(
+      new BadRequestException('This page has no filter "payee"'),
+    );
   });
 
   it("anything else, and an answer, as they are", async () => {

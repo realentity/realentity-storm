@@ -7,6 +7,7 @@ import { AppFilesService } from "./app-files.service";
 import { AppDataActionsService } from "./app-data-actions.service";
 import { AppPagesController } from "./app-pages.controller";
 import { AppPagesService } from "./app-pages.service";
+import { TypeItemsService } from "./type-items.service";
 import { AppUsesController } from "./app-uses.controller";
 import { AppUsesService } from "./app-uses.service";
 import { ApprovedTargetsController } from "./approved-targets.controller";
@@ -19,7 +20,7 @@ import { EntityActionsService } from "./entity-actions.service";
   imports: [RunsModule, BindingsModule],
   // AppPagesController first: its /apps/menu before AppsController's /apps/:appId.
   controllers: [AppPagesController, AppsController, AppFilesController, AppUsesController, ApprovedTargetsController],
-  providers: [AppsService, AppPagesService, EntityActionsService, AppFilesService, AppUsesService, AppDataActionsService, ApprovedTargetsService, sealKeysProvider],
+  providers: [AppsService, AppPagesService, TypeItemsService, EntityActionsService, AppFilesService, AppUsesService, AppDataActionsService, ApprovedTargetsService, sealKeysProvider],
   exports: [AppsService, AppUsesService],
 })
 export class AppsModule {}
