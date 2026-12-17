@@ -711,7 +711,7 @@ With embeddings on (Settings → AI), passages, facts and the start of an email 
 
 ## 9. Data model
 
-The schema is [packages/db/prisma/schema.prisma](../packages/db/prisma/schema.prisma) (Prisma 7.10.0, PostgreSQL 17 + `pgvector` + `citext`). Conventions:
+The schema is [packages/db/prisma/schema.prisma](../packages/db/prisma/schema.prisma) (Prisma 7.10.1, PostgreSQL 17 + `pgvector` + `citext`). Conventions:
 
 - Primary keys are named `<entity>Id` (uuid); timestamps are `dateCreated` / `dateUpdated`; tables are PascalCase plural (`@@map("Users")`).
 - Every user-owned table carries a non-null `userId` from day one (single user for now; Postgres row-level security if it ever becomes multi-user). Child tables owned through their parent (`PipelineVersions`, `AppSavePoints`, `AppDataActions`, `Steps`, `Decisions`, `BuilderMessages`, `Takeovers`) don't; an integration test enforces this.
@@ -783,7 +783,7 @@ realentity-storm/
 └─ README.md
 ```
 
-Monorepo setup: **pnpm** workspaces with a version **catalog** in `pnpm-workspace.yaml` (packages use `"catalog:"`), **Turborepo** for tasks, internal packages via `workspace:*`. **Prisma 7.10.0** (`prisma`, `@prisma/client`, `@prisma/adapter-pg`), with the schema and client in `packages/db`.
+Monorepo setup: **pnpm** workspaces with a version **catalog** in `pnpm-workspace.yaml` (packages use `"catalog:"`), **Turborepo** for tasks, internal packages via `workspace:*`. **Prisma 7.10.1** (`prisma`, `@prisma/client`, `@prisma/adapter-pg`), with the schema and client in `packages/db`.
 
 ---
 
