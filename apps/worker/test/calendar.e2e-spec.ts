@@ -40,6 +40,8 @@ class FakeGoogle {
   events: StoredEvent[] = [];
   inserts: { query: URLSearchParams; body: Record<string, unknown> }[] = [];
   refreshes = 0;
+  /** M50-I2: the refresh token of each refresh, which says whose account it was. */
+  refreshedWith: string[] = [];
   /** The token endpoint's error, e.g. invalid_grant (a revoked refresh token). */
   tokenError: string | null = null;
 
@@ -51,7 +53,9 @@ class FakeGoogle {
       this.refreshes++;
       const form = new URLSearchParams(init?.body);
       if (this.tokenError) return json(400, { error: this.tokenError, error_description: "Token has been expired or revoked." });
-      expect(form.get("refresh_token")).toBe("refresh-1");
+      // M50-I2: the default account's, or the second one's.
+      expect(["refresh-1", "refresh-2"]).toContain(form.get("refresh_token"));
+      this.refreshedWith.push(form.get("refresh_token")!);
       return json(200, { access_token: `access-${this.refreshes}`, expires_in: 3599, token_type: "Bearer" });
     }
     if (!new Headers(init?.headers).get("authorization")?.startsWith("Bearer access-"))
@@ -339,6 +343,31 @@ describe("M14: calendar and later starts", () => {
     expect(await find.execute(input({ from: "2026-11-12T11:00", durationMinutes: 60 }), context)).toMatchObject({ count: 0, none: true });
     // One token for both calls.
     expect(google.refreshes).toBe(1);
+  });
+
+  // M50-I2 (Google): a pipeline uses the account its slot is bound to; unbound, the default one
+  it("a pipeline uses the Google account its slot is bound to, and the default one until it is bound", async () => {
+    const work = "0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d";
+    await db.client.googleAccount.create({
+      data: { googleAccountId: work, userId, isDefault: false, email: "ana@work.test", scopes: ["https://www.googleapis.com/auth/calendar.events"], ...seal(keys, work, "refresh-2") },
+    });
+    const versionId = await createVersion(
+      db.client,
+      userId,
+      'title: Work calendar\nsteps:\n  - id: find\n    type: calendar.find\n    with: { from: "2026-11-12T10:00", durationMinutes: 60, account: work }\n',
+    );
+    const { pipelineId } = await db.client.pipelineVersion.findUniqueOrThrow({ where: { pipelineVersionId: versionId } });
+    const run = async () => {
+      const runId = await runner.start(versionId, { trigger: "manual" });
+      expect(await runner.advance(runId)).toBe("DONE");
+    };
+    // Not bound: the default account.
+    await run();
+    expect(google.refreshedWith).toEqual(["refresh-1"]);
+    // Bound to the work account: that one.
+    await db.client.binding.create({ data: { pipelineId, slot: "work", googleAccountId: work } });
+    await run();
+    expect(google.refreshedWith).toEqual(["refresh-1", "refresh-2"]);
   });
 
   it("a refused connection: the run waits for the user with a Reconnect button, and goes on once they reconnect", async () => {
