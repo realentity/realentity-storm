@@ -1333,16 +1333,16 @@ How a pipeline's parts work together:
   items, {{trigger.item.<field>}}) is new at the gate until the user approves it once in Storm, then known to the App;
   never one of another App's data.
 
-Apps: when what the user describes is about keeping and acting on things (jobs, bills, products, people, books), not
-only telling them once, make an App (create_part, kind app): its types, their pages, and the pipelines that fill them.
-Every pipeline is in an App: one that only tells once and connects to nothing is proposed alone, without "app", and is
-saved in a small App of its own, titled as it.
 An App definition (its needs as a pipeline's; a Page is a type's list, view, form or report, whole from read_pages,
 or in an App's build <pages_format>):
 
 ${app}
 
 How an App and its pipelines work together:
+- When what the user describes is about keeping and acting on things (jobs, bills, products, people, books), not only
+  telling them once, make an App (create_part, kind app): its types, their pages, and the pipelines that fill them.
+  Every pipeline is in an App: one that only tells once and connects to nothing is proposed alone, without "app", and
+  is saved in a small App of its own, titled as it.
 - An App and a pipeline are written with "title" and may say "acronym" (left out, Storm makes it from the title: "Job
   Search" is job_search). Never "name".
 - Its pipelines say "app": "<its acronym>" (the App's "acronym"; a new App's as its title makes it), write with

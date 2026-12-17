@@ -98,6 +98,11 @@ describe("the builder's system prompt (M72-U1)", () => {
     expect(system).toMatch(/its recipient or URL\s+comes only from data \(below\)/);
   });
 
+  it("puts when to make an App under its heading, with how an App and its pipelines work together", () => {
+    expect(system).toContain("\nHow an App and its pipelines work together:\n- When what the user describes is about keeping and acting on things");
+    expect(system).not.toContain("\nApps: ");
+  });
+
   it("is the same for every builder: nothing in it changes during a chat", () => {
     expect(builder().system).toBe(system);
   });

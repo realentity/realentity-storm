@@ -56,17 +56,30 @@ export function describeSteps(catalog: StepCatalog, types: string[]): { text: st
 function firstClause(text: string): string {
   let depth = 0;
   let code = false;
+  let end = -1;
   for (let i = 0; i < text.length; i++) {
     const c = text[i];
     if (c === "`") code = !code;
     else if (!code && "({[".includes(c)) depth++;
-    else if (!code && ")}]".includes(c)) depth = Math.max(0, depth - 1);
-    else if (!code && depth === 0 && ".:;".includes(c) && (text[i + 1] === " " || i === text.length - 1)) return clip(text.slice(0, i));
+    else if (!code && ")}]".includes(c)) {
+      depth = Math.max(0, depth - 1);
+      if (depth === 0 && i < CLAUSE) end = i + 1;
+    } else if (!code && depth === 0 && ".:;".includes(c) && (text[i + 1] === " " || i === text.length - 1)) return clip(text.slice(0, i), end);
+    else if (!code && depth === 0 && c === "," && i < CLAUSE) end = i;
   }
-  return clip(text);
+  return clip(text, end);
 }
 
-const clip = (text: string) => (text.length > 200 ? `${text.slice(0, 199).trimEnd()}…` : text);
+const CLAUSE = 200;
+
+/**
+ * A clause longer than 200 characters ends where it last could before them outside brackets (`end`: after a closing
+ * one, or at a comma), else at its last word: never inside a word.
+ */
+function clip(text: string, end: number): string {
+  if (text.length <= CLAUSE) return text;
+  return `${text.slice(0, end > 0 ? end : text.lastIndexOf(" ", CLAUSE - 1)).trimEnd()}…`;
+}
 
 export function describeStep(step: StepDefinition): string {
   const flags = [
