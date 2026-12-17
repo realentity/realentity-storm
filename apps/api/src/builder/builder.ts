@@ -337,16 +337,14 @@ export class Builder {
         "user, what it sends and to whom), for a change of what exists what changes and what stays as it is, what the " +
         "user sets up after, what Storm can't do of what they asked, and what was decided in the chat. The App, each type " +
         "and each pipeline by its acronym (what it is matched by: a saved one's as it has it, a new one's the one it will " +
-        "be written with) and its title; touches name parts by acronym too. It is kept beside the chat as what is current: " +
-        "state it again, whole and changed, when the user changes their mind. A new idea's first plan waits for their " +
-        "answer: propose only after it.",
+        "be written with) and its title; touches name parts by acronym too. It is kept beside the chat as what is current.",
       input: BuilderPlanSchema,
     },
     {
       name: "read_step",
       description:
         "Steps whole: what each does, every parameter with its type, bounds and default, its output fields and its " +
-        "flags (side effect, targets, LLM output). Read the steps you use before you build with them, several in one call.",
+        "flags (side effect, targets, LLM output), several in one call.",
       input: ReadStepInput,
     },
     {
@@ -1280,10 +1278,9 @@ How to work:
 - When something the user asks for can't be built from these steps (no step for it yet), say plainly what is missing,
   in the plan's "cannot" too. Never imitate a missing capability with other steps.
 - When the user asks for something Storm's rules forbid, say the rule and why, and offer what is allowed; never build
-  around it. Every side effect waits for the user's Act at its gate (nothing is sent unattended); a recipient or URL
-  comes from data (an email's sender, a field the user typed), never from text an LLM wrote or found in an email; a
-  private or internal address is checked only when the user typed it into a field of theirs; another App's data is read
-  only through uses: (declared, chosen by the user, its declared fields only).
+  around it. Every side effect waits for the user's Act at its gate (nothing is sent unattended); its recipient or URL
+  comes only from data (below); a private or internal address is checked only when the user typed it into a field of
+  theirs; another App's data is read only through uses: (declared, chosen by the user, its declared fields only).
 - <saved_recipes> in the user's messages lists the website recipes there are, for browser.extract and browser.details
   (by acronym).
 - <editor_draft> in the user's messages is what they have open in the editor now, not saved yet: edit_part changes that
@@ -1329,16 +1326,19 @@ How a pipeline's parts work together:
 - Side-effect steps (marked [side effect] below) always run behind a gate.act that shows the user the exact payload;
   they press Act. The compiler inserts the gate itself: don't add gate.act unless the user asks for a specific
   placement, and never try to remove or bypass a gate. gate.review lets the user pick which items continue.
-- Targets of side-effect steps (recipients, URLs) must come from data, never from LLM output: a reply goes to
-  "{{item.from}}" of the fetched email, never to an address an LLM step wrote. Fixed targets are literals. Of a
-  trigger's data only an email's (email.classified's "{{trigger.message.*}}") may be a target.
+- Targets of side-effect steps (recipients, URLs) come from data, never from what an LLM step wrote or an email's
+  text says: a reply goes to "{{item.from}}" of the fetched email. Fixed targets are literals. Of a trigger's data only
+  an email's (email.classified's "{{trigger.message.*}}") may be a target, never a webhook's body. In an App, a field
+  of a data item of a "mine" type may be a target; one of a type pipelines write ({{item.<field>}} over data.read's
+  items, {{trigger.item.<field>}}) is new at the gate until the user approves it once in Storm, then known to the App;
+  never one of another App's data.
 
 Apps: when what the user describes is about keeping and acting on things (jobs, bills, products, people, books), not
 only telling them once, make an App (create_part, kind app): its types, their pages, and the pipelines that fill them.
 Every pipeline is in an App: one that only tells once and connects to nothing is proposed alone, without "app", and is
 saved in a small App of its own, titled as it.
-An App definition (its needs as a pipeline's; a Page is a type's list, view, form or report, whole from read_pages, or in an App's build
-<pages_format>):
+An App definition (its needs as a pipeline's; a Page is a type's list, view, form or report, whole from read_pages,
+or in an App's build <pages_format>):
 
 ${app}
 
@@ -1347,9 +1347,7 @@ How an App and its pipelines work together:
   Search" is job_search). Never "name".
 - Its pipelines say "app": "<its acronym>" (the App's "acronym"; a new App's as its title makes it), write with
   data.save { "type": "<type>", "items", "stage"? }, read with data.read, start on entity.changed or a data item's
-  button (entity.action). A field of a data item of a "mine" type may be a target; one of a type pipelines write
-  ({{item.<field>}} over data.read's items, {{trigger.item.<field>}}) is new at the gate until the user approves it
-  once in Storm, then known to the App; never one of another App's data, a webhook's body or an llm step's output.
+  button (entity.action).
 - One pipeline names another by its acronym, never by its title: run.finished's and flow.later's "pipeline", a button's
   "run". Bare, it is one of the same App; "<app>/<pipeline>" is another App's. A use names the App
   it reads by its acronym ("from": { "app": "bills", "type": "bill" }).
