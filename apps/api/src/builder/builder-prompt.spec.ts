@@ -1,5 +1,5 @@
 import { emptyUsage, type ChatRequest, type ChatResponse, type LlmChat } from "@realentity/storm-llm";
-import { AppDefinitionSchema, FIELD_KINDS, NeedsSchema, PipelineDefinitionSchema, TRIGGER_EVENTS } from "@realentity/storm-shared";
+import { AppDefinitionSchema, AppPageSchema, FIELD_KINDS, NeedsSchema, PipelineDefinitionSchema, TRIGGER_EVENTS } from "@realentity/storm-shared";
 import { defaultCatalog, describeCatalog, describeFormat, PipelineCompiler } from "@realentity/storm-steps";
 import { Builder } from "./builder";
 
@@ -59,7 +59,7 @@ describe("the builder's system prompt (M72-U1)", () => {
 
   it("has the formats generated from their schemas, so a change of a schema reaches it", () => {
     expect(system).toContain(describeFormat(PipelineDefinitionSchema));
-    expect(system).toContain(describeFormat(AppDefinitionSchema, { Needs: NeedsSchema }));
+    expect(system).toContain(describeFormat(AppDefinitionSchema, { Needs: NeedsSchema, Page: AppPageSchema }));
     for (const kind of FIELD_KINDS) expect(system).toContain(`"${kind}"`);
     for (const event of TRIGGER_EVENTS) expect(system).toContain(`on: "${event}"`);
   });
@@ -85,6 +85,22 @@ describe("the builder's system prompt (M72-U1)", () => {
     expect(system).toMatch(/a page names its fields, never how they look/);
     // The format (from the schema) gives the controls by kind, a select's source with what it holds.
     expect(system).toContain("ref or text { select: { from, where, sort, display, value } }");
+  });
+
+  it("says where a side effect's target may come from once, whole, in the pipeline's rules", () => {
+    for (const said of [/Targets of side-effect steps/g, /approves it once in Storm/g, /webhook's body/g]) expect(system.match(said)).toHaveLength(1);
+    const rule = system.slice(system.indexOf("- Targets of side-effect steps"), system.indexOf("\n\n", system.indexOf("- Targets of side-effect steps")));
+    expect(rule).toMatch(/come from data, never from what an LLM step wrote or an email's\s+text says/);
+    expect(rule).toContain('only\n  an email\'s (email.classified\'s "{{trigger.message.*}}") may be a target, never a webhook\'s body');
+    expect(rule).toMatch(/a field\s+of a data item of a "mine" type may be a target/);
+    expect(rule).toMatch(/is new at the gate until the user approves it once in Storm, then known to the App;\s+never one of another App's data\./);
+    // The rules the user may ask around point at it.
+    expect(system).toMatch(/its recipient or URL\s+comes only from data \(below\)/);
+  });
+
+  it("puts when to make an App under its heading, with how an App and its pipelines work together", () => {
+    expect(system).toContain("\nHow an App and its pipelines work together:\n- When what the user describes is about keeping and acting on things");
+    expect(system).not.toContain("\nApps: ");
   });
 
   it("is the same for every builder: nothing in it changes during a chat", () => {
@@ -132,5 +148,39 @@ describe("read_step (M72-T1)", () => {
     const none = await readStep({ types: ["mail.send"] });
     expect(none).toEqual({ content: "No such step: mail.send. The index in your instructions lists every step there is.", isError: true });
     expect((await readStep({ types: [] })).isError).toBe(true);
+  });
+});
+
+// The App format's pages, read when a chat writes pages: the prompt names them only
+describe("read_pages", () => {
+  it("is not in the prompt: there an App's pages are a list of Page", () => {
+    const { system } = builder();
+    expect(system).toMatch(/\n {2}pages\?: list of Page = \[\] {2}# /);
+    expect(system).toContain("a Page is a type's list, view, form or report, whole from read_pages");
+    for (const key of ["columns?:", "related?:", "tiles:", "trends?:"]) expect(system).not.toContain(key);
+  });
+
+  it("gives every kind of page whole, from the schema", async () => {
+    const llm = new Script([
+      { content: [{ type: "tool_use", id: "t1", name: "read_pages", input: {} }], stopReason: "tool_use", usage: emptyUsage() },
+      { content: [{ type: "text", text: "Done." }], stopReason: "end_turn", usage: emptyUsage() },
+    ]);
+    const result = await builder(llm).turn({
+      choice: { model: "claude-opus-5-5", effort: "high" },
+      history: [],
+      user: { role: "user", content: [{ type: "text", text: "What can a list page show?" }] },
+      current: { title: "Mail", trigger: "manual", steps: [], limits: {}, policy: { allowedDomains: [], allowedRecipients: [] } },
+      runs: null,
+      budget: { tokensLeft: 1_000_000 },
+      apps: [],
+    });
+    expect(result.error).toBeNull();
+    const sent = llm.requests[1].messages.at(-1)!.content[0];
+    expect(sent.is_error).not.toBe(true);
+    const format = describeFormat(AppPageSchema);
+    expect(String(sent.content)).toBe(`Page, one of:${format.slice(format.indexOf("\n"))}`);
+    for (const key of ["list: string", "view: string", "form: string", "report: string", "columns?:", "related?:", "tiles:"]) {
+      expect(String(sent.content)).toContain(key);
+    }
   });
 });

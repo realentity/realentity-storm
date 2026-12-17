@@ -40,18 +40,24 @@ describe("the builder's Apps and pipelines, by id (M72-T10)", () => {
   let db: PrismaConnection;
   const llm = new ScriptedChat();
 
-  beforeAll(async () => {
-    api = await createTestApp({ builderLlm: llm });
-    agent = await api.signedIn();
-    db = createPrismaConnection();
-  });
-
-  afterEach(async () => {
-    llm.reset();
+  /** Its tests count every App and pipeline: none left from before, Storm's own made by another spec among them. */
+  const clean = async () => {
     await db.client.builderChat.deleteMany();
     await db.client.appDraft.deleteMany();
     await db.client.pipeline.deleteMany();
     await db.client.app.deleteMany();
+  };
+
+  beforeAll(async () => {
+    api = await createTestApp({ builderLlm: llm });
+    agent = await api.signedIn();
+    db = createPrismaConnection();
+    await clean();
+  });
+
+  afterEach(async () => {
+    llm.reset();
+    await clean();
   });
 
   afterAll(async () => {
