@@ -14,6 +14,8 @@ Telegram, webhooks ── (optional) ─► 127.0.0.1:7101  POST /hooks/* only �
 - `api` and `worker` (NestJS) use a PostgreSQL of yours (`DATABASE_URL`); `migrate` runs the migrations and the seed
   before they start. The worker runs the pipelines, with a real Chromium for browser steps.
 - All of them (except the one-off `migrate`): read-only file systems, no Linux capabilities, memory limits, `restart: unless-stopped`.
+  The api and the worker run under tini (`init: true`) and shut down only on a stop (SIGINT, SIGTERM): a crash, out of
+  memory say, ends them and Docker starts them again; as the container's first process, Node hung instead.
 - Nothing is sent without **Act** in the inbox, or a pipeline you saved and switched on.
 
 Everything below goes through [`docker/storm`](../docker/storm), a wrapper around `docker compose` that reads the
