@@ -38,6 +38,8 @@ types:
       error: { type: text, label: Why down }
       checked_at: { type: datetime, label: Checked }
       cert_expires: { type: date, label: Certificate until }
+      uptime_7d: { type: number, label: Uptime 7 days (%) }     # from its incidents' downtime
+      uptime_30d: { type: number, label: Uptime 30 days (%) }
       repository: { type: ref, to: repository, mine: true, label: Issues go to, help: "Its incidents' GitHub issues; empty: the default repository" }
   incident:
     key: id                        # what it is about and when it started: a monitor down twice is two Incidents
@@ -104,14 +106,14 @@ pages:
   - list: monitor
     menu: { label: Monitors, icon: cpu }
     add: true
-    columns: [name, status, ms, checked_at, { field: cert_expires, due: { days: 14 } }, kind]
+    columns: [name, status, ms, uptime_7d, uptime_30d, checked_at, { field: cert_expires, due: { days: 14 } }, kind]
     filters: [status, kind]
     sort: name
     actions:
       - { label: Check now, run: check_monitors }
   - view: monitor
     sections:
-      - { title: Status, fields: [status, error, ms, checked_at, cert_expires] }
+      - { title: Status, fields: [status, error, ms, uptime_7d, uptime_30d, checked_at, cert_expires] }
       - { title: What is checked, fields: [kind, url, host, port, expect, ignore_tls_errors, paused] }
       - { title: Issues, fields: [repository] }
     history: { collection: monitor_ms, label: Response time (ms) }
@@ -159,8 +161,9 @@ pipelines:
   check_monitors:
     # Your Monitors, in the Server ops App, checked every five minutes:
     # a web address (http.check: its status, response time and certificate), a port (net.check tcp) or a ping. Each
-    # monitor's status is kept on it, its response time as a chart on its page. One that goes down opens an Incident and
-    # tells you on Telegram; up again, the Incident is resolved with how long it lasted. A paused one isn't checked.
+    # monitor's status is kept on it, its response time as a chart on its page, its uptime over 7 and 30 days from its
+    # incidents. One that goes down opens an Incident and tells you on Telegram; up again, the Incident is resolved with
+    # how long it lasted. A paused one isn't checked.
     # The addresses are the ones you typed on the Monitors page (fields of mine): only those may be on your network or
     # Tailscale. No LLM.
     title: Check monitors
@@ -189,23 +192,46 @@ pipelines:
         type: net.check
         forEach: "{{net.items}}"
         with: { host: "{{item.host}}", kind: "{{item.kind}}", port: "{{item.port}}" }
+      - id: past
+        type: data.read
+        with:
+          type: incident
+          where: [{ field: source, op: eq, value: monitor }]
+          sort: -started_at
+          limit: 1000
       - id: results
         type: data.map
         with:
-          from: { web: "{{web.items}}", webCheck: "{{webCheck}}", net: "{{net.items}}", netCheck: "{{netCheck}}" }
-          # Each monitor with what its check said.
+          from: { web: "{{web.items}}", webCheck: "{{webCheck}}", net: "{{net.items}}", netCheck: "{{netCheck}}", past: "{{past.items}}" }
+          # Each monitor with what its check said, and its uptime: the share of the last 7 and 30 days none of its
+          # incidents covered (one still open until now), in percent.
           expression: |-
-            $append(
-              $map(web, function($m, $i) { $merge([{ "name": $m.name }, webCheck[$i]]) }),
-              $map(net, function($m, $i) { $merge([{ "name": $m.name }, netCheck[$i]]) })
-            ).{
-              "name": name,
-              "status": state,
-              "ms": ms,
-              "error": error,
-              "checked_at": checkedAt,
-              "cert_expires": certExpires
-            }
+            (
+              $t := $toMillis($now());
+              $past := past;
+              $uptime := function($name, $days) {(
+                $from := $t - $days * 86400000;
+                $down := $sum([$past[subject = $name].(
+                  $start := $max([$toMillis(started_at), $from]);
+                  $end := resolved_at ? $toMillis(resolved_at) : $t;
+                  $end > $start ? $end - $start : 0
+                )]);
+                $round(100 - 100 * $down / ($days * 86400000), 2)
+              )};
+              $append(
+                $map(web, function($m, $i) { $merge([{ "name": $m.name }, webCheck[$i]]) }),
+                $map(net, function($m, $i) { $merge([{ "name": $m.name }, netCheck[$i]]) })
+              ).{
+                "name": name,
+                "status": state,
+                "ms": ms,
+                "error": error,
+                "checked_at": checkedAt,
+                "cert_expires": certExpires,
+                "uptime_7d": $uptime(name, 7),
+                "uptime_30d": $uptime(name, 30)
+              }
+            )
       - id: monitors
         type: data.save
         with: { items: "{{results.items}}", type: monitor }

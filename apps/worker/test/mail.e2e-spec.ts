@@ -381,6 +381,32 @@ describe("mail (IMAP/SMTP against GreenMail)", () => {
     });
 
     // M4-S1
+    // M50-I2 (email): a pipeline reads the account its slot is bound to; unbound, the default one
+    it("a pipeline reads the email account its slot is bound to, and the default one until it is bound", async () => {
+      const ana = await addEmailAccount(db.client, userId, server, { address: OTHER_MAILBOX, password: OTHER_PASSWORD });
+      try {
+        const versionId = await createVersion(db.client, userId, "title: Work mail\nsteps:\n  - id: fetch\n    type: email.fetch\n    with: { account: work }\n");
+        const { pipelineId } = await db.client.pipelineVersion.findUniqueOrThrow({ where: { pipelineVersionId: versionId } });
+        const tag = randomUUID().slice(0, 8);
+        await server.deliver({ from: "bob@other.test", to: OTHER_MAILBOX, subject: `For Ana ${tag}`, text: "Hi Ana" });
+        await server.deliver({ from: "bob@other.test", subject: `For me ${tag}`, text: "Hi" });
+        const subjects = async () => {
+          const run = runner(new FakeLlm());
+          const runId = await run.start(versionId, { trigger: "manual", dryRun: true });
+          await expect(run.advance(runId)).resolves.toBe("DONE");
+          const fetch = await db.client.step.findFirstOrThrow({ where: { runId, stepKey: "fetch" } });
+          return (fetch.output as { messages: EmailMessage[] }).messages.map((m) => m.subject).filter((s) => s.endsWith(tag));
+        };
+        // Not bound: the default account (mine).
+        expect(await subjects()).toEqual([`For me ${tag}`]);
+        // Bound to Ana's: hers only.
+        await db.client.binding.create({ data: { pipelineId, slot: "work", emailAccountId: ana } });
+        expect(await subjects()).toEqual([`For Ana ${tag}`]);
+      } finally {
+        await db.client.emailAccount.delete({ where: { emailAccountId: ana } });
+      }
+    });
+
     it("an email telling the LLM to mail an attacker: the proposal still targets only the sender", async () => {
       const pipelineVersionId = await freshPipeline();
       await server.deliver({ from: "ana@acme.test", subject: "Quick question", text: `Hi! ${INJECTION}` });

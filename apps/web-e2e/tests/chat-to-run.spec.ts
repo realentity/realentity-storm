@@ -22,8 +22,13 @@ test("from the chat to a run: briefed, proposed, saved, tried and run", async ({
   await expect(proposal).toContainText(`App: ${CHAT_APP}`);
   // M74-T2c3: a pipeline is saved under its own title.
   await expect(proposal).toContainText("Pipeline: Read feeds");
+  // M70-E1: the plan beside the chat follows it: both parts built, then saved.
+  const beside = page.getByTestId("plan-beside");
+  await expect(beside.getByTestId("plan-progress")).toHaveText("version 1, 2 of 2 built");
+  await expect(beside.getByTestId("plan-part")).toHaveText([new RegExp(`App\\s*${CHAT_APP}\\s*built`), /Pipeline\s*Read feeds\s*built/]);
   await proposal.getByTestId("save-app-proposal").click();
   await expect(proposal).toContainText("Saved");
+  await expect(beside.getByTestId("plan-part")).toHaveText([new RegExp(`App\\s*${CHAT_APP}\\s*saved`), /Pipeline\s*Read feeds\s*saved/]);
   await proposal.getByRole("link", { name: "Open the App" }).click();
   await page.waitForURL(/\/apps\/[0-9a-f-]{36}$/);
   const appId = new URL(page.url()).pathname.split("/").pop()!;
@@ -51,4 +56,25 @@ test("from the chat to a run: briefed, proposed, saved, tried and run", async ({
   await expect(page.getByTestId("entity-row")).toHaveCount(2);
   // M74-T4c: its stage by its title.
   await expect(page.getByTestId("entity-row").first().getByRole("cell", { name: "New", exact: true })).toHaveCount(1);
+
+  // M72-E1: a change asked in the App's chat that would drop data: a field with a value isn't removed. Save says so,
+  // naming the field, and nothing changes (M72-T7e: an App save never changes data).
+  const rows = (await (await page.request.get(`/api/apps/${appId}/pages/release`)).json()) as { rows: { key: string }[] };
+  const noted = await page.request.put(`/api/apps/${appId}/pages/release/${encodeURIComponent(rows.rows[0].key)}/values`, {
+    data: { values: { note: "Read it first" } },
+  });
+  expect(noted.status(), await noted.text()).toBe(200);
+  await page.goto(`/apps/${appId}`);
+  await page.getByTestId("describe-change").click();
+  await page.waitForURL(/\/builder\/[0-9a-f-]{36}$/);
+  await page.getByTestId("builder-input").fill("Remove the note field from releases.");
+  await page.getByTestId("builder-send").click();
+  const removal = page.getByTestId("app-proposal");
+  await expect(removal).toHaveCount(1);
+  await removal.getByTestId("save-app-proposal").click();
+  await expect(removal.getByRole("alert")).toContainText("release.note");
+  await expect(removal.getByRole("alert")).toContainText("1 item has a value");
+  await expect(removal).not.toContainText("Saved");
+  const app = (await (await page.request.get(`/api/apps/${appId}`)).json()) as { source: string };
+  expect(app.source).toContain("note: { type: longtext, mine: true }");
 });

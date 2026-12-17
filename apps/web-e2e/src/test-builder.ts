@@ -36,7 +36,8 @@ function withMapper(steps: { id: string; type: string; with: Record<string, unkn
  * description besides, which it doesn't take out when the check says so (M72-T6). A message ending ", slowly" is
  * answered after a while, so the turn's progress can be seen, and one ending "in Markdown" gets MARKDOWN_ANSWER (M72-T9).
  * An idea "…, with a mapper" proposes its pipeline with a data.mapTo onto release before the save, and a lone pipeline
- * "…, with a mapper" one onto post (M75-T5).
+ * "…, with a mapper" one onto post (M75-T5). In an App's chat, "remove the note field" removes its release type's note
+ * field (M72-E1).
  */
 export const TEST_BUILDER_LLM = {
   async send(request: SentRequest) {
@@ -105,6 +106,12 @@ function answer(request: SentRequest) {
   // M72-T9: an answer in Markdown, with what must never run: raw HTML and a javascript: link.
   if (/in markdown\.?$/i.test(texts.at(-1) ?? "")) {
     return Promise.resolve({ content: [{ type: "text", text: MARKDOWN_ANSWER }], stopReason: "end_turn", usage });
+  }
+  // M72-E1: in an App's chat, "remove the note field": the field removed from its release type, by edit_part.
+  const about = texts.map((t) => /<current_app acronym="([^"]+)"/.exec(t)?.[1]).filter(Boolean).at(-1);
+  if (about && /remove the note field/i.test(texts.at(-1) ?? "")) {
+    const input = { summary: "Releases without a note", part: about, edits: [{ op: "remove", at: "types.release.fields.note" }] };
+    return Promise.resolve({ content: [{ type: "tool_use", id: "toolu_remove_note", name: "edit_part", input }], stopReason: "tool_use", usage });
   }
   // M67-T5: a new idea to run: a brief of the starter's kind; agreed, the starter proposed as an App of its own,
   // named as the idea said ("a new idea to run as <name>: …", M72-T2), else CHAT_APP.

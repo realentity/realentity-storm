@@ -168,6 +168,36 @@ describe("checks and monitors", () => {
     expect(await db.client.dataPoint.count({ where: { userId, collection: { acronym: "monitor_ms" }, key: "nas" } })).toBe(3);
   });
 
+  // M47-T5: each monitor's uptime over 7 and 30 days, from its incidents' downtime (one still open until now)
+  it("examples/apps/server-ops.yaml: a monitor's uptime over 7 and 30 days from its incidents", async () => {
+    await monitor("nas", { kind: "http", url: `http://nas.home.example:${webPort}/moved` });
+    await monitor("db", { kind: "tcp", host: "nas.home.example", port: closedPort });
+    const ago = (minutes: number) => new Date(Date.now() - minutes * 60_000).toISOString();
+    const DAY = 24 * 60;
+    const incident = (key: string, subject: string, started: number, resolved: number | null, source = "monitor") =>
+      saveRow(db.client, appId, "incident", {
+        key,
+        value: { id: key, title: `${subject} is down`, source, subject, started_at: ago(started), ...(resolved === null ? {} : { resolved_at: ago(resolved) }) },
+        stage: resolved === null ? "open" : "resolved",
+      });
+    // nas: 2 hours 3 days ago; a day across the 7 days' edge (8 to 6 days ago: one day in them); a day 20 days ago;
+    // one 40 days ago (in neither); another source's of the same name (not a monitor's).
+    await incident("n1", "nas", 3 * DAY, 3 * DAY - 120);
+    await incident("n2", "nas", 8 * DAY, 6 * DAY);
+    await incident("n3", "nas", 20 * DAY, 19 * DAY);
+    await incident("n4", "nas", 40 * DAY, 39 * DAY);
+    await incident("x1", "nas", 2 * DAY, DAY, "database");
+    // db: down for the last hour, still open.
+    await incident("d1", "db", 60, null);
+    const versionId = await createVersion(db.client, userId, CHECK_MONITORS, new PipelineCompiler(defaultCatalog()), { app: readAppSource(SERVER_OPS) });
+    const runId = await runner.start(versionId, { trigger: "manual" });
+    expect(await runner.advance(runId)).toBe("DONE");
+    // 7 days: (120 + 1,440) of 10,080 minutes down; 30 days: (120 + 2,880 + 1,440) of 43,200.
+    expect(await entity("monitor", "nas")).toMatchObject({ status: "up", uptime_7d: 84.52, uptime_30d: 89.72 });
+    // 60 of 10,080 and of 43,200 minutes.
+    expect(await entity("monitor", "db")).toMatchObject({ status: "down", uptime_7d: 99.4, uptime_30d: 99.86 });
+  });
+
   describe("http.check and net.check", () => {
     const context = (privateHosts: boolean): StepContext => ({
       runId: "00000000-0000-4000-8000-000000000001",

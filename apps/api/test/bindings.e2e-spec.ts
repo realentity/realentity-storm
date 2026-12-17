@@ -1,6 +1,6 @@
 import { exampleFiles } from "@realentity/storm-shared/example-files";
 import { createPrismaConnection, type PrismaConnection } from "@realentity/storm-db";
-import { acronymFromTitle, type AppDetailView, type BindingView, type CredentialView, type PipelineDetailView } from "@realentity/storm-shared";
+import { acronymFromTitle, type AppDetailView, type BindingView, type BundleCheckView, type BundleExportView, type CredentialView, type PipelineDetailView } from "@realentity/storm-shared";
 import { readExamples, type ChecklistView } from "@realentity/storm-shared";
 import type request from "supertest";
 import { PipelinesService } from "../src/pipelines/pipelines.service";
@@ -157,6 +157,36 @@ describe("bindings", () => {
   });
 
   // M50-T6, T13, T14, T15
+  // M50-S1: what fills a slot is the user's, by id: an exported App's file carries none of it, and its import fills none
+  it("an exported App carries no binding: the file names its slots only, and a copy imported from it has none filled", async () => {
+    const tokens = [await credential("work-token", "API_KEY", ["api.github.com"], "ghp_work-998"), await credential("home-token", "API_KEY", ["api.github.com"])];
+    const dbs = [
+      await credential("prod-db", "DATABASE", ["db.example.com"], "postgresql://reader:pw@db.example.com:5432/app"),
+      await credential("staging-db", "DATABASE", ["staging.example.com"], "postgresql://reader:pw@staging.example.com:5432/app"),
+    ];
+    const app = (await agent.post("/api/apps").send({ source: OPS("Ops five") }).expect(201)).body as AppDetailView;
+    await agent.post("/api/pipelines").send(inApp(ISSUE("Ops five"))).expect(201);
+    await agent
+      .put(`/api/apps/${app.appId}/bindings`)
+      .send({ github: { credentialId: tokens[0].credentialId }, database: { credentialId: dbs[0].credentialId }, repository: { text: "acme-private/infra-9" } })
+      .expect(200);
+
+    const { text } = (await agent.get(`/api/bundles/apps/${app.appId}`).expect(200)).body as BundleExportView;
+    expect(text).toContain("{{cred:github}}");
+    for (const bound of ["work-token", "ghp_work", "prod-db", tokens[0].credentialId, dbs[0].credentialId, "acme-private/infra-9"]) expect(text).not.toContain(bound);
+
+    const copy = (await agent.post("/api/bundles").send({ text, mode: "copy" }).expect(201)).body as BundleCheckView;
+    const copied = (await agent.get(`/api/apps/${copy.items[0].id}/bindings`).expect(200)).body as BindingView[];
+    // Two credentials fit each: none chosen for the user.
+    expect(slots(copied)).toEqual({ github: null, database: null, repository: null });
+    // The original keeps its own.
+    expect(slots((await agent.get(`/api/apps/${app.appId}/bindings`).expect(200)).body as BindingView[])).toEqual({
+      github: "work-token",
+      database: "prod-db",
+      repository: "acme-private/infra-9",
+    });
+  });
+
   describe("what keeps slots filled", () => {
     const serverOps = readExamples(exampleFiles()).find((e) => e.id === "server-ops")!;
 
