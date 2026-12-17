@@ -51,9 +51,9 @@ catalog:
   source-map-support: ^0.5.21
 
   # db
-  prisma: 7.10.0
-  "@prisma/client": 7.10.0
-  "@prisma/adapter-pg": 7.10.0
+  prisma: 7.10.1
+  "@prisma/client": 7.10.1
+  "@prisma/adapter-pg": 7.10.1
   pg: ^8.13.1
   "@types/pg": ^8.11.10
   argon2: ^0.41.1
