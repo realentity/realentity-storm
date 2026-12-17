@@ -1,5 +1,5 @@
 import { emptyUsage, type ChatRequest, type ChatResponse, type LlmChat } from "@realentity/storm-llm";
-import { AppDefinitionSchema, FIELD_KINDS, NeedsSchema, PipelineDefinitionSchema, TRIGGER_EVENTS } from "@realentity/storm-shared";
+import { AppDefinitionSchema, AppPageSchema, FIELD_KINDS, NeedsSchema, PipelineDefinitionSchema, TRIGGER_EVENTS } from "@realentity/storm-shared";
 import { defaultCatalog, describeCatalog, describeFormat, PipelineCompiler } from "@realentity/storm-steps";
 import { Builder } from "./builder";
 
@@ -59,7 +59,7 @@ describe("the builder's system prompt (M72-U1)", () => {
 
   it("has the formats generated from their schemas, so a change of a schema reaches it", () => {
     expect(system).toContain(describeFormat(PipelineDefinitionSchema));
-    expect(system).toContain(describeFormat(AppDefinitionSchema, { Needs: NeedsSchema }));
+    expect(system).toContain(describeFormat(AppDefinitionSchema, { Needs: NeedsSchema, Page: AppPageSchema }));
     for (const kind of FIELD_KINDS) expect(system).toContain(`"${kind}"`);
     for (const event of TRIGGER_EVENTS) expect(system).toContain(`on: "${event}"`);
   });
@@ -132,5 +132,39 @@ describe("read_step (M72-T1)", () => {
     const none = await readStep({ types: ["mail.send"] });
     expect(none).toEqual({ content: "No such step: mail.send. The index in your instructions lists every step there is.", isError: true });
     expect((await readStep({ types: [] })).isError).toBe(true);
+  });
+});
+
+// The App format's pages, read when a chat writes pages: the prompt names them only
+describe("read_pages", () => {
+  it("is not in the prompt: there an App's pages are a list of Page", () => {
+    const { system } = builder();
+    expect(system).toMatch(/\n {2}pages\?: list of Page = \[\] {2}# /);
+    expect(system).toContain("a Page is a type's list, view, form or report, whole from read_pages");
+    for (const key of ["columns?:", "related?:", "tiles:", "trends?:"]) expect(system).not.toContain(key);
+  });
+
+  it("gives every kind of page whole, from the schema", async () => {
+    const llm = new Script([
+      { content: [{ type: "tool_use", id: "t1", name: "read_pages", input: {} }], stopReason: "tool_use", usage: emptyUsage() },
+      { content: [{ type: "text", text: "Done." }], stopReason: "end_turn", usage: emptyUsage() },
+    ]);
+    const result = await builder(llm).turn({
+      choice: { model: "claude-opus-5-5", effort: "high" },
+      history: [],
+      user: { role: "user", content: [{ type: "text", text: "What can a list page show?" }] },
+      current: { title: "Mail", trigger: "manual", steps: [], limits: {}, policy: { allowedDomains: [], allowedRecipients: [] } },
+      runs: null,
+      budget: { tokensLeft: 1_000_000 },
+      apps: [],
+    });
+    expect(result.error).toBeNull();
+    const sent = llm.requests[1].messages.at(-1)!.content[0];
+    expect(sent.is_error).not.toBe(true);
+    const format = describeFormat(AppPageSchema);
+    expect(String(sent.content)).toBe(`Page, one of:${format.slice(format.indexOf("\n"))}`);
+    for (const key of ["list: string", "view: string", "form: string", "report: string", "columns?:", "related?:", "tiles:"]) {
+      expect(String(sent.content)).toContain(key);
+    }
   });
 });

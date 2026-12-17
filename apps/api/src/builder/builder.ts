@@ -13,6 +13,7 @@ import {
 } from "@realentity/storm-llm";
 import {
   AppDefinitionSchema,
+  AppPageSchema,
   appAcronym,
   BuilderPlanSchema,
   definitionToSource,
@@ -272,6 +273,8 @@ const ReadRunInput = z.object({
  */
 export class Builder {
   readonly system: string;
+  /** The App format's pages, which only a chat that writes pages needs: read_pages gives them, not the prompt. */
+  private readonly pages: string;
   readonly tools: ChatTool[] = [
     {
       name: "read_part",
@@ -347,6 +350,14 @@ export class Builder {
       input: ReadStepInput,
     },
     {
+      name: "read_pages",
+      description:
+        "The App format's Page whole: a type's list (columns, filters, search, groups and totals, buttons, a chart), " +
+        "its view (sections, a chart, buttons, related lists), its form and its report (tiles, trends, tables). Read it " +
+        "before you write or change an App's pages.",
+      input: z.object({}),
+    },
+    {
       name: "draft_type",
       description:
         "A type drafted from what a step of a run gave (a dry run of the source): field names and kinds from the real " +
@@ -395,8 +406,10 @@ export class Builder {
     this.system = builderSystemPrompt({
       index: describeIndex(catalog),
       pipeline: describeFormat(PipelineDefinitionSchema),
-      app: describeFormat(AppDefinitionSchema, { Needs: NeedsSchema }),
+      app: describeFormat(AppDefinitionSchema, { Needs: NeedsSchema, Page: AppPageSchema }),
     });
+    const pages = describeFormat(AppPageSchema);
+    this.pages = `Page, one of:${pages.slice(pages.indexOf("\n"))}`;
   }
 
   async turn(request: TurnRequest): Promise<TurnResult> {
@@ -673,7 +686,10 @@ export class Builder {
     return unfinished(`It needed more than ${MAX_CALLS_PER_PART} steps.`, false);
   }
 
-  /** M72-T5: all a part's build is told: the plan, its App, the part as it is with the steps it uses, what it needs. */
+  /**
+   * M72-T5: all a part's build is told: the plan, its App, the part as it is with the steps it uses (an App: the pages'
+   * format), what it needs.
+   */
   private async partBrief(part: BuildPart, parts: BuildPart[], request: TurnRequest, workspace: Workspace, plan: BuilderPlan | null): Promise<string> {
     const here = (acronym: string, kind: BuildPart["kind"]) => {
       const found = partOf(acronym, request, workspace, kind);
@@ -708,6 +724,7 @@ export class Builder {
     const steps = now?.kind === "pipeline" ? stepTypes(now.source) : [];
     const described = steps.length > 0 ? describeSteps(this.catalog, steps).text : "";
     if (described) blocks.push(`<steps_used>\n${described}\n</steps_used>`);
+    if (part.kind === "app") blocks.push(`<pages_format>\n${this.pages}\n</pages_format>`);
     if (request.context) blocks.push(request.context);
     return blocks.join("\n\n");
   }
@@ -1008,6 +1025,7 @@ export class Builder {
 
   private async runTool(name: string, input: unknown, runs: BuilderRuns | null, lookups?: BuilderLookups): Promise<{ content: string; isError: boolean }> {
     if (name === "read_step") return this.readStep(input);
+    if (name === "read_pages") return { content: this.pages, isError: false };
     // M70-T3: the examples and the user's Apps.
     if (name === "list_examples") return { content: lookups?.examples() ?? "No examples here.", isError: false };
     if (name === "read_example") {
@@ -1319,7 +1337,8 @@ Apps: when what the user describes is about keeping and acting on things (jobs, 
 only telling them once, make an App (create_part, kind app): its types, their pages, and the pipelines that fill them.
 Every pipeline is in an App: one that only tells once and connects to nothing is proposed alone, without "app", and is
 saved in a small App of its own, titled as it.
-An App definition (its needs as a pipeline's):
+An App definition (its needs as a pipeline's; a Page is a type's list, view, form or report, whole from read_pages, or in an App's build
+<pages_format>):
 
 ${app}
 

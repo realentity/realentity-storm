@@ -127,6 +127,9 @@ describe("the builder's build", () => {
     expect(told(5)).toContain('Its acronym is "new_books": write it so ("acronym": "new_books") and say "app": "reading_list".');
     expect(told(5)).toContain("<needs>\nThe feed at books.example.org/new.atom.\n</needs>");
     expect(told(5)).toContain("<saved_recipes>");
+    // The App's build has the pages' format, which the prompt only names; a pipeline's doesn't need it.
+    expect(told(1)).toMatch(/<pages_format>\nPage, one of:\n[\s\S]*\n +report: string\n[\s\S]*<\/pages_format>/);
+    expect(told(5)).not.toContain("<pages_format>");
     expect(JSON.stringify(llm.requests[5].messages)).not.toMatch(/secret idea|Agreed\.|It reads the old ones/);
     // The same prompt and tools, so they stay cached.
     for (const sent of llm.requests) expect([sent.system, sent.tools]).toEqual([llm.requests[0].system, llm.requests[0].tools]);

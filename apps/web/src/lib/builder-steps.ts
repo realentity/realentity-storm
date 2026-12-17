@@ -2,6 +2,7 @@
 const WORDS: Record<string, string> = {
   read_part: "Read the part",
   read_step: "Read the steps",
+  read_pages: "Read the pages' format",
   list_examples: "Listed the examples",
   read_example: "Read the example",
   read_app: "Read the App",

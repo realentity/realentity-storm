@@ -130,6 +130,7 @@ describe("builder chat", () => {
       "check",
       "state_plan",
       "read_step",
+      "read_pages",
       "draft_type",
       "list_examples",
       "read_example",
