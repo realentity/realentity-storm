@@ -1,4 +1,5 @@
-import { createPrismaConnection, type PrismaConnection } from "@realentity/storm-db";
+import { appFiles, createPrismaConnection, type PrismaConnection } from "@realentity/storm-db";
+import { appFileOrphans } from "@realentity/storm-files";
 import { type AppDetailView, type AppEntityView, type FileRef } from "@realentity/storm-shared";
 import { mkdtemp, readdir, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -126,5 +127,20 @@ describe("an App's files and images", () => {
     // The App deleted: its files with it.
     await agent.delete(`/api/apps/${appId}`).expect(204);
     expect(await stored()).toEqual([]);
+  });
+
+  // M72-T7e: the worker's nightly sweep of files no row names asks this; a file's row names it and its thumbnail.
+  it("knows the files on disk a row names, of any user's, a file's or its thumbnail", async () => {
+    const scan = (await upload("scan", photo, "a.jpg").expect(201)).body as FileRef;
+    const receipt = (await upload("receipt", PDF, "r.pdf").expect(201)).body as FileRef;
+    const [image, pdf] = await Promise.all([scan, receipt].map((f) => db.client.appFile.findUniqueOrThrow({ where: { appFileId: f.id } })));
+    const onDisk = (await stored()).map((name) => `app-files/${name}`);
+    expect(onDisk).toEqual([image.path, image.thumbPath, pdf.path].sort());
+
+    const stray = "app-files/0b31c9ce-1f2a-4b3c-8d4e-5f6a7b8c9d0e.pdf";
+    expect([...(await appFileOrphans(db.client).known([...onDisk, stray]))].sort()).toEqual(onDisk);
+    // A thumbnail asked about alone: its row names it.
+    expect((await appFileOrphans(db.client).known([image.thumbPath!])).has(image.thumbPath!)).toBe(true);
+    expect(await appFiles.known(db.client, { userId: "1b671a64-40d5-491e-99b0-da01e8a64ba1" }, onDisk)).toEqual(new Set());
   });
 });

@@ -1,6 +1,6 @@
-import { appFiles, type AppFileRow, type AppPartIds, type Db, type Owner } from "@realentity/storm-db";
+import { ANY_OWNER, appFiles, type AppFileRow, type AppPartIds, type Db, type Owner } from "@realentity/storm-db";
 import { createHash, randomUUID } from "node:crypto";
-import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, readdir, readFile, rm, rmdir, stat, writeFile } from "node:fs/promises";
 import { extname, isAbsolute, relative, resolve } from "node:path";
 import sharp from "sharp";
 
@@ -249,4 +249,87 @@ export async function removeFromDisk(root: string, rows: Pick<AppFileRow, "path"
 export async function sweepFiles(prisma: Db, owner: Owner, root: string, appId: string, ms = 24 * 3_600_000): Promise<void> {
   const gone = await appFiles.sweep(prisma, owner, appId, new Date(Date.now() - ms));
   await removeFromDisk(root, gone);
+}
+
+/** How old a file no row names must be to go: one whose row is still to be written (an upload, a copy) is younger. */
+export const ORPHAN_AGE_MS = 24 * 3_600_000;
+
+/** A file's or folder's name Storm gives: an id. */
+export const ID_NAME = "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}";
+
+/** Where Storm keeps files that rows name, and how it names them: what `sweepOrphans` may look at. */
+export interface OrphanPlace {
+  /** The folder to look in, relative to the root ("" for the root). */
+  dir: string;
+  /** The files Storm names this way, by their path relative to the root ("/" between folders); no other is touched. */
+  files: RegExp;
+  /** The folders within to look in too, by their path relative to the root; none: only `dir`. */
+  folders?: RegExp;
+  /** Which of these paths (relative to the root) a row names. */
+  known: (paths: string[]) => Promise<Set<string>>;
+}
+
+/** Files looked up at a time. */
+const ORPHAN_BATCH = 500;
+
+/**
+ * M72-T7e: the files no row names, left when a process stopped between writing a file and its row, or between deleting
+ * a row and its file: gone once older than `ageMs`. Only files named as `place` says, in its folders; a folder emptied
+ * goes too. How many files went; a folder that isn't there has none.
+ */
+export async function sweepOrphans(root: string, place: OrphanPlace, now = new Date(), ageMs = ORPHAN_AGE_MS): Promise<number> {
+  const base = resolve(root);
+  const before = now.getTime() - ageMs;
+  const sweepFolder = async (dir: string): Promise<number> => {
+    const { files, folders } = await placeEntries(base, dir, place);
+    let removed = 0;
+    for (const folder of folders) removed += await sweepFolder(folder);
+    const gone = await removeUnknown(base, await olderThan(base, files, before), place.known);
+    if (gone > 0 && dir !== place.dir) await rmdir(resolve(base, dir)).catch(() => undefined);
+    return removed + gone;
+  };
+  return sweepFolder(place.dir);
+}
+
+/** A folder's files and folders that `place` names, by their path relative to the root; none when it isn't there. */
+async function placeEntries(base: string, dir: string, place: OrphanPlace): Promise<{ files: string[]; folders: string[] }> {
+  const entries = await readdir(resolve(base, dir), { withFileTypes: true }).catch(() => []);
+  const path = (name: string) => (dir ? `${dir}/${name}` : name);
+  return {
+    files: entries.filter((e) => e.isFile() && place.files.test(path(e.name))).map((e) => path(e.name)),
+    folders: entries.filter((e) => e.isDirectory() && place.folders?.test(path(e.name))).map((e) => path(e.name)),
+  };
+}
+
+/** Those last changed before `before` (ms). */
+async function olderThan(base: string, paths: string[], before: number): Promise<string[]> {
+  const old: string[] = [];
+  for (const path of paths) {
+    const info = await stat(resolve(base, path)).catch(() => null);
+    if (info && info.mtimeMs < before) old.push(path);
+  }
+  return old;
+}
+
+/** Those no row names, removed, a batch at a time; how many. */
+async function removeUnknown(base: string, paths: string[], known: OrphanPlace["known"]): Promise<number> {
+  let gone = 0;
+  for (let i = 0; i < paths.length; i += ORPHAN_BATCH) {
+    const batch = paths.slice(i, i + ORPHAN_BATCH);
+    const named = await known(batch);
+    for (const path of batch.filter((p) => !named.has(p))) {
+      await rm(resolve(base, path), { force: true });
+      gone++;
+    }
+  }
+  return gone;
+}
+
+/** M72-T7e: an App's files and thumbnails (DOCUMENTS_DIR/app-files), checked against every user's rows. */
+export function appFileOrphans(prisma: Db): OrphanPlace {
+  return {
+    dir: "app-files",
+    files: new RegExp(String.raw`^app-files/${ID_NAME}(\.thumb\.webp|\.[a-z0-9]+)$`),
+    known: (paths) => appFiles.known(prisma, ANY_OWNER, paths),
+  };
 }
