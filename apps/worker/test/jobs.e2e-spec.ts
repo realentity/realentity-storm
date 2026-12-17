@@ -5,7 +5,7 @@ import { PipelineCompiler } from "@realentity/storm-steps";
 import { TestEnvironment } from "@realentity/storm-testing";
 import { z } from "zod";
 import { existsSync } from "node:fs";
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, utimes, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { ArtifactStore } from "../src/browser/artifact-store";
@@ -213,10 +213,61 @@ steps:
       await outsideRequests.add(db.client, { userId }, entry);
       await db.client.outsideRequest.updateMany({ where: { at: { gt: at(1) } }, data: { at: at(days) } });
     }
-    const forever = new JobHandlers(db.client, runner, queue, undefined, undefined, undefined, { artifacts: new ArtifactStore(tmpdir()), days: 0 });
+    // Its own folder: the night's upkeep sweeps it (M72-T7e).
+    const dir = await mkdtemp(join(tmpdir(), "storm-requests-"));
+    const forever = new JobHandlers(db.client, runner, queue, undefined, undefined, undefined, { artifacts: new ArtifactStore(dir), days: 0 });
     await forever.maintain();
     expect((await db.client.outsideRequest.findMany()).map((r) => Math.round((Date.now() - r.at.getTime()) / 86_400_000))).toEqual([29]);
     await db.client.outsideRequest.deleteMany();
+    await rm(dir, { recursive: true, force: true });
+  });
+
+  // M72-T7e: what the worker left when it stopped between a file and its row goes, whatever the retention.
+  it("nightly maintenance deletes run files and App files no row names once a day old, and keeps the rest", async () => {
+    const artifactsDir = await mkdtemp(join(tmpdir(), "storm-orphans-artifacts-"));
+    const documentsDir = await mkdtemp(join(tmpdir(), "storm-orphans-documents-"));
+    try {
+      const runId = await runner.start(await version(DIGEST), { trigger: "manual" });
+      const at = (root: string, path: string, daysOld = 2) => ({ root, path, daysOld });
+      const placed = [
+        at(artifactsDir, `${runId}/named.png`),
+        at(artifactsDir, `${runId}/orphan.png`),
+        at(artifactsDir, `${runId}/young.png`, 0),
+        at(artifactsDir, `.quarantine/${runId}/download.pdf`),
+        at(artifactsDir, "notes.txt"),
+        at(documentsDir, "app-files/0b31c9ce-1f2a-4b3c-8d4e-5f6a7b8c9d0e.pdf"),
+        at(documentsDir, "app-files/0b31c9ce-1f2a-4b3c-8d4e-5f6a7b8c9d0e.thumb.webp", 0),
+      ];
+      for (const { root, path, daysOld } of placed) {
+        await mkdir(join(root, path, ".."), { recursive: true });
+        await writeFile(join(root, path), "x");
+        const when = new Date(Date.now() - daysOld * 86_400_000);
+        await utimes(join(root, path), when, when);
+      }
+      await db.client.artifact.create({ data: { userId, runId, kind: "screenshot", path: `${runId}/named.png` } });
+      const handlers = new JobHandlers(db.client, runner, queue, undefined, undefined, undefined, {
+        artifacts: new ArtifactStore(artifactsDir),
+        days: 0,
+        documentsDir,
+      });
+
+      await handlers.maintain();
+      const left = placed.filter(({ root, path }) => existsSync(join(root, path))).map(({ path }) => path);
+      expect(left).toEqual([`${runId}/named.png`, `${runId}/young.png`, "notes.txt", "app-files/0b31c9ce-1f2a-4b3c-8d4e-5f6a7b8c9d0e.thumb.webp"]);
+      expect(existsSync(join(artifactsDir, ".quarantine", runId))).toBe(false);
+
+      // A sweep that fails is told; the night's retention still goes.
+      const old = await db.client.artifact.create({ data: { userId, runId, kind: "screenshot", path: `${runId}/named.png`, dateCreated: new Date(Date.now() - 100 * 86_400_000) } });
+      const failing = new ArtifactStore(artifactsDir);
+      failing.orphans = () => ({ dir: "", files: /./, folders: /./, known: () => Promise.reject(new Error("The database went away")) });
+      const retained = new JobHandlers(db.client, runner, queue, undefined, undefined, undefined, { artifacts: failing, days: 90, documentsDir });
+      expect(await retained.maintain()).toBe(1);
+      expect(await db.client.artifact.findUnique({ where: { artifactId: old.artifactId } })).toBeNull();
+    } finally {
+      await db.client.artifact.deleteMany();
+      await rm(artifactsDir, { recursive: true, force: true });
+      await rm(documentsDir, { recursive: true, force: true });
+    }
   });
 
   describe("schedules", () => {

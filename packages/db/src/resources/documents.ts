@@ -64,6 +64,10 @@ export const documents = {
     /** The owner's file by its id, replaced or not (an approved payload names it); or null. */
     tryGet: (db: Db, owner: Owner, documentFileId: string): Promise<DocumentFile | null> => orNull(getFile(db, owner, documentFileId)),
 
+    /** Which of these paths on disk (relative to DOCUMENTS_DIR) a file of the owner's documents is at, replaced or not. */
+    known: async (db: Db, owner: Owner, paths: readonly string[]): Promise<Set<string>> =>
+      new Set((await db.documentFile.findMany({ where: { path: { in: [...paths] }, ...ownerWhere(owner) }, select: { path: true } })).map((f) => f.path)),
+
     /** The current file of the owner's document: the newest not replaced; or null. */
     current: (db: Db, owner: Owner, documentId: string): Promise<DocumentFile | null> =>
       db.documentFile.findFirst({ where: { documentId, ...ownerWhere(owner), replacedAt: null }, orderBy: { dateCreated: "desc" } }),

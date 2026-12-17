@@ -127,6 +127,15 @@ export const appFiles = {
     return db.appFile.findMany({ where: { appId, ...owned(owner) }, select: { path: true, thumbPath: true } });
   },
 
+  /** Which of these paths on disk (relative to DOCUMENTS_DIR) a file of the owner's is at, as itself or its thumbnail. */
+  async known(db: Db, owner: Owner, paths: readonly string[]): Promise<Set<string>> {
+    const rows = await db.appFile.findMany({
+      where: { OR: [{ path: { in: [...paths] } }, { thumbPath: { in: [...paths] } }], ...owned(owner) },
+      select: { path: true, thumbPath: true },
+    });
+    return new Set(rows.flatMap((r) => (r.thumbPath ? [r.path, r.thumbPath] : [r.path])));
+  },
+
   /** These rows gone, by their ids; their files stay on disk. */
   async drop(db: Db, owner: Owner, appFileIds: readonly string[]): Promise<void> {
     for (let i = 0; i < appFileIds.length; i += 1000) {

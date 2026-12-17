@@ -1,9 +1,10 @@
 import { documents as documentResources, Integrations, type Document, type DocumentFile } from "@realentity/storm-db";
 import { acronymProblem, type DocumentView, type ServerEnv } from "@realentity/storm-shared";
-import { BadRequestException, Inject, Injectable, NotFoundException, PayloadTooLargeException } from "@nestjs/common";
+import { ID_NAME, sweepOrphans, type OrphanPlace } from "@realentity/storm-files";
+import { BadRequestException, Inject, Injectable, Logger, NotFoundException, PayloadTooLargeException, type OnApplicationBootstrap } from "@nestjs/common";
 import { createHash, randomUUID } from "node:crypto";
 import { createReadStream, type ReadStream } from "node:fs";
-import { mkdir, stat, writeFile } from "node:fs/promises";
+import { mkdir, rm, stat, writeFile } from "node:fs/promises";
 import { extname, isAbsolute, relative, resolve } from "node:path";
 import { SERVER_ENV } from "../config/server-env";
 import { PrismaService } from "../database/prisma.service";
@@ -38,12 +39,44 @@ export interface UploadRequest {
  * and file stay, so a payload approved before still names the exact file it had.
  */
 @Injectable()
-export class DocumentsService {
+export class DocumentsService implements OnApplicationBootstrap {
+  private readonly logger = new Logger(DocumentsService.name);
+
   constructor(
     private readonly prisma: PrismaService,
     @Inject(SERVER_ENV) private readonly env: ServerEnv,
     private readonly integrations: Integrations,
   ) {}
+
+  /** M72-T7e: at start, the documents' files no row names go (only the api writes them; the worker can't). */
+  async onApplicationBootstrap(): Promise<void> {
+    try {
+      const swept = await this.sweepOrphans();
+      if (swept > 0) this.logger.log(`Deleted ${swept} document file(s) no row names`);
+    } catch (error) {
+      this.logger.warn(`Couldn't sweep the document files no row names: ${error instanceof Error ? error.message : String(error)}`);
+    }
+  }
+
+  /**
+   * M72-T7e: the files at the top of DOCUMENTS_DIR that no document's row names (an upload whose save didn't happen: the
+   * api stopped in between), once a day old. How many went.
+   */
+  sweepOrphans(now = new Date()): Promise<number> {
+    const place: OrphanPlace = {
+      dir: "",
+      files: new RegExp(String.raw`^${ID_NAME}\.(${TYPES.flatMap((t) => t.extensions.map((e) => e.slice(1))).join("|")})$`),
+      // Each user's rows, as theirs (the api reads as an owner): a file any of them names stays.
+      known: async (paths) => {
+        const named = new Set<string>();
+        for (const { userId } of await this.prisma.client.user.findMany({ select: { userId: true } })) {
+          for (const path of await documentResources.files.known(this.prisma.client, { userId }, paths)) named.add(path);
+        }
+        return named;
+      },
+    };
+    return sweepOrphans(this.env.DOCUMENTS_DIR, place, now);
+  }
 
   /** The user's documents that have a current file, by title. */
   async list(userId: string): Promise<DocumentView[]> {
@@ -78,7 +111,8 @@ export class DocumentsService {
     await writeFile(resolve(root, path), file.buffer, { mode: 0o640 });
     const sha256 = createHash("sha256").update(file.buffer).digest("hex");
     const data = { filename, mime: type.mime, size: file.size, sha256, path };
-    return this.prisma.client.$transaction(async (tx) => {
+    // M72-T7e: a save that fails takes its file with it.
+    const saved = this.prisma.client.$transaction(async (tx) => {
       let document: Document;
       if (!existing) {
         document = await documentResources.create(tx, owner, { title: request.title }, request.acronym || undefined);
@@ -88,6 +122,10 @@ export class DocumentsService {
       }
       const { files } = await documentResources.files.create(tx, owner, document.documentId, documentFileId, data);
       return documentView(document, files[0]);
+    });
+    return saved.catch(async (error: unknown) => {
+      await rm(resolve(root, path), { force: true });
+      throw error;
     });
   }
 
