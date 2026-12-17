@@ -62,6 +62,38 @@ export function triggerLabel(trigger: Trigger): string | null {
   }
 }
 
+/** M68-T1: how a pipeline touches a type it names, as the map draws it and the Data page lists it. */
+export interface PipelineTypeUse {
+  /** The type as written: one of its App's own, or a use's name. */
+  type: string;
+  how: "reads" | "writes" | "watches";
+  /** watches: into which stage, or which field. */
+  label?: string;
+}
+
+/**
+ * The types a pipeline reads (data.read), writes (data.save; data.mapTo, M68-T1: it puts items onto the type) and
+ * watches (entity.changed), as written; a template names none. Each once per way.
+ */
+export function pipelineTypeUses(definition: Pick<CompiledDefinition, "trigger" | "steps">): PipelineTypeUse[] {
+  const found: PipelineTypeUse[] = [];
+  const add = (use: PipelineTypeUse) => {
+    if (!found.some((f) => f.type === use.type && f.how === use.how)) found.push(use);
+  };
+  const trigger = definition.trigger;
+  if (typeof trigger === "object" && "on" in trigger && trigger.on === "entity.changed") {
+    const label = trigger.stage ? `into ${trigger.stage}` : trigger.field;
+    add({ type: trigger.type, how: "watches", ...(label ? { label } : {}) });
+  }
+  for (const step of definition.steps) {
+    const named = typeof step.with?.type === "string" && !step.with.type.includes("{{") ? step.with.type : undefined;
+    if (!named) continue;
+    if (step.type === "data.save" || step.type === "data.mapTo") add({ type: named, how: "writes" });
+    if (step.type === "data.read") add({ type: named, how: "reads" });
+  }
+  return found;
+}
+
 export function appMap(
   app: AppDefinition,
   pipelines: AppMapPipeline[],
@@ -80,22 +112,18 @@ export function appMap(
 
   for (const pipeline of pipelines) {
     const id = `pipeline:${pipeline.pipelineId}`;
-    const trigger = pipeline.definition.trigger;
-    const label = triggerLabel(trigger);
+    const label = triggerLabel(pipeline.definition.trigger);
     if (label) {
       triggers.push({ id: `trigger:${pipeline.pipelineId}`, label });
       edge(`trigger:${pipeline.pipelineId}`, id, "starts");
-    } else if (typeof trigger === "object" && "on" in trigger && trigger.on === "entity.changed") {
-      if (types.includes(trigger.type))
-        edge(`type:${trigger.type}`, id, "watches", trigger.stage ? `into ${trigger.stage}` : trigger.field);
     }
-    for (const step of pipeline.definition.steps) {
-      const named = typeof step.with?.type === "string" ? step.with.type : undefined;
-      if (named && types.includes(named)) {
-        if (step.type === "data.save") edge(id, `type:${named}`, "writes");
-        if (step.type === "data.read") edge(`type:${named}`, id, "reads");
-      }
-      if (named && uses.includes(named) && step.type === "data.read") edge(`use:${named}`, id, "reads");
+    for (const use of pipelineTypeUses(pipeline.definition)) {
+      if (types.includes(use.type)) {
+        if (use.how === "watches") edge(`type:${use.type}`, id, "watches", use.label);
+        if (use.how === "writes") edge(id, `type:${use.type}`, "writes");
+        if (use.how === "reads") edge(`type:${use.type}`, id, "reads");
+      // A use is only read (data.read alone, the compiler says).
+      } else if (uses.includes(use.type)) edge(`use:${use.type}`, id, "reads");
     }
   }
 

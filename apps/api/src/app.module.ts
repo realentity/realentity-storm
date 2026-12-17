@@ -27,6 +27,7 @@ import { QueueModule } from "./queue/queue.module";
 import { RunsModule } from "./runs/runs.module";
 import { OutsideSystemsModule } from "./outside-systems/outside-systems.module";
 import { AppsModule } from "./apps/apps.module";
+import { DataModule } from "./data-types/data.module";
 import { StepsModule } from "./steps/steps.module";
 import { MaskSealedInterceptor } from "./mask-sealed.interceptor";
 import { StormLookupsInterceptor } from "./storm-lookups.interceptor";
@@ -70,6 +71,7 @@ export class CoreModule {}
     TopicsModule,
     HealthModule,
     AppsModule,
+    DataModule,
   ],
   providers: [
     { provide: APP_GUARD, useClass: ThrottlerGuard },

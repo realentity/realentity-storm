@@ -5,6 +5,8 @@ import { useSession } from "./context/use-session";
 import { AppLayout } from "./layout/AppLayout";
 import { BuilderPage } from "./pages/BuilderPage";
 import { CostsPage } from "./pages/CostsPage";
+import { DataPage } from "./pages/DataPage";
+import { DataTypePage } from "./pages/DataTypePage";
 import { CredentialsPage } from "./pages/CredentialsPage";
 import { HealthPage } from "./pages/HealthPage";
 import { HistoryPage } from "./pages/HistoryPage";
@@ -69,6 +71,8 @@ export function App() {
             <Route path="health" element={<HealthPage />} />
             <Route path="settings" element={<SettingsPage />} />
             <Route path="settings/:section" element={<SettingsPage />} />
+            <Route path="data" element={<DataPage />} />
+            <Route path="data/:appId/:type" element={<DataTypePage />} />
             <Route path="apps" element={<AppsPage />} />
             <Route path="apps/new" element={<AppEditorPage />} />
             <Route path="apps/:appId" element={<AppPage />} />

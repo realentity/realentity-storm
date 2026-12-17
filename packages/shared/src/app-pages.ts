@@ -9,6 +9,7 @@ import {
   isRefField,
   isTextList,
   movesFrom,
+  NOT_THROUGH_KINDS,
   type AppDefinition,
   type DataType,
   type EntityActionDef,
@@ -21,6 +22,7 @@ import {
   type ListPage,
   type PageSource,
   selectSourceOf,
+  throughRef,
   type Stages,
   type ViewPage,
 } from "./app";
@@ -238,6 +240,53 @@ export function fieldColumn(type: DataType, field: string, label?: string): Page
   };
 }
 
+/**
+ * M68-T3: a list's column: a field of its type, or one step through a ref ("merchant.email"), formatted as the field it
+ * reaches (a use's once the api gives its chosen type in `uses`; until then as text) and named "Merchant › Email".
+ */
+export function listColumn(app: AppDefinition, type: DataType, path: string, label?: string, uses: Record<string, DataType> = {}): PageColumn {
+  const through = throughRef(app, type, path, uses);
+  if (!through) return fieldColumn(type, path, label);
+  const { ref, field, target } = through;
+  const theirs: PageColumn = target ? fieldColumn(target, field) : { field, label: titleFromAcronym(field), as: FORMAT.text };
+  return {
+    ...theirs,
+    field: path,
+    label: label ?? `${fieldLabel(type, ref)} › ${theirs.label}`,
+    // Its currency is the same data item's.
+    ...(theirs.currency ? { currency: `${ref}.${theirs.currency}` } : {}),
+  };
+}
+
+/**
+ * M68-T4: what a list may show through a ref, as the designer offers it: each ref's target's fields (a use's: its
+ * declared ones, their kind the chosen App's), but those the check refuses. `kind`: the field's, when the App has it.
+ */
+export function throughFields(app: AppDefinition, typeName: string): { field: string; label: string; kind?: FieldKind }[] {
+  const type = app.types[typeName];
+  return Object.entries(type.fields).flatMap(([ref, f]) => {
+    if (f.type !== "ref" || !f.to) return [];
+    const target = Object.hasOwn(app.types, f.to) ? app.types[f.to] : undefined;
+    const use = app.uses && Object.hasOwn(app.uses, f.to) ? app.uses[f.to] : undefined;
+    const names = target
+      ? Object.entries(target.fields)
+          .filter(([, t]) => !t.encrypted && !NOT_THROUGH_KINDS.includes(t.type))
+          .map(([name]) => name)
+      : (use?.fields.filter((name) => !name.includes(".")) ?? []);
+    return names.map((name) => {
+      const field = `${ref}.${name}`;
+      return { field, label: listColumn(app, type, field).label, ...(target ? { kind: target.fields[name].type } : {}) };
+    });
+  });
+}
+
+/** M68-T3: the paths a list reads through a ref: its columns' (and their currencies'), its sort's and its groups'. */
+export function throughPaths(app: AppDefinition, typeName: string, page: ResolvedListPage): string[] {
+  const type = app.types[typeName];
+  const paths = [...page.columns.flatMap((c) => [c.field, c.currency ?? ""]), page.sort.by, page.group?.by.field ?? ""];
+  return [...new Set(paths)].filter((path) => throughRef(app, type, path) !== null);
+}
+
 /** A type's name and address fields: its title (else its key), and its first url field. */
 function naming(type: DataType): { title: string; link: string | null } {
   return { title: type.titleField ?? type.key, link: Object.entries(type.fields).find(([, f]) => f.type === "url")?.[0] ?? null };
@@ -249,7 +298,7 @@ function naming(type: DataType): { title: string; link: string | null } {
  * lists of text) searched;
  * newest first.
  */
-export function listPageOf(app: AppDefinition, typeName: string): ResolvedListPage {
+export function listPageOf(app: AppDefinition, typeName: string, uses: Record<string, DataType> = {}): ResolvedListPage {
   const type = app.types[typeName];
   const page = app.pages.find((p): p is ListPage => "list" in p && p.list === typeName);
   const { title, link } = naming(type);
@@ -265,8 +314,8 @@ export function listPageOf(app: AppDefinition, typeName: string): ResolvedListPa
   const columns = page?.columns
     ? page.columns.map((c) =>
         typeof c === "string"
-          ? fieldColumn(type, c)
-          : { ...fieldColumn(type, c.field, c.label), ...(c.due ? { due: c.due } : {}) },
+          ? listColumn(app, type, c, undefined, uses)
+          : { ...listColumn(app, type, c.field, c.label, uses), ...(c.due ? { due: c.due } : {}) },
       )
     : defaultColumns.map((name) => fieldColumn(type, name));
   const filterEntries = page?.filters
@@ -300,7 +349,7 @@ export function listPageOf(app: AppDefinition, typeName: string): ResolvedListPa
     sort: { by: sort.replace(/^-/, ""), desc: sort.startsWith("-") },
     group: page?.group
       ? {
-          by: fieldColumn(type, page.group.by),
+          by: listColumn(app, type, page.group.by, undefined, uses),
           period: page.group.period ?? null,
           totals: page.group.totals.map((t): PageTotal => (typeof t === "string" ? fieldColumn(type, t) : { ...fieldColumn(type, t.field, t.label), ...(t.when ? { when: t.when } : {}) })),
         }
@@ -518,10 +567,12 @@ export const AppListQuerySchema = z
       }),
     offset: z.coerce.number().int().min(0).default(0),
     limit: z.coerce.number().int().min(1).max(200).default(50),
+    /** M68-T4: csv: every row the tab, search and filters give (up to the list's 5000), not a page of them. */
+    format: z.enum(["json", "csv"]).default("json"),
   })
   .strict();
 /** As the web app sends it: offset and limit as numbers (the schema reads them from the query string). */
-export type AppListQuery = Omit<z.input<typeof AppListQuerySchema>, "offset" | "limit"> & { offset?: number; limit?: number };
+export type AppListQuery = Omit<z.input<typeof AppListQuerySchema>, "offset" | "limit" | "format"> & { offset?: number; limit?: number; format?: "json" | "csv" };
 export type AppListQueryParsed = z.output<typeof AppListQuerySchema>;
 
 export interface AppPageHeader {

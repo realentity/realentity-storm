@@ -32,6 +32,8 @@ const NOT_YET = [
   // Its recorded answer put a number in http.fetch's query (count: 1), which the compiler now refuses (M67-I1): it
   // would have failed on its first run. Recorded again from a paid run.
   "Trips with bookings from email, reminders and briefings",
+  // M68-T5: new; recorded from a paid run.
+  "a list that shows a field of what its items point at: the merchant's email beside each paper (M68-T5)",
 ];
 
 // M67-T6 (with M70-T8): the builder's good answers, recorded from paid runs (eval:builder --record), judged again on

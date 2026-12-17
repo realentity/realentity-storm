@@ -386,6 +386,25 @@ grouped by a list of text (`group: { by:
 tag }`) shows a data item under each of its values (a task under each of its tags; spellings without case as one), and
 the ones without any under "No tag".
 
+**Through a ref (M68).** A list's columns, `sort` and `group.by` may reach one step through a ref field: `columns:
+[note, account.bank, bill.amount]` shows, beside each payment, the bank of the account it is from and the amount of the
+bill it pays, headed "Account › Bank" (a column's `label` names it otherwise); `sort: -bill.due_date` and `group: { by:
+account.kind }` order and group by them (an enum's groups in its values' order), each in the format of the field it
+reaches (money with that data item's currency). The ref may point at a type of the App or at a use (below): of a use,
+only a declared field, formatted as the type of the App chosen for it has it, and nothing until one is chosen. A field
+that is encrypted, a credential, a file or an image, or is itself a ref (a ref of a ref), can't be shown through a ref,
+nor a list of refs reached through; filters, search and totals stay on the type's own fields. A data item that points
+at nothing, or at one removed, shows nothing there. In the App designer, a ref field's target's fields are offered in
+the pages' column, sort and group pickers ("Bill › Amount"), and the preview shows them from the App's data.
+
+**CSV (M68).** Every list (an App's, and a type's on the Data page) has *Copy as CSV* and *Download CSV*: every row its
+tab, search and filters give (not only the page shown; up to the list's 5000), in its order, with a heading of its
+columns. Values are as the list shows them: a ref by its title, a stage by its state's title, money with its currency
+(`82.40 EUR`), yes/no, a list's values joined, a file by its name, a date as its day (`2026-11-25`), a sealed value
+`***`; a grouped list starts each row with its group. UTF-8 with a byte order mark, so a spreadsheet opens it as such;
+a value that would start a formula (`=`, `+`, `-`, `@`) is kept as text with a `'` before it. From the api:
+`GET /api/apps/:appId/pages/:type?format=csv` (`text/csv`, a download), with the list's `tab`, `q` and `filter`.
+
 **Controls (M76).** How a field is read, entered and filtered is its control, built into Storm and set once on the
 field: it is drawn so on every page (a list's column, its filter, a view, a form). Every field has its kind's default
 (an enum a badge, a select on a form, a dropdown filter; a list of text comma-separated, typed one per line; a date a
@@ -607,7 +626,8 @@ uses:
   name its `value` and `display`, needs the chosen type's key and title among
   the use's fields (a ref holds the key and shows the title): a type without them doesn't fit. A ref to a use can't
   `match`, and a related list doesn't group by one. Not chosen, a page shows nothing of it: no choices, empty sources, a
-  saved ref by its key.
+  saved ref by its key. M68: a list shows, sorts and groups by a named field of the bill its ref points at
+  (`columns: [note, bill.amount]`, *Through a ref* above).
 - **Its acronym** can't be one of the App's own types: when the App has a `bill` of its own, call the use `bills_bill`.
 
 Where several Apps' types appear together, a type is shown as *App › Type*.

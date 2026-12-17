@@ -1,5 +1,5 @@
 import { exampleYaml } from "./example-files";
-import { appMap, triggerLabel, type AppMapPipeline } from "./app-map";
+import { appMap, pipelineTypeUses, triggerLabel, type AppMapPipeline } from "./app-map";
 import { checkAppSource } from "./app-source";
 import { type CompiledDefinition } from "./pipeline";
 
@@ -94,6 +94,34 @@ pages:
     );
     // An App without uses: none.
     expect(appMap(app("tables.yaml"), [], {}).uses).toEqual([]);
+  });
+
+  // M68-T1: data.mapTo puts items onto a type: the pipeline writes it, as data.save does
+  it("draws data.mapTo as writing its type; a type written by a template, or a step of no type, draws nothing", () => {
+    const bills = app("bills.yaml");
+    const mapped = pipeline("m", "Bills · Import", "manual", [["http.fetch"], ["data.mapTo", { type: "bill", items: "{{fetch.items}}" }]]);
+    const templated = pipeline("t", "Bills · Any", "manual", [["data.save", { type: "{{trigger.type}}" }], ["data.read", { type: "bill" }]]);
+    const map = appMap(bills, [mapped, templated], {});
+    expect(map.edges.filter((e) => e.kind !== "starts" && (e.from.startsWith("pipeline:") || e.to.startsWith("pipeline:")))).toEqual([
+      { from: "pipeline:m", to: "type:bill", kind: "writes" },
+      { from: "type:bill", to: "pipeline:t", kind: "reads" },
+    ]);
+  });
+
+  it("says how a pipeline touches each type it names, once each way", () => {
+    const { definition } = pipeline("x", "X", { on: "entity.changed", type: "bill", field: "status" }, [
+      ["data.read", { type: "bill" }],
+      ["data.mapTo", { type: "paper" }],
+      ["data.save", { type: "paper" }],
+      ["data.save", { type: "{{item.type}}" }],
+      ["data.dedupe", { againstType: "bill" }],
+    ]);
+    expect(pipelineTypeUses(definition)).toEqual([
+      { type: "bill", how: "watches", label: "status" },
+      { type: "bill", how: "reads" },
+      { type: "paper", how: "writes" },
+    ]);
+    expect(pipelineTypeUses(pipeline("y", "Y", { on: "entity.changed", type: "bill" }, []).definition)).toEqual([{ type: "bill", how: "watches" }]);
   });
 
   it("says each trigger plainly", () => {
