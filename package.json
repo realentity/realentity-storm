@@ -18,6 +18,7 @@
     "test": "turbo run test",
     "test:e2e": "turbo run test:e2e --concurrency=1",
     "test:web": "turbo run test:web",
+    "coverage": "node packages/config/coverage-tools/coverage.mjs",
     "clean": "turbo run clean",
     "db:generate": "pnpm --filter @realentity/storm-db run generate",
     "db:migrate": "pnpm --filter @realentity/storm-db exec prisma migrate dev",

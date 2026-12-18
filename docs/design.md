@@ -944,6 +944,7 @@ pnpm dev                       # turbo: api, worker (headless: false → browser
 
 pnpm test                      # unit tests (Jest; Vitest for web)
 pnpm test:e2e                  # integration tests: PostgreSQL in Testcontainers (E2E_INFRA=local: a temporary database)
+pnpm coverage                  # coverage, once pnpm test and pnpm test:e2e ran with STORM_COVERAGE=1 (M73-T2)
 pnpm --filter @realentity/storm-web-e2e exec playwright install chromium
 pnpm test:web                  # browser tests (Playwright) against the composed stack: database, api, worker, web
 pnpm --filter @realentity/storm-worker eval:email   # LLM evals (real Claude API, ~$0.13): email triage accuracy, reply drafts
@@ -961,6 +962,17 @@ set up through a test api with its database (an example App installed, some of i
 what the designer has open), what the user says goes to the chat, and the chat's answers are judged. The good answers
 recorded from paid runs (`evals/recordings.json`) are replayed the same way in CI, the model answering as it did then
 (`builder-replay.e2e-spec.ts`): a change to the engine that a good answer no longer gets through fails there, for free.
+
+Coverage (M73-T2): with `STORM_COVERAGE=1`, the unit and integration tests write V8 coverage per package
+(`<package>/coverage/<unit|e2e>`; Jest through `packages/config/coverage-tools/jest.cjs`, the web app's Vitest through
+its `vite.config.ts`). Jest's root is then the repository's, so a package's built code counts wherever it runs, against
+its source through the source maps: an api test that runs the compiler counts for `packages/steps`. `pnpm coverage`
+merges the runs by line (a line is covered when any run covered it; a branch by where it starts) and writes
+`coverage/summary.md`, `coverage/files.md` (per file, most lines not covered first) and `coverage/summary.json`. CI runs
+both test steps this way and puts the summary on the run's page, the files in its download. V8 counts a line as covered
+when the code around it ran, so the lines read high: the branches say more. There is no floor: the critical parts (the
+compiler, the policy guard, the runner and triggers, sealing, the gates, the resources) are listed on their own, to be
+covered well first. The browser tests aren't measured.
 
 **Mail (Phase 1):** in Gmail, turn on 2-step verification and create an app password. In Settings → Email
 add the Gmail address with that app password (several accounts are fine: one is the default, and a pipeline's email

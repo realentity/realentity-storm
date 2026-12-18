@@ -50,7 +50,8 @@ jobs:
   verify:
     name: Build, lint, typecheck, unit and integration tests
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    # Room for the tests measuring coverage (M73-T2).
+    timeout-minutes: 45
     # Turbo runs with --env-mode=loose so tasks see these values (prisma generate needs DATABASE_URL).
     env:
       # Placeholders: unit tests contact no service; integration tests start their own PostgreSQL (Testcontainers).
@@ -80,8 +81,11 @@ jobs:
       - name: Typecheck
         run: pnpm typecheck --env-mode=loose
 
+      # M73-T2: both test steps measure coverage; the step after them sums it up.
       - name: Unit tests
         run: pnpm test --env-mode=loose
+        env:
+          STORM_COVERAGE: "1"
 
       # The worker's integration tests drive a real Chromium (browser steps, the agent, recipes, forms).
       - name: Install Chromium for the worker
@@ -89,6 +93,22 @@ jobs:
 
       - name: Integration tests
         run: pnpm test:e2e --env-mode=loose
+        env:
+          STORM_COVERAGE: "1"
+
+      # Per package and for the critical parts, on the run's summary page; per file in the download.
+      - name: Coverage
+        run: pnpm --silent coverage >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload the coverage
+        uses: actions/upload-artifact@v4
+        with:
+          name: coverage
+          path: |
+            coverage/summary.md
+            coverage/files.md
+            coverage/summary.json
+          retention-days: 14
 
   browser:
     name: Browser tests (Playwright, composed stack)

@@ -10,7 +10,7 @@
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "lint": "eslint src test evals",
     "test": "jest --passWithNoTests",
-    "test:e2e": "jest --config ./test/jest-e2e.json --runInBand",
+    "test:e2e": "jest --config ./test/jest-e2e.config.js --runInBand",
     "clean": "rimraf dist",
     "keys:rotate": "tsx src/tools/rotate-keys.ts",
     "check:credentials": "tsx src/tools/check-credentials.ts",
