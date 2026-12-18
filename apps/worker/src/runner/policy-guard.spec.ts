@@ -53,3 +53,57 @@ describe("a target from data", () => {
     );
   });
 });
+
+const fetch = { type: "test.fetch", sideEffect: true, targets: { url: "domain" }, input: z.object({ url: z.string() }) } as unknown as StepDefinition;
+const open = (extra: Partial<CompiledPolicy> = {}): CompiledPolicy => ({ allowedDomains: [], allowedRecipients: [], provenance: [], ...extra });
+
+// docs/design.md §2.2: what the guard can't read as an address or an http(s) URL is never allowed
+describe("a target the guard can't read", () => {
+  const unreadable: [string, StepDefinition, unknown][] = [
+    ["a number for an address", send, 42],
+    ["an address without a domain", send, "ana@client"],
+    ["an address with a space", send, "ana smith@client.example"],
+    ["an ftp URL", fetch, "ftp://files.example.com/a"],
+    ["a javascript: URL", fetch, "javascript:alert(1)"],
+    ["text that isn't a URL", fetch, "files.example.com"],
+    ["an object for a URL", fetch, { href: "https://files.example.com" }],
+  ];
+
+  it.each(unreadable)("%s: refused, even listed, approved and equal to its source", (_what, step, value) => {
+    const field = step === send ? "to" : "url";
+    const listed = String(value);
+    const p = open({
+      allowedDomains: [listed],
+      allowedRecipients: [listed],
+      provenance: [{ stepId: "write", field, kind: step === send ? "recipient" : "domain", source: "search.value" }],
+    });
+    const args = [p, step, "write", { [field]: value }, () => value, [listed]] as const;
+    expect(PolicyGuard.check(...args)).toEqual([{ field, kind: step === send ? "recipient" : "domain", value: listed, basis: null, isNew: true }]);
+    expect(() => PolicyGuard.enforce(...args)).toThrow(PolicyViolation);
+    expect(() => PolicyGuard.atGate(...args)).toThrow(PolicyViolation);
+  });
+
+  it("from an App's data too: it doesn't wait at the gate, it is refused there", () => {
+    expect(() => PolicyGuard.atGate(policy(), send, "write", { to: "not an address" }, () => undefined)).toThrow(
+      'Policy refused recipient "not an address" (to)',
+    );
+  });
+
+  it("refuses the whole list when one of its targets can't be read", () => {
+    const p = open({ allowedDomains: ["files.example.com"] });
+    expect(() => PolicyGuard.enforce(p, fetch, "write", { url: ["https://files.example.com/a", "ftp://files.example.com/b"] }, () => undefined)).toThrow(
+      'Policy refused domain "ftp://files.example.com/b" (url)',
+    );
+  });
+
+  it("reads an http(s) URL by its host, lowercased; an address trimmed and lowercased", () => {
+    const p = open({ allowedDomains: ["files.example.com"], allowedRecipients: ["ana@client.example"] });
+    expect(PolicyGuard.enforce(p, fetch, "write", { url: "HTTP://Files.Example.com/a?b=1" }, () => undefined)[0]).toMatchObject({ value: "files.example.com", basis: "static" });
+    expect(PolicyGuard.enforce(p, send, "write", { to: "  Ana@Client.example " }, () => undefined)[0]).toMatchObject({ value: "ana@client.example", basis: "static" });
+  });
+
+  it("a step without targets has nothing to check", () => {
+    const quiet = { type: "test.quiet", sideEffect: true, input: z.object({}) } as unknown as StepDefinition;
+    expect(PolicyGuard.enforce(open(), quiet, "write", { to: "anyone" }, () => undefined)).toEqual([]);
+  });
+});
