@@ -27,10 +27,12 @@
     },
     "test": {
       "dependsOn": ["^build"],
+      "env": ["STORM_COVERAGE"],
       "outputs": ["coverage/**"]
     },
     "test:e2e": {
       "dependsOn": ["^build"],
+      "env": ["STORM_COVERAGE"],
       "cache": false
     },
     "test:web": {
