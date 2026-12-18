@@ -81,7 +81,7 @@ jobs:
       - name: Typecheck
         run: pnpm typecheck --env-mode=loose
 
-      # M73-T2: both test steps measure coverage; the step after them sums it up.
+      # M73-T2: the test steps measure coverage; the step after them sums it up.
       - name: Unit tests
         run: pnpm test --env-mode=loose
         env:
@@ -91,14 +91,29 @@ jobs:
       - name: Install Chromium for the worker
         run: pnpm --filter @realentity/storm-worker exec playwright install --with-deps chromium
 
-      - name: Integration tests
-        run: pnpm test:e2e --env-mode=loose
+      - name: Integration tests of the worker
+        run: pnpm test:e2e --env-mode=loose --filter=@realentity/storm-worker
         env:
           STORM_COVERAGE: "1"
 
+      # Measured only on pull requests into dev and main (and pushes to them): with coverage on, V8 crashes now and
+      # then in the api's long run (in its debugger, which Jest's coverage turns on), so a step's pull request isn't
+      # held up by it. Locally, pnpm coverage measures it every time.
+      - name: Integration tests of the api
+        run: pnpm test:e2e --env-mode=loose --filter=@realentity/storm-api
+        env:
+          STORM_COVERAGE: ${{ (github.event_name != 'pull_request' || github.base_ref == 'main' || github.base_ref == 'dev') && '1' || '' }}
+
       # Per package and for the critical parts, on the run's summary page; per file in the download.
       - name: Coverage
-        run: pnpm --silent coverage >> "$GITHUB_STEP_SUMMARY"
+        env:
+          API_MEASURED: ${{ (github.event_name != 'pull_request' || github.base_ref == 'main' || github.base_ref == 'dev') && '1' || '' }}
+        run: |
+          if [ -z "$API_MEASURED" ]; then
+            echo "> The api's integration tests aren't measured on this pull request (only on those into dev and main): what they cover is missing below." >> "$GITHUB_STEP_SUMMARY"
+            echo >> "$GITHUB_STEP_SUMMARY"
+          fi
+          pnpm --silent coverage >> "$GITHUB_STEP_SUMMARY"
 
       - name: Upload the coverage
         uses: actions/upload-artifact@v4
