@@ -63,6 +63,9 @@ services:
       retries: 3
     mem_limit: 512m
     pids_limit: 128
+    # tini as the first process (M72-T7): out of memory, the api dies and is restarted, and a stop ends it after its
+    # shutdown. As the first process it hung on both (the kernel ignores a signal it has no handler for).
+    init: true
 
   worker:
     <<: *node

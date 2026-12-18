@@ -19,6 +19,7 @@ import {
   type TriggerJob,
   type WebhookJob,
 } from "@realentity/storm-queue";
+import { appFileOrphans, sweepOrphans, type OrphanPlace } from "@realentity/storm-files";
 import { Logger } from "@nestjs/common";
 import { type ArtifactStore } from "../browser/artifact-store";
 import { type Learning } from "../learning/learning";
@@ -58,7 +59,7 @@ export class JobHandlers {
     /** docs/design.md §6: open takeovers lost their page in a restart. */
     private readonly takeovers?: TakeoverDesk,
     /** Run files and how long they are kept (M63: Settings → Runs & browser; 0: forever). */
-    private readonly retention?: { artifacts: ArtifactStore; days: Setting<number> },
+    private readonly retention?: { artifacts: ArtifactStore; days: Setting<number>; documentsDir?: string },
     /** M12: event and webhook triggers; proposals told on the Storm bot. */
     private readonly more: {
       triggers?: Triggers;
@@ -114,18 +115,30 @@ export class JobHandlers {
 
   /**
    * Nightly: run files older than the retention go (the run and its steps stay); M75-T4: the outside requests' log
-   * keeps 30 days.
+   * keeps 30 days; M72-T7e: run files and App files no row names go once a day old.
    */
   async maintain(now = new Date()): Promise<number> {
     if (!this.retention) return 0;
     const requests = await outsideRequests.prune(this.prisma, new Date(now.getTime() - OUTSIDE_REQUEST_DAYS * 86_400_000));
     if (requests > 0) this.logger.log(`Deleted ${requests} outside request(s) older than ${OUTSIDE_REQUEST_DAYS} days`);
+    await this.sweepOrphans(this.retention.artifacts.root, this.retention.artifacts.orphans(this.prisma), "run file(s)", now);
+    if (this.retention.documentsDir) await this.sweepOrphans(this.retention.documentsDir, appFileOrphans(this.prisma), "App file(s)", now);
     const days = await settingOf(this.retention.days);
     if (days === 0) return 0;
     const before = new Date(now.getTime() - days * 86_400_000);
     const pruned = await this.retention.artifacts.prune(this.prisma, before);
     if (pruned > 0) this.logger.log(`Deleted ${pruned} run file(s) older than ${days} days`);
     return pruned;
+  }
+
+  /** M72-T7e: files no row names, gone; one that fails is told and the rest of the night's upkeep goes on. */
+  private async sweepOrphans(root: string, place: OrphanPlace, what: string, now: Date): Promise<void> {
+    try {
+      const swept = await sweepOrphans(root, place, now);
+      if (swept > 0) this.logger.log(`Deleted ${swept} ${what} no row names`);
+    } catch (error) {
+      this.logger.warn(`Couldn't sweep the ${what} no row names: ${error instanceof Error ? error.message : String(error)}`);
+    }
   }
 
   /**

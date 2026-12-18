@@ -439,7 +439,7 @@ During local development the worker simply runs with `headless: false`, so the b
 - **Live view security:** Caddy lets `/vnc` through only for a signed-in session (`forward_auth` to the api), and x11vnc (on localhost inside the container, reached through websockify) asks for its own password. The api hands out the **view-only** one (x11vnc ignores input on it) while the worker acts, and the full one only while a takeover is open. Checked in the real container: typing with the view-only password changes nothing.
 - **Nothing secret in what it keeps:** the page text and any snapshot for the LLM have every filled value masked (also URL-, form- and JSON-encoded); screenshots cover password fields and the fields it filled; the Playwright trace is rewritten with credential values, cookie values and stored tokens masked, and dropped if anything is still found. storageState is never written to a file.
 - **Downloads and uploads** (M11): `browser.download` takes the address itself, or what a click on that page downloads, through the quarantine below; `browser.upload` (side effect, behind its gate) puts one stored document, bound by id and SHA-256 (from `file.read`), into a file field on the allowed sites.
-- **Files:** screenshots, traces and accepted downloads are `Artifact`s under `ARTIFACTS_DIR` by run, served to you by the api (images inline, everything else as a download, with `Content-Security-Policy: sandbox`). Downloads go to a quarantine folder first: kept only within the download limit (Settings → Runs & browser) and when their content (magic bytes) matches an allowed type for their extension (PDF, images, Office documents, text); anything else is deleted.
+- **Files:** screenshots, traces and accepted downloads are `Artifact`s under `ARTIFACTS_DIR` by run, served to you by the api (images inline, everything else as a download, with `Content-Security-Policy: sandbox`). Downloads go to a quarantine folder first: kept only within the download limit (Settings → Runs & browser) and when their content (magic bytes) matches an allowed type for their extension (PDF, images, Office documents, text); anything else is deleted. A file is written before its row, and a deleted row's file goes after the commit, so a process that stops in between leaves a file no row names (M72-T7e): the worker's nightly maintenance deletes those a day old among the run files (quarantine included) and the App files (`documents/app-files`), and the api, at start, among your documents' files; only names Storm gives (an id), only in its own folders, checked against every user's rows. A document whose save fails takes its file with it.
 
 ---
 
@@ -711,7 +711,7 @@ With embeddings on (Settings → AI), passages, facts and the start of an email 
 
 ## 9. Data model
 
-The schema is [packages/db/prisma/schema.prisma](../packages/db/prisma/schema.prisma) (Prisma 7.10.0, PostgreSQL 17 + `pgvector` + `citext`). Conventions:
+The schema is [packages/db/prisma/schema.prisma](../packages/db/prisma/schema.prisma) (Prisma 7.10.1, PostgreSQL 17 + `pgvector` + `citext`). Conventions:
 
 - Primary keys are named `<entity>Id` (uuid); timestamps are `dateCreated` / `dateUpdated`; tables are PascalCase plural (`@@map("Users")`).
 - Every user-owned table carries a non-null `userId` from day one (single user for now; Postgres row-level security if it ever becomes multi-user). Child tables owned through their parent (`PipelineVersions`, `AppSavePoints`, `AppDataActions`, `Steps`, `Decisions`, `BuilderMessages`, `Takeovers`) don't; an integration test enforces this.
@@ -783,7 +783,7 @@ realentity-storm/
 └─ README.md
 ```
 
-Monorepo setup: **pnpm** workspaces with a version **catalog** in `pnpm-workspace.yaml` (packages use `"catalog:"`), **Turborepo** for tasks, internal packages via `workspace:*`. **Prisma 7.10.0** (`prisma`, `@prisma/client`, `@prisma/adapter-pg`), with the schema and client in `packages/db`.
+Monorepo setup: **pnpm** workspaces with a version **catalog** in `pnpm-workspace.yaml` (packages use `"catalog:"`), **Turborepo** for tasks, internal packages via `workspace:*`. **Prisma 7.10.1** (`prisma`, `@prisma/client`, `@prisma/adapter-pg`), with the schema and client in `packages/db`.
 
 ---
 

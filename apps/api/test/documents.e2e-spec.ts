@@ -1,10 +1,12 @@
-import { createPrismaConnection, type PrismaConnection } from "@realentity/storm-db";
+import { createPrismaConnection, documents, type PrismaConnection } from "@realentity/storm-db";
 import { type DocumentView, type SettingsView } from "@realentity/storm-shared";
 import { TestEnvironment } from "@realentity/storm-testing";
-import { mkdtemp, readdir, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, rm, utimes, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type request from "supertest";
+import { DocumentsService } from "../src/documents/documents.service";
+import { PrismaService } from "../src/database/prisma.service";
 import { createTestApp, type TestApp } from "./support/test-app";
 
 const PDF = Buffer.from("%PDF-1.4\n% my CV\n%%EOF\n");
@@ -146,5 +148,69 @@ describe("documents and profile", () => {
     expect(((await agent.put("/api/settings").send({ profile }).expect(200)).body as SettingsView).profile).toBe(profile);
     expect((await db.client.userSetting.findUniqueOrThrow({ where: { userId } })).profile).toBe(profile);
     expect(((await agent.put("/api/settings").send({ profile: "  " }).expect(200)).body as SettingsView).profile).toBe("");
+  });
+
+  // M72-T7e: what an upload left when the api stopped between its file and its row, or a save that failed.
+  describe("files no row names", () => {
+    const DAY = 24 * 3_600_000;
+    const files = async () => (await readdir(documentsDir, { withFileTypes: true })).filter((e) => e.isFile()).map((e) => e.name).sort();
+    /** A file at the top of DOCUMENTS_DIR (or within), `age` ms old. */
+    const place = async (path: string, age = 2 * DAY) => {
+      await mkdir(join(documentsDir, path, ".."), { recursive: true });
+      await writeFile(join(documentsDir, path), PDF);
+      const at = new Date(Date.now() - age);
+      await utimes(join(documentsDir, path), at, at);
+    };
+    const ORPHAN = "0b31c9ce-1f2a-4b3c-8d4e-5f6a7b8c9d0e";
+
+    /** The tests before leave their files (their rows go): none at the start of these. */
+    const clear = async () => {
+      for (const name of await files()) await rm(join(documentsDir, name));
+      await rm(join(documentsDir, "app-files"), { recursive: true, force: true });
+    };
+    beforeEach(clear);
+    afterEach(clear);
+
+    it("go once a day old, at start and when swept; the documents' files stay, replaced ones too, and files Storm doesn't name", async () => {
+      await upload({ title: "CV" }, PDF, "cv.pdf").expect(201);
+      await upload({ acronym: "cv" }, PDF, "cv-2.pdf").expect(201);
+      const own = await files();
+      expect(own).toHaveLength(2);
+      for (const name of own) await place(name);
+      await place(`${ORPHAN}.pdf`);
+      await place(`${ORPHAN}.odt`, DAY - 60_000);
+      await place("notes.pdf");
+      await place(`${ORPHAN}.exe`);
+      await place(`app-files/${ORPHAN}.pdf`);
+      // Another user's document names one: each user's rows are asked.
+      const theirs = "1c42dadf-2a3b-4c4d-9e5f-6a7b8c9d0e1f.pdf";
+      await place(theirs);
+      const other = await db.client.user.create({ data: { email: "other@example.com" } });
+      await db.client.document.create({
+        data: { userId: other.userId, acronym: "letter", title: "Letter", files: { create: { userId: other.userId, filename: "l.pdf", mime: "application/pdf", size: 1, sha256: "0".repeat(64), path: theirs } } },
+      });
+
+      try {
+        expect(await documents.files.known(db.client, { userId }, [theirs, own[0]])).toEqual(new Set([own[0]]));
+        expect(await api.app.get(DocumentsService).sweepOrphans()).toBe(1);
+      } finally {
+        await db.client.user.delete({ where: { userId: other.userId } });
+      }
+      expect(await files()).toEqual([...own, theirs, `${ORPHAN}.exe`, `${ORPHAN}.odt`, "notes.pdf"].sort());
+      await rm(join(documentsDir, theirs));
+      expect(await readdir(join(documentsDir, "app-files"))).toEqual([`${ORPHAN}.pdf`]);
+
+      // At start: the young one is now old.
+      await place(`${ORPHAN}.odt`);
+      const again = await createTestApp();
+      await again.close();
+      expect(await files()).toEqual([...own, `${ORPHAN}.exe`, "notes.pdf"].sort());
+    });
+
+    it("an upload whose save fails takes its file with it", async () => {
+      jest.spyOn(api.app.get(PrismaService).client, "$transaction").mockRejectedValueOnce(new Error("The database went away"));
+      await upload({ title: "CV" }, PDF, "cv.pdf").expect(500);
+      expect(await files()).toEqual([]);
+    });
   });
 });

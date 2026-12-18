@@ -308,7 +308,7 @@ class JobsLifecycle implements OnApplicationBootstrap, OnModuleDestroy {
           learning,
           reflector,
           takeovers,
-          { artifacts, days: async () => (await limits(integrations)()).artifactsRetentionDays },
+          { artifacts, days: async () => (await limits(integrations)()).artifactsRetentionDays, documentsDir: env.DOCUMENTS_DIR },
           {
             triggers: new Triggers(db.client, runner, queue, keys, later),
             notifier: new ProposalNotifier(db.client, () => integrations.telegram(), env.APP_ORIGIN),
