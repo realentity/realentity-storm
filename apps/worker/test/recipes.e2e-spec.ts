@@ -1,6 +1,7 @@
 import { KeyRing } from "@realentity/storm-crypto";
 import { createPrismaConnection, type PrismaConnection } from "@realentity/storm-db";
 import { emptyUsage, ModelRouter, type LlmClient, type StructuredRequest } from "@realentity/storm-llm";
+import { JobQueue, QUEUES, type EventJob } from "@realentity/storm-queue";
 import { TestEnvironment } from "@realentity/storm-testing";
 import { type TelegramMessage } from "@realentity/storm-shared";
 import { defaultCatalog, type CompileContext, type Recipe } from "@realentity/storm-steps";
@@ -15,6 +16,7 @@ import { PipelineRunner } from "../src/runner/pipeline-runner";
 import { RunControls } from "../src/runner/run-controls";
 import { ExecutorRegistry } from "../src/runner/step-executor";
 import { TakeoverDesk } from "../src/runner/takeovers";
+import { Triggers } from "../src/runner/triggers";
 import { CredentialVault } from "../src/secrets/credential-vault";
 import { DedupeStep, SaveStep } from "../src/steps/data-steps";
 import { BrowserDetailsStep, BrowserExtractStep } from "../src/steps/recipe-steps";
@@ -54,6 +56,7 @@ describe("recipes and job postings", () => {
   let llm: ScriptedLlm;
   let runner: PipelineRunner;
   const notified: string[] = [];
+  const emitted: EventJob[] = [];
   /** The agent of the fallback (M11-T3). */
   const chat = new ScriptedChat();
 
@@ -107,7 +110,10 @@ describe("recipes and job postings", () => {
       teach,
     ]);
     const desk = new TakeoverDesk(db.client, () => Promise.resolve(), { timeoutMs: 10_000, pollMs: 100 });
-    runner = new PipelineRunner(db.client, defaultCatalog(), executors, new RunControls(db.client), undefined, desk);
+    // What the run emits for the triggers (recipe.broken), kept to look at.
+    runner = new PipelineRunner(db.client, defaultCatalog(), executors, new RunControls(db.client), undefined, desk, (job) =>
+      Promise.resolve(void emitted.push(job)),
+    );
   });
 
   afterEach(async () => {
@@ -117,6 +123,7 @@ describe("recipes and job postings", () => {
     await db.client.recipe.deleteMany();
     await db.client.collection.deleteMany();
     notified.length = 0;
+    emitted.length = 0;
     sites.reset();
   });
 
@@ -359,6 +366,30 @@ steps:
       brokenReason: expect.stringContaining('"article.job" matched nothing') as unknown,
     });
     expect(notified).toEqual([expect.stringContaining("recipe jobs_search v1 is broken") as unknown]);
+
+    // M12-T1: recipe.broken, once per breakage too; a pipeline watching the site's recipes starts with it.
+    const broken = emitted.filter((job) => job.event === "recipe.broken");
+    expect(broken.map((job) => job.data)).toEqual([
+      { site: "jobs.localhost", recipe: "jobs_search", version: 1, reason: expect.stringContaining('"article.job" matched nothing') as unknown, fixProposed: false },
+    ]);
+    const queue = await JobQueue.start({ connectionString: process.env.DATABASE_URL!, role: "worker" });
+    try {
+      const watchVersion = await createVersion(
+        db.client,
+        userId,
+        "title: Recipe watch\ntrigger: { on: recipe.broken, site: jobs.localhost }\nsteps:\n  - id: note\n    type: test.note\n    with: { text: \"{{trigger.recipe}} v{{trigger.version}}\" }\n",
+      );
+      await db.client.pipeline.updateMany({ where: { versions: { some: { pipelineVersionId: watchVersion } } }, data: { enabled: true } });
+      const [started] = await new Triggers(db.client, runner, queue, KeyRing.fromEnv(process.env)).fire(broken[0]);
+      expect(await db.client.run.findUniqueOrThrow({ where: { runId: started } })).toMatchObject({
+        pipelineVersionId: watchVersion,
+        trigger: "event",
+        triggerData: { site: "jobs.localhost", recipe: "jobs_search", version: 1, fixProposed: false },
+      });
+      await queue.boss.deleteAllJobs(QUEUES.runs);
+    } finally {
+      await queue.stop();
+    }
 
     sites.reset(); // the site is back (or a new version taught): it works and is no longer marked broken
     expect((await run(SEARCH())).status).toBe("DONE");
