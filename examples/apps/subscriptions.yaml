@@ -124,7 +124,7 @@ pipelines:
                   $m := $merge([$old, $new, { "id": $key, "period": $period, "from": emails[$i].from, "subject": emails[$i].subject }]);
                   $p := $match($string($m.price), /\d+(\.\d+)?/)[0].match;
                   $monthly := $p ? ($m.period = "yearly" ? $round($number($p) / 12, 2) : $m.period = "weekly" ? $round($number($p) * 52 / 12, 2) : $number($p));
-                  $merge([$m, { "monthly": $monthly, "status": $lookup($stages, $lowercase($v.status)) }])
+                  $merge([$m, { "price": $p ? $number($p) : $m.price, "monthly": $monthly, "status": $lookup($stages, $lowercase($v.status)) }])
                 )
               })[id != ""]
             )

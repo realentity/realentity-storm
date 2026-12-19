@@ -448,8 +448,10 @@ pages:
 
 **Stages, forms and buttons (M32).** A type may have a stage: where a data item is (new, favorite, applied…), moved
 only as its `moves` allow and by whom: you on its page (the default), or a pipeline's `data.save` (`by: [me,
-pipeline]`, where `me` is you). A move a pipeline may not make is said in `invalid` and the stage stays, so an
-email re-read never moves a job back. The date each state was first reached is kept.
+pipeline]`, where `me` is you). A new data item a pipeline saves starts at the state its item gives (a
+subscription's first email may say it is a trial), else at `initial`. A move a pipeline may not make is said in
+`invalid` and the stage stays, so an email re-read never moves a job back. The date each state was first reached is
+kept.
 
 **You and pipelines on the same data items (M45).** A data item's form (`form:`) may hold any field but the key and the
 stage (default: your `mine` fields). What you set there stays over what pipelines write, until you reset it: the
