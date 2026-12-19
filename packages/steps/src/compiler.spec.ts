@@ -397,8 +397,9 @@ steps:
         policy: { allowedDomains: ["geo.example.org"] },
         steps: [{ id: "geo", type: "http.fetch", with: { url: "https://geo.example.org/search", query } }],
       });
-    expect(errorsOf(fetch({ name: "{{trigger.data.place}}", count: 1 }))).toEqual([expect.stringMatching(/^steps\[0\]\.with\.query\.count: .*string/)]);
+    expect(errorsOf(fetch({ name: "{{trigger.data.place}}", count: ["1"] }))).toEqual([expect.stringMatching(/^steps\[0\]\.with\.query\.count: .*string/)]);
     ok(fetch({ name: "{{trigger.data.place}}", count: "1" }));
+    ok(fetch({ name: "{{trigger.data.place}}", count: 1 }));
     // A reference where text goes is the runner's to check, once resolved.
     ok(fetch({ name: "{{trigger.data.place}}", count: "{{trigger.data.count}}" }));
   });
@@ -704,6 +705,22 @@ steps:
       const parsed = input.parse({ method: "POST", url: "https://hooks.example.com/restart", headers: { Authorization: undefined, Accept: "application/json" } });
       expect(parsed).toMatchObject({ headers: { Accept: "application/json" } });
       expect(Object.keys((parsed as { headers: object }).headers)).toEqual(["Accept"]);
+    });
+
+    it("M73-T3: a query's number or true/false from the data goes as its text; a list, an object or nothing is refused", () => {
+      for (const [type, extra] of [["http.fetch", {}], ["http.request", { method: "POST" }]] as const) {
+        const input = defaultCatalog().get(type)!.input;
+        const call = (query: object) => ({ ...extra, url: "https://api.example.com/forecast", query });
+        expect((input.parse(call({ latitude: 38.72, longitude: -9.14, daily: true, name: "Lisbon" })) as { query: object }).query).toEqual({
+          latitude: "38.72",
+          longitude: "-9.14",
+          daily: "true",
+          name: "Lisbon",
+        });
+        expect(input.safeParse(call({ latitude: [38.72] })).success).toBe(false);
+        expect(input.safeParse(call({ place: { lat: 1 } })).success).toBe(false);
+        expect(input.safeParse(call({ name: undefined })).error?.issues[0].message).toBe("Invalid input: expected string, received undefined");
+      }
     });
 
     it("M29-T6: http.request waits at an inserted gate; its literal host joins the allowed domains; keys only in headers and query", () => {

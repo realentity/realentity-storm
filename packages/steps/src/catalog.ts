@@ -162,7 +162,12 @@ const HttpHeaders = z
   .optional()
   .describe('request headers, e.g. Authorization: "Bearer {{cred:github}}"');
 const HttpQuery = z
-  .record(z.string().min(1).max(100), z.string().max(2000))
+  // M73-T3: a number or true/false from the data (a place's latitude in an API's JSON) goes as its text; a missing
+  // value or a list is still refused as not text.
+  .record(
+    z.string().min(1).max(100),
+    z.preprocess((value) => (typeof value === "number" || typeof value === "boolean" ? String(value) : value), z.string().max(2000)),
+  )
   .optional()
   .describe('added to the address\'s query, e.g. appid: "{{cred:openweather}}"');
 
