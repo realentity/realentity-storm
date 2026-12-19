@@ -159,7 +159,8 @@ export function stageOf(type: DataType, stage: string | null) {
  * data.save { type } (M30): each item checked against its type (fields as their kinds, a wrong one left out, an item
  * without a required field not saved), kept by the type's key. Says what was added, changed and, for a complete
  * list, removed, as a collection does, and tells pipelines watching the type (entity.changed). The user's
- * (`mine`) fields are never written. With stages (M32), a new entity starts at `initial`, and the stage an item
+ * (`mine`) fields are never written. With stages (M32), a new entity starts at the stage its item gives when that is
+ * one of the type's states (M73-T3: a trial from its first email), else at `initial`; after that, the stage an item
  * gives is taken only when a move by: [pipeline] allows it (an email re-read never moves it back): otherwise it is
  * said in `invalid`. A dry run saves and tells nothing. All of it is one transaction that a save of the App waits
  * for, or that waits for it; the pipelines are told, and the files replaced go from disk, after it (M72-T7).
@@ -259,7 +260,9 @@ async function writeEntities(
       value[name] = vault.sealFor(sealedAt({ ...ids.field(typeName, name), key }), value[name] as string | SealedValue, held);
     }
     const isNew = !old || old.removedAt !== null;
-    const current = stages ? (old?.stage ?? stages.initial) : null;
+    // M73-T3: one with no stage yet (a new one) starts at the stage it gives, if it is a state: moves are changes.
+    const first = stages && wanted !== undefined && stages.states.includes(wanted) ? wanted : undefined;
+    const current = stages ? (old?.stage ?? first ?? stages.initial) : null;
     let stage = current;
     if (stages && wanted !== undefined && wanted !== current) {
       if (canMove(stages, current!, wanted, "pipeline")) stage = wanted;

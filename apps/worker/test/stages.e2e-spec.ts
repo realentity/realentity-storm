@@ -82,8 +82,8 @@ describe("M32: stages", () => {
       return Promise.resolve();
     },
   };
-  const save = (items: Record<string, unknown>[], type = "job") =>
-    new SaveStep(db.client).execute(catalog.get("data.save")!.input.parse({ items, type }), { ...context, userId }) as Promise<Saved>;
+  const save = (items: Record<string, unknown>[], type = "job", stage?: string) =>
+    new SaveStep(db.client).execute(catalog.get("data.save")!.input.parse({ items, type, stage }), { ...context, userId }) as Promise<Saved>;
   const job = (status?: string) => ({ url: "https://jobs.test/1", title: "Dev", ...(status ? { status } : {}) });
   const entity = () => readRow(db.client, { where: { key: "https://jobs.test/1" } });
 
@@ -219,6 +219,29 @@ steps:
       },
     )) as { items: Record<string, unknown>[] };
     expect(read.items).toEqual([{ ...job("interview"), title: "Developer" }]);
+  });
+
+  // M73-T3: a subscription whose first email says it is a trial starts as one
+  it("a new item starts at the state it gives, with no move needed; one that isn't a state, at the initial one, said", async () => {
+    const first = await save([job("interview")]);
+    expect(first.added).toEqual([job("interview")]);
+    expect(first.invalid).toEqual([]);
+    expect(emitted[0]).toMatchObject({ stage: { from: null, to: "interview" } });
+    expect((await entity()).stageDates).toEqual({ interview: expect.any(String) as unknown });
+
+    await db.client.dataEntity.deleteMany();
+    emitted = [];
+    const unknown = await save([job("hired")]);
+    expect(unknown.added).toEqual([job("new")]);
+    expect(unknown.invalid).toEqual([{ key: "https://jobs.test/1", saved: true, problems: ["status isn't one of new, applied, interview, rejected"] }]);
+    expect(emitted[0]).toMatchObject({ stage: { from: null, to: "new" } });
+
+    // data.save's stage: for every item, the same: a state it isn't, never.
+    await db.client.dataEntity.deleteMany();
+    expect((await save([job()], "job", "hired")).invalid).toEqual([{ key: "https://jobs.test/1", saved: true, problems: ["status can't move from new to hired"] }]);
+    expect((await entity()).stage).toBe("new");
+    await db.client.dataEntity.deleteMany();
+    expect((await save([job()], "job", "rejected")).added).toEqual([job("rejected")]);
   });
 
   it("refuses to write a type of mine", async () => {
