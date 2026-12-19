@@ -1,5 +1,6 @@
 import { batchHash, KeyRing, seal } from "@realentity/storm-crypto";
 import { createPrismaConnection, type PrismaConnection, type RunStatus } from "@realentity/storm-db";
+import { emptyUsage, ModelRouter, type LlmClient } from "@realentity/storm-llm";
 import { JobQueue, QUEUES, type EventJob } from "@realentity/storm-queue";
 import { AppDefinitionSchema } from "@realentity/storm-shared";
 import { TestEnvironment } from "@realentity/storm-testing";
@@ -9,6 +10,7 @@ import { LaterStarts } from "../src/runner/later";
 import { ProposalNotifier } from "../src/jobs/proposal-notifier";
 import { PipelineRunner } from "../src/runner/pipeline-runner";
 import { ExecutorRegistry } from "../src/runner/step-executor";
+import { EmailClassifyStep } from "../src/steps/email-steps";
 import { MAX_CHAIN_DEPTH, Triggers } from "../src/runner/triggers";
 import { catalog, Counting, createVersion, JOBS } from "./support/test-steps";
 
@@ -339,6 +341,86 @@ describe("M12: event and webhook triggers", () => {
       expect(await triggers.fire(changed(null))).toEqual([]);
       expect(await triggers.fire(changed({ from: "new", to: "reading" }))).toEqual([]);
       expect(await triggers.fire(changed({ from: "reading", to: "read" }))).toHaveLength(1);
+    });
+
+    // M12-T1: what emits it, end to end: email.classify labels each email, and a pipeline acting on a label starts
+    it("email.classified: each email email.classify labels starts the pipelines acting on its label, with the email", async () => {
+      const email = (uid: number, from: string, subject: string) => ({
+        uid,
+        messageId: `<${uid}@mail.test>`,
+        threadId: `<${uid}@mail.test>`,
+        inReplyTo: null,
+        references: [],
+        from,
+        fromName: null,
+        replyTo: from,
+        to: ["me@mail.test"],
+        cc: [],
+        subject,
+        date: "2026-12-01T09:00:00.000Z",
+        text: "Hello",
+        attachments: [],
+        account: null,
+      });
+      // The model: the first email a lead, the second not.
+      const llm: LlmClient = {
+        structured: (request) => {
+          const indexes = [...request.prompt.matchAll(/<email index="(\d+)">/g)].map((m) => Number(m[1]));
+          const results = indexes.map((index) => ({ index, label: index === 0 ? "lead" : "skip", reason: index === 0 ? "asks for a quote" : "a newsletter" }));
+          return Promise.resolve({ output: request.schema.parse({ results }), usage: emptyUsage() });
+        },
+      };
+      await enabled(noting("Leads", "{ on: email.classified, label: [lead] }"));
+      await enabled(noting("Every email", "{ on: email.classified }"));
+      const fired: EventJob[] = [];
+      const classifying = new PipelineRunner(
+        db.client,
+        catalog,
+        new ExecutorRegistry([new EmailClassifyStep(llm, new ModelRouter(() => Promise.resolve(null))), note]),
+        undefined,
+        undefined,
+        undefined,
+        (job) => Promise.resolve(void fired.push(job)),
+      );
+      const source = `title: Triage\ntrigger: { on: flow.later }\nsteps:\n  - id: triage\n    type: email.classify\n    with: { messages: "{{trigger.data.messages}}", instruction: "Leads", labels: [lead, skip], keep: [lead] }\n`;
+      const messages = [email(1, "ana@client.test", "A quote, please"), email(2, "news@shop.test", "This week")];
+      const runId = await classifying.start(await createVersion(db.client, userId, source), { trigger: "event", triggerData: { data: { messages } } });
+      expect(await classifying.advance(runId)).toBe("DONE");
+
+      // The run's own run.finished goes the same way; the emails' events are these.
+      const classified = fired.filter((job) => job.event === "email.classified");
+      expect(classified.map((job) => [job.event, job.data.label, (job.data.message as { subject: string }).subject, job.source.runId])).toEqual([
+        ["email.classified", "lead", "A quote, please", runId],
+        ["email.classified", "skip", "This week", runId],
+      ]);
+      const started: string[] = [];
+      for (const job of classified) started.push(...(await triggers.fire(job)));
+      const runs = await db.client.run.findMany({ where: { runId: { in: started } }, include: { pipelineVersion: { include: { pipeline: true } } } });
+      expect(runs.map((r) => [r.pipelineVersion.pipeline.name, (r.triggerData as { label: string }).label]).sort()).toEqual([
+        ["Every email", "lead"],
+        ["Every email", "skip"],
+        ["Leads", "lead"],
+      ]);
+      expect(runs.find((r) => r.pipelineVersion.pipeline.name === "Leads")).toMatchObject({
+        chainDepth: 1,
+        triggeredByRunId: runId,
+        triggerData: { label: "lead", reason: "asks for a quote", message: { from: "ana@client.test", subject: "A quote, please" } },
+      });
+
+      // A dry run (Try) emits nothing; a run deep in a chain carries its depth, so what it would start past the limit doesn't.
+      fired.length = 0;
+      const dry = await classifying.start(await createVersion(db.client, userId, source), { trigger: "dry-run", dryRun: true, triggerData: { data: { messages } } });
+      expect(await classifying.advance(dry)).toBe("DONE");
+      expect(fired).toEqual([]);
+      const deep = await classifying.start(await createVersion(db.client, userId, source), {
+        trigger: "event",
+        triggerData: { data: { messages } },
+        chainDepth: MAX_CHAIN_DEPTH,
+      });
+      expect(await classifying.advance(deep)).toBe("DONE");
+      const deepClassified = fired.filter((job) => job.event === "email.classified");
+      expect(deepClassified.map((job) => job.source.depth)).toEqual([MAX_CHAIN_DEPTH, MAX_CHAIN_DEPTH]);
+      expect(await triggers.fire(deepClassified[0])).toEqual([]);
     });
 
     it("a failure to start is not taken for a paused App: it is thrown, so the event is tried again", async () => {
