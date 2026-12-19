@@ -72,10 +72,11 @@ pipelines:
         type: data.map
         with:
           from: { papers: "{{papers.items}}", vehicles: "{{vehicles.items}}" }
-          # Each paper with the days left until it runs out, and the km left until a service due at a mileage.
+          # Each paper with the days from today until it runs out (0 on its last day), and the km left until a service
+          # due at a mileage.
           expression: |-
             (
-              $t := $toMillis($now());
+              $today := $toMillis($fromMillis($toMillis($now()), "[Y0001]-[M01]-[D01]"));
               $vehicles := vehicles;
               papers.(
                 $p := $;
@@ -84,7 +85,7 @@ pipelines:
                   "name": name,
                   "label": vehicle ? name & " (" & vehicle & ")" : name,
                   "expires": expires,
-                  "daysLeft": expires ? $floor(($toMillis(expires) - $t) / (24 * 60 * 60 * 1000)),
+                  "daysLeft": expires ? $round(($toMillis(expires) - $today) / (24 * 60 * 60 * 1000)),
                   "due_km": due_km,
                   "kmLeft": due_km and $v.mileage ? due_km - $v.mileage
                 }
