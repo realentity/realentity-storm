@@ -134,7 +134,8 @@ pipelines:
       - id: tell
         type: notify.telegram
         forEach: "{{save.changed}}"
-        when: "{{item.item.status}}"
+        # Only when its stage moved, not for an email that changes something else (a tracking number) or an old one read again.
+        when: "{{item.after.status}}"
         with: { text: "{{item.item.shop}} order {{item.item.number}}: {{item.item.status}}. {{item.item.items}}" }
 
   return_reminder:
