@@ -73,7 +73,8 @@ A step's inputs can use the outputs of earlier steps:
 
 A value that is **exactly** one reference passes the value as it is (a list stays a list). A reference inside text
 (`"Hello {{item.fromName}}"`) is turned into text. The compiler checks every reference and its type before the
-pipeline can be saved.
+pipeline can be saved. A `query` of `http.fetch` or `http.request` takes a number or true/false as its text, so
+`latitude: "{{item.latitude}}"` works with a number from an API's JSON.
 
 **Transforms (M52)** change a reference's value, after a `|`, in order:
 

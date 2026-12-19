@@ -251,7 +251,7 @@ pipelines:
                 "status": $contains($lowercase($v.status), "cancel") ? "cancelled" : "booked",
                 "from": emails[$i].from,
                 "subject": emails[$i].subject,
-                "message_id": emails[$i].message_id
+                "message_id": emails[$i].messageId
               }])
             })[reference != ""]
       - id: save
