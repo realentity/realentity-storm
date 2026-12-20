@@ -1,5 +1,5 @@
 import { type PrismaClient } from "@realentity/storm-db";
-import { type TelegramMessage } from "@realentity/storm-shared";
+import { credSlotOf, type TelegramMessage } from "@realentity/storm-shared";
 import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -114,7 +114,7 @@ export class BrowserOpenStep implements StepExecutor {
     attention: Attention,
     timeout: number,
   ): Promise<boolean> {
-    const name = /cred:([a-z0-9][a-z0-9_-]{0,39})/.exec(login.credential)?.[1] ?? "";
+    const name = credSlotOf(login.credential) ?? "";
     for (let stage = 0; stage < 2; stage++) {
       const host = new URL(page.url()).hostname;
       const credential = await this.deps.vault.revealFor(asker, name, host);

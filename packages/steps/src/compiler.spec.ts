@@ -567,6 +567,19 @@ steps:
         /can't receive credentials/,
       );
     });
+
+    it("a step's credential input takes a reference its slot can hold: no dot, at most 40 characters", () => {
+      const open = (credential: string) =>
+        pipeline([{ id: "o", type: "browser.open", with: { url: "https://jobs.example.com", login: { credential } } }]);
+      const query = (connection: string) => pipeline([{ id: "q", type: "db.query", with: { connection, sql: "SELECT 1" } }]);
+      ok(compiler.compile(open("{{cred:jobs-bg}}")));
+      ok(compiler.compile(query(`{{ cred:${"a".repeat(40)} }}`)));
+      for (const reference of ["{{cred:jobs.bg}}", `{{cred:${"a".repeat(41)}}}`]) {
+        const slot = `${reference} is not a valid credential slot (lowercase letters, digits, _ or -)`;
+        expect(errorsOf(compiler.compile(open(reference)))).toEqual([`steps[0].with.login: ${slot}`]);
+        expect(errorsOf(compiler.compile(query(reference)))).toEqual([`steps[0].with.connection: ${slot}`]);
+      }
+    });
   });
 
   describe("triggers (M12-T1/T2)", () => {

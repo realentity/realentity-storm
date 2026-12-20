@@ -82,6 +82,8 @@ export type Needs = z.infer<typeof NeedsSchema>;
 
 /** {{cred:slot}} anywhere in a text. */
 export const CRED_REFERENCE = /\{\{\s*cred:([a-z0-9][a-z0-9_-]{0,39})\s*\}\}/g;
+/** A value that is exactly {{cred:slot}}: what a step's credential input takes. */
+export const CRED_VALUE = /^\{\{\s*cred:([a-z0-9][a-z0-9_-]{0,39})\s*\}\}$/;
 /** {{setting.slot}} anywhere in a text. */
 export const SETTING_REFERENCE = /\{\{\s*setting\.([a-z0-9][a-z0-9_-]{0,39})\s*\}\}/g;
 
@@ -117,7 +119,7 @@ export function slotsUsed(steps: readonly { type: string; with?: Record<string, 
 /** The slot of a value that is exactly {{cred:slot}}; null otherwise. */
 export function credSlotOf(value: unknown): string | null {
   if (typeof value !== "string") return null;
-  return /^\{\{\s*cred:([a-z0-9][a-z0-9_-]{0,39})\s*\}\}$/.exec(value.trim())?.[1] ?? null;
+  return CRED_VALUE.exec(value.trim())?.[1] ?? null;
 }
 
 /** A binding as the api shows it: the slot, what it needs, and what fills it. */
