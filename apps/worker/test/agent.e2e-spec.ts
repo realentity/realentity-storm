@@ -512,6 +512,101 @@ steps:
     });
   });
 
+  // M73-T3: browser.submit's other paths, on the short form.
+  describe("browser.submit", () => {
+    const SEND = (query: string, more = "") => `title: Agent send
+policy: { allowedDomains: [careers.localhost] }
+steps:
+  - id: agent
+    type: browser.agent
+    with:
+      url: "${sites.url("careers", `/jobs/4?${query}`)}"
+      goal: Fill the form
+      maxActions: 10
+  - id: send
+    type: browser.submit
+    with:
+      url: "{{agent.url}}"
+      actions: "{{agent.actions}}"
+      files: "{{agent.files}}"
+      submit: "{{agent.submit}}"
+      timeoutSeconds: 5${more}
+`;
+    const FILLED: Move[] = [
+      (page) => ({ name: "select", input: { ref: ref(page, "combobox", /Notice period/), option: "1 month" } }),
+      (page) => ({ name: "type", input: { ref: ref(page, "textbox", /City/), text: "Sofia", source: "profile" } }),
+      (page) => ({ name: "finish", input: { outcome: "ready", submit: ref(page, "button", /^Send$/), answer: "Filled" } }),
+    ];
+    const approved = async (source: string, edit?: (p: Record<string, unknown>) => Record<string, unknown>) => {
+      chat.play(FILLED);
+      const { runId, status } = await run(source);
+      expect(status).toBe("WAITING_FOR_USER");
+      await approve(await db.client.proposal.findFirstOrThrow({ where: { runId } }), edit);
+      return runId;
+    };
+    const output = async (runId: string) => (await sendStep(runId)).output as { submitted: boolean; url: string };
+
+    it("repeats a select and a typed value, and sends without a pause when there's no person check", async () => {
+      const runId = await approved(SEND("plain"));
+      expect(await runner.advance(runId)).toBe("DONE");
+      expect(await output(runId)).toMatchObject({ submitted: true });
+      expect(applications()).toHaveLength(1);
+      expect(applications()[0].body).toContain("notice=1+month");
+      expect(applications()[0].body).toContain("town=Sofia");
+      expect(await db.client.takeover.count({ where: { runId } })).toBe(0);
+    });
+
+    it("a form cleared where it stood, its button still there, was sent", async () => {
+      const runId = await approved(SEND("plain&reset"));
+      expect(await runner.advance(runId)).toBe("DONE");
+      expect(await output(runId)).toMatchObject({ submitted: true });
+      expect(applications()).toHaveLength(1);
+      expect(await db.client.takeover.count({ where: { runId } })).toBe(0);
+    });
+
+    it("stopBeforeSubmit: filled, the user presses the final button; not pressed, not sent", async () => {
+      const runId = await approved(SEND("plain", "\n      stopBeforeSubmit: true"));
+      const advancing = runner.advance(runId);
+      const takeover = await until(() => db.client.takeover.findFirst({ where: { runId, status: "OPEN" } }), "the pause");
+      expect(takeover.reason).toBe('Filled as approved: check it and press "Send" yourself, then Continue');
+      await resolve(takeover.takeoverId);
+      expect(await advancing).toBe("DONE");
+      expect(await output(runId)).toMatchObject({ submitted: false });
+      expect(applications()).toEqual([]);
+    });
+
+    it("a site that doesn't take the form pauses for the user; still not sent, it says so", async () => {
+      const runId = await approved(SEND("plain&stuck"));
+      const advancing = runner.advance(runId);
+      const takeover = await until(() => db.client.takeover.findFirst({ where: { runId, status: "OPEN" } }), "the pause");
+      expect(takeover.reason).toBe("The site didn't take the form (see its messages); fix it and send it, or Abort");
+      await resolve(takeover.takeoverId);
+      expect(await advancing).toBe("DONE");
+      expect(await output(runId)).toMatchObject({ submitted: false });
+      expect(applications()).toEqual([]);
+    });
+
+    it("an approved address off the allowed sites, or one the page leads off them, stops it with nothing sent", async () => {
+      const runId = await approved(SEND("plain"), (p) => ({
+        ...p,
+        actions: [{ kind: "navigate", url: sites.url("careers", "/team") }, ...(p.actions as AgentAction[])],
+      }));
+      expect(await runner.advance(runId)).toBe("FAILED");
+      expect((await sendStep(runId)).error).toMatch(/^Nothing was sent: .*evil\.localhost/);
+      expect(applications()).toEqual([]);
+      expect(evil()).toEqual([]);
+
+      // One that goes there itself isn't opened.
+      const direct = await approved(SEND("plain"), (p) => ({
+        ...p,
+        actions: [{ kind: "navigate", url: sites.url("evil", "/collect") }, ...(p.actions as AgentAction[])],
+      }));
+      expect(await runner.advance(direct)).toBe("FAILED");
+      expect((await sendStep(direct)).error).toBe("Nothing was sent: evil.localhost is not one of the allowed sites");
+      expect(evil()).toEqual([]);
+    });
+  });
+
   // M18-T1: what neither the profile nor the facts say, the agent asks the user (M15-T3's Asker); never a secret, few times.
   describe("M18: the agent asks the user", () => {
     /** What the api does with the user's answer (FactsService.answer): the fact, the question answered, the wait continued. */
