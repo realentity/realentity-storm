@@ -31,8 +31,13 @@ describe("browser", () => {
   let artifactsDir: string;
   let pool: BrowserPool;
   let runner: PipelineRunner;
+  /** A runner whose takeovers expire after timeoutMs. */
+  let waitingFor: (timeoutMs: number) => PipelineRunner;
   let artifacts: ArtifactStore;
-  const TAKEOVER_TIMEOUT = 4_000;
+  /** Long: a slow machine doesn't expire a takeover the test is about to continue. */
+  const TAKEOVER_TIMEOUT = 30_000;
+  /** What the expiry test waits for nobody to take over. */
+  const EXPIRY = 4_000;
 
   beforeAll(async () => {
     db = createPrismaConnection();
@@ -44,8 +49,11 @@ describe("browser", () => {
     artifacts = new ArtifactStore(artifactsDir);
     const vault = new CredentialVault(db.client, keys);
     const step = new BrowserOpenStep({ prisma: db.client, pool, sessions: new SessionStore(db.client, keys, vault), vault, artifacts });
-    const desk = new TakeoverDesk(db.client, () => Promise.resolve(), { timeoutMs: TAKEOVER_TIMEOUT, pollMs: 100 });
-    runner = new PipelineRunner(db.client, defaultCatalog(), new ExecutorRegistry([step]), new RunControls(db.client), undefined, desk);
+    waitingFor = (timeoutMs) => {
+      const desk = new TakeoverDesk(db.client, () => Promise.resolve(), { timeoutMs, pollMs: 100 });
+      return new PipelineRunner(db.client, defaultCatalog(), new ExecutorRegistry([step]), new RunControls(db.client), undefined, desk);
+    };
+    runner = waitingFor(TAKEOVER_TIMEOUT);
   });
 
   afterEach(async () => {
@@ -230,7 +238,7 @@ ${extra
 
   it("nobody taking over fails the step; the kill switch stops a waiting run; headless can't be taken over", async () => {
     const ignored = await startRun(open(sites.url("app", "/captcha"), "headed: true"));
-    expect(await runner.advance(ignored)).toBe("FAILED");
+    expect(await waitingFor(EXPIRY).advance(ignored)).toBe("FAILED");
     expect((await stepOf(ignored)).error).toBe("CAPTCHA: nobody took over within 4 seconds");
     expect(await db.client.takeover.findFirst({ where: { runId: ignored } })).toMatchObject({ status: "EXPIRED" });
 
