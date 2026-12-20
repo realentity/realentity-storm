@@ -70,10 +70,10 @@ describe("browser", () => {
     await db.close();
   });
 
-  const credential = async (name: string, allowedHosts: string[]) => {
+  const credential = async (name: string, allowedHosts: string[], secret = PASSWORD, username = USERNAME) => {
     const credentialId = randomUUID();
     await db.client.credential.create({
-      data: { credentialId, userId, name, allowedHosts, kind: "PASSWORD", username: USERNAME, ...seal(keys, credentialId, PASSWORD) },
+      data: { credentialId, userId, name, allowedHosts, kind: "PASSWORD", username, ...seal(keys, credentialId, secret) },
     });
   };
 
@@ -181,6 +181,104 @@ ${extra
     expect(await runner.advance(refused)).toBe("FAILED");
     expect((await stepOf(refused)).error).toBe('Credential "app" is not allowed on sso.localhost');
     expect(sites.posts).toEqual([]);
+  });
+
+  describe("signing in and waiting", () => {
+    const LOGIN = 'login: { credential: "{{cred:app}}" }';
+    const NO_LIVE_VIEW = ": needs you, and this step has no live view (set headed: true to take over)";
+    const signInPosts = () =>
+      sites.posts.filter((p) => p.path === "/login-steps").map((p) => (p.body.includes("password=") ? "password" : p.body));
+
+    it("a sign-in that asks for the email first fills the password on the next page, pressing Enter with no button there", async () => {
+      await credential("app", ["app.localhost"]);
+      const runId = await startRun(open(sites.url("app", "/login-steps"), `${LOGIN}\nwaitFor: "#ready"`));
+      expect(await runner.advance(runId)).toBe("DONE");
+      expect((await stepOf(runId)).output).toMatchObject({ signedIn: true, title: "Account" });
+      expect(signInPosts()).toEqual([`email=${encodeURIComponent(USERNAME)}`, "password"]);
+    });
+
+    it("a sign-in that doesn't go through, on the password page, the email page or a one-page form, needs the user", async () => {
+      await credential("app", ["app.localhost"], "not the password");
+      const wrongPassword = await startRun(open(sites.url("app", "/login-steps"), LOGIN));
+      expect(await runner.advance(wrongPassword)).toBe("FAILED");
+      expect((await stepOf(wrongPassword)).error).toBe(`The sign-in didn't go through${NO_LIVE_VIEW}`);
+      expect(signInPosts()).toEqual([`email=${encodeURIComponent(USERNAME)}`, "password"]);
+
+      await db.client.credential.deleteMany();
+      sites.posts.length = 0;
+      await credential("app", ["app.localhost"], PASSWORD, "nobody@storm.test");
+      const unknown = await startRun(open(sites.url("app", "/login-steps"), LOGIN));
+      expect(await runner.advance(unknown)).toBe("FAILED");
+      expect((await stepOf(unknown)).error).toBe(`The sign-in didn't go through${NO_LIVE_VIEW}`);
+      expect(signInPosts()).toEqual(["email=nobody%40storm.test", "email=nobody%40storm.test"]);
+
+      // One page: the wrong password is tried once.
+      await db.client.credential.deleteMany();
+      sites.posts.length = 0;
+      await credential("app", ["app.localhost"], "not the password");
+      const onePage = await startRun(open(sites.url("app", "/login"), LOGIN));
+      expect(await runner.advance(onePage)).toBe("FAILED");
+      expect((await stepOf(onePage)).error).toBe(`The sign-in didn't go through${NO_LIVE_VIEW}`);
+      expect(sites.posts.map((p) => p.path)).toEqual(["/login"]);
+    });
+
+    it("an email field not marked for the username starts the sign-in only when login.username names it", async () => {
+      await credential("app", ["app.localhost"]);
+      const unnamed = await startRun(open(sites.url("app", "/login-steps?plain"), LOGIN));
+      expect(await runner.advance(unnamed)).toBe("DONE");
+      expect((await stepOf(unnamed)).output).toMatchObject({ signedIn: false, title: "Sign in" });
+      expect(sites.posts).toEqual([]);
+
+      const named = `login: { credential: "{{cred:app}}", username: "#email" }`;
+      const runId = await startRun(open(sites.url("app", "/login-steps?plain"), `${named}\nwaitFor: "#ready"`));
+      expect(await runner.advance(runId)).toBe("DONE");
+      expect((await stepOf(runId)).output).toMatchObject({ signedIn: true, title: "Account" });
+      expect(signInPosts()).toEqual([`email=${encodeURIComponent(USERNAME)}`, "password"]);
+    });
+
+    it("the sign-in's username field and button can be named, past a search box and its button", async () => {
+      await credential("app", ["app.localhost"]);
+      const login = `login: { credential: "{{cred:app}}", username: "#user", password: "#pass", submit: "#go" }`;
+      const runId = await startRun(open(sites.url("app", "/login-named"), `${login}\nwaitFor: "#ready"`));
+      expect(await runner.advance(runId)).toBe("DONE");
+      expect((await stepOf(runId)).output).toMatchObject({ signedIn: true, title: "Account" });
+      expect(sites.posts.map((p) => `${p.host} ${p.path}`)).toEqual(["app.localhost /login"]);
+      expect(sites.hits.filter((h) => h.endsWith("/search"))).toEqual([]);
+    });
+
+    it("an email box that isn't a sign-in (a newsletter's) is left alone", async () => {
+      await credential("app", ["app.localhost"]);
+      const runId = await startRun(open(sites.url("app", "/newsletter"), LOGIN));
+      expect(await runner.advance(runId)).toBe("DONE");
+      expect((await stepOf(runId)).output).toMatchObject({ signedIn: false, title: "News" });
+      expect(sites.posts).toEqual([]);
+    });
+
+    it("a page still blocked after three takeovers fails the step", async () => {
+      const runId = await startRun(open(sites.url("app", "/captcha"), "headed: true"));
+      const advancing = runner.advance(runId);
+      const continued = new Set<string>();
+      for (let i = 0; i < 3; i++) {
+        const takeover = await until(
+          () => db.client.takeover.findFirst({ where: { runId, status: "OPEN", takeoverId: { notIn: [...continued] } } }),
+          "a takeover",
+        );
+        continued.add(takeover.takeoverId);
+        await db.client.takeover.update({
+          where: { takeoverId: takeover.takeoverId },
+          data: { status: "CONTINUED", resolvedAt: new Date() },
+        });
+      }
+      expect(await advancing).toBe("FAILED");
+      expect((await stepOf(runId)).error).toBe("The page is still blocked after taking over");
+      expect(await db.client.takeover.count({ where: { runId } })).toBe(3);
+    });
+
+    it("what it waits for not appearing needs the user: headless, it fails saying so", async () => {
+      const runId = await startRun(open(sites.url("app", "/slow"), 'waitFor: "#ready"\ntimeoutSeconds: 5'));
+      expect(await runner.advance(runId)).toBe("FAILED");
+      expect((await stepOf(runId)).error).toBe(`"#ready" didn't appear${NO_LIVE_VIEW}`);
+    });
   });
 
   it("M8-S3: what the LLM may see of a page (snapshot, text) has no credential value", async () => {
