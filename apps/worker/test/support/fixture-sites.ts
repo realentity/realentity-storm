@@ -69,8 +69,11 @@ const loginForm = (action: string, error = "") =>
 
 /**
  * Local sites for the browser tests (docs/design.md test strategy: no real site is ever hit), told apart by host:
- * - app.localhost: /account needs a session (else /login); /sso-account signs in through sso.localhost; /captcha
- *   shows a CAPTCHA until solveCaptcha(), without reloading; /slow never shows #ready; /files/* downloads.
+ * - app.localhost: /account needs a session (else /login); /login-steps asks for the email, then the password on a page
+ *   without a button (?plain: its email field isn't marked for the username); /login-named has a search box and its
+ *   button before the sign-in form; /newsletter only an email box to subscribe; /sso-account signs in through
+ *   sso.localhost; /captcha shows a CAPTCHA until solveCaptcha(), without reloading; /slow never shows #ready; /files/*
+ *   downloads.
  * - sso.localhost: the identity provider's sign-in.
  * - app.localhost.evil.localhost: a look-alike sign-in page (phishing).
  * - ats.localhost: an applicant tracking system: /jobs/7 links to the wizard form /apply/7; /jobs/8 has its form on the
@@ -335,7 +338,8 @@ export async function startFixtureSites(): Promise<FixtureSites> {
         return;
       }
       if (url.pathname === "/apply/7") return html(200, page("Thanks", "<h1>Thank you!</h1><p>Your application was received.</p>"));
-      if (url.pathname === "/quick-apply" && req.method === "POST") return html(200, page("Thanks", "<h1>Application received</h1><p>We'll be in touch.</p>"));
+      if (url.pathname === "/quick-apply" && req.method === "POST")
+        return html(200, page("Thanks", "<h1>Application received</h1><p>We'll be in touch.</p>"));
       if (url.pathname === "/quick-apply/field") {
         res.writeHead(200, { "content-type": "text/plain" }).end(fileField ? "file" : "text");
         return;
@@ -430,6 +434,45 @@ export async function startFixtureSites(): Promise<FixtureSites> {
         return credentialsOk()
           ? redirect("/account", { "set-cookie": newSession() })
           : html(200, loginForm("/login", "Wrong email or password"));
+      case "/login-steps": {
+        const emailPage = (error = "") =>
+          page(
+            "Sign in",
+            `<h1>Sign in</h1>${error}<form method="post" action="/login-steps${url.search}">
+               <label>Email <input id="email" type="email" name="email"${url.searchParams.has("plain") ? "" : ' autocomplete="username"'}></label><button type="submit">Next</button></form>`,
+          );
+        const passwordPage = (error = "") =>
+          page(
+            "Your password",
+            `<h1>Your password</h1>${error}<form method="post" action="/login-steps"><input type="hidden" name="email" value="${USERNAME}">
+               <label>Password <input type="password" name="password"></label></form>`,
+          );
+        if (req.method === "GET") return html(200, emailPage());
+        const form = new URLSearchParams(body);
+        if (!form.has("password"))
+          return html(200, form.get("email") === USERNAME ? passwordPage() : emailPage('<p class="error">No such account</p>'));
+        return credentialsOk()
+          ? redirect("/account", { "set-cookie": newSession() })
+          : html(200, passwordPage('<p class="error">Wrong password</p>'));
+      }
+      case "/newsletter":
+        return html(
+          200,
+          page(
+            "News",
+            `<h1>News</h1><form method="post" action="/newsletter"><input type="email" name="email" placeholder="Your email"><button>Subscribe</button></form>`,
+          ),
+        );
+      case "/login-named":
+        return html(
+          200,
+          page(
+            "Sign in",
+            `<form action="/search"><input type="text" name="q" placeholder="Search"><button type="submit">Search</button></form>
+             <form method="post" action="/login"><label>Email <input id="user" type="text" name="email"></label>
+               <label>Password <input id="pass" type="password" name="password"></label><button id="go" type="submit">Sign in</button></form>`,
+          ),
+        );
       case "/sso-account":
         if (signedIn) return redirect("/account");
         return redirect(`http://sso.localhost:${port}/authorize?return=${encodeURIComponent(`http://app.localhost:${port}/sso-callback`)}`);

@@ -1501,7 +1501,7 @@ export const CORE_STEPS: StepDefinition[] = [
           submit: Selector.optional().describe("default: the form's submit button"),
         })
         .optional()
-        .describe("signs in when the page shows a password field; only on the credential's allowed hosts"),
+        .describe("signs in when the page shows a password field, or a username field first (the password on the next page); only on the credential's allowed hosts"),
       waitFor: Selector.optional().describe("the page is ready when this appears; if it doesn't, the user takes over"),
       timeoutSeconds: z.number().int().min(5).max(120).default(30),
     }),

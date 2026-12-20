@@ -1574,8 +1574,9 @@ run's **live view** and take over when it meets a CAPTCHA, a 2FA prompt or a pag
 headed run happens at a time.
 
 #### `browser.open` 🖥️
-Opens a page and returns its text. It can sign in first with a stored credential, and stays signed in between runs.
-It submits nothing but the sign-in.
+Opens a page and returns its text. It can sign in first with a stored credential, and stays signed in between runs:
+on a page with a password field, or one that asks for the username first (a field marked
+`autocomplete="username"`, or `login.username`) and the password on the next page. It submits nothing but the sign-in.
 - In: `url`, `headed` [false], `login` (`credential: "{{cred:name}}"`, optional `username`/`password`/`submit`
   selectors), `waitFor` (a selector; if it doesn't appear, you take over), `timeoutSeconds` [30].
 - Out: `url`, `title`, `text`, `signedIn`.
