@@ -1,4 +1,4 @@
-import { AcronymSchema, CONDITION_OPS, defaultTimeZone, isTimeZone, PipelineRefSchema, TYPE_NAME, type TargetKind } from "@realentity/storm-shared";
+import { AcronymSchema, CONDITION_OPS, CRED_VALUE, defaultTimeZone, isTimeZone, PipelineRefSchema, TYPE_NAME, type TargetKind } from "@realentity/storm-shared";
 import jsonata from "jsonata";
 import { z } from "zod";
 import { RecipeAcronymSchema } from "./recipe";
@@ -844,7 +844,7 @@ export const CORE_STEPS: StepDefinition[] = [
     saasSafe: false,
     acceptsCredentials: ["connection"],
     input: z.object({
-      connection: z.string().regex(/^\{\{\s*cred:[a-z0-9._-]+\s*\}\}$/, "a database credential, {{cred:name}}"),
+      connection: z.string().regex(CRED_VALUE, "a database credential, {{cred:name}}"),
       sql: z
         .string()
         .min(1)
@@ -1495,7 +1495,7 @@ export const CORE_STEPS: StepDefinition[] = [
       headed: z.boolean().default(false).describe("watchable in the live view; one headed run at a time"),
       login: z
         .object({
-          credential: z.string().regex(/^\{\{\s*cred:[a-z0-9][a-z0-9._-]{0,63}\s*\}\}$/, 'a credential reference, e.g. "{{cred:jobs-bg}}"'),
+          credential: z.string().regex(CRED_VALUE, 'a credential reference, e.g. "{{cred:jobs-bg}}"'),
           username: Selector.optional().describe("the username field; default: the first email/text field of the sign-in form"),
           password: Selector.optional().describe("default: the password field"),
           submit: Selector.optional().describe("default: the form's submit button"),
