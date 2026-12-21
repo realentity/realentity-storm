@@ -611,7 +611,8 @@ export const CORE_STEPS: StepDefinition[] = [
       'parallel arrays: `$map(hourly.time, function($t, $i) { { "time": $t, "temp": hourly.temperature_2m[$i] } })`; ' +
       'one summary item: `{ "place": "Sofia", "min": $min(hourly.temperature_2m) }`. A list of objects becomes the ' +
       "items, one object a single item, anything else { value }. Write `{ {` with a space: `{{` starts a reference. " +
-      "It reads only its input: no network, no code, stopped after a second.",
+      "It reads only its input: no network, no code, stopped after a second. `$today` is today's date (YYYY-MM-DD) in " +
+      "Storm's time zone; `$now()` is the instant, in UTC.",
     sideEffect: false,
     // M52: an App's encrypted values go through as they are (sealed): only http.request opens them, later.
     keepsSealed: ["from"],
