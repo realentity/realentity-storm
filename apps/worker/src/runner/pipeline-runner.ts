@@ -85,7 +85,10 @@ interface RunState {
   chainDepth: number;
   controlled: ControlledRun;
   definition: CompiledDefinition;
+  /** Its version's, its lists narrowed to the pipeline's current version's (M73-T4). */
   policy: CompiledPolicy;
+  /** What the current version took off its version's lists: a send to one is refused, saying so. */
+  takenOff: string[];
   /** M50: its slots' credentials (by id) and settings, the pipeline's over its App's. */
   bindings: RunBindings;
   rows: Map<string, Step>;
@@ -333,6 +336,13 @@ export class PipelineRunner {
     });
     const definition = run.pipelineVersion.definition as unknown as CompiledDefinition;
     const bindings = await loadBindings(this.prisma, run.userId, run.pipelineVersion.pipelineId, definition);
+    const own = run.pipelineVersion.policy as unknown as CompiledPolicy;
+    const { currentVersionId } = run.pipelineVersion.pipeline;
+    const current =
+      currentVersionId && currentVersionId !== run.pipelineVersionId
+        ? await pipelines.versions.tryGet(this.prisma, { userId: run.userId }, currentVersionId, { select: { policy: true } })
+        : null;
+    const policy = narrowedBy(own, current?.policy as unknown as CompiledPolicy | undefined);
     return {
       runId,
       bindings,
@@ -347,7 +357,8 @@ export class PipelineRunner {
         limits: definition.limits,
       },
       definition,
-      policy: run.pipelineVersion.policy as unknown as CompiledPolicy,
+      policy,
+      takenOff: [...own.allowedDomains, ...own.allowedRecipients].filter((t) => !policy.allowedDomains.includes(t) && !policy.allowedRecipients.includes(t)),
       rows: new Map(run.steps.map((s) => [key(s.stepKey, s.itemIndex), s])),
       proposals: run.proposals,
       values: new RunValues(run.triggerData, bindings.settings),
@@ -586,7 +597,7 @@ export class PipelineRunner {
         step,
         row,
         scope,
-        error instanceof PolicyViolation ? error.message : `Invalid payload for ${target.id}: ${inputError(error, target.with)}`,
+        error instanceof PolicyViolation ? takenOffSaid(error.message, state.takenOff) : `Invalid payload for ${target.id}: ${inputError(error, target.with)}`,
       );
       return { kind: "failed" };
     }
@@ -741,7 +752,7 @@ export class PipelineRunner {
         step,
         row,
         scope,
-        error instanceof PolicyViolation ? error.message : `Invalid approved payload: ${inputError(error, payload)}`,
+        error instanceof PolicyViolation ? takenOffSaid(error.message, state.takenOff) : `Invalid approved payload: ${inputError(error, payload)}`,
       );
       await this.setProposalStatus(state, proposal.proposalId, "FAILED");
       return { kind: "failed" };
@@ -994,6 +1005,26 @@ function interruption(result: StepResult, step: CompiledStep, rows: Map<string, 
     };
   }
   return null;
+}
+
+/**
+ * M73-T4: a run's policy, its lists only what the pipeline's current version keeps of them: a recipient or a domain
+ * taken off since the run started is refused at its send, as one never on them is (unless ticked at the gate); one
+ * added since isn't the older run's. Nothing else of the version changes.
+ */
+function narrowedBy(policy: CompiledPolicy, current: CompiledPolicy | undefined): CompiledPolicy {
+  if (!current) return policy;
+  return {
+    ...policy,
+    allowedDomains: policy.allowedDomains.filter((d) => current.allowedDomains.includes(d)),
+    allowedRecipients: policy.allowedRecipients.filter((r) => current.allowedRecipients.includes(r)),
+  };
+}
+
+/** A refusal naming a target the pipeline took off its lists since the run started says so. */
+function takenOffSaid(refusal: string, takenOff: readonly string[]): string {
+  const named = takenOff.filter((t) => refusal.includes(`"${t}"`));
+  return named.length > 0 ? `${refusal}: taken off the pipeline's policy since this run started` : refusal;
 }
 
 function setOf(map: Map<string, Set<number>>, source: string): Set<number> {
