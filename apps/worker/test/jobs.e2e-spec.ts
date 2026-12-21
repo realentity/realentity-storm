@@ -204,6 +204,8 @@ steps:
       expect(await retained.maintain(now)).toBe(1);
       expect(await db.client.artifact.findUnique({ where: { artifactId: past.artifactId } })).toBeNull();
       expect(await db.client.artifact.findUnique({ where: { artifactId: exactly.artifactId } })).not.toBeNull();
+      // Gone, so it isn't past 90 days in a later test (the runs' deletion leaves their files' rows).
+      await db.client.artifact.delete({ where: { artifactId: exactly.artifactId } });
 
       // 0 keeps everything.
       const forever = new JobHandlers(db.client, runner, queue, undefined, undefined, undefined, { artifacts: new ArtifactStore(dir), days: 0 });
