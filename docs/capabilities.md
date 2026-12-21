@@ -111,7 +111,7 @@ transformed only as `http.request` sends it, after its gate. A credential (`{{cr
   Items `data.mapTo` can't make into data items are no failure (*Items can't be made of it*, `mapping`): they are left
   out, each with why in its `invalid`, and the run says how many. What looks like a secret is blanked in every step's
   error before it is kept: a URL's password, a secret's query parameter (`apikey=`, `token=`, …), an Authorization
-  header, a bearer token, a connection string's `password=`.
+  header, a bearer token, a connection string's or a setting's `password=` (`DB_PASSWORD=` too).
 - **Every outside request is logged (M75-T4)**, one row each, kept 30 days: when, the App, pipeline, run and step,
   what it reached (an address's origin, a database by its host and name, a mail server), the method and the path
   (never the query), its status, a failure's kind, how long it took, and what it was reached with (a credential, an

@@ -36,7 +36,8 @@ export function blankSecrets(text: string): string {
     .replace(SECRET_PARAMETER, `$1${BLANK}`)
     .replace(/(\b(?:proxy-)?authorization["']?\s*[:=]\s*["']?)(?:(bearer|basic|token|digest)\s+)?[^\s"',;}]+/gi, (_m, head: string, scheme?: string) => `${head}${scheme ? `${scheme} ` : ""}${BLANK}`)
     .replace(/\b(bearer)\s+(?!•)[\w.~+/=-]{6,}/gi, `$1 ${BLANK}`)
-    .replace(/(\bpassword\s*=\s*)(?!•)(?:'[^']*'|[^\s;&'"]+)/gi, `$1${BLANK}`);
+    // M73-T4: a name ending in it too (DB_PASSWORD=, PGPASSWORD=), as an environment or a connection string writes it.
+    .replace(/(\b[\w-]*(?:password|passwd)\s*=\s*)(?!•)(?:'[^']*'|[^\s;&'"]+)/gi, `$1${BLANK}`);
 }
 
 /** The kinds a step fails with: `mapping` leaves an item out, it fails nothing. */

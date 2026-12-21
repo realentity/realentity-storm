@@ -21,6 +21,9 @@ catalog:
   jest: ^29.7.0
   ts-jest: ^29.2.5
   "@types/jest": ^29.5.14
+  # M73-T4: generated inputs in tests (properties). 4, not 5: its CommonJS build and types load as the tests are
+  # built (5 is ES modules only, its types only through `exports`).
+  fast-check: ^4.11.1
   supertest: ^7.1.0
   "@types/supertest": ^6.0.3
   dotenv: ^16.4.7

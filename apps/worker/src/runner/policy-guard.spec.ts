@@ -1,4 +1,5 @@
 import { type CompiledPolicy } from "@realentity/storm-shared";
+import * as fc from "fast-check";
 import { type StepDefinition } from "@realentity/storm-steps";
 import { z } from "zod";
 import { PolicyGuard, PolicyViolation } from "./policy-guard";
@@ -107,3 +108,34 @@ describe("a target the guard can't read", () => {
     expect(PolicyGuard.enforce(open(), quiet, "write", { to: "anyone" }, () => undefined)).toEqual([]);
   });
 });
+
+// M73-T4: for any recipients, generated (fast-check)
+describe("a recipient, for any address", () => {
+  const address = fc.tuple(fc.stringMatching(/^[a-z0-9]{1,12}$/), fc.domain()).map(([local, domain]) => `${local}@${domain}`);
+  const anyCase = (text: string, upper: boolean[]) => [...text].map((c, i) => (upper[i % Math.max(upper.length, 1)] ? c.toUpperCase() : c)).join("");
+  const plain = (to: string, listed: string[], approved: string[] = []) =>
+    PolicyGuard.check(open({ allowedRecipients: listed }), send, "write", { to }, () => undefined, approved);
+
+  it("one on the list is allowed in any case; one off it, not ticked, is refused", () => {
+    fc.assert(
+      fc.property(address, fc.array(address, { maxLength: 5 }), fc.array(fc.boolean(), { minLength: 1 }), (to, others, upper) => {
+        const written = anyCase(to, upper);
+        expect(plain(written, [to, ...others])[0].basis).toBe("static");
+        fc.pre(!others.includes(to));
+        expect(plain(written, others)[0]).toMatchObject({ basis: null, isNew: true });
+        expect(() => PolicyGuard.enforce(open({ allowedRecipients: others }), send, "write", { to: written }, () => undefined)).toThrow(PolicyViolation);
+      }),
+    );
+  });
+
+  it("one ticked at the gate is allowed, only as it was ticked", () => {
+    fc.assert(
+      fc.property(address, address, (to, other) => {
+        fc.pre(to !== other);
+        expect(plain(to, [], [to])[0].basis).toBe("approved");
+        expect(plain(to, [], [other])[0].basis).toBeNull();
+      }),
+    );
+  });
+});
+
