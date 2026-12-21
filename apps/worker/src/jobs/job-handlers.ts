@@ -142,7 +142,7 @@ export class JobHandlers {
   }
 
   /**
-   * Advances a run; one held back by a rate limit is sent again for when the limit allows; one waiting for the user says
+   * Advances a run; one held back (a rate limit, another run of its pipeline at work) is sent again for when it may go on; one waiting for the user says
    * so on the Storm bot.
    */
   async advance(runId: string): Promise<RunStatus> {

@@ -121,6 +121,9 @@ const ITEM_FAILED = "Its item failed at an earlier step";
 /** M54: the runs the user starts themselves; a schedule, an event, a webhook or an email never auto-approves. */
 const STARTED_BY_THE_USER = ["manual", "view", "telegram"];
 
+/** A run held back by another of its pipeline at work tries again after this, and up to as long again (M73-T4). */
+const HELD_BACK_MS = 5_000;
+
 const key = (stepKey: string, itemIndex: number | null): string => `${stepKey}#${itemIndex ?? ""}`;
 
 /** What `when` treats as nothing: no value, false, 0, empty text, an empty list or object. */
@@ -195,8 +198,8 @@ export class PipelineRunner {
   }
 
   /**
-   * Runs as far as possible: until done, failed, stopped, held back by a rate limit (QUEUED, with `resumeAt`), or
-   * waiting for the user. Returns the run's status afterwards.
+   * Runs as far as possible: until done, failed, stopped, held back by a rate limit or by another run of its pipeline
+   * at work (QUEUED, with `resumeAt`), or waiting for the user. Returns the run's status afterwards.
    */
   async advance(runId: string): Promise<RunStatus> {
     // M52-T9: sealedBox's libsodium, loaded once, before a reference is resolved.
@@ -211,8 +214,16 @@ export class PipelineRunner {
       if (claimed.count === 0) return (await this.prisma.run.findUniqueOrThrow({ where: { runId } })).status;
       const owner = await this.prisma.run.findUniqueOrThrow({
         where: { runId },
-        select: { userId: true, pipelineVersion: { select: { pipelineId: true } } },
+        select: { userId: true, dryRun: true, pipelineVersion: { select: { pipelineId: true } } },
       });
+      if (!owner.dryRun && (await this.anotherWorking(runId, owner.pipelineVersion.pipelineId))) {
+        // M73-T4: one working run per pipeline: two at once would both take the same new items before either saved them
+        // (a schedule firing while the last run works, Run pressed meanwhile). It goes on a little later, at random, so
+        // two that met here don't meet again.
+        const resumeAt = new Date(Date.now() + HELD_BACK_MS + Math.random() * HELD_BACK_MS);
+        await this.prisma.run.update({ where: { runId }, data: { status: "QUEUED", resumeAt } });
+        return "QUEUED";
+      }
       const runEvent = (status: RunStatus) =>
         this.emit(owner.userId, { type: "run", runId, pipelineId: owner.pipelineVersion.pipelineId, status });
       await runEvent("RUNNING");
@@ -310,6 +321,14 @@ export class PipelineRunner {
       where: { runId, status: { in: ["APPROVED", "REJECTED"] }, step: { status: "WAITING" } },
     });
     return decided > 0;
+  }
+
+  /** Another run of the pipeline at work (a dry run, which saves and sends nothing, doesn't count). */
+  private async anotherWorking(runId: string, pipelineId: string): Promise<boolean> {
+    const other = await this.prisma.run.count({
+      where: { runId: { not: runId }, status: "RUNNING", dryRun: false, pipelineVersion: { pipelineId } },
+    });
+    return other > 0;
   }
 
   /** Whether a failed run can be retried: not when a side effect failed, which may have gone out. */
