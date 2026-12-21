@@ -774,6 +774,13 @@ describe("runs, proposals and controls", () => {
       expect((refused.body as { message: string }).message).toContain("may have gone out");
       expect(await db.client.step.count({ where: { runId: sent } })).toBe(2);
 
+      // M73-T4: a send left running (the run failed under it) may have gone out as well.
+      const left = await finished(pipeline, "FAILED", [
+        ["reply", "test.send", "RUNNING", 0],
+        ["summary", "test.note", "FAILED", 0],
+      ]);
+      await agent.post(`/api/runs/${left}/retry`).expect(409);
+
       const done = await finished(pipeline, "DONE", [["search", "test.search", "DONE", 0]]);
       expect(((await agent.get(`/api/runs/${done}`).expect(200)).body as RunDetailView).retry).toBeNull();
     });

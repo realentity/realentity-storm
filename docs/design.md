@@ -282,7 +282,7 @@ PENDING_REVIEW ──► APPROVED ──► EXECUTING ──► DONE | FAILED
       │                            ▲  │
       │                            │  ▼
       │                      WAITING_FOR_USER
-      └──► REJECTED | EXPIRED (kill switch)
+      └──► REJECTED | EXPIRED (kill switch, or a run that failed and can't go on)
 
 PREVIEW: a dry run's proposal; never approved, never executed
 ```
@@ -827,7 +827,7 @@ Monorepo setup: **pnpm** workspaces with a version **catalog** in `pnpm-workspac
 
 ## 12. Reporting
 
-- **Run page**: live view (only a step that opens a window draws on the display: teach mode, `browser.submit`, `browser.fillAndSubmit`, a step with `headed: true`, or one waiting for you; while a step works in the hidden browser, or between steps, the live view says so and shows the latest screenshot instead of an empty desktop), step timeline (per `forEach` item), screenshots, payloads, results, LLM usage, trace download. A failed run has **Retry from the failed step**: the failed steps run again, those before keep their outputs (no LLM call paid twice) and nothing that ran is repeated; not when a side effect failed (or was left running), since it may have gone out: that is a new run, after you checked.
+- **Run page**: live view (only a step that opens a window draws on the display: teach mode, `browser.submit`, `browser.fillAndSubmit`, a step with `headed: true`, or one waiting for you; while a step works in the hidden browser, or between steps, the live view says so and shows the latest screenshot instead of an empty desktop), step timeline (per `forEach` item), screenshots, payloads, results, LLM usage, trace download. A failed run has **Retry from the failed step**: the failed steps run again, those before keep their outputs (no LLM call paid twice) and nothing that ran is repeated; not when a side effect failed (or was left running), since it may have gone out: that is a new run, after you checked, and the run's other proposals expire (none waits in the inbox for a run that can't go on).
 - **Cost**: each run's LLM cost in the runs lists; on the pipeline page, its last 30 days (spent, runs, per run) and, for a schedule, about what a month costs (per run × how often it fires); enabling a schedule asks first, with that estimate.
 - **Costs** (M28): every run of the last 7, 30 or 90 days and what it cost; per pipeline, its steps by share of the cost with model, calls per run and tokens per call (input, output, cache); a run opens to its steps. **Copy report** puts it all, with the model each task uses, on the clipboard as Markdown, to paste into a chat about cutting costs; **JSON** downloads the raw runs.
 - **App reports**: tabs of the App, after its lists, one per `report:` page: tiles (counts, sums per currency, states reached, shares of another tile) over a period picked on the page, trends a point per day, week or month, and tables of the tiles by a field or a number's bands. Computed in memory from the type's newest entities, like a list; nothing in it knows what the type is.

@@ -225,7 +225,7 @@ export class PipelineRunner {
           ...(outcome.summary ? { summary: outcome.summary } : {}),
         },
       });
-      if (outcome.status === "ABORTED") await this.expireOpenProposals(runId);
+      if (outcome.status === "ABORTED" || (outcome.status === "FAILED" && !(await this.canGoOn(runId)))) await this.expireOpenProposals(runId);
       await runEvent(outcome.status);
       if (outcome.status === "DONE" || outcome.status === "FAILED") await this.finished(runId, outcome.status);
       // A decision made during this advance isn't in its state, and the job sent for it found the run claimed.
@@ -266,7 +266,8 @@ export class PipelineRunner {
           ? { status: "FAILED", finishedAt: new Date(), summary: "Interrupted during a side-effect step" }
           : { status: "QUEUED" },
       });
-      if (!failed) resumable.push(run.runId);
+      if (failed) await this.expireOpenProposals(run.runId);
+      else resumable.push(run.runId);
     }
     return resumable;
   }
@@ -308,7 +309,16 @@ export class PipelineRunner {
     return decided > 0;
   }
 
-  /** A stopped run's proposals can no longer be acted on. */
+  /** Whether a failed run can be retried: not when a side effect failed, which may have gone out. */
+  private async canGoOn(runId: string): Promise<boolean> {
+    const steps = await this.prisma.step.findMany({ where: { runId, status: { in: ["FAILED", "RUNNING"] } }, select: { status: true, type: true } });
+    return !this.catalog.unsureSideEffect(steps);
+  }
+
+  /**
+   * A stopped run's proposals can no longer be acted on, nor those of a run that failed with no way to go on (M73-T4:
+   * an item's send failed, the others' would wait in the inbox for nothing). A run that can be retried keeps them.
+   */
   private async expireOpenProposals(runId: string): Promise<void> {
     await this.prisma.proposal.updateMany({
       where: { runId, status: { in: ["PENDING_REVIEW", "APPROVED"] } },

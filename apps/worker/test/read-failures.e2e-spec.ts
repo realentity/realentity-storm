@@ -21,6 +21,9 @@ jest.setTimeout(60_000);
 
 const KEY = "sk-test-5d1e8b7a";
 
+/** The requests /drop took before it dropped them (M73-T4). */
+const dropped: string[] = [];
+
 /** An API answering each way a read can fail, and one that works. */
 function api(): Server {
   return createServer((req, res) => {
@@ -60,6 +63,16 @@ function api(): Server {
         return res.writeHead(200, { "content-type": "application/json", "content-encoding": "gzip" }).end("not gzip at all");
       case "/slow":
         return undefined; // never answers
+      case "/drop": {
+        // M73-T4: takes the whole request, then the connection drops before any answer: it went out.
+        let body = "";
+        req.on("data", (chunk: Buffer) => (body += chunk.toString()));
+        req.on("end", () => {
+          dropped.push(body);
+          req.socket.destroy();
+        });
+        return undefined;
+      }
       default:
         return json(404, {});
     }
@@ -254,6 +267,15 @@ describe("read failures by kind (M75-T3)", () => {
   });
 
   // M75-T4: every outside request a step makes, for the log
+  it("http.request cut off after it went out (taken, no answer): the connection's, reported with no status", async () => {
+    dropped.length = 0;
+    expect(await failure(request({ url: at("/drop"), body: { order: 7 } }))).toEqual({ kind: "connection", message: `http://api.test:${port}: socket hang up` });
+    expect(dropped).toEqual(['{"order":7}']);
+    expect(reports).toEqual([
+      { connection: `http://api.test:${port}`, method: "POST", path: "/drop", status: null, failureKind: "connection", durationMs: expect.any(Number) as unknown, using: [] },
+    ]);
+  });
+
   it("reports each request: where (never its query), how it went, how long, with what; a refusal before sending is none", async () => {
     await fetch({ url: at("/bills"), query: { apikey: "{{cred:api}}" }, itemsAt: "data" });
     await failure(fetch({ url: at("/401"), headers: { Authorization: "Bearer {{cred:api}}" } }));
