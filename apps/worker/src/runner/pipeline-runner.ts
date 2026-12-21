@@ -541,12 +541,14 @@ export class PipelineRunner {
   }
 
   /** gate.act: shows the exact payload of its side-effect step as a proposal, and waits for the user's decision. */
-  private async gate(state: RunState, step: CompiledStep, row: Step | undefined, scope: ItemScope | undefined): Promise<StepResult> {
+  private async gate(state: RunState, step: CompiledStep, given: Step | undefined, scope: ItemScope | undefined): Promise<StepResult> {
     const targetId = step.with.for as string;
+    const row = await this.madeBefore(state, given);
     if (row?.status === "WAITING") {
       const proposal = state.proposals.find((p) => p.stepId === row.stepId);
       if (!proposal || proposal.status === "PENDING_REVIEW") return { kind: "waiting" };
-      const approved = proposal.status === "APPROVED";
+      // A dry run's preview goes on as approved, as when it was made.
+      const approved = proposal.status === "APPROVED" || proposal.status === "PREVIEW";
       await this.finish(state, row, { approved });
       if (!approved) this.reject(state, targetId, scope);
       return { kind: "done", output: { approved } };
@@ -625,9 +627,10 @@ export class PipelineRunner {
     state: RunState,
     step: CompiledStep,
     definition: StepDefinition,
-    row: Step | undefined,
+    given: Step | undefined,
     scope: ItemScope | undefined,
   ): Promise<StepResult> {
+    const row = await this.madeBefore(state, given);
     if (row?.status === "WAITING") {
       const proposal = state.proposals.find((p) => p.stepId === row.stepId);
       if (!proposal || proposal.status === "PENDING_REVIEW") return { kind: "waiting" };
@@ -934,6 +937,17 @@ export class PipelineRunner {
   private async saved(state: RunState, row: Step): Promise<void> {
     state.rows.set(key(row.stepKey, row.itemIndex), row);
     await this.emit(state.userId, { type: "step", runId: state.runId, stepKey: row.stepKey, itemIndex: row.itemIndex, status: row.status });
+  }
+
+  /**
+   * M73-T4: a worker killed once a gate's proposal was made, before its step waited, leaves the step to run again after
+   * the restart: it waits on that proposal instead, and no second one is made or told.
+   */
+  private async madeBefore(state: RunState, row: Step | undefined): Promise<Step | undefined> {
+    if (!row || row.status === "WAITING" || !state.proposals.some((p) => p.stepId === row.stepId)) return row;
+    const waiting = await this.prisma.step.update({ where: { stepId: row.stepId }, data: { status: "WAITING" } });
+    await this.saved(state, waiting);
+    return waiting;
   }
 
   private async proposalCreated(state: RunState, proposal: Proposal): Promise<void> {
