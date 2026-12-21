@@ -143,6 +143,14 @@ export class StepCatalog {
       return headed === true || (headed === "input" && step.with?.headed === true);
     });
   }
+
+  /**
+   * A run's side-effect step that failed or was left running: it may have gone out (an email, a form), so the run
+   * can't go on from it; a new run, after the user checked (M17-T1). Undefined when there is none (M73-T4).
+   */
+  unsureSideEffect<S extends { status: string; type: string }>(steps: readonly S[]): S | undefined {
+    return steps.find((s) => (s.status === "FAILED" || s.status === "RUNNING") && this.get(s.type)?.sideEffect);
+  }
 }
 
 const Items = z.array(z.record(z.string(), z.unknown())).describe("list of objects");
