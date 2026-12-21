@@ -112,7 +112,6 @@ pipelines:
           # date (today when the email doesn't say) and a return date 14 days after it when none was given.
           expression: |-
             (
-              $today := $fromMillis($toMillis($now()), "[Y0001]-[M01]-[D01]");
               $site := function($from) { ($p := $split($lowercase($substringAfter($from, "@")), "."); $join($p[[$count($p) - 2 .. $count($p) - 1]], ".")) };
               $stages := { "ordered": "ordered", "shipped": "shipped", "delivered": "delivered", "refunded": "returned", "cancelled": "cancelled" };
               $map(values, function($v, $i) {

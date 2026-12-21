@@ -1,8 +1,10 @@
 import { type PrismaClient } from "@realentity/storm-db";
+import { defaultTimeZone } from "@realentity/storm-shared";
 import jsonata from "jsonata";
 import { type StepContext, type StepExecutor } from "../runner/step-executor";
 import { valueAt } from "./data-steps";
 import { numberIn } from "./history-step";
+import { dateIn } from "./time";
 
 type Item = Record<string, unknown>;
 
@@ -11,16 +13,22 @@ const LIMITS = { timeout: 1000, stack: 200, sequence: 100_000 };
 
 /**
  * data.map (M29): JSON an API returned, reshaped into items by a JSONata expression. A list of objects becomes the
- * items, one object a single item, anything else { value }; undefined (nothing matched) is no items.
+ * items, one object a single item, anything else { value }; undefined (nothing matched) is no items. M73-T4: `$today` is
+ * today's date in Storm's time zone (the schedules'), as $now() is an instant in UTC.
  */
 export class MapStep implements StepExecutor {
   readonly type = "data.map";
+
+  constructor(
+    private readonly timeZone: () => string = defaultTimeZone,
+    private readonly now: () => Date = () => new Date(),
+  ) {}
 
   async execute(input: Record<string, unknown>): Promise<unknown> {
     const { from, expression, maxItems } = input as { from: unknown; expression: string; maxItems: number };
     let value: unknown;
     try {
-      value = (await jsonata(expression, LIMITS).evaluate(from)) as unknown;
+      value = (await jsonata(expression, LIMITS).evaluate(from, { today: dateIn(this.timeZone(), this.now()) })) as unknown;
     } catch (error) {
       throw new Error(`data.map: ${(error as { message?: string }).message ?? String(error)}`);
     }

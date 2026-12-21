@@ -117,7 +117,7 @@ pipelines:
                   "amount": $amount,
                   "currency": $currency ? $currency : undefined,
                   "due_date": $due,
-                  "month": ($period ? $period : $due ? $substring($due, 0, 7) : $substring($now(), 0, 7)) & "-01",
+                  "month": ($period ? $period : $due ? $substring($due, 0, 7) : $substring($today, 0, 7)) & "-01",
                   "period": $period,
                   "reference": $reference,
                   "from": $e.from,
@@ -185,8 +185,7 @@ pipelines:
           from: "{{unpaid.items}}"
           expression: |-
             (
-              $today := $substring($now(), 0, 10);
-              $until := $fromMillis($millis() + 3 * 86400000, "[Y0001]-[M01]-[D01]");
+              $until := $fromMillis($toMillis($today) + 3 * 86400000, "[Y0001]-[M01]-[D01]");
               $due := $[due_date and due_date <= $until];
               $count($due) = 0 ? "" : "Bills:\n" & $join($map($due, function($b) {
                 "• " & $b.issuer & ": " & $formatNumber($b.amount, "0.00") & ($b.currency ? " " & $b.currency : "") & ", " &

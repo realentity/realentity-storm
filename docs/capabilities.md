@@ -824,6 +824,8 @@ pipeline.
 - In: `from` (the JSON, e.g. `{{forecast.json}}`), `expression`, `maxItems` [500].
 - Out: `items`, `value` (the expression's result as it is).
 - `{{` starts a reference, so write an object inside an object as `{ {` with a space.
+- `$today` is today's date (`YYYY-MM-DD`) in Storm's time zone, the one its schedules keep (M73-T4); `$now()` is the
+  instant, in UTC, so a date cut from it is UTC's (just after midnight here, still yesterday there).
 
 ```yaml
 # Open-Meteo answers with parallel arrays: hourly.time[] and hourly.temperature_2m[]
@@ -1549,6 +1551,7 @@ the same start isn't created twice.
 - In: `title`, `start`, `end` or `durationMinutes` [60], `timeZone`, `description`, `location`, `attendees`, `meet`
   [false], `sendInvites` [true], `account`, `calendar` [primary].
 - Out: `created`, `eventId`, `link`, `meetLink`, `invited`.
+- A `start` without an offset is read in `timeZone`, at a change of the clocks as `flow.later`'s `at` is (M73-T4).
 
 ```yaml
 - id: around
@@ -1882,6 +1885,9 @@ it is the one its version holds by id; one not chosen fails the step, starting n
 - In: `pipeline`, `after` or `at`, `timeZone`, `data`, `key`, `cancelOn` (`{ event, match }`; `event`: run.finished,
   recipe.broken, email.classified or entity.changed).
 - Out: `scheduledStartId`, `fireAt`, `replaced`.
+- `after` is a duration: `1d` is 24 hours, also across a change of the clocks (09:00 the day before is 10:00 after
+  it); for a time of day, `at`. An `at` without an offset is read in `timeZone`; a time the clocks skip moves forward by
+  the gap (03:30 on the night they go forward is 04:30), one they go through twice is the first (M73-T4).
 
 #### `flow.cancel`
 Cancels the starts `flow.later` scheduled with `key` that haven't started yet.

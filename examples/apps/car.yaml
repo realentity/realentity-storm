@@ -76,7 +76,7 @@ pipelines:
           # due at a mileage.
           expression: |-
             (
-              $today := $toMillis($fromMillis($toMillis($now()), "[Y0001]-[M01]-[D01]"));
+              $day := $toMillis($today);
               $vehicles := vehicles;
               papers.(
                 $p := $;
@@ -85,7 +85,7 @@ pipelines:
                   "name": name,
                   "label": vehicle ? name & " (" & vehicle & ")" : name,
                   "expires": expires,
-                  "daysLeft": expires ? $round(($toMillis(expires) - $today) / (24 * 60 * 60 * 1000)),
+                  "daysLeft": expires ? $round(($toMillis(expires) - $day) / (24 * 60 * 60 * 1000)),
                   "due_km": due_km,
                   "kmLeft": due_km and $v.mileage ? due_km - $v.mileage
                 }
@@ -129,7 +129,7 @@ pipelines:
         type: data.map
         with:
           from: "{{trigger.item}}"
-          expression: 'expires and $toMillis(expires) + 24 * 60 * 60 * 1000 > $toMillis($now()) ? { "start": expires & "T09:00" }'
+          expression: 'expires and expires >= $today ? { "start": expires & "T09:00" }'
       - id: event
         type: calendar.create
         forEach: "{{ahead.items}}"

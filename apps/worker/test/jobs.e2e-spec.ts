@@ -180,12 +180,12 @@ steps:
     const dir = await mkdtemp(join(tmpdir(), "storm-retention-"));
     try {
       const runId = await runner.start(await version(DIGEST), { trigger: "manual" });
-      const file = async (name: string, daysOld: number) => {
+      const fileAt = async (name: string, dateCreated: Date) => {
         await mkdir(join(dir, runId), { recursive: true });
         await writeFile(join(dir, runId, name), "png");
-        const dateCreated = new Date(Date.now() - daysOld * 86_400_000);
         return db.client.artifact.create({ data: { userId, runId, kind: "screenshot", path: `${runId}/${name}`, dateCreated } });
       };
+      const file = (name: string, daysOld: number) => fileAt(name, new Date(Date.now() - daysOld * 86_400_000));
       const old = await file("old.png", 91);
       const recent = await file("recent.png", 10);
       const retained = new JobHandlers(db.client, runner, queue, undefined, undefined, undefined, { artifacts: new ArtifactStore(dir), days: 90 });
@@ -196,6 +196,16 @@ steps:
       expect(await db.client.artifact.findUnique({ where: { artifactId: recent.artifactId } })).not.toBeNull();
       expect(existsSync(join(dir, runId, "recent.png"))).toBe(true);
       expect(await db.client.run.findUnique({ where: { runId } })).not.toBeNull();
+
+      // M73-T4: at the edge, exactly 90 days old is kept; a second older goes.
+      const now = new Date();
+      const exactly = await fileAt("exactly.png", new Date(now.getTime() - 90 * 86_400_000));
+      const past = await fileAt("past.png", new Date(now.getTime() - 90 * 86_400_000 - 1000));
+      expect(await retained.maintain(now)).toBe(1);
+      expect(await db.client.artifact.findUnique({ where: { artifactId: past.artifactId } })).toBeNull();
+      expect(await db.client.artifact.findUnique({ where: { artifactId: exactly.artifactId } })).not.toBeNull();
+      // Gone, so it isn't past 90 days in a later test (the runs' deletion leaves their files' rows).
+      await db.client.artifact.delete({ where: { artifactId: exactly.artifactId } });
 
       // 0 keeps everything.
       const forever = new JobHandlers(db.client, runner, queue, undefined, undefined, undefined, { artifacts: new ArtifactStore(dir), days: 0 });
