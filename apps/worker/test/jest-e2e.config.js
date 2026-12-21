@@ -1,4 +1,5 @@
 const withCoverage = require("../../../packages/config/coverage-tools/jest.cjs");
+const withEsmDependencies = require("../../../packages/config/jest/esm-dependencies.cjs");
 
 /** @type {import('jest').Config} */
 const config = {
@@ -12,4 +13,4 @@ const config = {
   testTimeout: 60000,
 };
 
-module.exports = withCoverage(config, { own: "apps/worker", tests: "test", suite: "e2e" });
+module.exports = withCoverage(withEsmDependencies(config), { own: "apps/worker", tests: "test", suite: "e2e" });

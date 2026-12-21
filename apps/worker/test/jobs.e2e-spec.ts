@@ -338,4 +338,16 @@ steps:
     await until(interrupted, "DONE");
     await until(queued, "DONE");
   });
+
+  // M73-T4: pg-boss makes a queue only when it is missing; an installation's queues get the options of this version.
+  it("a queue made before gets this version's options at start: the run queues' heartbeat among them", async () => {
+    await queue.boss.updateQueue(QUEUES.runsHeaded, { retryDelay: 5, heartbeatSeconds: 600 });
+    const again = await JobQueue.start({ connectionString: process.env.DATABASE_URL!, role: "api" });
+    try {
+      const headed = await again.boss.getQueue(QUEUES.runsHeaded);
+      expect(headed).toMatchObject({ policy: "singleton", retryDelay: 30, heartbeatSeconds: 60, expireInSeconds: 7200 });
+    } finally {
+      await again.stop();
+    }
+  });
 });
