@@ -126,6 +126,10 @@ limits:
   | Run-time new | A job on an ATS never seen before | The gate highlights **"New domain: X"**; approving can optionally add X to the static list |
   | From data (M59-T5) | `to: "{{trigger.item.email}}"` of a Candidate a pipeline wrote | A field of the App's own type, `{{item.<field>}}` over `data.read`'s items or `{{trigger.item.<field>}}`; the compiler marks it (`policy.provenance` with `data`, the type); it must be known to the App (`ApprovedTargets`) or ticked at this gate, else the step sends nothing (§3) |
 
+  A run goes by the version it started with, but never past the static lists of the pipeline's current version: a
+  recipient or domain taken off them since (a save while a send waits at its gate) is refused at the gate or the send,
+  saying so; one added since isn't the older run's (M73-T4).
+
 ### 2.3 Step catalog
 
 The builder can only use these (the full list, with every input: [capabilities.md](capabilities.md) §1). Each step type is a TypeScript class in the worker with zod schemas for inputs and outputs, and these schemas are what the builder is given (rendered into its system prompt) and what its proposals are compiled against, so a step or parameter it invents never becomes a pipeline.
