@@ -9,7 +9,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { PipelineRunner } from "../src/runner/pipeline-runner";
 import { ExecutorRegistry } from "../src/runner/step-executor";
-import { catalog, createVersion } from "./support/test-steps";
+import { restartCatalog, restartCompiler } from "./support/restart-steps";
+import { createVersion } from "./support/test-steps";
 
 const NOTES = `
 title: Notes
@@ -48,6 +49,14 @@ steps:
     with: { to: "{{item.recruiter}}", body: "Thanks for {{item.title}}" }
 `;
 
+const WATCH = `
+title: Watch
+steps:
+  - id: watch
+    type: test.watch
+    with: { url: "https://jobs.example.org" }
+`;
+
 const PICK = `
 title: Pick
 steps:
@@ -62,6 +71,9 @@ steps:
     forEach: "{{pick.selected}}"
     with: { text: "{{item.title}}" }
 `;
+
+/** The run queues' heartbeat (60 s) and pg-boss's check (every 60 s), with a margin. */
+const HEARTBEAT_MISSED = 180_000;
 
 interface Call {
   pid: number;
@@ -87,7 +99,7 @@ describe("a worker killed in the middle of a run, and started again", () => {
     db = createPrismaConnection();
     userId = (await db.client.user.findUniqueOrThrow({ where: { email: TestEnvironment.ADMIN_EMAIL } })).userId;
     queue = await JobQueue.start({ connectionString: process.env.DATABASE_URL!, role: "api" });
-    runner = new PipelineRunner(db.client, catalog, new ExecutorRegistry([]));
+    runner = new PipelineRunner(db.client, restartCatalog, new ExecutorRegistry([]));
   });
 
   beforeEach(async () => {
@@ -150,14 +162,15 @@ describe("a worker killed in the middle of a run, and started again", () => {
   }
 
   async function queued(source: string, dryRun = false): Promise<string> {
-    const version = await createVersion(db.client, userId, source);
+    const version = await createVersion(db.client, userId, source, restartCompiler);
     const runId = await runner.start(version, dryRun ? { trigger: "dry-run", dryRun } : { trigger: "manual" });
     await queue.enqueueRun(await db.client.run.findUniqueOrThrow({ where: { runId } }));
     return runId;
   }
 
   const status = async (runId: string) => (await db.client.run.findUniqueOrThrow({ where: { runId } })).status;
-  const reaches = (runId: string, wanted: RunStatus) => until(`the run to be ${wanted}`, async () => (await status(runId)) === wanted);
+  const reaches = (runId: string, wanted: RunStatus, timeoutMs?: number) =>
+    until(`the run to be ${wanted}`, async () => (await status(runId)) === wanted, timeoutMs);
   const steps = (runId: string) =>
     db.client.step.findMany({ where: { runId }, orderBy: { startedAt: "asc" }, select: { stepKey: true, status: true, error: true } });
   const proposals = (runId: string): Promise<Proposal[]> => db.client.proposal.findMany({ where: { runId } });
@@ -289,6 +302,24 @@ describe("a worker killed in the middle of a run, and started again", () => {
     ]);
     expect(callsOf("test.send")).toEqual([]);
   });
+
+  it(
+    "a headed run cut off goes on after the restart; the dead worker's job doesn't hold the next one back",
+    async () => {
+      const first = await worker("test.watch");
+      const runId = await queued(WATCH);
+      await until("the watch to start", () => callsOf("test.watch").length === 1);
+      await kill(first);
+
+      // pg-boss fails the job once the dead worker's heartbeat is missed (a minute), checking every minute.
+      await worker();
+      await reaches(runId, "DONE", HEARTBEAT_MISSED);
+      const next = await queued(WATCH);
+      await reaches(next, "DONE");
+      expect(callsOf("test.watch")).toHaveLength(3);
+    },
+    HEARTBEAT_MISSED + 60_000,
+  );
 
   it("a decision made while no worker runs is acted on once one starts", async () => {
     const first = await worker();

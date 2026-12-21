@@ -6,7 +6,8 @@
   "files": [
     "tsconfig",
     "eslint",
-    "coverage-tools"
+    "coverage-tools",
+    "jest"
   ],
   "exports": {
     "./tsconfig/*": "./tsconfig/*",

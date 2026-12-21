@@ -21,7 +21,7 @@ module.exports = function withCoverage(config, { own, tests, suite }) {
     rootDir: ROOT,
     roots: [resolve(pkg, tests)],
     // The package's own tsconfig: ts-jest would look for one at the root.
-    transform: { "^.+\\.ts$": ["ts-jest", { tsconfig: resolve(pkg, "tsconfig.json") }] },
+    transform: { ...config.transform, "^.+\\.ts$": ["ts-jest", { tsconfig: resolve(pkg, "tsconfig.json") }] },
     collectCoverage: true,
     coverageProvider: "v8",
     coverageDirectory: resolve(pkg, "coverage", suite),

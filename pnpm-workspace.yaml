@@ -58,9 +58,10 @@ catalog:
   "@types/pg": ^8.11.10
   argon2: ^0.41.1
 
-  # queue: pg-boss 11 is the last CommonJS major (12 is ESM-only; the Nest apps and Jest are CommonJS)
-  pg-boss: 11.1.2
-  cron-parser: ^5.4.0
+  # queue: pg-boss 12 is ESM-only: Node loads it from the CommonJS apps (Node 22.12+), Jest through ts-jest
+  # (packages/config/jest/esm-dependencies.cjs). cron-parser as pg-boss's, so schedules are computed as it fires them.
+  pg-boss: 12.43.0
+  cron-parser: ^5.10.7
 
   # events: the api forwards worker events to the web app over a WebSocket
   ws: ^8.18.0

@@ -15,7 +15,8 @@ import { JobHandlers } from "../../src/jobs/job-handlers";
 import { PipelineRunner, type EventSink } from "../../src/runner/pipeline-runner";
 import { RunControls } from "../../src/runner/run-controls";
 import { ExecutorRegistry, type StepExecutor } from "../../src/runner/step-executor";
-import { catalog, JOBS } from "./test-steps";
+import { restartCatalog } from "./restart-steps";
+import { JOBS } from "./test-steps";
 
 const calls = process.env.STORM_TEST_CALLS!;
 const hang = process.env.STORM_TEST_HANG;
@@ -26,6 +27,7 @@ const outputs: Record<string, (input: Record<string, unknown>) => unknown> = {
   "test.search": () => ({ items: JOBS }),
   "test.note": (input) => ({ text: `note: ${String(input.text)}` }),
   "test.send": () => ({ messageId: "m-1" }),
+  "test.watch": () => ({ seen: true }),
 };
 
 const executors: StepExecutor[] = Object.entries(outputs).map(([type, produce]) => ({
@@ -46,7 +48,7 @@ const events: EventSink = async (_userId, event) => {
 async function main(): Promise<void> {
   const db = createPrismaConnection();
   const queue = await JobQueue.start({ connectionString: process.env.DATABASE_URL!, role: "worker" });
-  const runner = new PipelineRunner(db.client, catalog, new ExecutorRegistry(executors), new RunControls(db.client), events);
+  const runner = new PipelineRunner(db.client, restartCatalog, new ExecutorRegistry(executors), new RunControls(db.client), events);
   const handlers = new JobHandlers(db.client, runner, queue);
   await handlers.recover();
   await handlers.consume({ concurrency: 1, pollingIntervalSeconds: 0.5 });
