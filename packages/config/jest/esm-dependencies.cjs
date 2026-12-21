@@ -6,7 +6,8 @@
 const ESM_ONLY = ["pg-boss", "serialize-error", "non-error", "rrule-temporal", "temporal-spec"];
 
 const JS = {
-  "^.+\\.js$": [
+  // Only under node_modules: the workspace packages' built code (dist) is CommonJS already.
+  "[/\\\\]node_modules[/\\\\].+\\.js$": [
     "ts-jest",
     { tsconfig: { allowJs: true, module: "commonjs", target: "es2022", esModuleInterop: true }, isolatedModules: true },
   ],
