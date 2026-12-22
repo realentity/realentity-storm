@@ -1,5 +1,7 @@
 import { acronymFromTitle, type PipelineDetailView, type RunDetailView } from "@realentity/storm-shared";
 import { expect, type Page } from "@playwright/test";
+import { authenticator } from "otplib";
+import { STACK_ENV } from "../src/stack";
 
 /** A name no other test (or earlier run against a reused database) has. */
 export const unique = (prefix: string): string => `${prefix} ${Date.now().toString(36)}`;
@@ -94,4 +96,18 @@ export function pdfWithText(text: string): Buffer {
   body += `xref\n0 ${objects.length + 1}\n0000000000 65535 f \n${offsets.map((o) => `${String(o).padStart(10, "0")} 00000 n \n`).join("")}`;
   body += `trailer\n<< /Size ${objects.length + 1} /Root 1 0 R >>\nstartxref\n${xref}\n%%EOF\n`;
   return Buffer.from(body, "latin1");
+}
+
+let lastCode = "";
+/**
+ * An authenticator code for what is saved only with one (a model server, the bot): the api takes each code once, so a
+ * second in the same 30 s waits for the next.
+ */
+export async function authenticatorCode(): Promise<string> {
+  const secret = process.env[STACK_ENV.totpSecret];
+  expect(secret, "set by the global setup").toBeTruthy();
+  if (authenticator.generate(secret!) === lastCode)
+    await new Promise((resolve) => setTimeout(resolve, authenticator.timeRemaining() * 1000 + 500));
+  lastCode = authenticator.generate(secret!);
+  return lastCode;
 }

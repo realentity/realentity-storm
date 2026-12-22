@@ -1,3 +1,4 @@
+import { createPrismaConnection } from "@realentity/storm-db";
 import { expect, test } from "@playwright/test";
 import { acronymFromTitle, type PipelineSummaryView } from "@realentity/storm-shared";
 import { createPipeline, REPLIES, startRun, unique } from "./support";
@@ -233,4 +234,49 @@ test("a new pipeline the builder proposes alone is saved in a small App of its o
   await page.getByTestId("builder-send").click();
   await expect(page.getByTestId("builder-proposal").getByTestId("builder-save")).toBeVisible();
   await expect(page.getByTestId("builder-new-app")).toHaveCount(0);
+});
+
+// M73-T5: a change the nightly reflection suggested, from the Rules page to the pipeline's chat (none yet), turned into
+// a change there
+test("a suggestion from the reflection: Change in chat on Rules, above a pipeline's first chat, turned into a change; saved, it is gone", async ({ page }) => {
+  const name = unique("Suggested");
+  const pipeline = await createPipeline(page, REPLIES(name));
+  const db = createPrismaConnection();
+  try {
+    const { userId } = await db.client.pipeline.findUniqueOrThrow({ where: { pipelineId: pipeline.pipelineId } });
+    await db.client.pipelineSuggestion.create({
+      data: {
+        userId,
+        pipelineId: pipeline.pipelineId,
+        text: "Also include Varna in the search",
+        rationale: "Three of the last four replies you approved were for offers there.",
+        source: "reflection:e2e",
+      },
+    });
+  } finally {
+    await db.close();
+  }
+
+  await page.goto("/rules");
+  const listed = page.getByTestId("pipeline-suggestions").locator(".list-group-item", { hasText: name });
+  await expect(listed).toContainText("Also include Varna in the search");
+  await listed.getByRole("link", { name: "Change in chat" }).click();
+  await expect(page).toHaveURL(new RegExp(`/pipelines/${pipeline.pipelineId}$`));
+  const chat = page.getByTestId("pipeline-chat");
+  const suggestions = chat.getByTestId("builder-suggestions");
+  await expect(suggestions).toContainText("Suggested by reflection");
+  await expect(suggestions).toContainText("Also include Varna in the search");
+  await expect(suggestions).toContainText("Three of the last four replies you approved were for offers there.");
+  await suggestions.getByRole("button", { name: "Turn into a change" }).click();
+
+  const proposal = chat.getByTestId("builder-proposal");
+  await expect(proposal).toContainText("dotnet Varna");
+  await proposal.getByTestId("builder-save").click();
+  await expect(proposal).toContainText("saved as v2");
+  await page.reload();
+  await expect(page.getByTestId("pipeline-chat")).toBeVisible();
+  await expect(page.getByTestId("builder-suggestions")).toHaveCount(0);
+  await page.goto("/rules");
+  await expect(page.getByRole("heading", { name: "Rules" })).toBeVisible();
+  await expect(page.getByTestId("pipeline-suggestions").locator(".list-group-item", { hasText: name })).toHaveCount(0);
 });

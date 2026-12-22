@@ -76,6 +76,16 @@ steps:
     .getByTitle("Delete")
     .click();
   await expect(page.getByTestId("delete-used-by")).toContainText(`${name} (api)`);
+  // M73-T5: cancelled, it stays; deleted, the slot it filled is empty again.
+  await page.getByRole("dialog").getByRole("button", { name: "Cancel" }).click();
+  const tokenB = page.getByTestId("credentials").locator("tr", { hasText: `token-b-${id}` });
+  await expect(tokenB).toBeVisible();
+  await tokenB.getByTitle("Delete").click();
+  await page.getByRole("dialog").getByRole("button", { name: "Delete" }).click();
+  await expect(page.getByText(`Deleted token-b-${id}`)).toBeVisible();
+  await expect(tokenB).toHaveCount(0);
+  await page.goto(`/pipelines/${pipeline.pipelineId}`);
+  await expect(page.getByTestId("needs-card").getByTestId("needs-missing")).toHaveText("1 to fill in");
 });
 
 // M50-T12: a pipeline's own slot moved up to its App, filled once there for all its pipelines
