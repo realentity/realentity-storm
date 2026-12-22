@@ -150,6 +150,28 @@ export const TEST_EXECUTORS = [
       return { waited: Number(input.ms) };
     },
   },
+  // M73-T5: the gated steps that would reach a real API, calendar or site: they answer with what they were asked to do.
+  {
+    type: "http.request",
+    execute: (input: Record<string, unknown>) =>
+      Promise.resolve({ status: 201, json: { method: input.method, url: input.url, received: input.body ?? null }, text: "" }),
+  },
+  {
+    type: "calendar.create",
+    execute: (input: Record<string, unknown>) =>
+      Promise.resolve({
+        created: true,
+        eventId: "made-up-event",
+        link: `https://calendar.example/event?title=${encodeURIComponent(String(input.title))}&start=${String(input.start)}`,
+        meetLink: null,
+        invited: (input.attendees as string[] | undefined) ?? [],
+      }),
+  },
+  {
+    type: "browser.upload",
+    execute: (input: Record<string, unknown>) =>
+      Promise.resolve({ uploaded: true, url: String(input.url), confirmation: JSON.stringify({ field: input.field, file: (input.file as { filename?: string }).filename }) }),
+  },
   // M73-T5: asks for the user first when told to (`needs`), then stops at a safe point every 250 ms for `seconds`,
   // or until the user took over and handed the page back (a checkpoint that waited).
   {
