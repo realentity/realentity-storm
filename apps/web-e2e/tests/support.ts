@@ -111,3 +111,93 @@ export async function authenticatorCode(): Promise<string> {
   lastCode = authenticator.generate(secret!);
   return lastCode;
 }
+
+/** M73-T6: an example App installed from the gallery on the Apps page; its id. */
+export async function installExample(page: Page, example: string): Promise<string> {
+  await page.goto("/apps");
+  await page.locator(`[data-testid="example-card"][data-example="${example}"]`).getByTestId("example-install").click();
+  await page.getByTestId("example-install-confirm").click();
+  await page.waitForURL(/\/apps\/[0-9a-f-]{36}$/);
+  return new URL(page.url()).pathname.split("/").pop()!;
+}
+
+/** M73-T6: the id of an App's pipeline, by its name on the App (a test's own App: no other has it). */
+export async function pipelineIdOf(page: Page, appId: string, name: string): Promise<string> {
+  const app = (await (await page.request.get(`/api/apps/${appId}`)).json()) as { pipelines: { pipelineId: string; name: string }[] };
+  const pipeline = app.pipelines.find((p) => p.name === name);
+  expect(pipeline, `${name} in ${app.pipelines.map((p) => p.name).join(", ")}`).toBeTruthy();
+  return pipeline!.pipelineId;
+}
+
+/** A run as the api has it: its status and each step's input and output. */
+export async function runOf(page: Page, runId: string): Promise<RunDetailView> {
+  return (await (await page.request.get(`/api/runs/${runId}`)).json()) as RunDetailView;
+}
+
+/** Waits until the run has the status (DONE, WAITING_FOR_USER, FAILED, ...). */
+export async function waitForRun(page: Page, runId: string, status: string): Promise<RunDetailView> {
+  await expect.poll(async () => (await runOf(page, runId)).status, { timeout: 30_000 }).toBe(status);
+  return runOf(page, runId);
+}
+
+/** The Inbox entry of a step's proposal, opened once the run reaches it. */
+export async function openGate(page: Page, pipelineName: string, stepKey: string): Promise<void> {
+  await page.goto("/inbox");
+  const link = page.getByRole("link", { name: new RegExp(`${pipelineName.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")} · ${stepKey}`) });
+  await expect(link).toBeVisible({ timeout: 20_000 });
+  await link.click();
+}
+
+/** The made-up chat of the Storm bot in the browser tests, and the webhook secret Telegram would send. */
+const BOT_CHAT = 4242;
+const BOT_SECRET = "e2e-telegram-webhook-secret-made-up-for-tests";
+
+/**
+ * M73-T6: the Storm bot set up for `body` (Telegram is a stand-in, src/test-telegram.ts), removed after it: other tests
+ * expect no bot.
+ */
+export async function withTelegramBot(page: Page, body: () => Promise<void>): Promise<void> {
+  const saved = await page.request.put("/api/telegram/connection", {
+    data: {
+      botToken: `123456:${"e".repeat(35)}`,
+      chatId: String(BOT_CHAT),
+      webhook: { secret: "paste", value: BOT_SECRET },
+      code: await authenticatorCode(),
+    },
+  });
+  expect(saved.status(), await saved.text()).toBe(200);
+  try {
+    await body();
+  } finally {
+    await page.request.delete("/api/telegram/connection");
+  }
+}
+
+let update = Date.now() % 1_000_000;
+/** A message from the user's private chat with the bot, as Telegram posts it to the hooks address. */
+export async function sendToBot(page: Page, text: string): Promise<void> {
+  update++;
+  const message = {
+    message_id: update,
+    from: { id: BOT_CHAT },
+    chat: { id: BOT_CHAT, type: "private" },
+    date: Math.floor(Date.now() / 1000),
+    text,
+  };
+  const posted = await page.request.post("/api/hooks/telegram", {
+    headers: { "x-telegram-bot-api-secret-token": BOT_SECRET },
+    data: { update_id: update, message },
+  });
+  expect(posted.status(), await posted.text()).toBe(200);
+}
+
+/** M73-T6: on an App's (or a pipeline's) page, a credential added from a need's slot and chosen for it. */
+export async function addCredentialForNeed(page: Page, slot: string, secret: string): Promise<void> {
+  const needs = page.getByTestId("needs-card");
+  await needs.getByTestId(`need-credential-${slot}`).selectOption({ label: "Add a new one…" });
+  const form = page.getByTestId("credential-form");
+  await form.getByLabel("Name", { exact: true }).fill(`${slot}-${Date.now().toString(36)}`);
+  await page.getByTestId("credential-secret").fill(secret);
+  await form.getByRole("button", { name: "Store" }).click();
+  await expect(needs.getByTestId(`need-credential-${slot}`)).toHaveValue(/.+/);
+}

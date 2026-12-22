@@ -140,6 +140,8 @@ test("with only Storm's own Apps, the Apps page and Home say where to start", as
   await expect(page.getByText("No Apps yet.")).toBeVisible();
   await page.getByRole("link", { name: "Install one of the examples" }).click();
   await expect(page).toHaveURL(/\/apps$/);
+  // A request still in flight when the test ends would fail in its handler.
+  await page.unrouteAll({ behavior: "ignoreErrors" });
 });
 
 // M73-T5: what waits for a decision, on Home: one, many, none
@@ -168,4 +170,5 @@ test("Home says how many proposals wait in the Inbox and opens it; with none, no
   await page.reload();
   await expect(page.getByTestId("launcher")).toBeVisible();
   await expect(tile).toHaveCount(0);
+  await page.unrouteAll({ behavior: "ignoreErrors" });
 });

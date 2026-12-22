@@ -1,17 +1,9 @@
 import { expect, test, type Page } from "@playwright/test";
 import type { DocumentView } from "@realentity/storm-shared";
-import { createPipeline, pdfWithText, startRun, unique } from "./support";
+import { createPipeline, openGate, pdfWithText, startRun, unique } from "./support";
 
 // M73-T5: the gates no browser test had clicked: gate.review picking items, and http.request, calendar.create and
 // browser.upload waiting at theirs. The outside steps are stand-ins (src/test-steps.ts) that answer with what they got.
-
-/** The Inbox entry of a step's proposal, opened once the run reaches it. */
-async function openGate(page: Page, pipelineName: string, stepKey: string): Promise<void> {
-  await page.goto("/inbox");
-  const link = page.getByRole("link", { name: new RegExp(`${pipelineName.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")} · ${stepKey}`) });
-  await expect(link).toBeVisible({ timeout: 20_000 });
-  await link.click();
-}
 
 /** A step's output, as the run page shows it once the step is opened. */
 async function stepOutput(page: Page, runId: string, type: string): Promise<void> {

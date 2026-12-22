@@ -55,6 +55,12 @@ export const TEST_STEPS: StepDefinition[] = [
  * steps that would reach a real site: browser.fillAndSubmit and browser.submit answer with what they were asked to send,
  * http.fetch with two made-up releases.
  */
+/** A made-up curve25519 public key (any 32 bytes are one) and its id, as GitHub's secrets/public-key answers. */
+export const GITHUB_PUBLIC_KEY = { key_id: "e2e-key-1", key: Buffer.alloc(32, 7).toString("base64") };
+
+/** db.query's calls so far, by pipeline. */
+const queried = new Map<string, number>();
+
 export const TEST_EXECUTORS = [
   // M40-E1: the starter example reads public release feeds; here, two releases of the first feed, whatever it asks.
   {
@@ -71,6 +77,12 @@ export const TEST_EXECUTORS = [
         throw new ReadFailure("connection", `${source}: getaddrinfo ENOTFOUND`);
       }
       await report(200, null);
+      // M73-T6: GitHub (Lockbox's Sync): a made-up public key to seal secrets to, and one variable there already.
+      if (url.hostname === "api.github.com") {
+        if (url.pathname.endsWith("/secrets/public-key")) return { items: [], json: GITHUB_PUBLIC_KEY, text: "", documents: [] };
+        const page = url.searchParams.get("page") ?? "1";
+        return { items: page === "1" ? [{ name: "LOG_LEVEL", value: "debug" }] : [], json: null, text: "", documents: [] };
+      }
       const items = [1, 2].map((n) => ({
         id: `${source}#v${n}.0.0`,
         title: `v${n}.0.0`,
@@ -80,6 +92,23 @@ export const TEST_EXECUTORS = [
         source,
       }));
       return { items, json: null, text: "", documents: [] };
+    },
+  },
+  // M73-T6: the example Apps' databases, by what they ask, each pipeline's calls in turn. Tables: its two tables, a
+  // hundred orders more each time. Server ops' checks: trouble, then fine, then the database out of reach.
+  {
+    type: "db.query",
+    execute: (input: Record<string, unknown>, context: { pipelineId: string }) => {
+      const sql = String(input.sql);
+      const n = (queried.get(context.pipelineId) ?? 0) + 1;
+      queried.set(context.pipelineId, n);
+      const rows = (items: Record<string, unknown>[]) => Promise.resolve({ items, rows: items.length, truncated: false, columns: Object.keys(items[0] ?? {}) });
+      if (/FROM orders\s+UNION ALL SELECT 'users'/.test(sql)) return rows([{ name: "orders", rows: 1000 + 100 * n }, { name: "users", rows: 250 }]);
+      if (sql.includes("Orders stuck for 30 minutes")) {
+        if (n >= 3) return Promise.reject(new ReadFailure("connection", "connect ECONNREFUSED db.example.org:5432"));
+        return rows([{ name: "Orders stuck for 30 minutes", value: n === 1 ? 3 : 0 }, { name: "Jobs failed in the last hour", value: 0 }]);
+      }
+      return Promise.reject(new Error(`db.query: no answer for this query in the browser tests: ${sql.slice(0, 60)}`));
     },
   },
   // M47-E1: the browser stack has no Telegram; a message is taken as sent.
