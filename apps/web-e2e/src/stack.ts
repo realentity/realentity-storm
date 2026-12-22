@@ -12,6 +12,7 @@ import { dirname, join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { authenticator } from "otplib";
 import { TEST_BUILDER_LLM } from "./test-builder";
+import { TEST_TELEGRAM_FETCH } from "./test-telegram";
 import { TEST_EXECUTORS, TEST_STEPS } from "./test-steps";
 
 export const API_PORT = 3199;
@@ -76,11 +77,14 @@ export async function startStack(): Promise<Stack> {
     const { AppModule } = await dist<{ AppModule: Type }>("api/dist/app.module.js");
     const { configureApp } = await dist<{ configureApp: (app: INestApplication) => void }>("api/dist/bootstrap.js");
     const { BUILDER_LLM } = await dist<{ BUILDER_LLM: symbol }>("api/dist/builder/builder.service.js");
+    const { TELEGRAM_FETCH } = await dist<{ TELEGRAM_FETCH: symbol }>("api/dist/telegram/telegram-notices.js");
     const apiModule = await Test.createTestingModule({ imports: [AppModule] })
       .overrideProvider(StepCatalog)
       .useValue(catalog)
       .overrideProvider(BUILDER_LLM)
       .useValue(TEST_BUILDER_LLM)
+      .overrideProvider(TELEGRAM_FETCH)
+      .useValue(TEST_TELEGRAM_FETCH)
       .compile();
     const api = apiModule.createNestApplication({ rawBody: true });
     configureApp(api);
@@ -91,15 +95,20 @@ export async function startStack(): Promise<Stack> {
     const { ExecutorRegistry } = await dist<{ ExecutorRegistry: new (executors: unknown[]) => unknown }>(
       "worker/dist/runner/step-executor.js",
     );
+    const { PrismaService } = await dist<{ PrismaService: Type }>("worker/dist/database/prisma.service.js");
+    const { DigestStep } = await dist<{ DigestStep: new (prisma: unknown, telegram: unknown) => { type: string } }>("worker/dist/steps/digest-step.js");
     const worker = await Test.createTestingModule({ imports: [WorkerModule] })
       .overrideProvider(StepCatalog)
       .useValue(catalog)
       .overrideProvider(ExecutorRegistry)
       .useFactory({
-        inject: [STEP_EXECUTORS],
-        factory: (core: { type: string }[]) => {
-          const standIns = new Set(TEST_EXECUTORS.map((e) => e.type));
-          return new ExecutorRegistry([...core.filter((e) => !standIns.has(e.type)), ...TEST_EXECUTORS]);
+        inject: [STEP_EXECUTORS, PrismaService],
+        factory: (core: { type: string }[], db: { client: unknown }) => {
+          // notify.digest sends through the stand-in for notify.telegram, as the worker's own sends through its.
+          const telegram = TEST_EXECUTORS.find((e) => e.type === "notify.telegram");
+          const standIns = [...TEST_EXECUTORS, new DigestStep(db.client, telegram)];
+          const types = new Set(standIns.map((e) => e.type));
+          return new ExecutorRegistry([...core.filter((e) => !types.has(e.type)), ...standIns]);
         },
       })
       .compile();

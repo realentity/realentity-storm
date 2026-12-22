@@ -71,6 +71,15 @@ export function BuilderChat({
     [chatId],
     (signal) => signal.type === "builder" && signal.chatId === chatId,
   );
+  // M73-T5: a pipeline with no chat yet has its open suggestions shown all the same (Rules sends you here for them);
+  // turning one into a change starts the chat.
+  const unchatted = useLoad(
+    () =>
+      !chatId && pipelineId && !readOnly
+        ? api.learning.get().then((learning) => learning.suggestions.filter((s) => s.pipelineId === pipelineId))
+        : Promise.resolve([]),
+    [chatId, pipelineId, readOnly],
+  );
   const [text, setText] = useState(initialText ?? "");
   const input = useRef<HTMLTextAreaElement>(null);
   useEffect(() => {
@@ -100,6 +109,7 @@ export function BuilderChat({
   };
 
   const view = chat.data ?? null;
+  const suggestions = view ? view.suggestions : (unchatted.data ?? []);
   const plan = view?.plan ?? null;
   useEffect(() => onPlan?.(plan), [onPlan, plan]);
   if (chatId && !view) return chat.error ? <ErrorAlert error={chat.error} /> : <Loading />;
@@ -110,9 +120,9 @@ export function BuilderChat({
       {view && !view.available && (
         <div className="alert alert-warning mb-0">The builder needs a model: set up Claude or a model server in Settings → AI. Until then, edit the YAML directly.</div>
       )}
-      {view && view.suggestions.length > 0 && (
+      {suggestions.length > 0 && (
         <Suggestions
-          suggestions={view.suggestions}
+          suggestions={suggestions}
           busy={busy}
           onApply={(s) => void send("Apply this suggestion from the reflection.", s.suggestionId)}
         />

@@ -1,3 +1,4 @@
+import { ANY_OWNER, createPrismaConnection, dataItems } from "@realentity/storm-db";
 import { expect, test } from "@playwright/test";
 import { readFileSync } from "node:fs";
 import { acronymOf, createPipeline, unique } from "./support";
@@ -204,4 +205,89 @@ uses:
     "href",
     `/api/apps/${paymentsId}/pages/payment?tab=current&format=csv`,
   );
+});
+
+// M73-T5: an App's own list of more than a page: Next and Previous, the page in the link, a search back on the first;
+// its CSV has every row the list gives, not only the page shown
+test("an App's list of 120 items in pages of 50, a search from the first page, and every row of it as CSV", async ({ page, context }) => {
+  const name = unique("Notes");
+  const created = await page.request.post("/api/apps", {
+    data: {
+      source: `title: ${name}
+types:
+  note:
+    key: id
+    fields:
+      id: { type: text, required: true }
+      title: { type: text }
+pages:
+  - list: note
+    columns: [id, title]
+    sort: id
+`,
+    },
+  });
+  expect(created.status(), await created.text()).toBe(201);
+  const { appId } = (await created.json()) as { appId: string };
+  const id = (n: number) => `n-${String(n).padStart(3, "0")}`;
+  const db = createPrismaConnection();
+  try {
+    const { typeId } = await db.client.appType.findUniqueOrThrow({ where: { appId_acronym: { appId, acronym: "note" } } });
+    await dataItems.createMany(
+      db.client,
+      ANY_OWNER,
+      { typeId },
+      Array.from({ length: 120 }, (_, i) => ({ key: id(i + 1), value: { id: id(i + 1), title: `Note ${i + 1}` } })),
+    );
+  } finally {
+    await db.close();
+  }
+
+  await page.goto(`/a/${appId}/note`);
+  const rows = page.getByTestId("entity-row");
+  const footer = page.locator(".card-footer", { hasText: " of 120" });
+  await expect(footer).toContainText("1–50 of 120");
+  await expect(rows).toHaveCount(50);
+  await expect(rows.first()).toContainText("n-001");
+  await expect(footer.getByRole("button", { name: "Previous" })).toBeDisabled();
+  await footer.getByRole("button", { name: "Next" }).click();
+  await expect(footer).toContainText("51–100 of 120");
+  await expect(page).toHaveURL(/[?&]offset=50\b/);
+  await footer.getByRole("button", { name: "Next" }).click();
+  await expect(footer).toContainText("101–120 of 120");
+  await expect(rows).toHaveCount(20);
+  await expect(rows.last()).toContainText("n-120");
+  await expect(footer.getByRole("button", { name: "Next" })).toBeDisabled();
+  // The link keeps the page.
+  await page.reload();
+  await expect(rows.first()).toContainText("n-101");
+  await footer.getByRole("button", { name: "Previous" }).click();
+  await expect(rows.first()).toContainText("n-051");
+
+  // Every row as CSV, from any page.
+  await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+  await page.getByTestId("list-copy-csv").click();
+  await expect(page.getByText("Copied 120 as CSV")).toBeVisible();
+  const csv = await page.evaluate(() => navigator.clipboard.readText());
+  expect(csv.split("\r\n")).toEqual(["Id,Title", ...Array.from({ length: 120 }, (_, i) => `${id(i + 1)},Note ${i + 1}`), ""]);
+
+  // A search starts on its first page: "Note 11" and "Note 110" to "Note 119", one page.
+  await page.getByLabel("Search").fill("Note 11");
+  await page.getByLabel("Search").press("Enter");
+  await expect(rows).toHaveCount(11);
+  await expect(page).not.toHaveURL(/offset=/);
+  await expect(page.locator(".card-footer", { hasText: " of " })).toHaveCount(0);
+  await page.getByTestId("list-copy-csv").click();
+  await expect(page.getByText("Copied 11 as CSV")).toBeVisible();
+  expect((await page.evaluate(() => navigator.clipboard.readText())).split("\r\n")).toHaveLength(13);
+});
+
+// M73-T5: no App keeps data (the api's answer emptied: other tests' Apps are in the database)
+test("the Data page with no App keeping data says where to get one", async ({ page }) => {
+  await page.route("**/api/data", (route) => route.fulfill({ json: { apps: [] } }));
+  await page.goto("/data");
+  await expect(page.getByText("No App keeps data yet:")).toBeVisible();
+  await expect(page.getByTestId("data-app")).toHaveCount(0);
+  await page.getByRole("link", { name: "install or make one" }).click();
+  await expect(page).toHaveURL(/\/apps$/);
 });

@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { acronymOf, createPipeline, startRun, unique } from "./support";
+import { acronymOf, createPipeline, REPLIES, startRun, unique } from "./support";
 
 // M30: an App, its type's entities, a version that would break its pipeline, a type drafted from a dry run
 test("an App keeps its entities, refuses a version that breaks its pipeline, and drafts a type from a source", async ({ page }) => {
@@ -119,4 +119,53 @@ test("the designer shows an App by its tabs and a problem where it is", async ({
     .getByRole("button", { name: /^line / })
     .click();
   await expect(page.getByTestId("app-source")).toBeFocused();
+});
+
+// M73-T5: none of the user's Apps, only Storm's own (the api's answers narrowed: other tests' Apps are in the database)
+test("with only Storm's own Apps, the Apps page and Home say where to start", async ({ page }) => {
+  await page.route("**/api/apps", async (route) => {
+    const apps = (await (await route.fetch()).json()) as { system: string | null }[];
+    await route.fulfill({ json: apps.filter((app) => app.system !== null) });
+  });
+  await page.route("**/api/apps/menu", async (route) => {
+    const items = (await (await route.fetch()).json()) as { opens: string | null }[];
+    await route.fulfill({ json: items.filter((item) => item.opens !== null) });
+  });
+  await page.goto("/apps");
+  await expect(page.getByText("No Apps yet. An App groups data types and the pipelines that write, read and watch them.")).toBeVisible();
+  await expect(page.getByTestId("app-card").first()).toContainText("Storm's");
+  await expect(page.getByTestId("app-card").filter({ hasNotText: "Storm's" })).toHaveCount(0);
+
+  await page.goto("/");
+  await expect(page.getByText("No Apps yet.")).toBeVisible();
+  await page.getByRole("link", { name: "Install one of the examples" }).click();
+  await expect(page).toHaveURL(/\/apps$/);
+});
+
+// M73-T5: what waits for a decision, on Home: one, many, none
+test("Home says how many proposals wait in the Inbox and opens it; with none, nothing is said", async ({ page }) => {
+  const pipeline = await createPipeline(page, REPLIES(unique("Home waits")));
+  const run = await startRun(page, pipeline.pipelineId);
+  await expect
+    .poll(async () => ((await (await page.request.get(`/api/runs/${run.runId}`)).json()) as { status: string }).status, { timeout: 20_000 })
+    .toBe("WAITING_FOR_USER");
+
+  await page.goto("/");
+  const tile = page.getByTestId("launcher-inbox");
+  await expect(tile).toHaveText(/^\d+ proposals wait for your decision in the Inbox$/);
+  await tile.click();
+  await expect(page).toHaveURL(/\/inbox$/);
+
+  // One only, then none: the api's answer narrowed.
+  let shown = 1;
+  await page.route("**/api/proposals?status=PENDING_REVIEW", async (route) => {
+    const proposals = (await (await route.fetch()).json()) as unknown[];
+    await route.fulfill({ json: proposals.slice(0, shown) });
+  });
+  await page.goto("/");
+  await expect(tile).toHaveText("1 proposal waits for your decision in the Inbox");
+  shown = 0;
+  await page.reload();
+  await expect(page.getByTestId("launcher")).toBeVisible();
+  await expect(tile).toHaveCount(0);
 });
