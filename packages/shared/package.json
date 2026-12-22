@@ -48,6 +48,7 @@
     "eslint": "catalog:",
     "eslint-config-prettier": "catalog:",
     "globals": "catalog:",
+    "fast-check": "catalog:",
     "jest": "catalog:",
     "rimraf": "catalog:",
     "ts-jest": "catalog:",
