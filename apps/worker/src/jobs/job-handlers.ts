@@ -72,7 +72,9 @@ export class JobHandlers {
   ) {}
 
   async consume(options: ConsumeOptions = {}): Promise<void> {
-    const work = { batchSize: 1, pollingIntervalSeconds: options.pollingIntervalSeconds ?? 2 };
+    // M73-T6: fetched again at once while there is work (a fetch came back full); pg-boss 12 otherwise waits the
+    // interval after every job, one job per 2 s per worker however many wait.
+    const work = { batchSize: 1, pollingIntervalSeconds: options.pollingIntervalSeconds ?? 2, burstWhenBatchFull: true };
     const boss = this.queue.boss;
     for (let i = 0; i < (options.concurrency ?? 2); i++) {
       await boss.work<RunJob>(QUEUES.runs, work, async ([job]) => job && this.advance(job.data.runId));

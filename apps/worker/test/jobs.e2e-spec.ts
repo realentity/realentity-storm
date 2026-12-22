@@ -117,6 +117,21 @@ describe("Queue jobs", () => {
     expect(telegram.calls).toHaveLength(1);
   });
 
+  // M73-T6: pg-boss 12 waits its polling interval after every fetch unless told to fetch again while there is work:
+  // one job per 2 s per worker, so a burst (a save's entity.changed events, many runs) backed up for minutes.
+  it("works through a backlog without waiting the polling interval between jobs", async () => {
+    await handlers.consume({ concurrency: 1, pollingIntervalSeconds: 2 });
+    const runIds: string[] = [];
+    for (let i = 0; i < 6; i++) runIds.push(await runner.start(await version(DIGEST), { trigger: "manual" }));
+    const started = Date.now();
+    for (const runId of runIds) await queue.enqueueRun({ runId, headed: false });
+
+    for (const runId of runIds) await until(runId, "DONE");
+    expect(telegram.calls).toHaveLength(6);
+    // One fetch per interval would take at least 10 s for six.
+    expect(Date.now() - started).toBeLessThan(6_000);
+  });
+
   // M2-T10: approve → resume job → the approved side effect executes
   it("resumes a waiting run when a decision's job arrives", async () => {
     await handlers.consume({ concurrency: 1, pollingIntervalSeconds: 0.5 });
