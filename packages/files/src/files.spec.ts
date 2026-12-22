@@ -149,13 +149,14 @@ describe("sweepOrphans", () => {
     expect(await exists(`q/${OTHER}`)).toBe(true);
   });
 
+  // M73-T5: some 2,500 file operations; 5 s wasn't always enough on CI, next to the other suites.
   it("asks about the files a batch of 500 at a time, and finds none in a folder that isn't there", async () => {
-    for (let i = 0; i < 501; i++) await file(`app-files/${ID.slice(0, -3)}${String(i).padStart(3, "0")}.pdf`);
+    await Promise.all(Array.from({ length: 501 }, (_, i) => file(`app-files/${ID.slice(0, -3)}${String(i).padStart(3, "0")}.pdf`)));
     const sizes: number[] = [];
     const place = { ...appFileOrphans({} as never), known: async (paths: string[]) => (sizes.push(paths.length), new Set<string>()) };
     expect(await sweepOrphans(root, place, NOW)).toBe(501);
     expect(sizes).toEqual([500, 1]);
     expect(await exists("app-files")).toBe(true);
     expect(await sweepOrphans(join(root, "missing"), place, NOW)).toBe(0);
-  });
+  }, 30_000);
 });

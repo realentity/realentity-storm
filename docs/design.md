@@ -980,10 +980,11 @@ merges the runs by line (a line is covered when any run covered it; a branch by 
 `coverage/summary.md`, `coverage/files.md` (per file, most lines not covered first) and `coverage/summary.json`. CI runs
 the test steps this way and puts the summary on the run's page, the files in its download; the api's integration tests
 only on pull requests into `dev` and `main`, since V8 crashes now and then in their long run with coverage on (in the
-debugger Jest's coverage turns on), and the summary says when they weren't. V8 counts a line as covered
-when the code around it ran, so the lines read high: the branches say more. There is no floor: the critical parts (the
-compiler, the policy guard, the runner and triggers, sealing, the gates, the resources) are listed on their own, to be
-covered well first. The browser tests aren't measured.
+debugger Jest's coverage turns on), and the summary says when they weren't. The worker's run, shorter, crashes so
+rarely (once in some 60 runs, exit 132) that it is measured on every pull request and run again when it does. V8
+counts a line as covered when the code around it ran, so the lines read high: the branches say more. There is no
+floor: the critical parts (the compiler, the policy guard, the runner and triggers, sealing, the gates, the resources)
+are listed on their own, to be covered well first. The browser tests aren't measured.
 
 Mutation testing (M73-T4): coverage says a line ran, not that a test would notice it wrong. `pnpm mutation <part>`
 (`packages/config/mutation-tools/mutate.mjs`, our own, no Stryker) changes one line of the part's source at a time
