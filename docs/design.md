@@ -953,6 +953,7 @@ pnpm dev                       # turbo: api, worker (headless: false → browser
 pnpm test                      # unit tests (Jest; Vitest for web)
 pnpm test:e2e                  # integration tests: PostgreSQL in Testcontainers (E2E_INFRA=local: a temporary database)
 pnpm coverage                  # coverage, once pnpm test and pnpm test:e2e ran with STORM_COVERAGE=1 (M73-T2)
+pnpm mutation compiler          # mutation testing of a critical part (compiler, policy-guard); --pass 2 for its survivors (M73-T4)
 pnpm --filter @realentity/storm-web-e2e exec playwright install chromium
 pnpm test:web                  # browser tests (Playwright) against the composed stack: database, api, worker, web
 pnpm --filter @realentity/storm-worker eval:email   # LLM evals (real Claude API, ~$0.13): email triage accuracy, reply drafts
@@ -983,6 +984,15 @@ debugger Jest's coverage turns on), and the summary says when they weren't. V8 c
 when the code around it ran, so the lines read high: the branches say more. There is no floor: the critical parts (the
 compiler, the policy guard, the runner and triggers, sealing, the gates, the resources) are listed on their own, to be
 covered well first. The browser tests aren't measured.
+
+Mutation testing (M73-T4): coverage says a line ran, not that a test would notice it wrong. `pnpm mutation <part>`
+(`packages/config/mutation-tools/mutate.mjs`, our own, no Stryker) changes one line of the part's source at a time
+(`===` for `!==`, `<` for `<=`, `&&` for `||`, a `!` dropped, `true` for `false`, ...) and runs its tests on each: pass 1
+its own unit tests, pass 2 (`--pass 2`) the survivors against integration tests too (Docker; the package built first
+when they use its built code). What survives both is a test missing or a change that means the same; each is read.
+Results go to `coverage/mutation/<part>.json` as they come (a run stopped goes on where it was) and the survivors to
+`<part>.md`. The parts: the compiler and the policy guard. It isn't in CI (a pass takes up to two hours): run it after
+changing them.
 
 **Mail (Phase 1):** in Gmail, turn on 2-step verification and create an app password. In Settings → Email
 add the Gmail address with that app password (several accounts are fine: one is the default, and a pipeline's email

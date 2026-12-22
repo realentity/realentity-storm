@@ -109,6 +109,31 @@ describe("a target the guard can't read", () => {
   });
 });
 
+// M73-T4 (the mutants that survived): a target allowed by where it comes from, a value an earlier step produced
+describe("a target by its provenance", () => {
+  const replyTo = () => open({ provenance: [{ stepId: "write", field: "to", kind: "recipient", source: "fetch.from" }] });
+
+  it("equal to what its source step produced (any case, one of a list): allowed by it; another is refused", () => {
+    const p = replyTo();
+    const from = () => ["Ana@Client.example", "bob@client.example"];
+    expect(PolicyGuard.enforce(p, send, "write", { to: "ana@client.example" }, from)[0]).toMatchObject({ basis: "provenance", isNew: true });
+    expect(PolicyGuard.check(p, send, "write", { to: "eve@client.example" }, from)[0]).toMatchObject({ basis: null });
+    // A source value that isn't an address proves nothing.
+    expect(PolicyGuard.check(p, send, "write", { to: "ana@client.example" }, () => ["not an address", 7])[0]).toMatchObject({ basis: null });
+  });
+
+  it("the rule of its own step and field only: another step's, or another field's, proves nothing", () => {
+    const from = () => "ana@client.example";
+    const others = open({
+      provenance: [
+        { stepId: "other", field: "to", kind: "recipient", source: "fetch.from" },
+        { stepId: "write", field: "cc", kind: "recipient", source: "fetch.from" },
+      ],
+    });
+    expect(PolicyGuard.check(others, send, "write", { to: "ana@client.example" }, from)[0]).toMatchObject({ basis: null });
+  });
+});
+
 // M73-T4: for any recipients, generated (fast-check)
 describe("a recipient, for any address", () => {
   const address = fc.tuple(fc.stringMatching(/^[a-z0-9]{1,12}$/), fc.domain()).map(([local, domain]) => `${local}@${domain}`);
