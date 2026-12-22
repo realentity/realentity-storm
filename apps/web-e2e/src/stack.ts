@@ -60,6 +60,9 @@ export async function startStack(): Promise<Stack> {
     process.env.DOCUMENTS_DIR = await mkdtemp(join(tmpdir(), "storm-e2e-documents-"));
     process.env.APP_ADMIN_PASSWORD_HASH = await hash(PASSWORD, { type: argon2id });
     process.env.APP_TOTP_SECRET = authenticator.generateSecret();
+    // M73-T5: the live view's passwords (made up; no VNC server runs), so it says which one the browser gets.
+    process.env.VNC_PASSWORD = "e2e-full-control";
+    process.env.VNC_VIEW_PASSWORD = "e2e-view-only";
     process.env[STACK_ENV.totpSecret] = process.env.APP_TOTP_SECRET;
     await new DatabasePreparer().prepare(databaseUrl);
     await withClaude();

@@ -37,6 +37,16 @@ export const TEST_STEPS: StepDefinition[] = [
     input: z.object({ ms: z.number().int().min(0).max(30_000) }),
     output: z.object({ waited: z.number() }),
   },
+  // M73-T5: a step in the headed browser, to watch in the live view, take over, or be asked for help.
+  {
+    type: "test.headed",
+    description: "Works a page in the headed browser (test: a checkout page, nothing opened).",
+    sideEffect: false,
+    saasSafe: true,
+    headed: true,
+    input: z.object({ seconds: z.number().int().min(1).max(60), needs: z.string().optional() }),
+    output: z.object({ handedBack: z.boolean() }),
+  },
 ];
 
 /**
@@ -115,13 +125,19 @@ export const TEST_EXECUTORS = [
     execute: (input: Record<string, unknown>) =>
       Promise.resolve({ submitted: true, url: String(input.url), confirmation: JSON.stringify({ actions: input.actions, files: input.files }) }),
   },
+  // The query "unreachable" fails, for what a failed run shows; one starting "once" fails the first time only (M73-T5:
+  // Retry).
   {
     type: "test.search",
-    // The query "unreachable" fails, for what a failed run shows.
-    execute: (input: Record<string, unknown>) =>
-      input.query === "unreachable"
-        ? Promise.reject(new Error("The job board answered 503"))
-        : Promise.resolve({ items: RECRUITERS.map((r) => ({ ...r, query: String(input.query) })) }),
+    execute: (input: Record<string, unknown>) => {
+      const query = String(input.query);
+      if (query === "unreachable") return Promise.reject(new Error("The job board answered 503"));
+      if (query.startsWith("once") && !askedOnce.has(query)) {
+        askedOnce.add(query);
+        return Promise.reject(new Error("The job board answered 503, this once"));
+      }
+      return Promise.resolve({ items: RECRUITERS.map((r) => ({ ...r, query })) });
+    },
   },
   {
     type: "test.send",
@@ -134,7 +150,37 @@ export const TEST_EXECUTORS = [
       return { waited: Number(input.ms) };
     },
   },
+  // M73-T5: asks for the user first when told to (`needs`), then stops at a safe point every 250 ms for `seconds`,
+  // or until the user took over and handed the page back (a checkpoint that waited).
+  {
+    type: "test.headed",
+    execute: async (input: Record<string, unknown>, context: { attention: HeadedAttention }) => {
+      if (typeof input.needs === "string") {
+        await context.attention.needMe(input.needs, CHECKOUT);
+        return { handedBack: true };
+      }
+      const until = Date.now() + Number(input.seconds) * 1000;
+      while (Date.now() < until) {
+        const at = Date.now();
+        await context.attention.checkpoint(CHECKOUT);
+        if (Date.now() - at > 300) return { handedBack: true };
+        await new Promise((resolve) => setTimeout(resolve, 250));
+      }
+      return { handedBack: false };
+    },
+  },
 ];
+
+/** The page test.headed works on: made up, never opened. */
+export const CHECKOUT = "https://shop.example/checkout";
+
+/** What a headed step gets to pause for the user (the worker's Attention). */
+interface HeadedAttention {
+  checkpoint(url?: string): Promise<void>;
+  needMe(reason: string, url?: string): Promise<void>;
+}
+
+const askedOnce = new Set<string>();
 
 function check(address: string, extra: Record<string, unknown> = {}) {
   const up = !address.includes("down");
