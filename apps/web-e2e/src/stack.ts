@@ -18,6 +18,8 @@ export const API_PORT = 3199;
 export const WEB_PORT = 5179;
 export const WEB_URL = `http://127.0.0.1:${WEB_PORT}`;
 export const PASSWORD = "e2e correct horse battery staple";
+/** The made-up token the health reports come with (the Health page's test sends some). */
+export const HEALTH_TOKEN = "e2e-health-reports-made-up-for-the-tests-only";
 export const STORAGE_STATE = resolve(__dirname, "../.auth/state.json");
 /** Read by the tests (they run in other processes): the login test needs the TOTP secret. */
 export const STACK_ENV = { totpSecret: "E2E_TOTP_SECRET" } as const;
@@ -63,6 +65,8 @@ export async function startStack(): Promise<Stack> {
     // M73-T5: the live view's passwords (made up; no VNC server runs), so it says which one the browser gets.
     process.env.VNC_PASSWORD = "e2e-full-control";
     process.env.VNC_VIEW_PASSWORD = "e2e-view-only";
+    // M73-T5: what the server's own jobs send their health reports with (made up).
+    process.env.HEALTH_REPORT_TOKEN = HEALTH_TOKEN;
     process.env[STACK_ENV.totpSecret] = process.env.APP_TOTP_SECRET;
     await new DatabasePreparer().prepare(databaseUrl);
     await withClaude();

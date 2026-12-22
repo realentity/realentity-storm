@@ -1,3 +1,4 @@
+import { createPrismaConnection, recipes as recipeResources } from "@realentity/storm-db";
 import { ReadFailure } from "@realentity/storm-shared";
 import { type StepDefinition } from "@realentity/storm-steps";
 import { z } from "zod";
@@ -172,6 +173,30 @@ export const TEST_EXECUTORS = [
     execute: (input: Record<string, unknown>) =>
       Promise.resolve({ uploaded: true, url: String(input.url), confirmation: JSON.stringify({ field: input.field, file: (input.file as { filename?: string }).filename }) }),
   },
+  // M73-T5: teach mode without a browser or an LLM: it asks the user to show the list, then to check the two items it
+  // "read", and Continue saves TAUGHT as the recipe's next version, as the real step does.
+  {
+    type: "browser.teach",
+    execute: async (input: Record<string, unknown>, context: { userId: string; runId: string; dryRun?: boolean; attention: HeadedAttention }) => {
+      const name = String(input.recipe);
+      const url = String(input.url);
+      await context.attention.needMe(`Teach ${name}: show the list to read (search, filters, cookie banner), then press Continue`, url);
+      const db = createPrismaConnection();
+      try {
+        const owner = { userId: context.userId };
+        const existing = await recipeResources.byAcronym(db.client, owner, name);
+        const latest = existing ? await recipeResources.versions.latest(db.client, owner, existing.recipeId) : null;
+        const version = (latest?.version ?? 0) + 1;
+        await context.attention.needMe(`${name}: 2 items read on this page (outlined), the first ${TAUGHT_FIRST}. Continue saves it as v${version}; Abort discards it`, url);
+        if (context.dryRun) return { recipe: name, version: null, url, items: [] };
+        const target = existing ?? (await recipeResources.create(db.client, owner, { title: typeof input.title === "string" ? input.title : name, site: new URL(url).hostname }, name));
+        await recipeResources.versions.create(db.client, owner, target.recipeId, { version, steps: TAUGHT, lastVerifiedAt: new Date(), taughtInRunId: context.runId });
+        return { recipe: name, version, url, items: [{ url: TAUGHT_FIRST, title: "dotnet developer 1" }] };
+      } finally {
+        await db.close();
+      }
+    },
+  },
   // M73-T5: asks for the user first when told to (`needs`), then stops at a safe point every 250 ms for `seconds`,
   // or until the user took over and handed the page back (a checkpoint that waited).
   {
@@ -192,6 +217,16 @@ export const TEST_EXECUTORS = [
     },
   },
 ];
+
+/** The recipe the teach stand-in saves: a job board's search, on the made-up site it was taught on. */
+export const TAUGHT = {
+  url: "https://jobs.example.org/search?q={query}",
+  params: { query: { description: "what to search for" } },
+  item: "article.job",
+  key: "url",
+  fields: { url: { selector: "a", attr: "href", required: true }, title: { selector: "h2", required: true } },
+};
+const TAUGHT_FIRST = "https://jobs.example.org/jobs/dotnet-1";
 
 /** The page test.headed works on: made up, never opened. */
 export const CHECKOUT = "https://shop.example/checkout";
