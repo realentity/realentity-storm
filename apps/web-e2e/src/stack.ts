@@ -9,6 +9,7 @@ import { argon2id, hash } from "argon2";
 import { mkdir, mkdtemp, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
+import { pathToFileURL } from "node:url";
 import { authenticator } from "otplib";
 import { TEST_BUILDER_LLM } from "./test-builder";
 import { TEST_EXECUTORS, TEST_STEPS } from "./test-steps";
@@ -35,6 +36,14 @@ async function dist<T>(path: string): Promise<T> {
 }
 
 /**
+ * pg-boss is ESM only; the compiled apps require it. On Node 22, a require of an ES module from inside Playwright's
+ * loader fails ("not been linked"), so it is imported first, from where the queue package finds it.
+ */
+async function importEsmOnly(): Promise<void> {
+  await import(pathToFileURL(require.resolve("pg-boss", { paths: [resolve(APPS, "../packages/queue")] })).href);
+}
+
+/**
  * PostgreSQL (Testcontainers, or E2E_INFRA=local), migrated and seeded; the api on API_PORT and the worker, both
  * in this process; and a signed-in session saved as Playwright storage state (logins would use up TOTP codes).
  */
@@ -56,6 +65,7 @@ export async function startStack(): Promise<Stack> {
     await withClaude();
 
     const catalog = defaultCatalog().with(...TEST_STEPS);
+    await importEsmOnly();
     const { AppModule } = await dist<{ AppModule: Type }>("api/dist/app.module.js");
     const { configureApp } = await dist<{ configureApp: (app: INestApplication) => void }>("api/dist/bootstrap.js");
     const { BUILDER_LLM } = await dist<{ BUILDER_LLM: symbol }>("api/dist/builder/builder.service.js");

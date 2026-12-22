@@ -145,6 +145,8 @@ uses:
 `);
 
   await page.goto(`/apps/${appId}/edit?draft=${draftId}`);
+  // M73-T5: the check here sees the broken use too, but only the server asks, once, about both.
+  await expect(page.getByTestId("used-by")).toContainText(`${report} reads its Release (title, size)`);
   await page.getByTestId("save-draft").click();
   const conflict = page.getByTestId("draft-conflict");
   await expect(conflict).toContainText("changed since this draft began");
@@ -152,6 +154,7 @@ uses:
   await conflict.getByRole("button", { name: "Keep them, don't save" }).click();
   await expect(conflict).toHaveCount(0);
   await page.getByTestId("save-draft").click();
+  await expect(page.getByText("Other Apps read what this changes")).toHaveCount(0);
   await conflict.getByTestId("save-draft-over-changes").click();
   await page.waitForURL(new RegExp(`/apps/${appId}$`));
   const app = (await (await page.request.get(`/api/apps/${appId}`)).json()) as { definition: { types: { release: { fields: object } } } };
