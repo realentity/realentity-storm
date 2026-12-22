@@ -1886,7 +1886,7 @@ it is the one its version holds by id; one not chosen fails the step, starting n
   recipe.broken, email.classified or entity.changed).
 - Out: `scheduledStartId`, `fireAt`, `replaced`.
 - `after` is a duration: `1d` is 24 hours, also across a change of the clocks (09:00 the day before is 10:00 after
-  it); for a time of day, `at`. An `at` without an offset is read in `timeZone`; a time the clocks skip moves forward by
+  it); `0m` starts it now (M73-T5); for a time of day, `at`. An `at` that has passed fails the step. An `at` without an offset is read in `timeZone`; a time the clocks skip moves forward by
   the gap (03:30 on the night they go forward is 04:30), one they go through twice is the first (M73-T4).
 
 #### `flow.cancel`

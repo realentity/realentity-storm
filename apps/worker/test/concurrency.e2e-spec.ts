@@ -136,6 +136,31 @@ describe("two runs of one pipeline at once", () => {
     expect(await db.client.dataEntity.count()).toBe(2);
   });
 
+  // M73-T5: claimed at the same moment, each sees the other at work: they didn't keep meeting, 5 to 10 s apart each time.
+  it("two claimed at the same moment: the older tries again in a second and goes on, the younger waits longer", async () => {
+    const older = await runner.start(version, { trigger: "manual" });
+    const younger = await runner.start(version, { trigger: "schedule" });
+    // The younger claimed, not yet past its look at the others: the older meets it at work.
+    await db.client.run.update({ where: { runId: younger }, data: { status: "RUNNING" } });
+    const before = Date.now();
+    expect(await runner.advance(older)).toBe("QUEUED");
+    const soon = await db.client.run.findUniqueOrThrow({ where: { runId: older } });
+    expect(soon.resumeAt!.getTime() - before).toBeGreaterThanOrEqual(1_000);
+    expect(soon.resumeAt!.getTime() - before).toBeLessThan(2_000);
+    // And it meets the older at work: it waits 5 to 10 s.
+    await db.client.run.update({ where: { runId: older }, data: { status: "RUNNING" } });
+    await db.client.run.update({ where: { runId: younger }, data: { status: "QUEUED" } });
+    expect(await runner.advance(younger)).toBe("QUEUED");
+    const later = await db.client.run.findUniqueOrThrow({ where: { runId: younger } });
+    expect(later.resumeAt!.getTime() - before).toBeGreaterThanOrEqual(5_000);
+
+    // A second later the older finds the younger waiting, and goes on.
+    await db.client.run.update({ where: { runId: older }, data: { status: "QUEUED" } });
+    release();
+    expect(await runner.advance(older)).toBe("WAITING_FOR_USER");
+    expect(await db.client.step.count({ where: { runId: younger } })).toBe(0);
+  });
+
   it("a dry run neither waits for one at work nor holds one back", async () => {
     const first = await runner.start(version, { trigger: "manual" });
     const working = runner.advance(first);
