@@ -91,6 +91,14 @@ describe("http.session (M59-T8)", () => {
     expect(errorsOf(pipeline([shaped, session({ identifier: "{{shaped.value.title}}", password: "{{account.value.app_password}}" })]))).toEqual([
       expect.stringContaining("steps[4].with.body: {{shaped.value.title}} isn't yours"),
     ]);
+    // M73-T4: nor one of what is mine and outside data together; nor an item over outside data, though it is an item.
+    const mixed = { id: "mixed", type: "data.map", with: { from: { me: "{{accounts.items}}", news: "{{releases.items}}" }, expression: "me[0]" } };
+    expect(errorsOf(pipeline([mixed, session({ identifier: "{{mixed.value.handle}}", password: "{{account.value.app_password}}" })]))).toEqual([
+      expect.stringContaining("steps[4].with.body: {{mixed.value.handle}} isn't yours"),
+    ]);
+    expect(
+      errorsOf(pipeline([{ ...session({ identifier: "{{item.title}}", password: "{{account.value.app_password}}" }), forEach: "{{releases.items}}" }])),
+    ).toEqual([expect.stringContaining("steps[3].with.body: {{item.title}} isn't yours")]);
   });
 
   it("is a login: refused without a secret", () => {
