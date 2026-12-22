@@ -66,7 +66,7 @@ export class HealthChecks implements OnApplicationBootstrap, OnApplicationShutdo
       this.prisma.client.serviceHeartbeat.findUnique({ where: { service: "worker" } }),
     ]);
     return {
-      worker: { state: this.watchdog.current, lastSeenAt: heartbeat?.lastSeenAt.toISOString() ?? null },
+      worker: { state: this.watchdog.stateAt(heartbeat, now), lastSeenAt: heartbeat?.lastSeenAt.toISOString() ?? null },
       checks: checks.map((check) => viewOf(check, now)),
     };
   }

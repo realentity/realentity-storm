@@ -42,9 +42,7 @@ export class WorkerWatchdog implements OnApplicationBootstrap, OnApplicationShut
   /** The worker's state now, alerting on a change. */
   async check(now = new Date()): Promise<WorkerState> {
     const heartbeat = await this.prisma.client.serviceHeartbeat.findUnique({ where: { service: "worker" } });
-    const fresh = heartbeat !== null && now.getTime() - heartbeat.lastSeenAt.getTime() < STALE_MS;
-    const graceOver = now.getTime() - this.startedAt >= STALE_MS;
-    const next: WorkerState = fresh ? "up" : graceOver ? "down" : "unknown";
+    const next = this.stateAt(heartbeat, now);
 
     const previous = this.state;
     this.state = next;
@@ -59,6 +57,16 @@ export class WorkerWatchdog implements OnApplicationBootstrap, OnApplicationShut
 
   get current(): WorkerState {
     return this.state;
+  }
+
+  /**
+   * M73-T5: the state a heartbeat says, now, without alerting (check() does, once a minute): for the Health page, which
+   * otherwise said "not known yet" for a minute after a start, and could be a minute behind.
+   */
+  stateAt(heartbeat: { lastSeenAt: Date } | null, now = new Date()): WorkerState {
+    const fresh = heartbeat !== null && now.getTime() - heartbeat.lastSeenAt.getTime() < STALE_MS;
+    const graceOver = now.getTime() - this.startedAt >= STALE_MS;
+    return fresh ? "up" : graceOver ? "down" : "unknown";
   }
 
   private async notify(text: string): Promise<void> {
