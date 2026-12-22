@@ -32,4 +32,15 @@ describe("flow.later", () => {
     await expect(step.execute(input, context())).rejects.toThrow('No pipeline is chosen for "reminder"');
     expect(scheduled).toEqual([]);
   });
+
+  // M73-T5: `after: 0m` is now, never a time that has passed; an `at` can be.
+  it("starts it now for after 0m; refuses an at that has passed", async () => {
+    const before = Date.now();
+    await step.execute({ ...input, after: "0m" }, context({ reminder: "p-1" }));
+    expect(scheduled[0].fireAt.getTime()).toBeGreaterThanOrEqual(before);
+    expect(scheduled[0].fireAt.getTime()).toBeLessThanOrEqual(Date.now());
+    const at = { pipeline: "reminder", at: "2020-01-01T09:00:00Z", timeZone: "UTC", data: {} };
+    await expect(step.execute(at, context({ reminder: "p-1" }))).rejects.toThrow("flow.later's time 2020-01-01T09:00:00.000Z has passed");
+    expect(scheduled).toHaveLength(1);
+  });
 });

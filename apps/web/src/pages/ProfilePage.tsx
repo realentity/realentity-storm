@@ -98,6 +98,8 @@ function Documents() {
     documents.reload();
   };
   const drop = async (document: DocumentView) => {
+    // M73-T5: a removal asks first.
+    if (!window.confirm(`Remove ${document.title}? A step that attaches it fails until a file is uploaded for it again.`)) return;
     const done = await remove.run(async () => {
       await api.documents.remove(document.acronym);
       return true;

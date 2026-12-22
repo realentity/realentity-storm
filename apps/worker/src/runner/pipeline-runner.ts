@@ -123,6 +123,8 @@ const STARTED_BY_THE_USER = ["manual", "view", "telegram"];
 
 /** A run held back by another of its pipeline at work tries again after this, and up to as long again (M73-T4). */
 const HELD_BACK_MS = 5_000;
+/** M73-T5: how soon the oldest of the runs that met tries again. */
+const OLDEST_HELD_BACK_MS = 1_000;
 
 const key = (stepKey: string, itemIndex: number | null): string => `${stepKey}#${itemIndex ?? ""}`;
 
@@ -214,13 +216,15 @@ export class PipelineRunner {
       if (claimed.count === 0) return (await this.prisma.run.findUniqueOrThrow({ where: { runId } })).status;
       const owner = await this.prisma.run.findUniqueOrThrow({
         where: { runId },
-        select: { userId: true, dryRun: true, pipelineVersion: { select: { pipelineId: true } } },
+        select: { userId: true, dryRun: true, startedAt: true, pipelineVersion: { select: { pipelineId: true } } },
       });
-      if (!owner.dryRun && (await this.anotherWorking(runId, owner.pipelineVersion.pipelineId))) {
+      const working = owner.dryRun ? "none" : await this.anotherWorking(runId, owner.startedAt, owner.pipelineVersion.pipelineId);
+      if (working !== "none") {
         // M73-T4: one working run per pipeline: two at once would both take the same new items before either saved them
-        // (a schedule firing while the last run works, Run pressed meanwhile). It goes on a little later, at random, so
-        // two that met here don't meet again.
-        const resumeAt = new Date(Date.now() + HELD_BACK_MS + Math.random() * HELD_BACK_MS);
+        // (a schedule firing while the last run works, Run pressed meanwhile). It goes on a little later. M73-T5: two
+        // claimed at the same moment each see the other at work: the older tries again in a second, the younger after
+        // 5 to 10 s at random, so the older goes on first and they don't keep meeting.
+        const resumeAt = new Date(Date.now() + (working === "younger" ? OLDEST_HELD_BACK_MS : HELD_BACK_MS + Math.random() * HELD_BACK_MS));
         await this.prisma.run.update({ where: { runId }, data: { status: "QUEUED", resumeAt } });
         return "QUEUED";
       }
@@ -324,11 +328,15 @@ export class PipelineRunner {
   }
 
   /** Another run of the pipeline at work (a dry run, which saves and sends nothing, doesn't count). */
-  private async anotherWorking(runId: string, pipelineId: string): Promise<boolean> {
-    const other = await this.prisma.run.count({
+  /** Another real run of the pipeline at work: none, only younger ones, or an older one (started first, or by id). */
+  private async anotherWorking(runId: string, startedAt: Date, pipelineId: string): Promise<"none" | "younger" | "older"> {
+    const others = await this.prisma.run.findMany({
       where: { runId: { not: runId }, status: "RUNNING", dryRun: false, pipelineVersion: { pipelineId } },
+      select: { runId: true, startedAt: true },
     });
-    return other > 0;
+    if (others.length === 0) return "none";
+    const older = others.some((o) => o.startedAt < startedAt || (o.startedAt.getTime() === startedAt.getTime() && o.runId < runId));
+    return older ? "older" : "younger";
   }
 
   /** Whether a failed run can be retried: not when a side effect failed, which may have gone out. */
