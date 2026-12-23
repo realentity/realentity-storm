@@ -157,7 +157,7 @@ pipelines:
           content: "{{item}}"
           instruction: They answer my email that proposed times to meet.
           fields:
-            start: the time they chose or agreed to, date and time; empty when they chose none
+            start: the time they chose or agreed to, as an ISO 8601 date and time like 2027-01-05T10:00; empty when they chose none
       - id: book
         type: data.map
         with:

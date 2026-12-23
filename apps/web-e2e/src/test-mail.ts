@@ -76,6 +76,82 @@ const INBOXES: Record<string, () => Letter[]> = {
       read: 3,
     },
   ],
+  // Clients: an inquiry from a known client's company, and a job alert.
+  clients: () => [
+    {
+      from: "jane@acme.example",
+      fromName: "Jane Roe",
+      subject: "API integration project",
+      text: `Hello,\nan inquiry about paid work: we need our shop connected to our stock system.\nsummary: Connect the shop to the stock system through its API\nbudget: 4000\ncurrency: EUR\ndeadline: ${date(30)}\nknown_client: Acme Ltd\nscore: 85\nscore_reason: Remote API work with a budget`,
+      hoursAgo: 6,
+    },
+    { from: "alerts@jobs.example", subject: "New jobs for you", text: "Ten new permanent jobs match your profile.", hoursAgo: 3 },
+  ],
+  // Follow-ups: Bob's answer to the invoice.
+  follow: () => [
+    {
+      from: "bob@shop.example",
+      fromName: "Bob",
+      subject: "Re: Invoice 42",
+      text: "Thanks, paid today.",
+      hoursAgo: 6 * 24,
+      inReplyTo: "<invoice42@me.example>",
+      references: ["<invoice42@me.example>"],
+    },
+  ],
+  // Hiring: two applying for the open role with their CVs (a PDF, a text file), one for a role there isn't, a recruiter.
+  hiring: () => [
+    {
+      from: "ana@mail.example",
+      fromName: "Ana Petrova",
+      subject: "Application: Backend developer",
+      text: "Hello,\nmy application for the role, my CV attached.\nname: Ana Petrova\nrole: Backend developer\nsummary: Six years of Node.js and PostgreSQL",
+      hoursAgo: 20,
+      attachments: [
+        { filename: "Ana Petrova CV.pdf", contentType: "application/pdf", content: pdfWithText("Ana Petrova. Node.js. score 88") },
+      ],
+    },
+    {
+      from: "bo@mail.example",
+      fromName: "Bo Lin",
+      subject: "Backend developer application",
+      text: "Hi,\nmy application, CV attached.\nname: Bo Lin\nrole: Backend developer\nsummary: Two years of PHP",
+      hoursAgo: 15,
+      attachments: [{ filename: "cv.txt", contentType: "text/plain", content: Buffer.from("Bo Lin. PHP and some Node.js. score 55") }],
+    },
+    {
+      from: "cy@mail.example",
+      fromName: "Cy Moss",
+      subject: "Office manager",
+      text: "Hello,\nmy application for an office manager role.\nname: Cy Moss\nrole: Office manager\nsummary: Ten years running offices",
+      hoursAgo: 10,
+    },
+    {
+      from: "talent@agency.example",
+      fromName: "Talent Agency",
+      subject: "Great candidates for you",
+      text: "We have developers ready to start.",
+      hoursAgo: 5,
+    },
+  ],
+  // Meetings: two people asking to meet, and a newsletter.
+  meetings: () => [
+    {
+      from: "eva@partner.example",
+      fromName: "Eva Stone",
+      subject: "Could we meet?",
+      text: "Hi,\nI'd like a meeting about the next project. When are you free?",
+      hoursAgo: 5,
+    },
+    {
+      from: "finn@client.example",
+      fromName: "Finn Gray",
+      subject: "A short call",
+      text: "Hello,\ncould we have a meeting this week?",
+      hoursAgo: 4,
+    },
+    { from: "news@events.example", subject: "This month's events", text: "Talks and workshops near you.", hoursAgo: 3 },
+  ],
   // Subscriptions: a monthly one's receipt, a yearly one, a trial and a newsletter; next read, the monthly one dearer.
   subscriptions: () => [
     {
@@ -133,18 +209,70 @@ const INBOXES: Record<string, () => Letter[]> = {
   },
 };
 
+/** What an App's account sent before the test, its Sent folder (what the test sends is added); a day ago is a day and an hour. */
+const SENT_FOLDERS: Record<string, () => { to: string; subject: string; body: string; messageId: string; daysAgo: number }[]> = {
+  // Follow-ups: two emails nobody answered, one answered, one too recent to nudge, one to a no-reply address.
+  follow: () => [
+    {
+      to: "ana@agency.example",
+      subject: "Proposal for the new website",
+      body: "Hi Ana,\nhere is my proposal.",
+      messageId: "<proposal@me.example>",
+      daysAgo: 8,
+    },
+    {
+      to: "carl@studio.example",
+      subject: "Notes from our call",
+      body: "Hi Carl,\nmy notes from the call.",
+      messageId: "<notes@me.example>",
+      daysAgo: 7,
+    },
+    {
+      to: "bob@shop.example",
+      subject: "Invoice 42",
+      body: "Hi Bob,\ninvoice 42 attached.",
+      messageId: "<invoice42@me.example>",
+      daysAgo: 10,
+    },
+    {
+      to: "dana@lab.example",
+      subject: "Lunch on Friday?",
+      body: "Hi Dana,\nlunch on Friday?",
+      messageId: "<lunch@me.example>",
+      daysAgo: 2,
+    },
+    { to: "noreply@service.example", subject: "Re: Your ticket", body: "Thanks, any news?", messageId: "<ticket@me.example>", daysAgo: 9 },
+  ],
+};
+
+/** A reply's subject, as mail clients write it: "Re: " once. */
+const re = (subject: string) => (/^re:/i.test(subject) ? subject : `Re: ${subject}`);
+
 /** Answers to what is sent from an App's inbox, by the address it went to. */
 const REPLIES: Record<string, Record<string, (mail: { subject: string }) => Omit<Letter, "hoursAgo" | "from">>> = {
+  // Meetings: Eva picks a time; Finn answers without one.
+  meetings: {
+    "eva@partner.example": (mail) => ({
+      fromName: "Eva Stone",
+      subject: re(mail.subject),
+      text: `Great, let's do it.\nstart: ${date(7)}T10:00`,
+    }),
+    "finn@client.example": (mail) => ({
+      fromName: "Finn Gray",
+      subject: re(mail.subject),
+      text: "Thanks! Let me check my calendar and come back to you.",
+    }),
+  },
   // Quotes: two of the three suppliers answer a request for a quote.
   quotes: {
     "print@cards.example": (mail) => ({
       fromName: "Cards Print",
-      subject: `Re: ${mail.subject}`,
+      subject: re(mail.subject),
       text: `Hello,\nhere is our quote.\nprice: 120.00\ncurrency: EUR\ndelivery_date: ${date(5)}\nterms: Half upfront and the rest on delivery`,
     }),
     "sales@press.example": (mail) => ({
       fromName: "Press House",
-      subject: `Re: ${mail.subject}`,
+      subject: re(mail.subject),
       text: `Dear customer,\nour offer:\nprice: 95.50\ncurrency: EUR\ndelivery_date: ${date(8)}\nterms: Payment within 30 days`,
     }),
   },
@@ -221,7 +349,11 @@ export function testMailConnector(db: Db) {
   }
 
   function sentMessages(address: string, account: string): EmailMessage[] {
-    return (sent.get(address) ?? []).map((mail, i) => ({
+    const before = (SENT_FOLDERS[address.split("-")[0]]?.() ?? []).map(({ daysAgo, ...mail }) => ({
+      ...mail,
+      at: new Date(Date.now() - daysAgo * DAY - 3_600_000),
+    }));
+    return [...before, ...(sent.get(address) ?? [])].map((mail: Omit<Sent, "messageId"> & { messageId: string }, i) => ({
       uid: 10_000 + i,
       messageId: mail.messageId,
       threadId: mail.references?.[0] ?? mail.inReplyTo ?? mail.messageId,
