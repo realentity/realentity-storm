@@ -1,0 +1,297 @@
+import { emailAccounts } from "@realentity/storm-db";
+import { type EmailMessage } from "@realentity/storm-steps";
+import { pdfWithText } from "./test-pdf";
+
+/**
+ * M73-T6: the mailbox the email steps read and send through in the browser stack (the worker's MAIL_CONNECTOR): no IMAP,
+ * no SMTP. An account's inbox is the one scripted below for the start of its address (`bills-…@example.test`: Bills'),
+ * dated from now; what is sent from it is kept, its Sent folder. A read continues after the last message read, as a
+ * mailbox's cursor does, and a letter may come only with a later read (`read`: mail arriving between two). Some
+ * addresses answer what is sent to them (REPLIES): the reply comes with the next read, in the sent message's thread. The real email steps run on it, and the model they call is the stand-in (src/test-llm.ts).
+ */
+
+interface Letter {
+  from: string;
+  fromName?: string;
+  subject: string;
+  text: string;
+  /** How long ago it came, in hours. */
+  hoursAgo: number;
+  /** The read it comes with: 1, the first (the default), 2 the next, … */
+  read?: number;
+  attachments?: { filename: string; contentType: string; content: Buffer }[];
+  messageId?: string;
+  inReplyTo?: string;
+  references?: string[];
+}
+
+const DAY = 86_400_000;
+const date = (days: number) => new Date(Date.now() + days * DAY).toISOString().slice(0, 10);
+
+/** Each App's inbox, by the start of the account's address. */
+const INBOXES: Record<string, () => Letter[]> = {
+  // Bills: the water company's bill a read (the third 50% above the two before, and due in ten days); with the third,
+  // a bill with its amount and due date in a PDF, an offer and a receipt.
+  bills: () => [
+    ...[
+      ["2026-08", "30.00", "", "W-0826"],
+      ["2026-09", "30.00", "", "W-0926"],
+      ["2026-10", "45.00", `\ndue_date: ${date(10)}`, "W-1026"],
+    ].map(([period, amount, due, reference], i) => ({
+      from: "invoices@water.example",
+      fromName: "Water Works",
+      subject: `Water invoice ${reference}`,
+      text: `Dear customer,\nyour water invoice:\nissuer: Water Works\namount: ${amount}\ncurrency: EUR${due}\nperiod: ${period}\nreference: ${reference}\nisBill: yes`,
+      hoursAgo: 72 - i * 12,
+      read: i + 1,
+    })),
+    {
+      from: "billing@power.example",
+      fromName: "City Power",
+      subject: "Your electricity invoice",
+      text: "Dear customer,\nyour invoice is attached.\nissuer: City Power\nreference: P-1101\nperiod: 2026-11\ncurrency: EUR\nisBill: yes",
+      hoursAgo: 20,
+      read: 3,
+      attachments: [
+        {
+          filename: "invoice-1101.pdf",
+          contentType: "application/pdf",
+          content: pdfWithText(`amount: 84.20; due_date: ${date(2)}`),
+        },
+      ],
+    },
+    {
+      from: "news@shop.example",
+      fromName: "Shop",
+      subject: "Winter offers",
+      text: "Up to 50% off coats this week.",
+      hoursAgo: 10,
+      read: 3,
+    },
+    {
+      from: "receipts@cafe.example",
+      subject: "Thanks for your visit",
+      text: "Paid by card: 4.50 EUR. See you soon!",
+      hoursAgo: 5,
+      read: 3,
+    },
+  ],
+  // Subscriptions: a monthly one's receipt, a yearly one, a trial and a newsletter; next read, the monthly one dearer.
+  subscriptions: () => [
+    {
+      from: "billing@streamio.example",
+      fromName: "Streamio",
+      subject: "Your Streamio receipt",
+      text: `Thanks for your subscription.\nservice: Streamio\nplan: Premium\nprice: 9.99\ncurrency: EUR\nperiod: monthly\nlast_charged: ${date(-2)}\nnext_renewal: ${date(28)}\nstatus: active`,
+      hoursAgo: 48,
+    },
+    {
+      from: "hello@cloudbox.example",
+      fromName: "CloudBox",
+      subject: "CloudBox renewed",
+      text: `Your yearly subscription is renewed.\nservice: CloudBox\nplan: Family\nprice: 120.00\ncurrency: EUR\nperiod: yearly\nnext_renewal: ${date(30)}\nstatus: active`,
+      hoursAgo: 30,
+    },
+    {
+      from: "team@tunebox.example",
+      fromName: "TuneBox",
+      subject: "Your TuneBox trial has started",
+      text: `Your subscription trial has started.\nservice: TuneBox\nplan: Solo\nprice: 5.99\ncurrency: EUR\nperiod: monthly\ntrial_ends: ${date(5)}\nstatus: trial`,
+      hoursAgo: 20,
+    },
+    { from: "digest@news.example", subject: "Your weekly digest", text: "Five stories worth reading.", hoursAgo: 10 },
+    {
+      from: "billing@streamio.example",
+      fromName: "Streamio",
+      subject: "Streamio's new price",
+      text: "Your subscription's price changes.\nservice: Streamio\nplan: Premium\nprice: 12.99\ncurrency: EUR\nperiod: monthly\nstatus: active",
+      hoursAgo: 1,
+      read: 2,
+    },
+  ],
+  // Orders: an order's confirmation (with a newsletter), then its shipping notice, then its delivery, a read each.
+  orders: () => {
+    const order = "number: 5512\nshop: Run Shop\nitems: Running shoes and 2 T-shirts\ntotal: 89.90\ncurrency: EUR";
+    const from = { from: "orders@mail.runshop.example", fromName: "Run Shop" };
+    return [
+      {
+        ...from,
+        subject: "Your order 5512",
+        text: `Thanks for your order!\n${order}\nordered: ${date(-3)}\nstatus: ordered`,
+        hoursAgo: 70,
+      },
+      { from: "news@runshop.example", subject: "Weekly picks", text: "New arrivals for the winter.", hoursAgo: 60 },
+      {
+        ...from,
+        subject: "Order 5512 is on its way",
+        text: `${order}\nstatus: shipped\ntracking: AB123\ntracking_url: https://track.example/AB123`,
+        hoursAgo: 40,
+        read: 2,
+      },
+      { ...from, subject: "Order 5512 delivered", text: `${order}\nstatus: delivered`, hoursAgo: 2, read: 3 },
+    ];
+  },
+};
+
+/** Answers to what is sent from an App's inbox, by the address it went to. */
+const REPLIES: Record<string, Record<string, (mail: { subject: string }) => Omit<Letter, "hoursAgo" | "from">>> = {
+  // Quotes: two of the three suppliers answer a request for a quote.
+  quotes: {
+    "print@cards.example": (mail) => ({
+      fromName: "Cards Print",
+      subject: `Re: ${mail.subject}`,
+      text: `Hello,\nhere is our quote.\nprice: 120.00\ncurrency: EUR\ndelivery_date: ${date(5)}\nterms: Half upfront and the rest on delivery`,
+    }),
+    "sales@press.example": (mail) => ({
+      fromName: "Press House",
+      subject: `Re: ${mail.subject}`,
+      text: `Dear customer,\nour offer:\nprice: 95.50\ncurrency: EUR\ndelivery_date: ${date(8)}\nterms: Payment within 30 days`,
+    }),
+  },
+};
+
+interface Sent {
+  to: string;
+  subject: string;
+  body: string;
+  messageId: string;
+  inReplyTo?: string;
+  references?: string[];
+  at: Date;
+}
+
+type Who = { userId: string; account?: string | null };
+type Db = { emailAccount: unknown };
+
+export function testMailConnector(db: Db) {
+  const sent = new Map<string, Sent[]>();
+  /** The last read each inbox has come to: a later one's letters aren't there yet. */
+  const arrived = new Map<string, number>();
+  /** The replies each inbox has had to what was sent from it. */
+  const replies = new Map<string, Letter[]>();
+  let sentCount = 0;
+
+  async function addressOf(who: Who): Promise<{ address: string; emailAccountId: string }> {
+    const owner = { userId: who.userId };
+    const select = { select: { address: true, emailAccountId: true } } as const;
+    const account = who.account
+      ? await emailAccounts.tryGet(db as never, owner, who.account, select)
+      : await emailAccounts.tryDefault(db as never, owner, select);
+    if (!account) throw new Error("No email account yet: add one in Settings → Email accounts");
+    return account;
+  }
+
+  function letters(address: string): Letter[] {
+    return [...(INBOXES[address.split("-")[0]]?.() ?? []), ...(replies.get(address) ?? [])];
+  }
+
+  function inbox(address: string, account: string): (EmailMessage & { read: number })[] {
+    return letters(address).map((letter, i) => ({ ...message(letter, i + 1, address, account), read: letter.read ?? 1 }));
+  }
+
+  /** The messages that have come so far, as a mailbox shows them. */
+  function come(address: string, account: string): EmailMessage[] {
+    const last = arrived.get(address) ?? 1;
+    return inbox(address, account)
+      .filter((m) => m.read <= last)
+      .map(({ read: _read, ...m }) => m);
+  }
+
+  function message(letter: Letter, uid: number, address: string, account: string): EmailMessage {
+    const messageId = letter.messageId ?? `<${uid}.${address.split("@")[0]}@mail.example>`;
+    const references = letter.references ?? [];
+    return {
+      uid,
+      messageId,
+      threadId: references[0] ?? letter.inReplyTo ?? messageId,
+      inReplyTo: letter.inReplyTo ?? null,
+      references,
+      from: letter.from,
+      fromName: letter.fromName ?? null,
+      replyTo: letter.from,
+      to: [address],
+      cc: [],
+      subject: letter.subject,
+      date: new Date(Date.now() - letter.hoursAgo * 3_600_000).toISOString(),
+      text: letter.text,
+      attachments: (letter.attachments ?? []).map((a) => ({ filename: a.filename, contentType: a.contentType, size: a.content.length })),
+      account,
+      bounce: null,
+    };
+  }
+
+  function sentMessages(address: string, account: string): EmailMessage[] {
+    return (sent.get(address) ?? []).map((mail, i) => ({
+      uid: 10_000 + i,
+      messageId: mail.messageId,
+      threadId: mail.references?.[0] ?? mail.inReplyTo ?? mail.messageId,
+      inReplyTo: mail.inReplyTo ?? null,
+      references: mail.references ?? [],
+      from: address,
+      fromName: null,
+      replyTo: address,
+      to: [mail.to],
+      cc: [],
+      subject: mail.subject,
+      date: mail.at.toISOString(),
+      text: mail.body,
+      attachments: [],
+      account,
+      bounce: null,
+    }));
+  }
+
+  return {
+    async fetch(who: Who, request: { after: { lastUid: number } | null; since: Date; limit: number }) {
+      const { address, emailAccountId } = await addressOf(who);
+      const unread = inbox(address, emailAccountId).filter((m) => m.uid > (request.after?.lastUid ?? 0));
+      // What has come by this read: the next read's letters.
+      const next = Math.min(...unread.map((m) => m.read));
+      if (unread.length > 0) arrived.set(address, Math.max(arrived.get(address) ?? 1, next));
+      const messages = unread
+        .filter((m) => m.read === next && new Date(m.date) >= request.since)
+        .slice(0, request.limit)
+        .map(({ read: _read, ...m }) => m);
+      const lastUid = messages.at(-1)?.uid ?? request.after?.lastUid ?? 0;
+      return { account: emailAccountId, messages, position: { uidValidity: 1n, lastUid } };
+    },
+    async recent(who: Who, request: { mailbox: string; since: Date; limit: number }) {
+      const { address, emailAccountId } = await addressOf(who);
+      const all = request.mailbox === "\\Sent" ? sentMessages(address, emailAccountId) : come(address, emailAccountId);
+      return all.filter((m) => new Date(m.date) >= request.since).slice(-request.limit);
+    },
+    async attachments(who: Who, request: { uid: number }) {
+      const { address } = await addressOf(who);
+      const letter = letters(address)[request.uid - 1];
+      return (letter?.attachments ?? []).map((a) => ({ filename: a.filename, contentType: a.contentType, content: a.content }));
+    },
+    async thread(who: Who, messageIds: string[]) {
+      const { address, emailAccountId } = await addressOf(who);
+      const theirs = come(address, emailAccountId).map((message) => ({ message, mine: false }));
+      const mine = sentMessages(address, emailAccountId).map((message) => ({ message, mine: true }));
+      return [...theirs, ...mine]
+        .filter((m) => messageIds.includes(m.message.messageId))
+        .sort((a, b) => a.message.date.localeCompare(b.message.date));
+    },
+    async send(who: Who, mail: { to: string; subject: string; body: string; inReplyTo?: string; references?: string[] }) {
+      const { address } = await addressOf(who);
+      if (mail.to.toLowerCase() === address.toLowerCase()) throw new Error("Not sent: that is your own address");
+      const messageId = `<sent-${++sentCount}.${address.split("@")[0]}@mail.example>`;
+      sent.set(address, [...(sent.get(address) ?? []), { ...mail, messageId, at: new Date() }]);
+      const answer = REPLIES[address.split("-")[0]]?.[mail.to.toLowerCase()]?.(mail);
+      if (answer) {
+        const thread = [...(mail.references ?? []), messageId];
+        const reply = {
+          ...answer,
+          from: mail.to,
+          hoursAgo: 0,
+          inReplyTo: messageId,
+          references: thread,
+          read: (arrived.get(address) ?? 1) + 1,
+        };
+        replies.set(address, [...(replies.get(address) ?? []), reply]);
+      }
+      return { messageId, accepted: [mail.to], from: address };
+    },
+  };
+}

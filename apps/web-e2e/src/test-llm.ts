@@ -7,13 +7,15 @@ import { z } from "zod";
  *   hashtags);
  * - llm.summarize: the titles of what it is given, one a line (a release's, an item's), else its first words;
  * - llm.extract: each field from a `name: value` in the content, or the content's key of that name; "" otherwise;
- * - llm.classify: the first of the labels the item names, else the first label;
+ * - llm.classify: the first of the labels the item names, else "other" (or "skip", "none"), else the first label;
  * - llm.score: "score NN" in the item, else 50;
+ * - email.classify: as llm.classify, each email an item; email.draftReply: a short reply naming the email's subject;
  * - anything else: a made-up value of the schema's shape.
  */
 export const TEST_STEP_LLM = {
-  structured(request: { choice: { model: string }; prompt: string; schema: z.ZodObject }) {
-    const output = answer(request.prompt, request.schema);
+  structured(request: { choice: { model: string }; system?: string; prompt: string; schema: z.ZodObject }) {
+    // The instruction and the labels may be in the system prompt (email.classify's, cached).
+    const output = answer(`${request.system ?? ""}\n${request.prompt}`, request.schema);
     const usage = {
       models: [request.choice.model],
       calls: 1,
@@ -29,9 +31,11 @@ export const TEST_STEP_LLM = {
 
 function answer(prompt: string, schema: z.ZodObject): unknown {
   const shape = schema.shape as Record<string, z.ZodType>;
-  const between = (tag: string) => new RegExp(`<${tag}>\\n?([\\s\\S]*?)\\n?</${tag}>`).exec(prompt)?.[1] ?? "";
+  // A tag's block, the innermost one (the system prompt may name a tag before the prompt's block of it).
+  const between = (tag: string) => new RegExp(`<${tag}>\\n?((?:(?!<${tag}>)[\\s\\S])*?)\\n?</${tag}>`).exec(prompt)?.[1] ?? "";
   if ("text" in shape && Object.keys(shape).length === 1) return { text: generated(between("instruction"), between("context")) };
   if ("summary" in shape) return { summary: summary(between("content")) };
+  if ("body" in shape && "language" in shape) return { body: reply(prompt), language: "en" };
   if ("values" in shape) {
     const names = [...between("task").matchAll(/^- (\w+): /gm)].map((m) => m[1]);
     const content = between("content");
@@ -43,10 +47,12 @@ function answer(prompt: string, schema: z.ZodObject): unknown {
       .split(",")
       .map((l) => l.trim())
       .filter(Boolean);
+    // An item naming none of the labels: "other" (or "skip", "none") where there is one, else the first.
+    const fallback = labels.find((l) => ["other", "skip", "none"].includes(l.toLowerCase())) ?? labels[0];
     return {
       results: items.map(({ index, text }) => {
         if (labels.length > 0)
-          return { index, label: labels.find((l) => text.toLowerCase().includes(l.toLowerCase())) ?? labels[0], reason: "Scripted." };
+          return { index, label: labels.find((l) => text.toLowerCase().includes(l.toLowerCase())) ?? fallback, reason: "Scripted." };
         const score = /\bscore\D{0,3}(\d{1,3})\b/i.exec(text)?.[1];
         return { index, score: score ? Number(score) : 50, reason: score ? "As it says." : "Nothing stands out." };
       }),
@@ -55,8 +61,14 @@ function answer(prompt: string, schema: z.ZodObject): unknown {
   return sample(z.toJSONSchema(schema) as JsonSchema);
 }
 
-/** The items of a per-item prompt: one JSON line each, with its index. */
+/** The items of a per-item prompt: one JSON line each, with its index, or an <email index="N"> block each. */
 function itemsOf(prompt: string): { index: number; text: string }[] {
+  // An email's subject and text: not its headers (the account's address is no label).
+  const emails = [...prompt.matchAll(/<email index="(\d+)"[^>]*>([\s\S]*?)<\/email>/g)].map((m) => ({
+    index: Number(m[1]),
+    text: m[2].replace(/^(From|To|Cc|Date|Attachments): .*$/gm, ""),
+  }));
+  if (emails.length > 0) return emails;
   return prompt
     .split("\n")
     .map((line) => ({ line, index: /"index":\s*(\d+)/.exec(line)?.[1] }))
@@ -74,12 +86,18 @@ function generated(instruction: string, context: string): string {
   return parts.join(" ");
 }
 
-/** A field's value in the content: its key in the content's JSON, or a `name: value` line. */
+/** A reply to the prompt's last email, naming its subject. */
+function reply(prompt: string): string {
+  const subject = [...prompt.matchAll(/^Subject: (.*)$/gm)].at(-1)?.[1] ?? "your email";
+  return `Hello,\n\nThank you for your email about "${subject}". I'll come back to you on [date].\n\nBest regards`;
+}
+
+/** A field's value in the content: its key in the content's JSON, or a `name: value` line (an email's text, in JSON, too). */
 function found(content: string, name: string): string {
   const json = parsed(content);
   const value = json?.[name];
   if (typeof value === "string" || typeof value === "number" || typeof value === "boolean") return String(value);
-  const line = new RegExp(`(?:^|[\\s,{"])${name}"?\\s*[:=]\\s*"?([^"\\n,;}]+)`, "i").exec(content)?.[1];
+  const line = new RegExp(`(?:^|[\\s,{"]|\\\\n)${name}"?\\s*[:=]\\s*"?([^"\\n\\\\,;}]+)`, "i").exec(content)?.[1];
   return line?.trim() ?? "";
 }
 

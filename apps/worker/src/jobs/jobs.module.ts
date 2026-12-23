@@ -22,6 +22,7 @@ import { GoogleConnection } from "../google/google-connection";
 import { RunControls } from "../runner/run-controls";
 import { ExecutorRegistry, type StepExecutor } from "../runner/step-executor";
 import { ImapSmtpConnector } from "../mail/imap-smtp-connector";
+import { type MailConnector } from "../mail/mail-connector";
 import { Learning } from "../learning/learning";
 import { Reflector } from "../learning/reflection";
 import { CredentialVault } from "../secrets/credential-vault";
@@ -64,6 +65,8 @@ function calendarEvents(db: PrismaService, google: GoogleConnection): TodaysEven
 export const STEP_EXECUTORS = Symbol("STEP_EXECUTORS");
 /** M73-T6: the model the steps call (the browser tests' stand-in replaces it); the chat and the batches are separate. */
 export const STEP_LLM = Symbol("STEP_LLM");
+/** M73-T6: the mailbox the email steps read and send through (the browser tests' stand-in replaces it). */
+export const MAIL_CONNECTOR = Symbol("MAIL_CONNECTOR");
 const EVENT_SINK = Symbol("EVENT_SINK");
 
 /**
@@ -151,6 +154,7 @@ class JobsLifecycle implements OnApplicationBootstrap, OnModuleDestroy {
       useFactory: (db: PrismaService, queue: JobQueue) => new LaterStarts(db.client, queue),
     },
     { provide: STEP_LLM, inject: [Integrations], useFactory: (integrations: Integrations): LlmClient => llmOf(integrations).client },
+    { provide: MAIL_CONNECTOR, inject: [PrismaService, KeyRing], useFactory: (db: PrismaService, keys: KeyRing): MailConnector => new ImapSmtpConnector(db.client, keys) },
     {
       provide: STEP_EXECUTORS,
       inject: [
@@ -167,6 +171,7 @@ class JobsLifecycle implements OnApplicationBootstrap, OnModuleDestroy {
         KeyRing,
         Integrations,
         STEP_LLM,
+        MAIL_CONNECTOR,
       ],
       useFactory: (
         db: PrismaService,
@@ -182,6 +187,7 @@ class JobsLifecycle implements OnApplicationBootstrap, OnModuleDestroy {
         keys: KeyRing,
         integrations: Integrations,
         llm: LlmClient,
+        mail: MailConnector,
       ): StepExecutor[] => {
         return coreSteps({
           google,
@@ -205,7 +211,7 @@ class JobsLifecycle implements OnApplicationBootstrap, OnModuleDestroy {
           appFiles: new AppFileStore(env.DOCUMENTS_DIR),
           router,
           telegram: () => integrations.telegram(),
-          mail: new ImapSmtpConnector(db.client, keys),
+          mail,
           prisma: db.client,
           learning,
           vault,
