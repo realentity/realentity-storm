@@ -201,7 +201,7 @@ async function main(): Promise<void> {
     model: flag("--model"),
     baseUrl: flag("--base-url"),
   };
-  const jest = spawnSync("npx", ["jest", "-c", "evals/jest-eval.json", "--runInBand"], {
+  const jest = spawnSync("npx", ["jest", "-c", "evals/jest-eval.config.js", "--runInBand"], {
     cwd: resolve(__dirname, ".."),
     stdio: "inherit",
     shell: true,
