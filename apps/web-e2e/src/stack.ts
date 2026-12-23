@@ -93,9 +93,12 @@ export async function startStack(): Promise<Stack> {
     await api.listen(API_PORT, "127.0.0.1");
 
     const { WorkerModule } = await dist<{ WorkerModule: Type }>("worker/dist/worker.module.js");
-    const { STEP_EXECUTORS, STEP_LLM, MAIL_CONNECTOR } = await dist<{ STEP_EXECUTORS: symbol; STEP_LLM: symbol; MAIL_CONNECTOR: symbol }>(
-      "worker/dist/jobs/jobs.module.js",
-    );
+    const { STEP_EXECUTORS, STEP_LLM, MAIL_CONNECTOR, TELEGRAM_FETCH: WORKER_TELEGRAM_FETCH } = await dist<{
+      STEP_EXECUTORS: symbol;
+      STEP_LLM: symbol;
+      MAIL_CONNECTOR: symbol;
+      TELEGRAM_FETCH: symbol;
+    }>("worker/dist/jobs/jobs.module.js");
     const { ExecutorRegistry } = await dist<{ ExecutorRegistry: new (executors: unknown[]) => unknown }>(
       "worker/dist/runner/step-executor.js",
     );
@@ -108,6 +111,8 @@ export async function startStack(): Promise<Stack> {
       .useValue(TEST_STEP_LLM)
       .overrideProvider(MAIL_CONNECTOR)
       .useFactory({ inject: [PrismaService], factory: (db: { client: { emailAccount: unknown } }) => testMailConnector(db.client) })
+      .overrideProvider(WORKER_TELEGRAM_FETCH)
+      .useValue(TEST_TELEGRAM_FETCH)
       .overrideProvider(ExecutorRegistry)
       .useFactory({
         inject: [STEP_EXECUTORS, PrismaService],
