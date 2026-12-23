@@ -37,7 +37,8 @@ test("Clients: an inquiry scored into a lead, a proposal sent to its client, won
 
       // The inquiry a lead, scored and told; the job alert left out.
       const read = await waitForRun(page, await runNow(page, inquiries), "DONE");
-      expect(told(read)).toEqual(["New lead (85): API integration project, from Jane Roe.\nRemote API work with a budget"]);
+      // Scored by llm.score against the work I take (the stand-in reads the score the summary gives).
+      expect(told(read)).toEqual(["New lead (85): API integration project, from Jane Roe.\nAs it says."]);
       await page.goto(`/a/${appId}/lead`);
       const rows = page.getByTestId("entity-row");
       await expect(rows).toHaveCount(1);
@@ -50,7 +51,8 @@ test("Clients: an inquiry scored into a lead, a proposal sent to its client, won
       await rows.first().getByRole("link", { name: "API integration project" }).click();
       await expect(page.getByTestId("entity-fields").first()).toContainText("Acme Ltd");
       const form = page.getByTestId("entity-form");
-      await form.getByLabel("Client", { exact: true }).fill("Acme Ltd");
+      // The Client picked among mine.
+      await form.getByLabel("Client", { exact: true }).selectOption({ label: "Acme Ltd" });
       await form.getByRole("button", { name: "Save" }).click();
       await page.getByRole("button", { name: "Send proposal" }).click();
       await page.getByRole("dialog").getByRole("button", { name: "Send proposal" }).click();

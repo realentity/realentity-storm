@@ -875,7 +875,8 @@ export const CORE_STEPS: StepDefinition[] = [
       "A page's machine-readable data, any schema.org type (a Product and its offers, an Event, a Recipe, a JobPosting): " +
       "one item per page with `data` (its JSON-LD nodes: `type` is the @type's name, an enumeration its name, e.g. " +
       "availability InStock), `meta` (its meta and itemprop values by name: og:title, product:price:amount), `text` " +
-      "(the page's text, for llm.extract when there is no data), `title`, `source` (page or browser; null: not read) " +
+      "(the page's text: a page without the data needed is read by llm.extract from it, only those pages; without " +
+      "that step such a page gives nothing), `title`, `source` (page or browser; null: not read) " +
       "and `problem`. Read without a browser first; a page that refuses that, or holds no JSON-LD (of `types`, when " +
       "given) nor itemprop values, opens in the headless browser. Choosing from the data (a variant, the cheapest " +
       "offer) is data.map's. Only hosts in policy.allowedDomains, never private addresses; a `url` that is a field of " +
@@ -1551,7 +1552,8 @@ export const CORE_STEPS: StepDefinition[] = [
       "recipe's detail fields to it (a job ad's description, a listing's photos), headless and without an LLM, at the " +
       "recipe's pace. Put it after data.dedupe so only new items are opened. Items over maxItems, or whose page " +
       "fails, come back as they were. Fails when none of the pages opened has the detail fields (the pages changed). Read-only. " +
-      "Only for a recipe with detail fields.",
+      "Only for a recipe with detail fields, when the user says it has them (what to read on each item's page): on one " +
+      "without them it fails.",
     sideEffect: false,
     saasSafe: false,
     primary: ["items"],
