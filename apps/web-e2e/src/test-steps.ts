@@ -252,6 +252,15 @@ export const TEST_EXECUTORS = [
     execute: (input: Record<string, unknown>) =>
       Promise.resolve(Object.fromEntries(((input.keep as string[] | undefined) ?? []).map((key) => [key, `made-up-${key}`]))),
   },
+  // M73-T6: the calendar has one meeting tomorrow at 10:00 (the browser stack has no Google).
+  {
+    type: "calendar.find",
+    execute: () => {
+      const day = new Date(Date.now() + 86_400_000).toISOString().slice(0, 10);
+      const event = { id: "made-up-busy", title: "Team meeting", start: `${day}T10:00:00`, end: `${day}T11:00:00`, allDay: false, location: null };
+      return Promise.resolve({ events: [{ ...event, link: null, meetLink: null, attendees: [], organizer: null }], count: 1, none: false });
+    },
+  },
   {
     type: "calendar.create",
     execute: (input: Record<string, unknown>) =>
