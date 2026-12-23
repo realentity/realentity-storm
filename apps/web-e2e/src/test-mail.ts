@@ -23,6 +23,8 @@ interface Letter {
   messageId?: string;
   inReplyTo?: string;
   references?: string[];
+  /** A mail server's report that it couldn't deliver. */
+  bounce?: { recipient: string; status: string; permanent: boolean };
 }
 
 const DAY = 86_400_000;
@@ -134,6 +136,81 @@ const INBOXES: Record<string, () => Letter[]> = {
       hoursAgo: 5,
     },
   ],
+  // Job Search: an employer inviting to an interview, another's automatic answer, a job alert.
+  jobs: () => [
+    {
+      from: "talent@novaapps.example",
+      fromName: "Nova Apps",
+      subject: "Your application: Senior Node.js engineer",
+      text: "Hello,\nthanks for your application; we'd like to invite you to an interview next week.\njob: https://jobs.example.com/p/1\noutcome: interview\nreason: They invite me to an interview next week",
+      hoursAgo: 3,
+    },
+    {
+      from: "noreply@brightlabs.example",
+      fromName: "Bright Labs",
+      subject: "We received your application",
+      text: "Thank you, we received your application.\njob: https://jobs.example.com/p/2\noutcome: none\nreason: An automatic confirmation",
+      hoursAgo: 2,
+    },
+    { from: "alerts@jobs.example.com", subject: "New jobs for you", text: "Ten new jobs match your profile.", hoursAgo: 1 },
+  ],
+  // Newsletter: a link forwarded with #link, a reply asking to stop, an Unsubscribe button's email, a bounce, an offer.
+  news: () => [
+    {
+      from: "me@mail.example",
+      subject: "Fwd: A guide to Postgres indexes #link",
+      text: "Worth a read: https://blog.example/postgres-indexes\nGood examples.",
+      hoursAgo: 30,
+    },
+    {
+      from: "ben@mail.example",
+      fromName: "Ben",
+      subject: "Re: Weekly links",
+      text: "Unsubscribe\n\nThanks for the links so far.",
+      hoursAgo: 20,
+      inReplyTo: "<issue-1@me.example>",
+      references: ["<issue-1@me.example>"],
+    },
+    { from: "dan@mail.example", subject: "unsubscribe", text: "", hoursAgo: 15 },
+    {
+      from: "mailer-daemon@mail.example",
+      subject: "Undelivered Mail Returned to Sender",
+      text: "Delivery to cat@mail.example failed: no such user.",
+      hoursAgo: 10,
+      bounce: { recipient: "cat@mail.example", status: "5.1.1", permanent: true },
+    },
+    { from: "deals@shop.example", subject: "Weekly picks", text: "New arrivals: https://shop.example/new", hoursAgo: 5 },
+  ],
+  // Trips: a flight and a hotel booked, an offer; next read, the hotel cancelled.
+  trips: () => {
+    const hotel = (status: string) =>
+      `reference: HA-778\ntitle: Hotel Avenida\nkind: hotel\nprovider: Hotel Avenida\nstart: ${date(10)}T15:00\nend: ${date(14)}T11:00\nplace: Avenida 12 Lisbon\nprice: 420.00\ncurrency: EUR\nstatus: ${status}\ntrip: Lisbon in spring`;
+    return [
+      {
+        from: "booking@skyair.example",
+        fromName: "Sky Air",
+        subject: "Your booking ABC123",
+        text: `Thank you for your booking.\nreference: ABC123\ntitle: Flight SOF → LIS\nkind: flight\nprovider: Sky Air\nstart: ${date(10)}T07:30\nend: ${date(10)}T10:15\nplace: Sofia → Lisbon\nprice: 180.50\ncurrency: EUR\nstatus: booked\ntrip: Lisbon in spring`,
+        hoursAgo: 30,
+      },
+      {
+        from: "stay@avenida.example",
+        fromName: "Hotel Avenida",
+        subject: "Booking confirmed: Hotel Avenida",
+        text: `Your booking is confirmed.\n${hotel("booked")}`,
+        hoursAgo: 20,
+      },
+      { from: "deals@travel.example", subject: "Weekend deals", text: "Book now: city breaks from 99 EUR.", hoursAgo: 10 },
+      {
+        from: "stay@avenida.example",
+        fromName: "Hotel Avenida",
+        subject: "Booking cancelled: Hotel Avenida",
+        text: `Your booking is cancelled, as you asked.\n${hotel("cancelled")}`,
+        hoursAgo: 1,
+        read: 2,
+      },
+    ];
+  },
   // Meetings: two people asking to meet, and a newsletter.
   meetings: () => [
     {
@@ -344,7 +421,7 @@ export function testMailConnector(db: Db) {
       text: letter.text,
       attachments: (letter.attachments ?? []).map((a) => ({ filename: a.filename, contentType: a.contentType, size: a.content.length })),
       account,
-      bounce: null,
+      bounce: letter.bounce ?? null,
     };
   }
 
