@@ -62,6 +62,8 @@ function calendarEvents(db: PrismaService, google: GoogleConnection): TodaysEven
 
 /** The implementations of the catalog's steps (the browser tests add test steps through ExecutorRegistry). */
 export const STEP_EXECUTORS = Symbol("STEP_EXECUTORS");
+/** M73-T6: the model the steps call (the browser tests' stand-in replaces it); the chat and the batches are separate. */
+export const STEP_LLM = Symbol("STEP_LLM");
 const EVENT_SINK = Symbol("EVENT_SINK");
 
 /**
@@ -148,6 +150,7 @@ class JobsLifecycle implements OnApplicationBootstrap, OnModuleDestroy {
       inject: [PrismaService, JobQueue],
       useFactory: (db: PrismaService, queue: JobQueue) => new LaterStarts(db.client, queue),
     },
+    { provide: STEP_LLM, inject: [Integrations], useFactory: (integrations: Integrations): LlmClient => llmOf(integrations).client },
     {
       provide: STEP_EXECUTORS,
       inject: [
@@ -163,6 +166,7 @@ class JobsLifecycle implements OnApplicationBootstrap, OnModuleDestroy {
         LaterStarts,
         KeyRing,
         Integrations,
+        STEP_LLM,
       ],
       useFactory: (
         db: PrismaService,
@@ -177,6 +181,7 @@ class JobsLifecycle implements OnApplicationBootstrap, OnModuleDestroy {
         later: LaterStarts,
         keys: KeyRing,
         integrations: Integrations,
+        llm: LlmClient,
       ): StepExecutor[] => {
         return coreSteps({
           google,
@@ -194,7 +199,7 @@ class JobsLifecycle implements OnApplicationBootstrap, OnModuleDestroy {
             notify: notifier(integrations),
             appOrigin: env.APP_ORIGIN,
           },
-          llm: llmOf(integrations).client,
+          llm,
           chat: llmOf(integrations).chat,
           downloadMaxMb: async (userId) => (await limits(integrations)(userId)).downloadMaxMb,
           appFiles: new AppFileStore(env.DOCUMENTS_DIR),
