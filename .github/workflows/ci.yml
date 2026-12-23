@@ -131,7 +131,8 @@ jobs:
     # branch (feat/m74-…, CLAUDE.md).
     if: github.event_name == 'pull_request' && (github.base_ref == 'main' || github.base_ref == 'dev' || startsWith(github.base_ref, 'feat/m'))
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    # M73-T7: the 24 example Apps and the chat's replays took it to 30 minutes.
+    timeout-minutes: 45
     env:
       DATABASE_URL: postgresql://ci:ci@localhost:5432/ci
     steps:
