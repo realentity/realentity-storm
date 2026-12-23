@@ -1,7 +1,7 @@
 import { acronymFromTitle, readAppPackage } from "@realentity/storm-shared";
 import { exampleFiles } from "@realentity/storm-shared/example-files";
 import { parse } from "yaml";
-import { replayedParts, replayedPlan } from "./test-replay";
+import { replayedChange, replayedParts, replayedPlan, replayedQuestion } from "./test-replay";
 
 /**
  * M67-T5: the App the chat proposes to run: the starter example (its feeds read by the http.fetch stand-in), named its
@@ -81,7 +81,9 @@ function answer(request: SentRequest) {
     const replanned = last.some((b) => b.type === "tool_result" && String(b.content).startsWith("Kept as the plan"));
     const app = last.some((b) => b.type === "tool_result" && String(b.content).startsWith("Compiled. The user sees the App"));
     let text = "The search now includes it.";
-    if (failed) text = "That didn't compile.";
+    // What the compiler said, first, so a test sees why.
+    const error = last.find((b) => b.type === "tool_result" && b.is_error);
+    if (failed) text = `That didn't compile. ${(typeof error?.content === "string" ? error.content : "").slice(0, 600)}`.trim();
     else if (briefed) text = "That's what I'd build: agreed?";
     else if (replanned && last.length === 1) text = "The plan says weekly now.";
     else if (app) text = "Here it is: save it, then try it.";
@@ -114,8 +116,16 @@ function answer(request: SentRequest) {
     const input = { summary: "Releases without a note", part: about, edits: [{ op: "remove", at: "types.release.fields.note" }] };
     return Promise.resolve({ content: [{ type: "tool_use", id: "toolu_remove_note", name: "edit_part", input }], stopReason: "tool_use", usage });
   }
-  // M73-T7: an example App's description, as its case says it: the plan of the App recorded for it; agreed, that App and
-  // its pipelines as recorded (src/test-replay.ts).
+  // M73-T7: an example App's description, as its case says it: the plan of the App recorded for it (a vague one asked
+  // about first); agreed, that App and its pipelines as recorded. A change a case asks in an App's or a pipeline's chat:
+  // the parts it changed, as recorded (src/test-replay.ts).
+  const change = replayedChange(texts.at(-1) ?? "", texts);
+  if (change) {
+    const content = change.map((input, i) => ({ type: "tool_use", id: `toolu_replay_change_${i}`, name: "create_part", input }));
+    return Promise.resolve({ content, stopReason: "tool_use", usage });
+  }
+  const question = replayedQuestion(texts.at(-1) ?? "");
+  if (question) return Promise.resolve({ content: [{ type: "text", text: question }], stopReason: "end_turn", usage });
   const replayed = replayedPlan(texts.at(-1) ?? "");
   if (replayed) return Promise.resolve({ content: [{ type: "tool_use", id: "toolu_replay_plan", name: "state_plan", input: replayed }], stopReason: "tool_use", usage });
   const parts = /\bagreed: propose it/i.test(texts.at(-1) ?? "") ? replayedParts(texts) : null;
