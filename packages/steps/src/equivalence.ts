@@ -42,6 +42,8 @@ export interface PipelineApps {
   /** M74-T2c2: each side's App's pipelines' titles by their acronyms: what a run.finished names is compared by its title. */
   expectedTitles?: Readonly<Record<string, string>>;
   actualTitles?: Readonly<Record<string, string>>;
+  /** M73-T8: the actual App's types the example has under another name, each to the example's name (renamedTypes). */
+  actualTypeNames?: ReadonlyMap<string, string>;
 }
 
 /**
@@ -61,7 +63,11 @@ export function pipelineDifferences(
   const same = (what: string, a: unknown, b: unknown) => {
     if (JSON.stringify(a) !== JSON.stringify(b)) problems.push(`${what}: expected ${JSON.stringify(a)}, got ${JSON.stringify(b)}`);
   };
-  same("trigger", triggerShape(expected, apps.expected, apps.expectedTitles), triggerShape(actual, apps.actual, apps.actualTitles));
+  same(
+    "trigger",
+    triggerShape(expected, apps.expected, apps.expectedTitles),
+    triggerShape(actual, apps.actual, apps.actualTitles, apps.actualTypeNames),
+  );
   const kinds = (d: CompiledDefinition) => [...new Set(d.steps.map((s) => s.type).filter((t) => !SHAPING.has(t)))].sort();
   const [wanted, used] = [kinds(expected), kinds(actual)];
   const standsIn = standInsFor(expected);
@@ -132,7 +138,13 @@ export function appDifferences(expected: AppWithPipelines, actual: AppWithPipeli
   if (slotsOf(a, "text").length < texts) problems.push(`text settings: expected at least ${texts}, got ${slotsOf(a, "text").length}`);
   same("uses", usesOf(e), usesOf(a));
   same("pipelines", expected.pipelines.length, actual.pipelines.length);
-  const apps = { expected: e, actual: a, expectedTitles: titlesOf(expected.pipelines), actualTitles: titlesOf(actual.pipelines) };
+  const apps = {
+    expected: e,
+    actual: a,
+    expectedTitles: titlesOf(expected.pipelines),
+    actualTitles: titlesOf(actual.pipelines),
+    actualTypeNames: new Map([...renames].map(([from, to]) => [to, from])),
+  };
   for (const [want, got] of pair(expected.pipelines, actual.pipelines, catalog, apps)) {
     if (!got) problems.push(`pipeline "${want.title}": none like it`);
     else problems.push(...pipelineDifferences(want, got, catalog, apps).map((p) => `pipeline "${want.title}": ${p}`));
@@ -242,24 +254,27 @@ function titlesOf(pipelines: CompiledDefinition[]): Record<string, string> {
 
 /**
  * A trigger's kind and what it points at: not a command's help text; a field by its kind; another pipeline by its short
- * title (M74-T2c2: named by its acronym, the title of the App's pipeline that has it).
+ * title (M74-T2c2: named by its acronym, the title of the App's pipeline that has it); a type by the example's name for
+ * it (M73-T8: one renamed).
  */
 function triggerShape(
   definition: CompiledDefinition,
   app: AppDefinition | null | undefined,
   titles: Readonly<Record<string, string>> = {},
+  typeNames: ReadonlyMap<string, string> = new Map(),
 ): unknown {
   const trigger = definition.trigger;
   if (trigger === "manual" || !("on" in trigger)) return trigger;
   const { description: _, ...shown } = trigger as typeof trigger & { description?: string };
+  const renamed = "type" in shown && typeof shown.type === "string" ? typeNames.get(shown.type) : undefined;
   if (shown.on === "run.finished")
     return { ...shown, pipeline: Object.hasOwn(titles, shown.pipeline) ? titles[shown.pipeline] : shown.pipeline };
   if (shown.on === "entity.changed" && shown.field) {
     const type = app?.types[shown.type];
     const kind = type?.stages?.field === shown.field ? "stage" : type?.fields[shown.field]?.type;
-    return { ...shown, field: kind ? `a ${kind} field` : shown.field };
+    return { ...shown, ...(renamed ? { type: renamed } : {}), field: kind ? `a ${kind} field` : shown.field };
   }
-  return shown;
+  return renamed ? { ...shown, type: renamed } : shown;
 }
 
 /**

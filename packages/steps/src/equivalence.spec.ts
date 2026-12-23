@@ -293,6 +293,18 @@ describe("alike, as the builder may write them", () => {
     expect(appDifferences(bills, renamedType(byEmail), catalog)).toEqual([expect.stringMatching(/^types: /)]);
   });
 
+  it("a pipeline started by a renamed type's change is started by the example's", () => {
+    const followUps = exampleApp("follow-ups");
+    // follow_up as followup, in its App and its pipelines (Snooze's trigger names it).
+    const rename = (value: unknown) => JSON.stringify(value).replaceAll('"follow_up"', '"followup"');
+    const renamed = {
+      app: AppDefinitionSchema.parse(JSON.parse(rename(followUps.app))),
+      pipelines: JSON.parse(rename(followUps.pipelines)) as typeof followUps.pipelines,
+    };
+    expect(rename(followUps.pipelines)).toContain('"type":"followup","stage":"snoozed"');
+    expect(appDifferences(followUps, renamed, catalog)).toEqual([]);
+  });
+
   it("per item, a URL a data.map built and one the item carries are alike", () => {
     const pipeline = (url: string) => {
       const text = [
