@@ -159,16 +159,35 @@ export async function withTelegramBot(page: Page, body: () => Promise<void>): Pr
   }
 }
 
+/**
+ * M73-T6: the bot as the worker sees it: it keeps the integrations it read for 10 s (packages/db/src/integrations.ts), so
+ * a step that needs the bot itself (file.keep downloading a file sent with a command) waits that long after it is set up.
+ */
+export async function workerSeesBot(page: Page): Promise<void> {
+  await page.waitForTimeout(10_500);
+}
+
 let update = Date.now() % 1_000_000;
-/** A message from the user's private chat with the bot, as Telegram posts it to the hooks address. */
-export async function sendToBot(page: Page, text: string): Promise<void> {
+/**
+ * A message from the user's private chat with the bot, as Telegram posts it to the hooks address. M73-T6: with a photo
+ * or a document (a file_id of src/test-telegram.ts' TELEGRAM_FILES), the text is its caption.
+ */
+export async function sendToBot(
+  page: Page,
+  text: string,
+  file?: { photo: string } | { document: string; name: string; mime: string },
+): Promise<void> {
   update++;
   const message = {
     message_id: update,
     from: { id: BOT_CHAT },
     chat: { id: BOT_CHAT, type: "private" },
     date: Math.floor(Date.now() / 1000),
-    text,
+    ...(!file
+      ? { text }
+      : "photo" in file
+        ? { caption: text, photo: [{ file_id: file.photo, file_size: 70 }] }
+        : { caption: text, document: { file_id: file.document, file_name: file.name, mime_type: file.mime, file_size: 600 } }),
   };
   const posted = await page.request.post("/api/hooks/telegram", {
     headers: { "x-telegram-bot-api-secret-token": BOT_SECRET },

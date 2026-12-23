@@ -67,6 +67,8 @@ export const STEP_EXECUTORS = Symbol("STEP_EXECUTORS");
 export const STEP_LLM = Symbol("STEP_LLM");
 /** M73-T6: the mailbox the email steps read and send through (the browser tests' stand-in replaces it). */
 export const MAIL_CONNECTOR = Symbol("MAIL_CONNECTOR");
+/** M73-T6: how the steps reach Telegram's Bot API, a file sent with a command too (the browser tests' stand-in replaces it). */
+export const TELEGRAM_FETCH = Symbol("TELEGRAM_FETCH");
 const EVENT_SINK = Symbol("EVENT_SINK");
 
 /**
@@ -155,6 +157,7 @@ class JobsLifecycle implements OnApplicationBootstrap, OnModuleDestroy {
     },
     { provide: STEP_LLM, inject: [Integrations], useFactory: (integrations: Integrations): LlmClient => llmOf(integrations).client },
     { provide: MAIL_CONNECTOR, inject: [PrismaService, KeyRing], useFactory: (db: PrismaService, keys: KeyRing): MailConnector => new ImapSmtpConnector(db.client, keys) },
+    { provide: TELEGRAM_FETCH, useValue: ((input, init) => fetch(input, init)) satisfies typeof fetch },
     {
       provide: STEP_EXECUTORS,
       inject: [
@@ -172,6 +175,7 @@ class JobsLifecycle implements OnApplicationBootstrap, OnModuleDestroy {
         Integrations,
         STEP_LLM,
         MAIL_CONNECTOR,
+        TELEGRAM_FETCH,
       ],
       useFactory: (
         db: PrismaService,
@@ -188,6 +192,7 @@ class JobsLifecycle implements OnApplicationBootstrap, OnModuleDestroy {
         integrations: Integrations,
         llm: LlmClient,
         mail: MailConnector,
+        telegramFetch: typeof fetch,
       ): StepExecutor[] => {
         return coreSteps({
           google,
@@ -211,6 +216,7 @@ class JobsLifecycle implements OnApplicationBootstrap, OnModuleDestroy {
           appFiles: new AppFileStore(env.DOCUMENTS_DIR),
           router,
           telegram: () => integrations.telegram(),
+          fetch: telegramFetch,
           mail,
           prisma: db.client,
           learning,

@@ -6,16 +6,24 @@ import { z } from "zod";
  * - llm.generate: the item's title and its notes (its link and hashtags when the instruction asks for "the link" and
  *   hashtags);
  * - llm.summarize: the titles of what it is given, one a line (a release's, an item's), else its first words;
- * - llm.extract: each field from a `name: value` in the content, or the content's key of that name; "" otherwise;
+ * - llm.extract: each field from a `name: value` in the content (a PDF's text too), or the content's key of that name;
+ *   "" otherwise;
  * - llm.classify: the first of the labels the item names, else "other" (or "skip", "none"), else the first label;
  * - llm.score: "score NN" in the item, else 50;
  * - email.classify: as llm.classify, each email an item; email.draftReply: a short reply naming the email's subject;
  * - anything else: a made-up value of the schema's shape.
  */
 export const TEST_STEP_LLM = {
-  structured(request: { choice: { model: string }; system?: string; prompt: string; schema: z.ZodObject }) {
-    // The instruction and the labels may be in the system prompt (email.classify's, cached).
-    const output = answer(`${request.system ?? ""}\n${request.prompt}`, request.schema);
+  structured(request: {
+    choice: { model: string };
+    system?: string;
+    prompt: string;
+    schema: z.ZodObject;
+    files?: { mime: string; data: Buffer }[];
+  }) {
+    // The instruction and the labels may be in the system prompt (email.classify's, cached); a PDF's text is content too.
+    const files = (request.files ?? []).map((f) => (f.mime === "application/pdf" ? pdfText(f.data) : "")).join("\n");
+    const output = answer(`${request.system ?? ""}\n${request.prompt}`, request.schema, files);
     const usage = {
       models: [request.choice.model],
       calls: 1,
@@ -29,7 +37,7 @@ export const TEST_STEP_LLM = {
   },
 };
 
-function answer(prompt: string, schema: z.ZodObject): unknown {
+function answer(prompt: string, schema: z.ZodObject, files: string): unknown {
   const shape = schema.shape as Record<string, z.ZodType>;
   // A tag's block, the innermost one (the system prompt may name a tag before the prompt's block of it).
   const between = (tag: string) => new RegExp(`<${tag}>\\n?((?:(?!<${tag}>)[\\s\\S])*?)\\n?</${tag}>`).exec(prompt)?.[1] ?? "";
@@ -38,7 +46,7 @@ function answer(prompt: string, schema: z.ZodObject): unknown {
   if ("body" in shape && "language" in shape) return { body: reply(prompt), language: "en" };
   if ("values" in shape) {
     const names = [...between("task").matchAll(/^- (\w+): /gm)].map((m) => m[1]);
-    const content = between("content");
+    const content = [between("content"), files].filter(Boolean).join("\n");
     return { values: names.map((name) => ({ name, value: found(content, name) })) };
   }
   if ("results" in shape) {
@@ -99,6 +107,11 @@ function found(content: string, name: string): string {
   if (typeof value === "string" || typeof value === "number" || typeof value === "boolean") return String(value);
   const line = new RegExp(`(?:^|[\\s,{"]|\\\\n)${name}"?\\s*[:=]\\s*"?([^"\\n\\\\,;}]+)`, "i").exec(content)?.[1];
   return line?.trim() ?? "";
+}
+
+/** The text a PDF shows: its strings drawn with Tj (src/test-pdf.ts' PDFs). */
+function pdfText(data: Buffer): string {
+  return [...data.toString("latin1").matchAll(/\((.*?)\) Tj/g)].map((m) => m[1]).join("\n");
 }
 
 function parsed(text: string): Record<string, unknown> | null {
