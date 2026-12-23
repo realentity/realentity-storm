@@ -62,6 +62,20 @@ const TENDERS = [
   { url: "https://tenders.example/calls/102", title: "Road salt supply", buyer: "Roads agency", deadline: "2027-01-20", budget: "40000", summary: "Salt for the winter. score 12" },
 ];
 const GRANTS = [{ url: "https://grants.example/calls/7", title: "Open data grant", buyer: "Digital fund", deadline: "2027-03-01", budget: "60000", summary: "Tools that open public data. score 71" }];
+/** M73-T6: a job board's postings (Job Search's recipe jobs_search): two employers', an agency's. */
+const JOBS = [
+  { url: "https://jobs.example.com/p/1", title: "Senior Node.js engineer", company: "Nova Apps", location: "Remote", posted: "2 days ago", description: "A product company: TypeScript and Node.js, remote. score 88" },
+  { url: "https://jobs.example.com/p/2", title: "Full-stack developer", company: "Bright Labs", location: "Sofia, hybrid", posted: "3 days ago", description: "React and Node.js, two days in the office. score 64" },
+  { url: "https://jobs.example.com/p/3", title: "Backend developer", company: "Hire Partners", location: "Remote", posted: "today", description: "A recruitment agency hiring for a client it doesn't name." },
+].map((job) => ({ ...job, source: "jobs_search" }));
+
+/** M73-T6: a listing site's flats to rent (Apartments' recipe listings_rent), the first cheaper from its second read. */
+const listings = (read: number) =>
+  [
+    { url: "https://listings.example/rent/1", title: "Two rooms by the park", price: read === 1 ? "1 200 €" : "1 100 €", area: "Center", rooms: "2 rooms", size: "65 m²", floor: "3", agency: "City Homes", description: "A balcony, near the metro: a match." },
+    { url: "https://listings.example/rent/2", title: "Studio on Main Street", price: "800 €", area: "Center", rooms: "1 room", size: "38 m²", floor: "1", agency: "City Homes", description: "Small, the balcony maybe shared." },
+    { url: "https://listings.example/rent/3", title: "Loft by the river", price: "950 €", area: "Riverside", rooms: "2 rooms", size: "70 m²", floor: "5", agency: "Loft Living", description: "No pets allowed." },
+  ].map((flat) => ({ ...flat, source: "listings_rent" }));
 
 /**
  * The worker side: implementations of TEST_STEPS (the shape of the worker's StepExecutor), and stand-ins for catalog
@@ -160,9 +174,15 @@ export const TEST_EXECUTORS = [
   // list is the worker's tests', against a local job board).
   {
     type: "browser.extract",
-    execute: (input: Record<string, unknown>) => {
+    execute: (input: Record<string, unknown>, context: { pipelineId: string }) => {
       const recipe = String((input.recipes as string[])[0]);
       if (recipe === "tenders_search") return Promise.resolve({ items: TENDERS.map((t) => ({ ...t, source: "portal" })), pages: 1 });
+      if (recipe === "jobs_search") return Promise.resolve({ items: JOBS, pages: 1 });
+      if (recipe === "listings_rent") {
+        const n = (queried.get(context.pipelineId) ?? 0) + 1;
+        queried.set(context.pipelineId, n);
+        return Promise.resolve({ items: listings(n), pages: 1 });
+      }
       const query = String((input.params as Record<string, string>).query ?? "");
       if (query === "redesigned") return Promise.reject(new Error(`Recipe ${recipe} v1 doesn't match the page: "article.job" matched nothing`));
       const items = [1, 2].map((n) => ({ url: `https://example.org/jobs/${query}-${n}`, title: `${query} developer ${n}`, source: recipe }));

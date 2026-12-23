@@ -232,8 +232,8 @@ pipelines:
             title: a short title, like "Flight SOF → LIS" or "Hotel Avenida"
             kind: one of flight, train, bus, hotel, car, event, other
             provider: the airline, hotel, company or venue
-            start: when it starts (departure, check-in, pick-up), date and time
-            end: when it ends (arrival, check-out, return), date and time
+            start: when it starts (departure, check-in, pick-up), as an ISO 8601 date and time like 2027-05-02T07:30
+            end: when it ends (arrival, check-out, return), as an ISO 8601 date and time like 2027-05-06T11:00
             place: from → to, or the address
             price: the total price, a number
             currency: the price's currency code, like EUR
