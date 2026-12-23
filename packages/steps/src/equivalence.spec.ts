@@ -273,3 +273,49 @@ describe("the capability matrix (M67-T4)", () => {
     expect(all.filter((c) => !used.has(c)).length).toBeGreaterThan(0);
   });
 });
+
+// M73-T8: what the paid run's answers showed the eval judged as different where they are the same.
+describe("alike, as the builder may write them", () => {
+  it("a type named otherwise is the same one when it is the only one left of its shape; one of another shape is not", () => {
+    const bills = exampleApp("bills");
+    const [typeName] = Object.keys(bills.app.types);
+    type Type = { key: string; fields: Record<string, { type?: string }> };
+    const renamedType = (change: (type: Type) => void) => {
+      // Named otherwise everywhere it is named: its key in types, its pages.
+      const text = JSON.stringify(bills.app).replaceAll(`"${typeName}"`, `"${typeName}_kept"`);
+      const raw = JSON.parse(text) as { types: Record<string, Type> };
+      change(raw.types[`${typeName}_kept`]);
+      return { app: AppDefinitionSchema.parse(raw), pipelines: bills.pipelines };
+    };
+    expect(appDifferences(bills, renamedType(() => undefined), catalog)).toEqual([]);
+    // Keyed by an email instead: another shape, so not the example's type.
+    const byEmail = (type: Type) => (type.key = Object.keys(type.fields).find((f) => type.fields[f].type === "email")!);
+    expect(appDifferences(bills, renamedType(byEmail), catalog)).toEqual([expect.stringMatching(/^types: /)]);
+  });
+
+  it("per item, a URL a data.map built and one the item carries are alike", () => {
+    const pipeline = (url: string) => {
+      const text = [
+        "title: Sync",
+        "policy:",
+        "  allowedDomains: [api.example.com]",
+        "steps:",
+        "  - id: plan",
+        "    type: data.map",
+        "    with:",
+        '      from: { names: ["a", "b"] }',
+        '      expression: \'{ "base": "v1", "items": [names.{ "name": $, "url": "https://api.example.com/v1/" & $ }] }\'',
+        "  - id: send",
+        "    type: http.request",
+        '    forEach: "{{plan.value.items}}"',
+        "    with:",
+        "      method: PUT",
+        `      url: "${url}"`,
+      ].join("\n");
+      const result = compiler.compileText(text, {});
+      if (!result.ok) throw new Error(result.errors.map((e) => e.message).join("; "));
+      return result.definition;
+    };
+    expect(pipelineDifferences(pipeline("https://api.example.com/{{plan.value.base}}/{{item.name}}"), pipeline("{{item.url}}"), catalog)).toEqual([]);
+  });
+});

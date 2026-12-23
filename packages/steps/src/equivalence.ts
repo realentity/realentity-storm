@@ -96,9 +96,19 @@ export function appDifferences(expected: AppWithPipelines, actual: AppWithPipeli
     if (JSON.stringify(a) !== JSON.stringify(b)) problems.push(`${what}: expected ${JSON.stringify(a)}, got ${JSON.stringify(b)}`);
   };
   const [e, a] = [expected.app, actual.app];
-  same("types", Object.keys(e.types).sort(), Object.keys(a.types).sort());
-  for (const name of Object.keys(e.types).filter((t) => Object.hasOwn(a.types, t))) {
-    const [want, got] = [typeShape(e, name), typeShape(a, name)];
+  // M73-T8: a type named otherwise (bluesky_account for bluesky) is the same type when it is the one left of the very
+  // same shape: its fields, stages and moves alike.
+  const renames = renamedTypes(e, a);
+  const named = (t: string) => renames.get(t) ?? t;
+  same(
+    "types",
+    Object.keys(e.types).sort(),
+    Object.keys(a.types)
+      .map((t) => [...renames].find(([, to]) => to === t)?.[0] ?? t)
+      .sort(),
+  );
+  for (const name of Object.keys(e.types).filter((t) => Object.hasOwn(a.types, named(t)))) {
+    const [want, got] = [typeShape(e, name), typeShape(a, named(name))];
     same(name, { ...want, fieldsOfMine: null, pipelineMoves: null }, { ...got, fieldsOfMine: null, pipelineMoves: null });
     const short = (what: string, of: string[], from: string[]) => {
       const missing = without(of, from);
@@ -128,6 +138,19 @@ export function appDifferences(expected: AppWithPipelines, actual: AppWithPipeli
     else problems.push(...pipelineDifferences(want, got, catalog, apps).map((p) => `pipeline "${want.title}": ${p}`));
   }
   return problems;
+}
+
+/** M73-T8: the example's types the App has under another name: each missing one to the one extra type of its shape. */
+function renamedTypes(e: AppDefinition, a: AppDefinition): Map<string, string> {
+  const missing = Object.keys(e.types).filter((t) => !Object.hasOwn(a.types, t));
+  const extra = Object.keys(a.types).filter((t) => !Object.hasOwn(e.types, t));
+  const renames = new Map<string, string>();
+  for (const name of missing) {
+    const shape = JSON.stringify(typeShape(e, name));
+    const alike = extra.filter((t) => !Array.from(renames.values()).includes(t) && JSON.stringify(typeShape(a, t)) === shape);
+    if (alike.length === 1) renames.set(name, alike[0]);
+  }
+  return renames;
 }
 
 /** The items of `of` that `from` lacks, counting each (two longtexts need two). */
@@ -263,7 +286,10 @@ function shape(definition: CompiledDefinition, catalog: StepCatalog) {
       const fields = [...new Set([...Object.keys(catalog.get(s.type)?.targets ?? {}), ...WHERE_FIELDS])]
         .filter((f) => s.with[f] !== undefined)
         .sort();
-      const where = fields.map((f) => `${f} from ${[...new Set(refs(s.with[f]).map(root))].sort().join("+") || "text"}`);
+      // M73-T8: per item, a value a data.map built and one the item carries are alike: what the step goes over is often
+      // that data.map's output, and either can hold anything (the URL built in a map, or taken from the item it made).
+      const rootOf = (ref: string) => (s.forEach && root(ref) === "data.map" ? "item" : root(ref));
+      const where = fields.map((f) => `${f} from ${[...new Set(refs(s.with[f]).map(rootOf))].sort().join("+") || "text"}`);
       return `${s.type} ${s.forEach ? "per item" : "once"}${where.length > 0 ? `, ${where.join(", ")}` : ""}`;
     })
     .sort();
