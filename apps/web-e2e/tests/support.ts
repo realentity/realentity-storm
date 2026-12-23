@@ -136,7 +136,12 @@ export async function runOf(page: Page, runId: string): Promise<RunDetailView> {
 
 /** Waits until the run has the status (DONE, WAITING_FOR_USER, FAILED, ...). */
 export async function waitForRun(page: Page, runId: string, status: string): Promise<RunDetailView> {
-  await expect.poll(async () => (await runOf(page, runId)).status, { timeout: 30_000 }).toBe(status);
+  // Another status says why: its summary (the step that failed, and its error).
+  const seen = async () => {
+    const run = await runOf(page, runId);
+    return run.status === status ? status : `${run.status}: ${run.summary ?? ""}`;
+  };
+  await expect.poll(seen, { timeout: 30_000 }).toBe(status);
   return runOf(page, runId);
 }
 

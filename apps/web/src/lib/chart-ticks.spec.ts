@@ -9,6 +9,14 @@ describe("niceTicks", () => {
     expect(axis.ticks.map((t) => tickLabel(t, axis.decimals))).toEqual(["0", "1", "2", "3"]);
   });
 
+  // M73-T6: a count the same every week was 0.95, 1.00, 1.05.
+  it("whole values, however flat: whole ticks around them", () => {
+    const axis = niceTicks(0.95, 1.05, true);
+    expect(axis.ticks).toEqual([0, 1, 2]);
+    expect(axis.ticks.map((t) => tickLabel(t, axis.decimals))).toEqual(["0", "1", "2"]);
+    expect(niceTicks(0.95, 1.05).decimals).toBe(2);
+  });
+
   it("a price around 12: steps of 0.2, one decimal", () => {
     const axis = niceTicks(12.25, 12.75);
     expect(axis.ticks).toEqual([12.2, 12.4, 12.6, 12.8]);

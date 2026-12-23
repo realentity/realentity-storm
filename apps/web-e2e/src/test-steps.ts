@@ -50,17 +50,24 @@ export const TEST_STEPS: StepDefinition[] = [
   },
 ];
 
-/**
- * The worker side: implementations of TEST_STEPS (the shape of the worker's StepExecutor), and stand-ins for catalog
- * steps that would reach a real site: browser.fillAndSubmit and browser.submit answer with what they were asked to send,
- * http.fetch with two made-up releases.
- */
 /** A made-up curve25519 public key (any 32 bytes are one) and its id, as GitHub's secrets/public-key answers. */
 export const GITHUB_PUBLIC_KEY = { key_id: "e2e-key-1", key: Buffer.alloc(32, 7).toString("base64") };
 
 /** db.query's calls so far, by pipeline. */
 const queried = new Map<string, number>();
 
+/** M73-T6: the calls of Tenders' portal (its recipe tenders_search) and of its grants feed. */
+const TENDERS = [
+  { url: "https://tenders.example/calls/101", title: "City website rebuild", buyer: "City of Plovdiv", deadline: "2027-02-15", budget: "120000", summary: "A public website in three languages. score 86" },
+  { url: "https://tenders.example/calls/102", title: "Road salt supply", buyer: "Roads agency", deadline: "2027-01-20", budget: "40000", summary: "Salt for the winter. score 12" },
+];
+const GRANTS = [{ url: "https://grants.example/calls/7", title: "Open data grant", buyer: "Digital fund", deadline: "2027-03-01", budget: "60000", summary: "Tools that open public data. score 71" }];
+
+/**
+ * The worker side: implementations of TEST_STEPS (the shape of the worker's StepExecutor), and stand-ins for catalog
+ * steps that would reach a real site: browser.fillAndSubmit and browser.submit answer with what they were asked to send,
+ * http.fetch with two made-up releases.
+ */
 export const TEST_EXECUTORS = [
   // M40-E1: the starter example reads public release feeds; here, two releases of the first feed, whatever it asks.
   {
@@ -76,7 +83,13 @@ export const TEST_EXECUTORS = [
         await report(null, "connection");
         throw new ReadFailure("connection", `${source}: getaddrinfo ENOTFOUND`);
       }
+      // M73-T6: a feed address mistyped isn't there.
+      if (url.pathname.includes("typo")) {
+        await report(404, "answer");
+        throw new ReadFailure("answer", `${source}: 404 Not Found`);
+      }
       await report(200, null);
+      if (url.hostname === "grants.example") return { items: GRANTS.map((g) => ({ ...g, source: "feed" })), json: null, text: "", documents: [] };
       // M73-T6: GitHub (Lockbox's Sync): a made-up public key to seal secrets to, and one variable there already.
       if (url.hostname === "api.github.com") {
         if (url.pathname.endsWith("/secrets/public-key")) return { items: [], json: GITHUB_PUBLIC_KEY, text: "", documents: [] };
@@ -87,7 +100,8 @@ export const TEST_EXECUTORS = [
         id: `${source}#v${n}.0.0`,
         title: `v${n}.0.0`,
         url: `${source.replace(/\.atom$/, "")}/tag/v${n}.0.0`,
-        published: `2026-11-0${n}T09:00:00Z`,
+        // M73-T6: published in the last hours, as a feed read now has them (Announcements reads the last 3 days').
+        published: new Date(Date.now() - n * 3_600_000).toISOString(),
         summary: `Release ${n}`,
         source,
       }));
@@ -111,6 +125,23 @@ export const TEST_EXECUTORS = [
       return Promise.reject(new Error(`db.query: no answer for this query in the browser tests: ${sql.slice(0, 60)}`));
     },
   },
+  // M73-T6: a shop's product page (Prices), by its address: "structured" has its product data (JSON-LD), "text-only"
+  // only its text, a page with "gone" in it can't be read.
+  {
+    type: "page.data",
+    execute: (input: Record<string, unknown>) => {
+      const url = String(input.url);
+      const page = { url, title: "A shop", data: [] as Record<string, unknown>[], meta: {}, text: "", source: "page" as "page" | null, problem: null as string | null };
+      if (url.includes("structured")) {
+        page.data = [{ type: ["Product"], name: "Winter jacket", offers: { price: 89.9, priceCurrency: "EUR", availability: "https://schema.org/InStock" } }];
+      } else if (url.includes("text-only")) {
+        page.text = "title: Winter jacket\nprice: 74.50\ncurrency: EUR\nin_stock: yes";
+      } else if (url.includes("gone")) {
+        Object.assign(page, { source: null, problem: "the page answered 404" });
+      }
+      return Promise.resolve({ items: [page], problems: page.problem ? [`${url}: ${page.problem}`] : [] });
+    },
+  },
   // M47-E1: the browser stack has no Telegram; a message is taken as sent.
   {
     type: "notify.telegram",
@@ -131,6 +162,7 @@ export const TEST_EXECUTORS = [
     type: "browser.extract",
     execute: (input: Record<string, unknown>) => {
       const recipe = String((input.recipes as string[])[0]);
+      if (recipe === "tenders_search") return Promise.resolve({ items: TENDERS.map((t) => ({ ...t, source: "portal" })), pages: 1 });
       const query = String((input.params as Record<string, string>).query ?? "");
       if (query === "redesigned") return Promise.reject(new Error(`Recipe ${recipe} v1 doesn't match the page: "article.job" matched nothing`));
       const items = [1, 2].map((n) => ({ url: `https://example.org/jobs/${query}-${n}`, title: `${query} developer ${n}`, source: recipe }));
@@ -143,6 +175,25 @@ export const TEST_EXECUTORS = [
     execute: (input: Record<string, unknown>) => {
       const items = (input.items as Record<string, string>[]).map((item) => ({ ...item, description: `About ${item.title}` }));
       return Promise.resolve({ items, opened: items.length, found: items.length });
+    },
+  },
+  // M73-T6: a call's application form (Tenders), filled from the profile and the call.
+  {
+    type: "browser.mapForm",
+    execute: (input: Record<string, unknown>) => {
+      const about = input.about as { call?: unknown; us?: string };
+      const call = (Array.isArray(about.call) ? about.call[0] : about.call) as { title?: string } | undefined;
+      const company = /^We are ([^:]+):/.exec(about.us ?? "")?.[1] ?? "";
+      return Promise.resolve({
+        formUrl: `${String(input.url)}/apply`,
+        fields: [
+          { key: "#company", label: "Company", type: "text", required: true, value: company, source: "profile" },
+          { key: "#why", label: "Why you", type: "textarea", required: true, value: `We fit "${call?.title ?? "this call"}": ${about.us?.split("\n")[0] ?? ""}`, source: "written" },
+        ],
+        files: [],
+        submit: "Submit application",
+        notes: "",
+      });
     },
   },
   {
@@ -183,8 +234,23 @@ export const TEST_EXECUTORS = [
   // M73-T5: the gated steps that would reach a real API, calendar or site: they answer with what they were asked to do.
   {
     type: "http.request",
+    execute: (input: Record<string, unknown>) => {
+      const url = String(input.url);
+      const echo = { method: input.method, url, received: input.body ?? null };
+      // M73-T6: a post's address, as Mastodon and Bluesky answer a new one.
+      const posted = url.endsWith("/api/v1/statuses")
+        ? { id: "1", url: `${new URL(url).origin}/@me/1` }
+        : url.endsWith("/com.atproto.repo.createRecord")
+          ? { uri: "at://did:plc:e2e/app.bsky.feed.post/3kmadeup" }
+          : {};
+      return Promise.resolve({ status: 201, json: { ...echo, ...posted }, text: "" });
+    },
+  },
+  // M73-T6: a login that answers with a token (Bluesky's createSession), only what `keep` names.
+  {
+    type: "http.session",
     execute: (input: Record<string, unknown>) =>
-      Promise.resolve({ status: 201, json: { method: input.method, url: input.url, received: input.body ?? null }, text: "" }),
+      Promise.resolve(Object.fromEntries(((input.keep as string[] | undefined) ?? []).map((key) => [key, `made-up-${key}`]))),
   },
   {
     type: "calendar.create",

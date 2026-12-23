@@ -12,6 +12,7 @@ import { dirname, join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { authenticator } from "otplib";
 import { TEST_BUILDER_LLM } from "./test-builder";
+import { TEST_STEP_LLM } from "./test-llm";
 import { TEST_TELEGRAM_FETCH } from "./test-telegram";
 import { TEST_EXECUTORS, TEST_STEPS } from "./test-steps";
 
@@ -91,7 +92,7 @@ export async function startStack(): Promise<Stack> {
     await api.listen(API_PORT, "127.0.0.1");
 
     const { WorkerModule } = await dist<{ WorkerModule: Type }>("worker/dist/worker.module.js");
-    const { STEP_EXECUTORS } = await dist<{ STEP_EXECUTORS: symbol }>("worker/dist/jobs/jobs.module.js");
+    const { STEP_EXECUTORS, STEP_LLM } = await dist<{ STEP_EXECUTORS: symbol; STEP_LLM: symbol }>("worker/dist/jobs/jobs.module.js");
     const { ExecutorRegistry } = await dist<{ ExecutorRegistry: new (executors: unknown[]) => unknown }>(
       "worker/dist/runner/step-executor.js",
     );
@@ -100,6 +101,8 @@ export async function startStack(): Promise<Stack> {
     const worker = await Test.createTestingModule({ imports: [WorkerModule] })
       .overrideProvider(StepCatalog)
       .useValue(catalog)
+      .overrideProvider(STEP_LLM)
+      .useValue(TEST_STEP_LLM)
       .overrideProvider(ExecutorRegistry)
       .useFactory({
         inject: [STEP_EXECUTORS, PrismaService],

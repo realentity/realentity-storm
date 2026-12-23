@@ -8,13 +8,15 @@ export interface Ticks {
 
 /**
  * M73-T5: an axis's ticks on round numbers (1, 2 or 5 × 10ⁿ apart), three to five of them, covering low to high: a count
- * of at most 2 reads 0, 1, 2, 3 rather than 0.00, 1.10, 2.20. A whole step needs no decimals.
+ * of at most 2 reads 0, 1, 2, 3 rather than 0.00, 1.10, 2.20. A whole step needs no decimals. With `whole` (the values
+ * are whole numbers, as counts are) the step is at least 1: a count of 1 every week reads 0, 1, 2, not 0.95, 1.00, 1.05.
  */
-export function niceTicks(low: number, high: number): Ticks {
+export function niceTicks(low: number, high: number, whole = false): Ticks {
   const span = high > low ? high - low : Math.abs(high) || 1;
   const raw = span / 3;
   const magnitude = 10 ** Math.floor(Math.log10(raw));
-  const step = [1, 2, 5, 10].map((m) => m * magnitude).find((s) => s >= raw)!;
+  const nice = [1, 2, 5, 10].map((m) => m * magnitude).find((s) => s >= raw)!;
+  const step = whole ? Math.max(1, nice) : nice;
   const from = Math.floor(low / step) * step;
   const to = Math.max(Math.ceil(high / step) * step, from + step);
   const decimals = Math.max(0, -Math.floor(Math.log10(step) + 1e-9));
