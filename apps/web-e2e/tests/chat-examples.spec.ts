@@ -3,13 +3,20 @@ import { replayable } from "../src/test-replay";
 
 // M73-T7: each example App built with the chat from its description, as its case in apps/api/evals says it, the
 // builder's answers the ones recorded from a paid run (src/test-replay.ts): said back as a plan, agreed, proposed whole
-// (the App and every pipeline), saved, and opened with its pipelines and pages. The cases with no recording yet
+// (the App and every pipeline), saved, and opened with its pipelines and pages; a vague one asked about first. The cases with no recording yet
 // (builder-recordings.spec.ts' NOT_YET) come with M73-T8's paid run.
-for (const { name, description, recorded } of replayable()) {
+for (const { name, description, answers, recorded } of replayable()) {
   test(`built with the chat from its description: ${name}`, async ({ page }) => {
     await page.goto("/builder");
     await page.getByTestId("builder-input").fill(description);
     await page.getByTestId("builder-send").click();
+    // A vague one is asked about first; answered, as the case's simulated user answers, it is planned.
+    if (answers) {
+      await expect(page.getByTestId("builder-answer").last()).toContainText("?");
+      await expect(page.getByTestId("builder-plan")).toHaveCount(0);
+      await page.getByTestId("builder-input").fill(`${answers}\n\nUse sensible defaults for anything still open.`);
+      await page.getByTestId("builder-send").click();
+    }
     const plan = page.getByTestId("builder-plan");
     await expect(plan.getByTestId("plan-app")).toBeVisible();
     await expect(page.getByTestId("builder-answer").last()).toContainText("agreed?");
