@@ -132,7 +132,9 @@ function scaleOf(series: Series[]) {
   const to = Math.max(...times, from + 86_400_000);
   const pad = (Math.max(...values) - Math.min(...values)) * 0.1 || Math.max(...values) * 0.05 || 1;
   // M73-T5: the axis on round numbers around the values (it was the padded ends and their middle: 0.00, 1.10, 2.20).
-  const { low, high, ticks, decimals } = niceTicks(Math.max(0, Math.min(...values) - pad), Math.max(...values) + pad);
+  // M73-T6: whole values (a count) keep whole ticks, however flat they are.
+  const whole = values.every(Number.isInteger);
+  const { low, high, ticks, decimals } = niceTicks(Math.max(0, Math.min(...values) - pad), Math.max(...values) + pad, whole);
   const x = (t: number) => PAD.left + ((t - from) / (to - from)) * (WIDTH - PAD.left - PAD.right);
   const y = (v: number) => PAD.top + (1 - (v - low) / (high - low)) * (HEIGHT - PAD.top - PAD.bottom);
   return { x, y, from, to, ticks, decimals };

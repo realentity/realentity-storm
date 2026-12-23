@@ -58,5 +58,5 @@ test("Prices: one product at three shops, read from product data and from text, 
   await expect(rows.filter({ hasText: "old.example" })).toContainText("the page answered 404");
   // An offer's page: its price over time.
   await rows.nth(0).getByRole("link", { name: "store.example", exact: true }).click();
-  await expect(page.getByRole("heading", { name: "Price" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Price", exact: true })).toBeVisible();
 });

@@ -59,7 +59,7 @@ pages:
 // number, and the period picked from its own.
 test("a report of stages reached, a trend by week and a table by score bands, over 30 days or 90", async ({ page }) => {
   const name = unique("Job hunt");
-  const tag = name.split(" ")[1];
+  const tag = name.split(" ").at(-1)!;
   const created = await page.request.post("/api/apps", {
     data: {
       source: `title: ${name}
