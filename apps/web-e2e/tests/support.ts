@@ -2,6 +2,9 @@ import { acronymFromTitle, type PipelineDetailView, type RunDetailView } from "@
 import { expect, type Page } from "@playwright/test";
 import { authenticator } from "otplib";
 import { STACK_ENV } from "../src/stack";
+import { pdfWithText } from "../src/test-pdf";
+
+export { pdfWithText };
 
 /** A name no other test (or earlier run against a reused database) has. */
 export const unique = (prefix: string): string => `${prefix} ${Date.now().toString(36)}`;
@@ -74,28 +77,6 @@ export async function openAppPage(page: Page, label: string): Promise<void> {
   const tab = page.getByTestId("app-tab").filter({ hasText: new RegExp(`^${escape(label)}$`) });
   await tab.click();
   await expect(tab).toHaveAttribute("aria-current", "page");
-}
-
-/** A one-page PDF whose text layer says `text` (offsets computed, so a real parser reads it), as the worker's tests have. */
-export function pdfWithText(text: string): Buffer {
-  const stream = `BT /F1 18 Tf 72 720 Td (${text}) Tj ET`;
-  const objects = [
-    "<< /Type /Catalog /Pages 2 0 R >>",
-    "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
-    "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >>",
-    `<< /Length ${stream.length} >>\nstream\n${stream}\nendstream`,
-    "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
-  ];
-  let body = "%PDF-1.4\n";
-  const offsets: number[] = [];
-  objects.forEach((object, i) => {
-    offsets.push(body.length);
-    body += `${i + 1} 0 obj\n${object}\nendobj\n`;
-  });
-  const xref = body.length;
-  body += `xref\n0 ${objects.length + 1}\n0000000000 65535 f \n${offsets.map((o) => `${String(o).padStart(10, "0")} 00000 n \n`).join("")}`;
-  body += `trailer\n<< /Size ${objects.length + 1} /Root 1 0 R >>\nstartxref\n${xref}\n%%EOF\n`;
-  return Buffer.from(body, "latin1");
 }
 
 let lastCode = "";
@@ -205,4 +186,45 @@ export async function addCredentialForNeed(page: Page, slot: string, secret: str
   await page.getByTestId("credential-secret").fill(secret);
   await form.getByRole("button", { name: "Store" }).click();
   await expect(needs.getByTestId(`need-credential-${slot}`)).toHaveValue(/.+/);
+}
+
+/** M73-T6: a pipeline turned on from its page, as a user does. */
+export async function enablePipeline(page: Page, pipelineId: string): Promise<void> {
+  await page.goto(`/pipelines/${pipelineId}`);
+  await page.getByTestId("enable-pipeline").click();
+  await expect(page.getByTestId("enable-pipeline")).toBeChecked();
+}
+
+/** M73-T6: a pipeline started from its page by Run now, as a user does; its run's id. */
+export async function runNow(page: Page, pipelineId: string): Promise<string> {
+  await page.goto(`/pipelines/${pipelineId}`);
+  await page.getByTestId("run-now").click();
+  await page.waitForURL(/\/runs\/[0-9a-f-]{36}$/);
+  return page.url().split("/").pop()!;
+}
+
+/**
+ * M73-T6: an email account added in Settings and made the default, whose inbox is the App's scripted one
+ * (src/test-mail.ts: `inbox` is the start of its address); removed afterwards.
+ */
+export async function withMailbox(page: Page, inbox: string, body: (address: string) => Promise<void>): Promise<void> {
+  const address = `${inbox}-${Date.now().toString(36)}@example.test`;
+  await page.goto("/settings/email");
+  const card = page.getByTestId("email-accounts");
+  await card.getByTestId("email-account-add").click();
+  await page.getByLabel("Address").fill(address);
+  await page.getByLabel("App password").fill(`made-up-${Date.now()}`);
+  await page.getByTestId("email-account-save").click();
+  const row = card.getByTestId(`email-account-${address}`);
+  await expect(row).toBeVisible();
+  const make = card.getByRole("button", { name: `Make ${address} the default` });
+  if (await make.isVisible()) await make.click();
+  await expect(row).toContainText("default");
+  try {
+    await body(address);
+  } finally {
+    const accounts = (await (await page.request.get("/api/email-accounts")).json()) as { emailAccountId: string; address: string }[];
+    const mine = accounts.find((a) => a.address === address);
+    if (mine) await page.request.delete(`/api/email-accounts/${mine.emailAccountId}`);
+  }
 }
