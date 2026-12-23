@@ -12,7 +12,7 @@ import { stormPlugin } from "./one-way-in.mjs";
  */
 export function nodeConfig(tsconfigRootDir) {
   return tseslint.config(
-    { ignores: ["dist/**", "coverage/**", "node_modules/**", "src/generated/**", "eslint.config.mjs", "jest.config.*", "test/jest-e2e.config.*"] },
+    { ignores: ["dist/**", "coverage/**", "node_modules/**", "src/generated/**", "eslint.config.mjs", "jest.config.*", "test/jest-e2e.config.*", "evals/jest-eval.config.*"] },
     eslint.configs.recommended,
     ...tseslint.configs.recommendedTypeChecked,
     prettier,
