@@ -1,6 +1,7 @@
 import { acronymFromTitle, readAppPackage } from "@realentity/storm-shared";
 import { exampleFiles } from "@realentity/storm-shared/example-files";
 import { parse } from "yaml";
+import { replayedParts, replayedPlan } from "./test-replay";
 
 /**
  * M67-T5: the App the chat proposes to run: the starter example (its feeds read by the http.fetch stand-in), named its
@@ -112,6 +113,15 @@ function answer(request: SentRequest) {
   if (about && /remove the note field/i.test(texts.at(-1) ?? "")) {
     const input = { summary: "Releases without a note", part: about, edits: [{ op: "remove", at: "types.release.fields.note" }] };
     return Promise.resolve({ content: [{ type: "tool_use", id: "toolu_remove_note", name: "edit_part", input }], stopReason: "tool_use", usage });
+  }
+  // M73-T7: an example App's description, as its case says it: the plan of the App recorded for it; agreed, that App and
+  // its pipelines as recorded (src/test-replay.ts).
+  const replayed = replayedPlan(texts.at(-1) ?? "");
+  if (replayed) return Promise.resolve({ content: [{ type: "tool_use", id: "toolu_replay_plan", name: "state_plan", input: replayed }], stopReason: "tool_use", usage });
+  const parts = /\bagreed: propose it/i.test(texts.at(-1) ?? "") ? replayedParts(texts) : null;
+  if (parts) {
+    const content = parts.map((input, i) => ({ type: "tool_use", id: `toolu_replay_${i}`, name: "create_part", input }));
+    return Promise.resolve({ content, stopReason: "tool_use", usage });
   }
   // M67-T5: a new idea to run: a brief of the starter's kind; agreed, the starter proposed as an App of its own,
   // named as the idea said ("a new idea to run as <name>: …", M72-T2), else CHAT_APP.
