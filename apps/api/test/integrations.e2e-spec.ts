@@ -86,7 +86,7 @@ describe("model servers", () => {
 
   it("keeps Claude's key sealed and write-only, and asks for the code to set it", async () => {
     await agent.post("/api/integrations").send({ kind: "CLAUDE", secret: KEY }).expect(400);
-    await agent.post("/api/integrations").send({ kind: "CLAUDE", secret: KEY, code: "000000" }).expect(401);
+    await agent.post("/api/integrations").send({ kind: "CLAUDE", secret: KEY, code: "000000" }).expect(403);
     const created = (await agent.post("/api/integrations").send({ kind: "CLAUDE", secret: KEY, code: code() }).expect(201)).body as IntegrationView;
     expect(created).toMatchObject({ kind: "CLAUDE", name: "Claude", enabled: true, baseUrl: null, secretHint: "…6789" });
     expect(JSON.stringify(created)).not.toContain(KEY);
@@ -100,7 +100,7 @@ describe("model servers", () => {
 
     // One Claude; a new key needs the code, a name doesn't.
     await agent.post("/api/integrations").send({ kind: "CLAUDE", secret: KEY, code: code() }).expect(409);
-    await agent.patch(`/api/integrations/${created.integrationId}`).send({ secret: "sk-ant-another-made-up-key" }).expect(401);
+    await agent.patch(`/api/integrations/${created.integrationId}`).send({ secret: "sk-ant-another-made-up-key" }).expect(403);
     await agent.patch(`/api/integrations/${created.integrationId}`).send({ name: "Anthropic" }).expect(200);
 
     const view = await settings();
@@ -155,7 +155,7 @@ describe("model servers", () => {
     expect((await settings()).models["email.draftReply"].model).toBe(id("gemma3:12b"));
 
     // A new address needs the code.
-    await agent.patch(`/api/integrations/${server.integrationId}`).send({ baseUrl: "http://127.0.0.1:9/v1" }).expect(401);
+    await agent.patch(`/api/integrations/${server.integrationId}`).send({ baseUrl: "http://127.0.0.1:9/v1" }).expect(403);
 
     await agent.delete(`/api/integrations/${server.integrationId}`).expect(204);
     view = await settings();

@@ -35,8 +35,8 @@ const TEST_STEPS: StepDefinition[] = [
     description: "sends a message",
     sideEffect: true,
     saasSafe: true,
-    targets: { to: "recipient" },
-    input: z.object({ to: z.string(), body: z.string() }),
+    targets: { to: "recipient", cc: "recipient" },
+    input: z.object({ to: z.string(), body: z.string(), cc: z.string().optional() }),
     output: z.object({ messageId: z.string() }),
   },
 ];
@@ -86,6 +86,7 @@ describe("runs, proposals and controls", () => {
     await db.client.app.deleteMany({ where: { kind: "USER" } });
     await db.client.userSetting.deleteMany();
     await db.client.modelSetting.deleteMany();
+    await db.client.user.deleteMany({ where: { email: { startsWith: "other-" } } });
     await db.client.$executeRaw`DELETE FROM pgboss.job`;
   });
 
@@ -196,6 +197,68 @@ describe("runs, proposals and controls", () => {
       expect((await db.client.proposal.findUniqueOrThrow({ where: { proposalId } })).approvedNewTargets).toEqual(["boss@other.test"]);
     });
 
+    it("approve with an edit that adds or takes out a field: the decision names it", async () => {
+      const added = await waitingAt("act");
+      await agent
+        .post(`/api/proposals/${added.proposalId}/approve`)
+        .send({ payload: { to: "ana@acme.test", body: "Thanks for Senior .NET", cc: "team@acme.test" } })
+        .expect(200);
+      expect(await db.client.decision.findUniqueOrThrow({ where: { proposalId: added.proposalId } })).toMatchObject({ kind: "EDITED", diff: { changed: ["cc"] } });
+
+      const taken = await waitingAt("act");
+      await db.client.proposal.update({
+        where: { proposalId: taken.proposalId },
+        data: { originalPayload: { to: "ana@acme.test", body: "Thanks for Senior .NET", cc: "team@acme.test" } },
+      });
+      await agent
+        .post(`/api/proposals/${taken.proposalId}/approve`)
+        .send({ payload: { to: "ana@acme.test", body: "Thanks for Senior .NET" } })
+        .expect(200);
+      expect(await db.client.decision.findUniqueOrThrow({ where: { proposalId: taken.proposalId } })).toMatchObject({ kind: "EDITED", diff: { changed: ["cc"] } });
+    });
+
+    // M59-T5: only what the approved payload still sends to needs a tick.
+    it("a new target from an App's data in a field the edit takes out needs no tick", async () => {
+      const { proposalId } = await waitingAt("act");
+      await db.client.proposal.update({
+        where: { proposalId },
+        data: {
+          originalPayload: { to: "ana@acme.test", body: "Thanks for Senior .NET", cc: "cy@acme.test" },
+          targets: [{ field: "cc", kind: "recipient", value: "cy@acme.test", basis: null, isNew: true, from: "candidate" }],
+        },
+      });
+      const refused = await agent.post(`/api/proposals/${proposalId}/approve`).send({}).expect(400);
+      expect((refused.body as { message: string }).message).toBe(
+        "Not approved before: cy@acme.test (from a candidate, written by a pipeline). Tick it to approve it",
+      );
+      await agent
+        .post(`/api/proposals/${proposalId}/approve`)
+        .send({ payload: { to: "ana@acme.test", body: "Thanks for Senior .NET" } })
+        .expect(200);
+      expect(await db.client.proposal.findUniqueOrThrow({ where: { proposalId } })).toMatchObject({
+        status: "APPROVED",
+        finalPayload: { to: "ana@acme.test", body: "Thanks for Senior .NET" },
+        approvedNewTargets: [],
+      });
+    });
+
+    it("refuses an edit of a step no longer in the catalog: nothing is decided", async () => {
+      const { proposalId, runId } = await waitingAt("act");
+      const { pipelineVersion } = await db.client.run.findUniqueOrThrow({ where: { runId }, include: { pipelineVersion: true } });
+      const definition = pipelineVersion.definition as { steps: { id: string; type: string }[] };
+      await db.client.pipelineVersion.update({
+        where: { pipelineVersionId: pipelineVersion.pipelineVersionId },
+        data: { definition: { ...definition, steps: definition.steps.map((s) => (s.id === "reply" ? { ...s, type: "test.gone" } : s)) } },
+      });
+      const response = await agent
+        .post(`/api/proposals/${proposalId}/approve`)
+        .send({ payload: { to: "ana@acme.test", body: "Hi" } })
+        .expect(409);
+      expect((response.body as { message: string }).message).toBe('Step "reply" is no longer in the catalog');
+      expect((await db.client.proposal.findUniqueOrThrow({ where: { proposalId } })).status).toBe("PENDING_REVIEW");
+      expect(await queued()).toEqual([]);
+    });
+
     it("refuses an edited payload that isn't valid input of the step it approves", async () => {
       const { proposalId } = await waitingAt("act");
       const response = await agent
@@ -239,6 +302,31 @@ describe("runs, proposals and controls", () => {
       expect((await queued()).map((job) => job.name).sort()).toEqual([QUEUES.learning, QUEUES.runs]);
     });
 
+    it("decisions at the same moment: one is saved, the others are refused; the run is queued once", async () => {
+      const { proposalId } = await waitingAt("act");
+      const decide = (i: number) => agent.post(`/api/proposals/${proposalId}/${i % 2 === 0 ? "approve" : "reject"}`).send({});
+      const statuses = (await Promise.all([0, 1, 2, 3, 4].map(decide))).map((r) => r.status).sort();
+      expect(statuses).toEqual([200, 409, 409, 409, 409]);
+      expect(await db.client.decision.count({ where: { proposalId } })).toBe(1);
+      expect((await queued()).filter((job) => job.name === QUEUES.runs)).toHaveLength(1);
+    });
+
+    it("another user's proposal: not found to look at, decide or undo, and left as it was", async () => {
+      const { proposalId, runId } = await waitingAt("act");
+      const stranger = await db.client.user.create({ data: { email: `other-${Date.now()}@storm.test` } });
+      await db.client.run.update({ where: { runId }, data: { userId: stranger.userId } });
+      await db.client.proposal.update({ where: { proposalId }, data: { userId: stranger.userId } });
+
+      await agent.get(`/api/proposals/${proposalId}`).expect(404);
+      await agent.post(`/api/proposals/${proposalId}/approve`).send({}).expect(404);
+      await agent.post(`/api/proposals/${proposalId}/reject`).send({}).expect(404);
+      await agent.post(`/api/proposals/${proposalId}/undo-reject`).expect(404);
+      await agent.post("/api/proposals/batch").send({ approve: [proposalId] }).expect(404);
+      expect((await agent.get("/api/proposals").expect(200)).body).toEqual([]);
+      expect((await db.client.proposal.findUniqueOrThrow({ where: { proposalId } })).status).toBe("PENDING_REVIEW");
+      expect(await queued()).toEqual([]);
+    });
+
     /** A rejection as the worker leaves it: the gate done, the item's later steps skipped. */
     async function rejected(): Promise<{ runId: string; proposalId: string }> {
       const waiting = await waitingAt("act");
@@ -273,6 +361,21 @@ describe("runs, proposals and controls", () => {
         data: { runId: went.runId, stepKey: "after", type: "test.search", status: "DONE", startedAt: new Date(), finishedAt: new Date() },
       });
       await agent.post(`/api/proposals/${went.proposalId}/undo-reject`).expect(409);
+
+      // Started before the rejection, finished after it: the run went on too.
+      const finished = await rejected();
+      await db.client.step.create({
+        data: {
+          runId: finished.runId,
+          stepKey: "after",
+          type: "test.search",
+          status: "DONE",
+          startedAt: new Date(Date.now() - 60 * 60_000),
+          finishedAt: new Date(),
+        },
+      });
+      const refused = await agent.post(`/api/proposals/${finished.proposalId}/undo-reject`).expect(409);
+      expect((refused.body as { message: string }).message).toBe("The run went on after the rejection (after), so it can't be undone");
 
       const done = await rejected();
       await db.client.run.update({ where: { runId: done.runId }, data: { status: "DONE", finishedAt: new Date() } });
@@ -670,6 +773,13 @@ describe("runs, proposals and controls", () => {
       const refused = await agent.post(`/api/runs/${sent}/retry`).expect(409);
       expect((refused.body as { message: string }).message).toContain("may have gone out");
       expect(await db.client.step.count({ where: { runId: sent } })).toBe(2);
+
+      // M73-T4: a send left running (the run failed under it) may have gone out as well.
+      const left = await finished(pipeline, "FAILED", [
+        ["reply", "test.send", "RUNNING", 0],
+        ["summary", "test.note", "FAILED", 0],
+      ]);
+      await agent.post(`/api/runs/${left}/retry`).expect(409);
 
       const done = await finished(pipeline, "DONE", [["search", "test.search", "DONE", 0]]);
       expect(((await agent.get(`/api/runs/${done}`).expect(200)).body as RunDetailView).retry).toBeNull();

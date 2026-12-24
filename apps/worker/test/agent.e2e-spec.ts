@@ -334,6 +334,279 @@ steps:
     expect(applications()).toEqual([]);
   });
 
+  // M73-T3: what the model gets wrong is told, and the work goes on; giving up, failing, or not finishing in time.
+  describe("the agent's mistakes", () => {
+    const QUICK = (maxActions = 40) => `title: Agent quick form
+policy: { allowedDomains: [careers.localhost] }
+steps:
+  - id: agent
+    type: browser.agent
+    with:
+      url: "${sites.url("careers", "/jobs/4")}"
+      goal: Fill the form
+      documents: [cv_main]
+      maxActions: ${maxActions}
+`;
+    const read: Move = () => ({ name: "read", input: {} });
+    const missing =
+      (name: string): Move =>
+      () => ({ name, input: { ref: "e9999", document: "cv_main" } });
+    const town = (page: string) => ref(page, "textbox", /City/);
+
+    it("a wrong action or finish is told what's wrong; the rest is recorded, the same field once with its last value", async () => {
+      chat.play([
+        () => ({ name: "navigate", input: { url: "ftp://files.example/cv" } }),
+        () => [],
+        read,
+        missing("type"),
+        (page) => ({ name: "type", input: { ref: ref(page, "button", /^Send$/), text: "x", source: "written" } }),
+        read,
+        missing("check"),
+        (page) => ({ name: "check", input: { ref: town(page), checked: true } }),
+        read,
+        missing("attach"),
+        (page) => ({ name: "attach", input: { ref: town(page), document: "cv_main" } }),
+        read,
+        missing("select"),
+        (page) => ({ name: "type", input: { ref: ref(page, "textbox", /2 \+ 2/), text: "4", source: "written" } }),
+        read,
+        () => ({ name: "finish", input: { outcome: "maybe", answer: "Filled" } }),
+        (page) => ({ name: "select", input: { ref: town(page), option: "Sofia" } }),
+        (page) => ({ name: "select", input: { ref: ref(page, "combobox", /Notice period/), option: "1 month" } }),
+        (page) => ({ name: "type", input: { ref: town(page), text: "Plovdiv", source: "profile" } }),
+        (page) => ({ name: "type", input: { ref: town(page), text: "Sofia" } }),
+        (page) => ({ name: "check", input: { ref: ref(page, "checkbox", /Send me news/), checked: true } }),
+        (page) => ({ name: "check", input: { ref: ref(page, "checkbox", /Send me news/), checked: false } }),
+        () => ({ name: "screenshot", input: {} }),
+        () => ({ name: "dance", input: {} }),
+        read,
+        () => ({ name: "ask", input: { question: "?" } }),
+        read,
+        () => ({ name: "finish", input: { outcome: "ready", answer: "Filled" } }),
+        () => ({ name: "finish", input: { outcome: "ready", submit: "e9999", answer: "Filled" } }),
+        read,
+        (page) => ({ name: "finish", input: { outcome: "ready", submit: town(page), answer: "Filled" } }),
+        () => [
+          { name: "finish", input: { outcome: "done", answer: "Filled it" } },
+          { name: "read", input: {} },
+        ],
+      ]);
+      const { runId, status } = await run(QUICK());
+      expect(status).toBe("DONE");
+      const said = chat.results().map((r) => r.split("\n")[0]);
+      expect(said).toEqual([
+        "Not an http(s) address",
+        "The page as it is now",
+        "No element e9999 on the page now",
+        '"Send" is a button, not a text field',
+        "The page as it is now",
+        "No element e9999 on the page now",
+        '"City" is a textbox, not a checkbox or radio',
+        "The page as it is now",
+        "No element e9999 on the page now",
+        '"City" is not a file field',
+        "The page as it is now",
+        "No element e9999 on the page now",
+        '"2 + 2 =" checks that the user is a person: only the user answers it',
+        "The page as it is now",
+        expect.stringMatching(/^Invalid input: outcome /) as unknown as string,
+        '"City" is not a select; click it to open its options instead',
+        'Picked "1 month"',
+        'Typed into "City"',
+        'Typed into "City"',
+        'Ticked "Send me news"',
+        'Unticked "Send me news"',
+        expect.stringContaining('"What the page shows now"') as unknown as string,
+        'No tool "dance"',
+        "The page as it is now",
+        expect.stringMatching(/^Invalid input: question /) as unknown as string,
+        "The page as it is now",
+        "ready needs submit: the ref of the form's final button",
+        "No element e9999 on the page now",
+        "The page as it is now",
+        '"City" is a textbox, not a button',
+      ]);
+      // A turn without a tool is told to use them; a screenshot goes to the model as a picture.
+      expect(JSON.stringify(chat.requests[2].messages)).toContain("Use the tools: an action, or finish.");
+      expect(JSON.stringify(chat.requests[23].messages.at(-1))).toContain('"media_type":"image/jpeg"');
+      expect(JSON.stringify(chat.requests[23].messages.at(-1))).toContain("(the page didn't change)");
+
+      const output = (await agentStep(runId)).output as { outcome: string; answer: string; actions: AgentAction[] };
+      expect(output).toMatchObject({ outcome: "done", answer: "Filled it" });
+      expect(
+        output.actions.map((a) => [
+          a.kind,
+          "target" in a ? a.target.name : null,
+          "value" in a ? a.value : null,
+          "source" in a ? a.source : null,
+        ]),
+      ).toEqual([
+        ["select", "Notice period", "1 month", null],
+        ["type", "City", "Sofia", "none"],
+        ["check", "Send me news", false, null],
+      ]);
+      expect(chat.requests.every((r) => r.choice.model === "claude-sonnet-5-5")).toBe(true);
+    });
+
+    it("giving up hands the page to the stronger model, with nothing done yet; giving up again fails the step", async () => {
+      chat.play([
+        () => ({ name: "finish", input: { outcome: "failed", answer: "No form here" } }),
+        () => ({ name: "finish", input: { outcome: "failed", answer: "Still no form" } }),
+      ]);
+      const { runId, status } = await run(QUICK());
+      expect(status).toBe("FAILED");
+      expect((await agentStep(runId)).error).toBe("The agent couldn't do it: Still no form");
+      expect(chat.requests.map((r) => r.choice.model)).toEqual(["claude-sonnet-5-5", "claude-opus-5-5"]);
+      const handover = JSON.stringify(chat.requests[1].messages[0]);
+      expect(handover).toContain("got stuck (it gave up: No form here)");
+      expect(handover).toContain("- nothing yet");
+    });
+
+    it("three failures in a row hand over, of any kind; three more on the stronger model fail the step", async () => {
+      chat.play(Array<Move>(6).fill(missing("click")));
+      const { runId, status } = await run(QUICK());
+      expect(status).toBe("FAILED");
+      expect((await agentStep(runId)).error).toBe("The agent kept failing (3 actions in a row) after 6 actions");
+      expect(chat.requests.map((r) => r.choice.model)).toEqual([
+        ...Array<string>(3).fill("claude-sonnet-5-5"),
+        ...Array<string>(3).fill("claude-opus-5-5"),
+      ]);
+
+      // Turns without a tool, finishes that don't work, and tools that don't exist count the same.
+      for (const wrong of [
+        () => [],
+        () => ({ name: "finish", input: { outcome: "ready", answer: "Filled" } }),
+        () => ({ name: "dance", input: {} }),
+      ] as Move[]) {
+        chat.play([wrong, wrong, wrong, () => ({ name: "finish", input: { outcome: "done", answer: "Done" } })]);
+        expect((await run(QUICK())).status).toBe("DONE");
+        expect(chat.requests.map((r) => r.choice.model)).toEqual([...Array<string>(3).fill("claude-sonnet-5-5"), "claude-opus-5-5"]);
+      }
+    });
+
+    it("after the last action, a turn without finish fails the step: no tool, or another action; an action past the limit isn't done; giving up then isn't handed over", async () => {
+      chat.play([(page) => ({ name: "type", input: { ref: town(page), text: "Sofia", source: "profile" } }), () => []]);
+      const quiet = await run(QUICK(1));
+      expect(quiet.status).toBe("FAILED");
+      // What the model last said: nothing.
+      expect((await agentStep(quiet.runId)).error).toBe("Stopped after 1 actions, the limit, without finishing. Last: nothing");
+
+      chat.play([(page) => ({ name: "type", input: { ref: town(page), text: "Sofia", source: "profile" } }), read]);
+      const busy = await run(QUICK(1));
+      expect(busy.status).toBe("FAILED");
+      expect((await agentStep(busy.runId)).error).toBe(
+        'Stopped after 1 actions, the limit, without finishing. Last: typed "Sofia" into "City"',
+      );
+
+      // Two actions in a turn with one left: the second isn't done.
+      const type = (text: string) => (page: string) => ({ name: "type", input: { ref: town(page), text, source: "profile" } });
+      chat.play([(page) => [type("Sofia")(page), type("Plovdiv")(page)], read]);
+      expect((await agentStep((await run(QUICK(1))).runId)).error).toBe(
+        'Stopped after 1 actions, the limit, without finishing. Last: typed "Sofia" into "City"',
+      );
+
+      // Giving up at the last chance isn't handed over.
+      chat.play([type("Sofia"), () => ({ name: "finish", input: { outcome: "failed", answer: "Can't" } })]);
+      expect((await agentStep((await run(QUICK(1))).runId)).error).toBe("The agent couldn't do it: Can't");
+      expect(chat.requests.map((r) => r.choice.model)).toEqual(["claude-sonnet-5-5", "claude-sonnet-5-5"]);
+    });
+  });
+
+  // M73-T3: browser.submit's other paths, on the short form.
+  describe("browser.submit", () => {
+    const SEND = (query: string, more = "") => `title: Agent send
+policy: { allowedDomains: [careers.localhost] }
+steps:
+  - id: agent
+    type: browser.agent
+    with:
+      url: "${sites.url("careers", `/jobs/4?${query}`)}"
+      goal: Fill the form
+      maxActions: 10
+  - id: send
+    type: browser.submit
+    with:
+      url: "{{agent.url}}"
+      actions: "{{agent.actions}}"
+      files: "{{agent.files}}"
+      submit: "{{agent.submit}}"
+      timeoutSeconds: 5${more}
+`;
+    const FILLED: Move[] = [
+      (page) => ({ name: "select", input: { ref: ref(page, "combobox", /Notice period/), option: "1 month" } }),
+      (page) => ({ name: "type", input: { ref: ref(page, "textbox", /City/), text: "Sofia", source: "profile" } }),
+      (page) => ({ name: "finish", input: { outcome: "ready", submit: ref(page, "button", /^Send$/), answer: "Filled" } }),
+    ];
+    const approved = async (source: string, edit?: (p: Record<string, unknown>) => Record<string, unknown>) => {
+      chat.play(FILLED);
+      const { runId, status } = await run(source);
+      expect(status).toBe("WAITING_FOR_USER");
+      await approve(await db.client.proposal.findFirstOrThrow({ where: { runId } }), edit);
+      return runId;
+    };
+    const output = async (runId: string) => (await sendStep(runId)).output as { submitted: boolean; url: string };
+
+    it("repeats a select and a typed value, and sends without a pause when there's no person check", async () => {
+      const runId = await approved(SEND("plain"));
+      expect(await runner.advance(runId)).toBe("DONE");
+      expect(await output(runId)).toMatchObject({ submitted: true });
+      expect(applications()).toHaveLength(1);
+      expect(applications()[0].body).toContain("notice=1+month");
+      expect(applications()[0].body).toContain("town=Sofia");
+      expect(await db.client.takeover.count({ where: { runId } })).toBe(0);
+    });
+
+    it("a form cleared where it stood, its button still there, was sent", async () => {
+      const runId = await approved(SEND("plain&reset"));
+      expect(await runner.advance(runId)).toBe("DONE");
+      expect(await output(runId)).toMatchObject({ submitted: true });
+      expect(applications()).toHaveLength(1);
+      expect(await db.client.takeover.count({ where: { runId } })).toBe(0);
+    });
+
+    it("stopBeforeSubmit: filled, the user presses the final button; not pressed, not sent", async () => {
+      const runId = await approved(SEND("plain", "\n      stopBeforeSubmit: true"));
+      const advancing = runner.advance(runId);
+      const takeover = await until(() => db.client.takeover.findFirst({ where: { runId, status: "OPEN" } }), "the pause");
+      expect(takeover.reason).toBe('Filled as approved: check it and press "Send" yourself, then Continue');
+      await resolve(takeover.takeoverId);
+      expect(await advancing).toBe("DONE");
+      expect(await output(runId)).toMatchObject({ submitted: false });
+      expect(applications()).toEqual([]);
+    });
+
+    it("a site that doesn't take the form pauses for the user; still not sent, it says so", async () => {
+      const runId = await approved(SEND("plain&stuck"));
+      const advancing = runner.advance(runId);
+      const takeover = await until(() => db.client.takeover.findFirst({ where: { runId, status: "OPEN" } }), "the pause");
+      expect(takeover.reason).toBe("The site didn't take the form (see its messages); fix it and send it, or Abort");
+      await resolve(takeover.takeoverId);
+      expect(await advancing).toBe("DONE");
+      expect(await output(runId)).toMatchObject({ submitted: false });
+      expect(applications()).toEqual([]);
+    });
+
+    it("an approved address off the allowed sites, or one the page leads off them, stops it with nothing sent", async () => {
+      const runId = await approved(SEND("plain"), (p) => ({
+        ...p,
+        actions: [{ kind: "navigate", url: sites.url("careers", "/team") }, ...(p.actions as AgentAction[])],
+      }));
+      expect(await runner.advance(runId)).toBe("FAILED");
+      expect((await sendStep(runId)).error).toMatch(/^Nothing was sent: .*evil\.localhost/);
+      expect(applications()).toEqual([]);
+      expect(evil()).toEqual([]);
+
+      // One that goes there itself isn't opened.
+      const direct = await approved(SEND("plain"), (p) => ({
+        ...p,
+        actions: [{ kind: "navigate", url: sites.url("evil", "/collect") }, ...(p.actions as AgentAction[])],
+      }));
+      expect(await runner.advance(direct)).toBe("FAILED");
+      expect((await sendStep(direct)).error).toBe("Nothing was sent: evil.localhost is not one of the allowed sites");
+      expect(evil()).toEqual([]);
+    });
+  });
+
   // M18-T1: what neither the profile nor the facts say, the agent asks the user (M15-T3's Asker); never a secret, few times.
   describe("M18: the agent asks the user", () => {
     /** What the api does with the user's answer (FactsService.answer): the fact, the question answered, the wait continued. */

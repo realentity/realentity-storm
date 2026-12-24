@@ -112,7 +112,6 @@ pipelines:
           # date (today when the email doesn't say) and a return date 14 days after it when none was given.
           expression: |-
             (
-              $today := $fromMillis($toMillis($now()), "[Y0001]-[M01]-[D01]");
               $site := function($from) { ($p := $split($lowercase($substringAfter($from, "@")), "."); $join($p[[$count($p) - 2 .. $count($p) - 1]], ".")) };
               $stages := { "ordered": "ordered", "shipped": "shipped", "delivered": "delivered", "refunded": "returned", "cancelled": "cancelled" };
               $map(values, function($v, $i) {
@@ -134,7 +133,8 @@ pipelines:
       - id: tell
         type: notify.telegram
         forEach: "{{save.changed}}"
-        when: "{{item.item.status}}"
+        # Only when its stage moved, not for an email that changes something else (a tracking number) or an old one read again.
+        when: "{{item.after.status}}"
         with: { text: "{{item.item.shop}} order {{item.item.number}}: {{item.item.status}}. {{item.item.items}}" }
 
   return_reminder:

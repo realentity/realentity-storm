@@ -1,5 +1,6 @@
 import { type PrismaClient } from "@realentity/storm-db";
 import {
+  CRED_REFERENCE,
   excerptOf,
   fromSealedToken,
   hostMatches,
@@ -103,7 +104,7 @@ function withMessage(error: unknown, message: string): Error {
   return new Error(message);
 }
 
-const CREDENTIAL = /\{\{\s*cred:([a-z0-9][a-z0-9_-]{0,39})\s*\}\}/g;
+const CREDENTIAL = CRED_REFERENCE;
 
 /**
  * http.fetch (docs/design.md §2.3, M13-T1): GET without a browser, cookies or credentials. Only hosts on the pipeline's

@@ -35,6 +35,8 @@ export function RulesPage() {
       return true;
     });
   const remove = async (rule: RuleView) => {
+    // M73-T5: a removal asks first.
+    if (!window.confirm(`Delete the rule "${rule.text}"? It can't be enabled again.`)) return;
     if (await done(() => api.learning.deleteRule(rule.ruleId))) learning.reload();
   };
   const dismiss = async (suggestionId: string, status: "DONE" | "DISMISSED") => {

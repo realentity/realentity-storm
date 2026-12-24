@@ -57,12 +57,19 @@ pages:
 pipelines:
   meetings:
     # Every 15 minutes, the Meetings App's new emails. One asking to meet: a reply proposing three times your calendar
-    # has free in the next working days, waiting for your approval; sent, it is a proposed Meeting. An answer in a
-    # proposed Meeting's thread: the time they chose becomes an event with them invited (and a Meet link), waiting for
-    # your approval too; created, the Meeting is booked. An answer without a time: you're told on Telegram.
+    # has free in the week they ask for (else the next working days), waiting for your approval; sent, it is a
+    # proposed Meeting. An answer in a proposed Meeting's thread: the time they chose becomes an event with them invited
+    # (and a Meet link), waiting for your approval too; created, the Meeting is booked. An answer without a time: you're
+    # told on Telegram.
     title: Meetings
     description: Answers meeting requests with your free times, and books the one they choose.
     trigger: { schedule: "*/15 * * * *" }
+    needs:
+      calendar:
+        kind: text
+        label: "The calendar, by its id"
+        help: "Google Calendar, the calendar's settings, Calendar ID; primary is your main calendar"
+        default: primary
     limits:
       email.send: 20/day
       calendar.create: 20/day
@@ -97,44 +104,65 @@ pipelines:
           instruction: >-
             "meeting": someone writing to me personally to ask for a meeting or a call, or to find a time together.
             "skip": everything else, invitations with a time already set too.
-      - id: asked
+      # The day they ask for (a day, a date, a week), else now: the seven days from it are where the times come from.
+      - id: when
+        type: llm.extract
+        forEach: "{{triage.kept}}"
+        with:
+          content: "{{item}}"
+          instruction: They ask me to meet.
+          fields:
+            from: >-
+              the first day they ask to meet on, when they name one (a day, a date, or a week: its Monday), as an ISO
+              8601 date and time at 00:00 like 2027-01-11T00:00; empty when they name none or it is today or earlier
+      - id: windows
         type: data.map
         with:
-          from: "{{triage.kept}}"
-          expression: '$count($) > 0 ? "yes"'
+          from: { kept: "{{triage.kept}}", when: "{{when}}" }
+          expression: |-
+            [$map(kept, function($m, $i) {(
+              $asked := $string($$.when[$i].values.from);
+              $contains($asked, /^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}/)
+                ? { "message": $m, "from": $asked, "asked": true }
+                : { "message": $m, "from": $now(), "asked": false }
+            )})]
       - id: busy
         type: calendar.find
-        when: "{{asked.value}}"
-        with: { maxResults: 100 }
-      - id: busyText
+        forEach: "{{windows.items}}"
+        with: { from: "{{item.from}}", maxResults: 100, calendar: "{{setting.calendar}}" }
+      - id: asks
         type: data.map
         with:
-          from: "{{busy.events}}"
+          from: { windows: "{{windows.items}}", busy: "{{busy}}" }
           expression: |-
-            (
-              $lines := $.(start & " to " & end);
-              "My calendar in the next 7 days is busy at: " & ($count($lines) > 0 ? $join($lines, "; ") : "no time at all") & "."
-            )
+            [$map(windows, function($w, $i) {(
+              $lines := $$.busy[$i].events.(start & " to " & end);
+              {
+                "message": $w.message,
+                "busy": "My calendar " & ($w.asked ? "in the 7 days from " & $w.from : "in the next 7 days") & " is busy at: " &
+                  ($count($lines) > 0 ? $join($lines, "; ") : "no time at all") & "."
+              }
+            )})]
       - id: draft
         type: email.draftReply
-        forEach: "{{triage.kept}}"
+        forEach: "{{asks.items}}"
         with:
-          message: "{{item}}"
-          context: "{{busyText.value}}"
+          message: "{{item.message}}"
+          context: "{{item.busy}}"
           instruction: >-
-            Say I'd be glad to meet, and propose three times on the next working days, Monday to Friday between 9:00
-            and 17:00 in my calendar's time zone, that don't clash with the busy times, each with its day, date and
-            time. Ask which one suits them. A video call, unless they asked to meet in person.
+            Say I'd be glad to meet, and propose three times in those 7 days, Monday to Friday between 9:00 and 17:00
+            in my calendar's time zone, that don't clash with the busy times, each with its day, date and time. Ask
+            which one suits them. A video call, unless they asked to meet in person.
       - id: send
         type: email.send
-        forEach: "{{triage.kept}}"
+        forEach: "{{asks.items}}"
         with:
-          to: "{{item.from}}"
+          to: "{{item.message.from}}"
           subject: "{{draft.subject}}"
           body: "{{draft.body}}"
-          inReplyTo: "{{item.messageId}}"
-          references: "{{item.references}}"
-          account: "{{item.account}}"
+          inReplyTo: "{{item.message.messageId}}"
+          references: "{{item.message.references}}"
+          account: "{{item.message.account}}"
       - id: proposed
         type: data.map
         with:
@@ -157,7 +185,7 @@ pipelines:
           content: "{{item}}"
           instruction: They answer my email that proposed times to meet.
           fields:
-            start: the time they chose or agreed to, date and time; empty when they chose none
+            start: the time they chose or agreed to, as an ISO 8601 date and time like 2027-01-05T10:00; empty when they chose none
       - id: book
         type: data.map
         with:
@@ -175,6 +203,7 @@ pipelines:
         type: calendar.create
         forEach: "{{book.items}}"
         with:
+          calendar: "{{setting.calendar}}"
           title: "{{item.title}}"
           start: "{{item.start}}"
           durationMinutes: 30

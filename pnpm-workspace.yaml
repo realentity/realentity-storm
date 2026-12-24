@@ -21,6 +21,9 @@ catalog:
   jest: ^29.7.0
   ts-jest: ^29.2.5
   "@types/jest": ^29.5.14
+  # M73-T4: generated inputs in tests (properties). 4, not 5: its CommonJS build and types load as the tests are
+  # built (5 is ES modules only, its types only through `exports`).
+  fast-check: ^4.11.1
   supertest: ^7.1.0
   "@types/supertest": ^6.0.3
   dotenv: ^16.4.7
@@ -58,9 +61,10 @@ catalog:
   "@types/pg": ^8.11.10
   argon2: ^0.41.1
 
-  # queue: pg-boss 11 is the last CommonJS major (12 is ESM-only; the Nest apps and Jest are CommonJS)
-  pg-boss: 11.1.2
-  cron-parser: ^5.4.0
+  # queue: pg-boss 12 is ESM-only: Node loads it from the CommonJS apps (Node 22.12+), Jest through ts-jest
+  # (packages/config/jest/esm-dependencies.cjs). cron-parser as pg-boss's, so schedules are computed as it fires them.
+  pg-boss: 12.43.0
+  cron-parser: ^5.10.7
 
   # events: the api forwards worker events to the web app over a WebSocket
   ws: ^8.18.0
@@ -91,6 +95,7 @@ catalog:
   vite: ^6.3.1
   "@vitejs/plugin-react": ^4.3.4
   vitest: ^4.1.12
+  "@vitest/coverage-v8": ^4.1.12
   react-router-dom: ^7.5.1
   react-toastify: ^10.0.5
   react-markdown: ^10.1.0

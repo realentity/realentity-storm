@@ -7,14 +7,14 @@ import { ExecutorRegistry } from "../src/runner/step-executor";
 import { Counting, createVersion } from "./support/test-steps";
 import { keepTypes } from "./support/type-ids";
 
-const APP = (name: string) => `
+const APP = (name: string, need = "{ kind: text, label: Repository }") => `
 title: ${name}
 types:
   incident:
     key: id
     fields: { id: { type: text } }
 needs:
-  repository: { kind: text, label: Repository }
+  repository: ${need}
 `;
 
 const TELL = (app: string) => `
@@ -54,8 +54,8 @@ describe("bindings in runs", () => {
     await db.close();
   });
 
-  const install = async (name: string, repository: string | null) => {
-    const source = APP(name);
+  const install = async (name: string, repository: string | null, need?: string) => {
+    const source = APP(name, need);
     const app = await db.client.app.create({ data: { userId, name: name, acronym: acronymFromTitle(name)! } });
     const version = await db.client.appVersion.create({ data: { appId: app.appId, version: 1, definition: {}, source } });
     await db.client.app.update({ where: { appId: app.appId }, data: { currentVersionId: version.appVersionId } });
@@ -77,5 +77,13 @@ describe("bindings in runs", () => {
     expect(unset.status).toBe("FAILED");
     const step = await db.client.step.findFirstOrThrow({ where: { runId: unset.runId, stepKey: "tell" } });
     expect(step.error).toContain(`"repository" isn't set: set it on the pipeline's page (or its App's)`);
+  });
+
+  it("M73-T10: a setting with a default runs with it until one is typed; an empty one keeps it", async () => {
+    const need = "{ kind: text, default: me/main }";
+    expect((await run(await install("Ops four", null, need))).status).toBe("DONE");
+    expect((await run(await install("Ops five", "", need))).status).toBe("DONE");
+    expect((await run(await install("Ops six", "me/web", need))).status).toBe("DONE");
+    expect(telegram.calls.map((c) => c.text)).toEqual(["Issues of me/main", "Issues of me/main", "Issues of me/web"]);
   });
 });

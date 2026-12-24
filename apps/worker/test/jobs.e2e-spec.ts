@@ -117,6 +117,21 @@ describe("Queue jobs", () => {
     expect(telegram.calls).toHaveLength(1);
   });
 
+  // M73-T6: pg-boss 12 waits its polling interval after every fetch unless told to fetch again while there is work:
+  // one job per 2 s per worker, so a burst (a save's entity.changed events, many runs) backed up for minutes.
+  it("works through a backlog without waiting the polling interval between jobs", async () => {
+    await handlers.consume({ concurrency: 1, pollingIntervalSeconds: 2 });
+    const runIds: string[] = [];
+    for (let i = 0; i < 6; i++) runIds.push(await runner.start(await version(DIGEST), { trigger: "manual" }));
+    const started = Date.now();
+    for (const runId of runIds) await queue.enqueueRun({ runId, headed: false });
+
+    for (const runId of runIds) await until(runId, "DONE");
+    expect(telegram.calls).toHaveLength(6);
+    // One fetch per interval would take at least 10 s for six.
+    expect(Date.now() - started).toBeLessThan(6_000);
+  });
+
   // M2-T10: approve → resume job → the approved side effect executes
   it("resumes a waiting run when a decision's job arrives", async () => {
     await handlers.consume({ concurrency: 1, pollingIntervalSeconds: 0.5 });
@@ -180,12 +195,12 @@ steps:
     const dir = await mkdtemp(join(tmpdir(), "storm-retention-"));
     try {
       const runId = await runner.start(await version(DIGEST), { trigger: "manual" });
-      const file = async (name: string, daysOld: number) => {
+      const fileAt = async (name: string, dateCreated: Date) => {
         await mkdir(join(dir, runId), { recursive: true });
         await writeFile(join(dir, runId, name), "png");
-        const dateCreated = new Date(Date.now() - daysOld * 86_400_000);
         return db.client.artifact.create({ data: { userId, runId, kind: "screenshot", path: `${runId}/${name}`, dateCreated } });
       };
+      const file = (name: string, daysOld: number) => fileAt(name, new Date(Date.now() - daysOld * 86_400_000));
       const old = await file("old.png", 91);
       const recent = await file("recent.png", 10);
       const retained = new JobHandlers(db.client, runner, queue, undefined, undefined, undefined, { artifacts: new ArtifactStore(dir), days: 90 });
@@ -196,6 +211,16 @@ steps:
       expect(await db.client.artifact.findUnique({ where: { artifactId: recent.artifactId } })).not.toBeNull();
       expect(existsSync(join(dir, runId, "recent.png"))).toBe(true);
       expect(await db.client.run.findUnique({ where: { runId } })).not.toBeNull();
+
+      // M73-T4: at the edge, exactly 90 days old is kept; a second older goes.
+      const now = new Date();
+      const exactly = await fileAt("exactly.png", new Date(now.getTime() - 90 * 86_400_000));
+      const past = await fileAt("past.png", new Date(now.getTime() - 90 * 86_400_000 - 1000));
+      expect(await retained.maintain(now)).toBe(1);
+      expect(await db.client.artifact.findUnique({ where: { artifactId: past.artifactId } })).toBeNull();
+      expect(await db.client.artifact.findUnique({ where: { artifactId: exactly.artifactId } })).not.toBeNull();
+      // Gone, so it isn't past 90 days in a later test (the runs' deletion leaves their files' rows).
+      await db.client.artifact.delete({ where: { artifactId: exactly.artifactId } });
 
       // 0 keeps everything.
       const forever = new JobHandlers(db.client, runner, queue, undefined, undefined, undefined, { artifacts: new ArtifactStore(dir), days: 0 });
@@ -337,5 +362,17 @@ steps:
     await handlers.consume({ concurrency: 1, pollingIntervalSeconds: 0.5 });
     await until(interrupted, "DONE");
     await until(queued, "DONE");
+  });
+
+  // M73-T4: pg-boss makes a queue only when it is missing; an installation's queues get the options of this version.
+  it("a queue made before gets this version's options at start: the run queues' heartbeat among them", async () => {
+    await queue.boss.updateQueue(QUEUES.runsHeaded, { retryDelay: 5, heartbeatSeconds: 600 });
+    const again = await JobQueue.start({ connectionString: process.env.DATABASE_URL!, role: "api" });
+    try {
+      const headed = await again.boss.getQueue(QUEUES.runsHeaded);
+      expect(headed).toMatchObject({ policy: "singleton", retryDelay: 30, heartbeatSeconds: 60, expireInSeconds: 7200 });
+    } finally {
+      await again.stop();
+    }
   });
 });

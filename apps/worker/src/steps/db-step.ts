@@ -1,4 +1,4 @@
-import { ReadFailure, type ReadFailureCause } from "@realentity/storm-shared";
+import { credSlotOf, ReadFailure, type ReadFailureCause } from "@realentity/storm-shared";
 import { Client, TypeOverrides, type FieldDef, type QueryConfig } from "pg";
 import { reported, usingSlots } from "../runner/outside-requests";
 import { type StepContext, type StepExecutor } from "../runner/step-executor";
@@ -50,7 +50,7 @@ export class DbQueryStep implements StepExecutor {
 
   async execute(input: Record<string, unknown>, context: StepContext): Promise<unknown> {
     const { connection, sql, params, maxRows, timeoutSeconds } = input as unknown as QueryInput;
-    const slot = /\{\{\s*cred:([a-z0-9][a-z0-9_-]{0,39})\s*\}\}/.exec(connection)?.[1];
+    const slot = credSlotOf(connection);
     if (!slot) throw new Error("db.query: `connection` is a database credential, {{cred:slot}}");
     if (!this.vault) throw new Error(`db.query can't use credentials here ("${slot}")`);
     const { secret } = await this.vault.revealConnection(context, slot);

@@ -123,6 +123,29 @@ describe("ClaudeClient", () => {
     const { client: cut } = fakeClient({ stop_reason: "max_tokens", answer: '{"label": "ke' });
     await expect(cut.structured(request())).rejects.toThrow("The answer was cut off at the output limit");
   });
+
+  // M73-T2
+  it("a refusal without a category says so plainly; an answer that isn't an object names the root", async () => {
+    const { client } = fakeClient({ stop_reason: "refusal" });
+    await expect(client.structured(request())).rejects.toThrow(/^The model declined the request$/);
+    const { client: list } = fakeClient({ stop_reason: "end_turn", answer: "[1, 2]" });
+    await expect(list.structured(request())).rejects.toThrow(/^The model's answer did not match the expected format: \(root\) /);
+  });
+
+  it("a cached prompt alone is one cached block; files without a cached prompt come before the prompt, uncached", async () => {
+    const { client, create } = fakeClient({ stop_reason: "end_turn", answer: { label: "keep", reason: "fits the profile" } });
+    await client.structured({ ...request(), prompt: "", cachedPrompt: "<profile>.NET</profile>" });
+    expect((firstCall(create).messages as { content: unknown }[])[0].content).toEqual([
+      { type: "text", text: "<profile>.NET</profile>", cache_control: { type: "ephemeral" } },
+    ]);
+
+    const { client: withFile, create: sent } = fakeClient({ stop_reason: "end_turn", answer: { label: "keep", reason: "fits the profile" } });
+    await withFile.structured({ ...request(), files: [{ name: "cv.png", mime: "image/png", data: Buffer.from("png") }] });
+    const content = (firstCall(sent).messages as { content: { type: string; cache_control?: unknown }[] }[])[0].content;
+    expect(content.map((b) => b.type)).toEqual(["image", "text", "text"]);
+    expect(content.at(-1)).toEqual({ type: "text", text: "<item>Senior .NET</item>" });
+    expect(content.some((b) => b.cache_control)).toBe(false);
+  });
 });
 
 describe("usage and cost", () => {

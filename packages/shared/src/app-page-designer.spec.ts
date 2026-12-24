@@ -47,6 +47,14 @@ describe("the Pages tab's edits (M37-T1)", () => {
     );
   });
 
+  // M73-T5: the designer's "Added by hand" box wrote `add`, which wasn't a list page's: the edit was refused.
+  it("sets a list's add, after its menu, and takes it away", () => {
+    const added = setPageProperty(SOURCE, "list", "bill", "add", true);
+    expect(added).toContain("  - list: bill\n    add: true\n    columns: [issuer, amount]   # the two I look at\n");
+    expect(checkAppSource(added).errors).toEqual([]);
+    expect(setPageProperty(added, "list", "bill", "add", undefined)).toBe(SOURCE);
+  });
+
   it("removes a property, its default in its place", () => {
     expect(setPageProperty(SOURCE, "list", "bill", "columns", undefined)).toBe(
       SOURCE.replace("    columns: [issuer, amount]   # the two I look at\n", ""),

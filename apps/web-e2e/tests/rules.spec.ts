@@ -29,3 +29,31 @@ test("a rule added is active for the step type and pipeline picked; it can be ed
   await disabled.getByTitle("Enable").click();
   await expect(page.getByTestId("active-rules").locator(".list-group-item", { hasText: text })).toBeVisible();
 });
+
+// M73-T5: a rule too short is refused, saying why; a disabled rule deleted, asking first.
+test("a rule of two letters is not saved; a disabled rule is deleted only once confirmed", async ({ page }) => {
+  await page.goto("/rules");
+  await page.getByTestId("add-rule").click();
+  const form = page.getByTestId("rule-form");
+  await form.getByLabel("Rule").fill("  ok  ");
+  await form.getByRole("button", { name: "Add" }).click();
+  await expect(form).toContainText("Not saved");
+  await expect(form).toContainText("text");
+
+  const text = unique("Never promise a start date");
+  await form.getByLabel("Rule").fill(text);
+  await form.getByRole("button", { name: "Add" }).click();
+  await page.getByTestId("active-rules").locator(".list-group-item", { hasText: text }).getByTitle("Disable").click();
+  const disabled = page.getByTestId("disabled-rules").locator(".list-group-item", { hasText: text });
+
+  page.once("dialog", (dialog) => {
+    expect(dialog.message()).toBe(`Delete the rule "${text}"? It can't be enabled again.`);
+    void dialog.dismiss();
+  });
+  await disabled.getByTitle("Delete").click();
+  await expect(disabled).toBeVisible();
+  page.once("dialog", (dialog) => void dialog.accept());
+  await disabled.getByTitle("Delete").click();
+  await expect(disabled).toHaveCount(0);
+  await expect(page.getByTestId("active-rules").locator(".list-group-item", { hasText: text })).toHaveCount(0);
+});

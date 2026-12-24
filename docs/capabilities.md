@@ -73,7 +73,8 @@ A step's inputs can use the outputs of earlier steps:
 
 A value that is **exactly** one reference passes the value as it is (a list stays a list). A reference inside text
 (`"Hello {{item.fromName}}"`) is turned into text. The compiler checks every reference and its type before the
-pipeline can be saved.
+pipeline can be saved. A `query` of `http.fetch` or `http.request` takes a number or true/false as its text, so
+`latitude: "{{item.latitude}}"` works with a number from an API's JSON.
 
 **Transforms (M52)** change a reference's value, after a `|`, in order:
 
@@ -110,7 +111,7 @@ transformed only as `http.request` sends it, after its gate. A credential (`{{cr
   Items `data.mapTo` can't make into data items are no failure (*Items can't be made of it*, `mapping`): they are left
   out, each with why in its `invalid`, and the run says how many. What looks like a secret is blanked in every step's
   error before it is kept: a URL's password, a secret's query parameter (`apikey=`, `token=`, …), an Authorization
-  header, a bearer token, a connection string's `password=`.
+  header, a bearer token, a connection string's or a setting's `password=` (`DB_PASSWORD=` too).
 - **Every outside request is logged (M75-T4)**, one row each, kept 30 days: when, the App, pipeline, run and step,
   what it reached (an address's origin, a database by its host and name, a mail server), the method and the path
   (never the query), its status, a failure's kind, how long it took, and what it was reached with (a credential, an
@@ -447,8 +448,10 @@ pages:
 
 **Stages, forms and buttons (M32).** A type may have a stage: where a data item is (new, favorite, applied…), moved
 only as its `moves` allow and by whom: you on its page (the default), or a pipeline's `data.save` (`by: [me,
-pipeline]`, where `me` is you). A move a pipeline may not make is said in `invalid` and the stage stays, so an
-email re-read never moves a job back. The date each state was first reached is kept.
+pipeline]`, where `me` is you). A new data item a pipeline saves starts at the state its item gives (a
+subscription's first email may say it is a trial), else at `initial`. A move a pipeline may not make is said in
+`invalid` and the stage stays, so an email re-read never moves a job back. The date each state was first reached is
+kept.
 
 **You and pipelines on the same data items (M45).** A data item's form (`form:`) may hold any field but the key and the
 stage (default: your `mine` fields). What you set there stays over what pipelines write, until you reset it: the
@@ -658,7 +661,7 @@ steps:
 
 - **`needs:`** on a pipeline, or on an App (its pipelines share them; each install fills its own): `kind: credential`
   (`type`: password, api_key, database, oauth_token, storage_state, totp_seed; `for`: the host it is for),
-  `kind: text` (`example`), `kind: email`: one of your email accounts (§4.4), or `kind: google` (`uses`: calendar,
+  `kind: text` (`example`; `default`: what it is while you haven't typed one), `kind: email`: one of your email accounts (§4.4), or `kind: google` (`uses`: calendar,
   drive): one of your Google accounts allowing them (§4.5). An account slot is the default account until you choose. A
   slot a step uses without one is added from where it is used: a database for `db.query`'s connection, the host of an
   address written in the step, an email or Google account for an email or calendar step's `account: <name>`, and text
@@ -821,6 +824,8 @@ pipeline.
 - In: `from` (the JSON, e.g. `{{forecast.json}}`), `expression`, `maxItems` [500].
 - Out: `items`, `value` (the expression's result as it is).
 - `{{` starts a reference, so write an object inside an object as `{ {` with a space.
+- `$today` is today's date (`YYYY-MM-DD`) in Storm's time zone, the one its schedules keep (M73-T4); `$now()` is the
+  instant, in UTC, so a date cut from it is UTC's (just after midnight here, still yesterday there).
 
 ```yaml
 # Open-Meteo answers with parallel arrays: hourly.time[] and hourly.temperature_2m[]
@@ -1532,7 +1537,8 @@ Needs a Google account connected in Settings, allowing the calendar (see [google
 connect several; one is the default. A calendar step's `account` is a google slot, written as a name (`account: work`),
 which you fill on the pipeline's or its App's page with one of your accounts that allows the calendar (§2.6); left out,
 or not filled, the default account. `calendar` is which of the account's calendars, by its id (Google Calendar → the
-calendar's settings → Calendar ID): usually a setting, `calendar: "{{setting.calendar}}"`; left out, the primary one.
+calendar's settings → Calendar ID): usually a setting, `calendar: "{{setting.calendar}}"` with `default: primary`
+(M73-T10: the example Apps that use a calendar have one); left out, the primary one.
 
 #### `calendar.find`
 Your events between `from` and `to` (default: the next 7 days), optionally matching `query`. `durationMinutes` gives a
@@ -1546,6 +1552,7 @@ the same start isn't created twice.
 - In: `title`, `start`, `end` or `durationMinutes` [60], `timeZone`, `description`, `location`, `attendees`, `meet`
   [false], `sendInvites` [true], `account`, `calendar` [primary].
 - Out: `created`, `eventId`, `link`, `meetLink`, `invited`.
+- A `start` without an offset is read in `timeZone`, at a change of the clocks as `flow.later`'s `at` is (M73-T4).
 
 ```yaml
 - id: around
@@ -1571,8 +1578,9 @@ run's **live view** and take over when it meets a CAPTCHA, a 2FA prompt or a pag
 headed run happens at a time.
 
 #### `browser.open` 🖥️
-Opens a page and returns its text. It can sign in first with a stored credential, and stays signed in between runs.
-It submits nothing but the sign-in.
+Opens a page and returns its text. It can sign in first with a stored credential, and stays signed in between runs:
+on a page with a password field, or one that asks for the username first (a field marked
+`autocomplete="username"`, or `login.username`) and the password on the next page. It submits nothing but the sign-in.
 - In: `url`, `headed` [false], `login` (`credential: "{{cred:name}}"`, optional `username`/`password`/`submit`
   selectors), `waitFor` (a selector; if it doesn't appear, you take over), `timeoutSeconds` [30].
 - Out: `url`, `title`, `text`, `signedIn`.
@@ -1623,7 +1631,8 @@ gone or nothing new comes. Teach mode writes the first two; the others are set b
 
 #### `browser.details` 🖥️
 Opens each item's own page and adds more fields to the item, as the recipe's `detail` section says: a job ad's
-description, a listing's floor. Headless, no LLM, at the recipe's pace, on the recipe's site only. Put it after
+description, a listing's floor; only for a recipe that has them (M73-T8: on one without, it fails). Headless, no LLM, at
+the recipe's pace, on the recipe's site only. Put it after
 `data.save` (its `added`) or `data.dedupe` with `againstType`, so only new items are opened (each page once). Items over `maxItems`, without a link, off the site, or
 whose page fails come back as they were. When none of the pages opened has the fields, the item pages changed: the step
 fails saying so (edit the recipe's `detail`). A recipe's **Try** opens the first 5 items' pages too.
@@ -1878,6 +1887,9 @@ it is the one its version holds by id; one not chosen fails the step, starting n
 - In: `pipeline`, `after` or `at`, `timeZone`, `data`, `key`, `cancelOn` (`{ event, match }`; `event`: run.finished,
   recipe.broken, email.classified or entity.changed).
 - Out: `scheduledStartId`, `fireAt`, `replaced`.
+- `after` is a duration: `1d` is 24 hours, also across a change of the clocks (09:00 the day before is 10:00 after
+  it); `0m` starts it now (M73-T5); for a time of day, `at`. An `at` that has passed fails the step. An `at` without an offset is read in `timeZone`; a time the clocks skip moves forward by
+  the gap (03:30 on the night they go forward is 04:30), one they go through twice is the first (M73-T4).
 
 #### `flow.cancel`
 Cancels the starts `flow.later` scheduled with `key` that haven't started yet.
@@ -1931,7 +1943,7 @@ What the steps add up to, with the pipeline that does it:
 | Links you forward to yourself with #link and your feeds' items, collected over the week; on Friday the ones you pick written up as the issue, one email per Subscriber (not the ones who unsubscribed, by a reply or their mail app's Unsubscribe button, nor addresses that bounced) approved as one batch, sent 100 an hour | `schedule` → `email.fetch` (its `bounce`) + `data.read` (your Feeds) → `http.fetch` (forEach, each Feed's url) → `data.map` → `data.dedupe` → `data.save` (Links, Unsubscribed, Bounced); then `schedule` → `data.read` → `gate.review` → `llm.generate` → `data.save` → `data.read { where: email nin … }` (a `mine` address) → `email.send { listUnsubscribe }` (forEach, one batch, `limits: 100/hour`) → `data.save { stage }` | the Newsletter App ([newsletter.yaml](../examples/apps/newsletter.yaml)) with [collect_links](../examples/apps/newsletter.yaml) and [newsletter_issue](../examples/apps/newsletter.yaml) |
 | Keep your bills, with a reminder before they're due, a message when one is well above the sender's usual, and the ones due soon every morning | `email.fetch` → `email.classify` → `email.attachments` → `llm.extract` → `data.map` (its key and month) → `data.save` → `data.map` → `calendar.create`; `data.history` (`vsMedian`) → `data.filter` → `notify.telegram`; `schedule` → `data.read` → `data.map` → `notify.telegram` | the Bills App ([bills.yaml](../examples/apps/bills.yaml)) with [bills.yaml](../examples/apps/bills.yaml), [due_soon](../examples/apps/bills.yaml) |
 | Keep your trips' bookings from email, with a reminder the day before each, a weather briefing three days before a trip and a packing list on a button | `email.fetch` → `email.classify` → `llm.extract` → `data.map` → `data.save` → `calendar.create`; `entity.changed` → `data.map` → `flow.later` / `flow.cancel`; `http.fetch` (Open-Meteo) → `data.read` → `llm.generate` → `notify.telegram` | the Trips App ([trips.yaml](../examples/apps/trips.yaml)) with [trip_bookings](../examples/apps/trips.yaml), [trip_booking_reminders](../examples/apps/trips.yaml), [trip_countdown](../examples/apps/trips.yaml), [trip_briefing](../examples/apps/trips.yaml), [packing_list](../examples/apps/trips.yaml) |
-| Freelance work: inquiries become scored leads, a proposal and a payment reminder to a client you added, an invoice draft for a won lead, watched until paid | `email.fetch` → `email.classify` → `data.read` → `llm.extract` → `data.map` → `data.save`; `entity.action` → `data.read` (a `mine` type: its address may be a target) → `llm.generate` → `email.send` → `data.save { stage }`; `entity.changed { stage: won }` → `data.map` → `data.save`; `data.read` → `data.map` → `data.save { stage: overdue }` | the Clients App ([clients.yaml](../examples/apps/clients.yaml)) with [client_inquiries](../examples/apps/clients.yaml), [proposal.yaml](../examples/apps/clients.yaml), [lead_won](../examples/apps/clients.yaml), [overdue_invoices](../examples/apps/clients.yaml), [payment_reminder](../examples/apps/clients.yaml) |
+| Freelance work: inquiries become scored leads, a proposal and a payment reminder to a client you added, an invoice draft for a won lead, watched until paid | `email.fetch` → `email.classify` → `data.read` → `llm.extract` → `llm.score` → `data.map` → `data.save`; `entity.action` → `data.read` (a `mine` type: its address may be a target) → `llm.generate` → `email.send` → `data.save { stage }`; `entity.changed { stage: won }` → `data.map` → `data.save`; `data.read` → `data.map` → `data.save { stage: overdue }` | the Clients App ([clients.yaml](../examples/apps/clients.yaml)) with [client_inquiries](../examples/apps/clients.yaml), [proposal.yaml](../examples/apps/clients.yaml), [lead_won](../examples/apps/clients.yaml), [overdue_invoices](../examples/apps/clients.yaml), [payment_reminder](../examples/apps/clients.yaml) |
 | Find a place to rent: new listings marked against what you look for, price drops on your favorites, a request for a viewing to an agent you added, the viewing in your calendar | `browser.extract` → `data.history` → `data.dedupe { againstType }` → `llm.classify` → `data.map` → `data.save`; `entity.action` → `data.read` (a `mine` type) → `llm.generate` → `email.send` → `data.save { stage }`; `entity.changed { field }` → `calendar.create` | the Apartments App ([apartments.yaml](../examples/apps/apartments.yaml)) with a listing site's recipe ([example-listings.yaml](../recipes/example-listings.yaml)), [listings.yaml](../examples/apps/apartments.yaml), [ask_for_viewing](../examples/apps/apartments.yaml), [viewing.yaml](../examples/apps/apartments.yaml), [compare_favorites](../examples/apps/apartments.yaml) |
 | Keep your online orders from the shops' emails, each email merged into its order, with a reminder before the return window closes | `email.fetch` → `email.classify` → `data.read` → `llm.extract` → `data.map` (merged into the saved data item) → `data.save`; `entity.changed` → `data.map` → `flow.later` / `flow.cancel` | the Orders App ([orders.yaml](../examples/apps/orders.yaml)) with [orders.yaml](../examples/apps/orders.yaml), [return_window](../examples/apps/orders.yaml), [return_reminder](../examples/apps/orders.yaml), [return_request](../examples/apps/orders.yaml) |
 | Keep what you pay for every month or year, with its price history, a reminder before a trial ends or a yearly renewal, and a monthly review | `email.fetch` → `email.classify` → `data.read` → `llm.extract` → `data.map` (merged, a month's price) → `data.history` → `data.filter` → `data.save`; `entity.changed` → `data.map` → `flow.later` / `flow.cancel`; `data.read` → `data.map` (totals per currency) → `llm.generate` | the Subscriptions App ([subscriptions.yaml](../examples/apps/subscriptions.yaml)) with [subscriptions.yaml](../examples/apps/subscriptions.yaml), [renewal_watch](../examples/apps/subscriptions.yaml), [renewal_reminder](../examples/apps/subscriptions.yaml), [subscription_review](../examples/apps/subscriptions.yaml), [cancel_subscription](../examples/apps/subscriptions.yaml) |

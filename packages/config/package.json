@@ -5,14 +5,17 @@
   "description": "Shared tsconfig and ESLint presets for the Storm workspace",
   "files": [
     "tsconfig",
-    "eslint"
+    "eslint",
+    "coverage-tools",
+    "mutation-tools",
+    "jest"
   ],
   "exports": {
     "./tsconfig/*": "./tsconfig/*",
     "./eslint/*": "./eslint/*"
   },
   "scripts": {
-    "test": "node --test \"eslint/*.test.mjs\""
+    "test": "node --test \"eslint/*.test.mjs\" \"coverage-tools/*.test.mjs\" \"mutation-tools/*.test.mjs\""
   },
   "devDependencies": {
     "@eslint/js": "catalog:",

@@ -85,7 +85,10 @@ interface RunState {
   chainDepth: number;
   controlled: ControlledRun;
   definition: CompiledDefinition;
+  /** Its version's, its lists narrowed to the pipeline's current version's (M73-T4). */
   policy: CompiledPolicy;
+  /** What the current version took off its version's lists: a send to one is refused, saying so. */
+  takenOff: string[];
   /** M50: its slots' credentials (by id) and settings, the pipeline's over its App's. */
   bindings: RunBindings;
   rows: Map<string, Step>;
@@ -117,6 +120,11 @@ const ITEM_FAILED = "Its item failed at an earlier step";
 
 /** M54: the runs the user starts themselves; a schedule, an event, a webhook or an email never auto-approves. */
 const STARTED_BY_THE_USER = ["manual", "view", "telegram"];
+
+/** A run held back by another of its pipeline at work tries again after this, and up to as long again (M73-T4). */
+const HELD_BACK_MS = 5_000;
+/** M73-T5: how soon the oldest of the runs that met tries again. */
+const OLDEST_HELD_BACK_MS = 1_000;
 
 const key = (stepKey: string, itemIndex: number | null): string => `${stepKey}#${itemIndex ?? ""}`;
 
@@ -192,8 +200,8 @@ export class PipelineRunner {
   }
 
   /**
-   * Runs as far as possible: until done, failed, stopped, held back by a rate limit (QUEUED, with `resumeAt`), or
-   * waiting for the user. Returns the run's status afterwards.
+   * Runs as far as possible: until done, failed, stopped, held back by a rate limit or by another run of its pipeline
+   * at work (QUEUED, with `resumeAt`), or waiting for the user. Returns the run's status afterwards.
    */
   async advance(runId: string): Promise<RunStatus> {
     // M52-T9: sealedBox's libsodium, loaded once, before a reference is resolved.
@@ -208,8 +216,18 @@ export class PipelineRunner {
       if (claimed.count === 0) return (await this.prisma.run.findUniqueOrThrow({ where: { runId } })).status;
       const owner = await this.prisma.run.findUniqueOrThrow({
         where: { runId },
-        select: { userId: true, pipelineVersion: { select: { pipelineId: true } } },
+        select: { userId: true, dryRun: true, startedAt: true, pipelineVersion: { select: { pipelineId: true } } },
       });
+      const working = owner.dryRun ? "none" : await this.anotherWorking(runId, owner.startedAt, owner.pipelineVersion.pipelineId);
+      if (working !== "none") {
+        // M73-T4: one working run per pipeline: two at once would both take the same new items before either saved them
+        // (a schedule firing while the last run works, Run pressed meanwhile). It goes on a little later. M73-T5: two
+        // claimed at the same moment each see the other at work: the older tries again in a second, the younger after
+        // 5 to 10 s at random, so the older goes on first and they don't keep meeting.
+        const resumeAt = new Date(Date.now() + (working === "younger" ? OLDEST_HELD_BACK_MS : HELD_BACK_MS + Math.random() * HELD_BACK_MS));
+        await this.prisma.run.update({ where: { runId }, data: { status: "QUEUED", resumeAt } });
+        return "QUEUED";
+      }
       const runEvent = (status: RunStatus) =>
         this.emit(owner.userId, { type: "run", runId, pipelineId: owner.pipelineVersion.pipelineId, status });
       await runEvent("RUNNING");
@@ -225,7 +243,7 @@ export class PipelineRunner {
           ...(outcome.summary ? { summary: outcome.summary } : {}),
         },
       });
-      if (outcome.status === "ABORTED") await this.expireOpenProposals(runId);
+      if (outcome.status === "ABORTED" || (outcome.status === "FAILED" && !(await this.canGoOn(runId)))) await this.expireOpenProposals(runId);
       await runEvent(outcome.status);
       if (outcome.status === "DONE" || outcome.status === "FAILED") await this.finished(runId, outcome.status);
       // A decision made during this advance isn't in its state, and the job sent for it found the run claimed.
@@ -266,7 +284,8 @@ export class PipelineRunner {
           ? { status: "FAILED", finishedAt: new Date(), summary: "Interrupted during a side-effect step" }
           : { status: "QUEUED" },
       });
-      if (!failed) resumable.push(run.runId);
+      if (failed) await this.expireOpenProposals(run.runId);
+      else resumable.push(run.runId);
     }
     return resumable;
   }
@@ -308,7 +327,28 @@ export class PipelineRunner {
     return decided > 0;
   }
 
-  /** A stopped run's proposals can no longer be acted on. */
+  /** Another run of the pipeline at work (a dry run, which saves and sends nothing, doesn't count). */
+  /** Another real run of the pipeline at work: none, only younger ones, or an older one (started first, or by id). */
+  private async anotherWorking(runId: string, startedAt: Date, pipelineId: string): Promise<"none" | "younger" | "older"> {
+    const others = await this.prisma.run.findMany({
+      where: { runId: { not: runId }, status: "RUNNING", dryRun: false, pipelineVersion: { pipelineId } },
+      select: { runId: true, startedAt: true },
+    });
+    if (others.length === 0) return "none";
+    const older = others.some((o) => o.startedAt < startedAt || (o.startedAt.getTime() === startedAt.getTime() && o.runId < runId));
+    return older ? "older" : "younger";
+  }
+
+  /** Whether a failed run can be retried: not when a side effect failed, which may have gone out. */
+  private async canGoOn(runId: string): Promise<boolean> {
+    const steps = await this.prisma.step.findMany({ where: { runId, status: { in: ["FAILED", "RUNNING"] } }, select: { status: true, type: true } });
+    return !this.catalog.unsureSideEffect(steps);
+  }
+
+  /**
+   * A stopped run's proposals can no longer be acted on, nor those of a run that failed with no way to go on (M73-T4:
+   * an item's send failed, the others' would wait in the inbox for nothing). A run that can be retried keeps them.
+   */
   private async expireOpenProposals(runId: string): Promise<void> {
     await this.prisma.proposal.updateMany({
       where: { runId, status: { in: ["PENDING_REVIEW", "APPROVED"] } },
@@ -323,6 +363,13 @@ export class PipelineRunner {
     });
     const definition = run.pipelineVersion.definition as unknown as CompiledDefinition;
     const bindings = await loadBindings(this.prisma, run.userId, run.pipelineVersion.pipelineId, definition);
+    const own = run.pipelineVersion.policy as unknown as CompiledPolicy;
+    const { currentVersionId } = run.pipelineVersion.pipeline;
+    const current =
+      currentVersionId && currentVersionId !== run.pipelineVersionId
+        ? await pipelines.versions.tryGet(this.prisma, { userId: run.userId }, currentVersionId, { select: { policy: true } })
+        : null;
+    const policy = narrowedBy(own, current?.policy as unknown as CompiledPolicy | undefined);
     return {
       runId,
       bindings,
@@ -337,7 +384,8 @@ export class PipelineRunner {
         limits: definition.limits,
       },
       definition,
-      policy: run.pipelineVersion.policy as unknown as CompiledPolicy,
+      policy,
+      takenOff: [...own.allowedDomains, ...own.allowedRecipients].filter((t) => !policy.allowedDomains.includes(t) && !policy.allowedRecipients.includes(t)),
       rows: new Map(run.steps.map((s) => [key(s.stepKey, s.itemIndex), s])),
       proposals: run.proposals,
       values: new RunValues(run.triggerData, bindings.settings),
@@ -541,12 +589,14 @@ export class PipelineRunner {
   }
 
   /** gate.act: shows the exact payload of its side-effect step as a proposal, and waits for the user's decision. */
-  private async gate(state: RunState, step: CompiledStep, row: Step | undefined, scope: ItemScope | undefined): Promise<StepResult> {
+  private async gate(state: RunState, step: CompiledStep, given: Step | undefined, scope: ItemScope | undefined): Promise<StepResult> {
     const targetId = step.with.for as string;
+    const row = await this.madeBefore(state, given);
     if (row?.status === "WAITING") {
       const proposal = state.proposals.find((p) => p.stepId === row.stepId);
       if (!proposal || proposal.status === "PENDING_REVIEW") return { kind: "waiting" };
-      const approved = proposal.status === "APPROVED";
+      // A dry run's preview goes on as approved, as when it was made.
+      const approved = proposal.status === "APPROVED" || proposal.status === "PREVIEW";
       await this.finish(state, row, { approved });
       if (!approved) this.reject(state, targetId, scope);
       return { kind: "done", output: { approved } };
@@ -574,7 +624,7 @@ export class PipelineRunner {
         step,
         row,
         scope,
-        error instanceof PolicyViolation ? error.message : `Invalid payload for ${target.id}: ${inputError(error, target.with)}`,
+        error instanceof PolicyViolation ? takenOffSaid(error.message, state.takenOff) : `Invalid payload for ${target.id}: ${inputError(error, target.with)}`,
       );
       return { kind: "failed" };
     }
@@ -625,9 +675,10 @@ export class PipelineRunner {
     state: RunState,
     step: CompiledStep,
     definition: StepDefinition,
-    row: Step | undefined,
+    given: Step | undefined,
     scope: ItemScope | undefined,
   ): Promise<StepResult> {
+    const row = await this.madeBefore(state, given);
     if (row?.status === "WAITING") {
       const proposal = state.proposals.find((p) => p.stepId === row.stepId);
       if (!proposal || proposal.status === "PENDING_REVIEW") return { kind: "waiting" };
@@ -728,7 +779,7 @@ export class PipelineRunner {
         step,
         row,
         scope,
-        error instanceof PolicyViolation ? error.message : `Invalid approved payload: ${inputError(error, payload)}`,
+        error instanceof PolicyViolation ? takenOffSaid(error.message, state.takenOff) : `Invalid approved payload: ${inputError(error, payload)}`,
       );
       await this.setProposalStatus(state, proposal.proposalId, "FAILED");
       return { kind: "failed" };
@@ -936,6 +987,17 @@ export class PipelineRunner {
     await this.emit(state.userId, { type: "step", runId: state.runId, stepKey: row.stepKey, itemIndex: row.itemIndex, status: row.status });
   }
 
+  /**
+   * M73-T4: a worker killed once a gate's proposal was made, before its step waited, leaves the step to run again after
+   * the restart: it waits on that proposal instead, and no second one is made or told.
+   */
+  private async madeBefore(state: RunState, row: Step | undefined): Promise<Step | undefined> {
+    if (!row || row.status === "WAITING" || !state.proposals.some((p) => p.stepId === row.stepId)) return row;
+    const waiting = await this.prisma.step.update({ where: { stepId: row.stepId }, data: { status: "WAITING" } });
+    await this.saved(state, waiting);
+    return waiting;
+  }
+
   private async proposalCreated(state: RunState, proposal: Proposal): Promise<void> {
     state.proposals.push(proposal);
     await this.emit(state.userId, { type: "proposal", proposalId: proposal.proposalId, runId: state.runId, status: proposal.status });
@@ -970,6 +1032,26 @@ function interruption(result: StepResult, step: CompiledStep, rows: Map<string, 
     };
   }
   return null;
+}
+
+/**
+ * M73-T4: a run's policy, its lists only what the pipeline's current version keeps of them: a recipient or a domain
+ * taken off since the run started is refused at its send, as one never on them is (unless ticked at the gate); one
+ * added since isn't the older run's. Nothing else of the version changes.
+ */
+function narrowedBy(policy: CompiledPolicy, current: CompiledPolicy | undefined): CompiledPolicy {
+  if (!current) return policy;
+  return {
+    ...policy,
+    allowedDomains: policy.allowedDomains.filter((d) => current.allowedDomains.includes(d)),
+    allowedRecipients: policy.allowedRecipients.filter((r) => current.allowedRecipients.includes(r)),
+  };
+}
+
+/** A refusal naming a target the pipeline took off its lists since the run started says so. */
+function takenOffSaid(refusal: string, takenOff: readonly string[]): string {
+  const named = takenOff.filter((t) => refusal.includes(`"${t}"`));
+  return named.length > 0 ? `${refusal}: taken off the pipeline's policy since this run started` : refusal;
 }
 
 function setOf(map: Map<string, Set<number>>, source: string): Set<number> {

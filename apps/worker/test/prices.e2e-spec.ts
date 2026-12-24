@@ -86,6 +86,8 @@ describe("examples/apps/prices.yaml", () => {
   });
 
   beforeEach(async () => {
+    // It counts every data point: none left by a test before it, whichever ran first.
+    await db.client.collection.deleteMany();
     shops.pages.clear();
     shops.requested.length = 0;
     const created = await db.client.app.create({ data: { userId, name: "Prices", acronym: acronymFromTitle("Prices")! } });

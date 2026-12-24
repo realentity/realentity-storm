@@ -22,7 +22,8 @@ export class FlowLaterStep implements StepExecutor {
     const { pipeline, after, at, timeZone, data, key, cancelOn } = input as unknown as LaterInput;
     if (!after === !at) throw new Error("flow.later needs `after` (e.g. 7d) or `at` (a time): one of them");
     const fireAt = at ? toInstant(at, timeZone) : new Date(Date.now() + durationMs(after!));
-    if (fireAt.getTime() <= Date.now()) throw new Error(`flow.later's time ${fireAt.toISOString()} has passed`);
+    // M73-T5: only an `at` can have passed; `after: 0m` is now.
+    if (at && fireAt.getTime() <= Date.now()) throw new Error(`flow.later's time ${fireAt.toISOString()} has passed`);
     // M72-T10: one bound to none starts none, until it is chosen (references by id).
     const pipelineId = context.pipelineIds?.[pipeline];
     if (!pipelineId) throw new Error(`No pipeline is chosen for "${pipeline}": choose it, and save this pipeline again`);

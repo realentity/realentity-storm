@@ -126,6 +126,10 @@ limits:
   | Run-time new | A job on an ATS never seen before | The gate highlights **"New domain: X"**; approving can optionally add X to the static list |
   | From data (M59-T5) | `to: "{{trigger.item.email}}"` of a Candidate a pipeline wrote | A field of the App's own type, `{{item.<field>}}` over `data.read`'s items or `{{trigger.item.<field>}}`; the compiler marks it (`policy.provenance` with `data`, the type); it must be known to the App (`ApprovedTargets`) or ticked at this gate, else the step sends nothing (§3) |
 
+  A run goes by the version it started with, but never past the static lists of the pipeline's current version: a
+  recipient or domain taken off them since (a save while a send waits at its gate) is refused at the gate or the send,
+  saying so; one added since isn't the older run's (M73-T4).
+
 ### 2.3 Step catalog
 
 The builder can only use these (the full list, with every input: [capabilities.md](capabilities.md) §1). Each step type is a TypeScript class in the worker with zod schemas for inputs and outputs, and these schemas are what the builder is given (rendered into its system prompt) and what its proposals are compiled against, so a step or parameter it invents never becomes a pipeline.
@@ -212,13 +216,18 @@ The worker interprets a `PipelineVersion` step by step:
 
 - Each step is persisted as a `Step` with resolved inputs, outputs, status and screenshots.
 - Gates pause the run (`WAITING_FOR_USER`) and create a `Proposal`. The run resumes when you decide.
-- Runs are resumable: after a restart, the worker continues from the last completed step.
+- Runs are resumable: after a restart, the worker continues from the last completed step. A step cut off runs again, except a side-effect step, which fails (it may have gone out: you check), and a gate that had made its proposal, which waits on it (none is made twice).
+- One working run per pipeline (M73-T4): a run of a pipeline that another of its runs is working on waits, queued, and
+  goes on a few seconds later; two at once would both take the same new items before either saved them (a schedule
+  firing while the last run works, Run pressed meanwhile). A run waiting at a gate or for you holds nothing back, nor does
+  a dry run, which isn't held either. Two claimed at the same moment each see the other at work: the older (started
+  first) tries again a second later, the younger 5 to 10 s later at random, so the older goes on first (M73-T5).
 - Retries are per step and configurable. Side-effect steps are never retried automatically.
 - **A failed read by kind (M75-T3):** a step that reads from outside fails with a `ReadFailure` (`packages/shared/src/read-failure.ts`) saying which: `connection` (not reached: DNS, refused, a timeout, TLS; for `db.query` anything before the query ran), `auth` (HTTP 401 or 403, a login or a role refused: SQLSTATE 28…, IMAP's authentication, nodemailer's EAUTH, Google's access), `answer` (another status with an excerpt, an SQL error) or `shape` (an answer that can't be read, `itemsAt` not there, a `data.mapTo` none of whose items has a needed path). The runner keeps it as `Step.failureKind` (null for any other failure) and blanks what looks like a secret in every step's error (`blankSecrets`) before it is kept. `mapping` is no failure: `data.mapTo` leaves the item out with why, and the run view counts them (`leftOut`).
 - **Outside requests (M75-T4):** each request a step makes outside Storm is reported through `StepContext.requested` (`reported()` in `runner/outside-requests.ts`: timed, its status, a `ReadFailure`'s kind; a refusal before anything was sent is none) and kept by the runner in `OutsideRequests` with the run, step, pipeline and App (`packages/db/src/outside-requests.ts`; a log, not a resource). What it reached is an origin, `postgres://host:port/database`, `imap://` or `smtp://host:port`; the path never has its query; what it was reached with is by id (`credential:`, `email:`, `google:`). A log that can't be written never fails the step. The worker's nightly maintenance keeps 30 days. Settings → Outside systems (`GET /api/outside-systems`, `/requests?connection=`) reads it, the Apps, pipelines and credentials under their names now.
 - **Kill switch:** one button in the UI (`PUT /api/kill-switch`) pauses all pipelines (schedules fire but start nothing), stops queued and waiting runs and expires their open proposals, so no queued side effect can execute. Runs already in progress stop at their next step boundary. Releasing it doesn't restart stopped runs.
 - **Budget:** when this month's LLM cost (`Step.llmUsage`) reaches the budget (Settings → AI), runs of non-essential pipelines stop before their next step that calls the LLM (the catalog marks them: the `llm.*` and email steps, `browser.mapForm`, `browser.agent`, `browser.teach`), and `browser.extract` fails instead of trying its fallback. Pipelines marked essential keep running. The Storm bot says so at 80% of the budget and when it is reached, once a month each. Settings shows this month against the budget and the last 30 days' cost by step type and model.
-- **Queue:** pg-boss in PostgreSQL. `runs` advances runs in parallel; `runs-headed` is a singleton queue, so one headed run at a time across all workers; `pipeline-trigger` fires cron schedules in the pipeline's time zone (keyed by pipeline); the worker reconciles schedules with the enabled pipelines at startup and whenever the api asks. A decision queues its run again. The runner claims a run before advancing it, so a duplicate or retried job is harmless.
+- **Queue:** pg-boss in PostgreSQL. `runs` advances runs in parallel; `runs-headed` is a singleton queue, so one headed run at a time across all workers; a worker sends a heartbeat for the run it works on, and pg-boss fails the job of one that died (a crash, out of memory) within about two minutes, so the queue goes on; `pipeline-trigger` fires cron schedules in the pipeline's time zone (keyed by pipeline); the worker reconciles schedules with the enabled pipelines at startup and whenever the api asks. A decision queues its run again. A worker fetches its next job at once while there is work, and polls every 2 s when there is none. The runner claims a run before advancing it, so a duplicate or retried job is harmless.
 
 ### 2.7 Triggers, webhooks and the Storm bot
 
@@ -282,7 +291,7 @@ PENDING_REVIEW ──► APPROVED ──► EXECUTING ──► DONE | FAILED
       │                            ▲  │
       │                            │  ▼
       │                      WAITING_FOR_USER
-      └──► REJECTED | EXPIRED (kill switch)
+      └──► REJECTED | EXPIRED (kill switch, or a run that failed and can't go on)
 
 PREVIEW: a dry run's proposal; never approved, never executed
 ```
@@ -434,7 +443,7 @@ During local development the worker simply runs with `headless: false`, so the b
 **How it is built** ([apps/worker/src/browser](../apps/worker/src/browser), [docker/worker-entrypoint.sh](../docker/worker-entrypoint.sh)):
 
 - **Browsers:** one shared headless Chromium (a few contexts at once) and one headed slot, launched for the step and closed after. Every step gets a fresh context: the only login it has is the site's sealed storageState, loaded into memory and saved back after the step (credential `session.<host>`, kind `STORAGE_STATE`, bound to that host).
-- **`browser.open`** (the first browser step; M9–M11 add the recipe and agent steps on the same layer): opens a page, signs in when it shows a password field (username and password on one page, or one after the other as SSO providers do), waits for a selector, returns the page text. `headed: true` puts it in the live view.
+- **`browser.open`** (the first browser step; M9–M11 add the recipe and agent steps on the same layer): opens a page, signs in when it shows a password field (username and password on one page), or a field marked for the username (`autocomplete="username"`, or `login.username`) when it asks for that first, the password on the next page, as SSO providers do, waits for a selector, returns the page text. `headed: true` puts it in the live view.
 - **Blocking states:** a CAPTCHA (reCAPTCHA, hCaptcha, Turnstile frames and markers), a 2FA prompt, a sign-in that didn't go through, a selector that doesn't appear. The step then waits **with the page open**: a `Takeover` row (`OPEN`, or `TAKEN_OVER` when you pressed Take over, picked up at the step's next safe point), the run shows `WAITING_FOR_USER` (no other job can claim it meanwhile), the inbox lists it and Telegram says "Storm needs you". Continue goes on from the page as you left it; Abort stops the run; nobody within the takeover timeout (Settings → Runs & browser) fails the step; the kill switch stops it. After a restart the page is gone: the takeover expires and the step runs again. A headless step can't be taken over: it fails with the reason.
 - **Live view security:** Caddy lets `/vnc` through only for a signed-in session (`forward_auth` to the api), and x11vnc (on localhost inside the container, reached through websockify) asks for its own password. The api hands out the **view-only** one (x11vnc ignores input on it) while the worker acts, and the full one only while a takeover is open. Checked in the real container: typing with the view-only password changes nothing.
 - **Nothing secret in what it keeps:** the page text and any snapshot for the LLM have every filled value masked (also URL-, form- and JSON-encoded); screenshots cover password fields and the fields it filled; the Playwright trace is rewritten with credential values, cookie values and stored tokens masked, and dropped if anything is still found. storageState is never written to a file.
@@ -517,7 +526,7 @@ Same approach as Infisical: **envelope encryption** with a root key from the env
 1. **Decision capture.** Every proposal stores `originalPayload` and `finalPayload` plus a diff, a decision (`APPROVED`, `EDITED`, `REJECTED`) and an optional reason.
 2. **Few-shot retrieval.** When you approve a proposal (as drafted or edited), each payload field that is exactly the output an LLM step writes for you (`{{draft.body}}`; the catalog marks it with `learns`) becomes an `Example` of that step type: the step's input (the incoming email) as context, your approved text as output, embedded with pgvector. When drafting, `email.draftReply` and `llm.generate` retrieve your 3 most similar approved outputs of the same step type (cosine distance) as `<examples>`: tone, length and structure, never facts.
 3. **Rules.** A nightly reflection (03:30 your `TZ`; also "Reflect now" on the Rules page) sends your edits and rejections since the last one to Claude Opus through the Batch API and **suggests** rules ("Shorten recruiter replies; drop 'I hope this finds you well'"). Suggestions are checked (known step types, your own pipelines, no duplicates) and saved as `SUGGESTED`; nothing is active before you approve or edit it on the Rules page. Active rules go into the cached system prompt of every LLM step of their step type (or every step) and pipeline (or every pipeline), after the step's own rules, which they never override.
-4. **Pipeline improvements.** Reflection can also suggest a change to a pipeline (tighter filter, different threshold); it is listed on the Rules page and in that pipeline's chat, where "Turn into a change" has the builder make it a diff for approval. Saving that diff marks the suggestion done.
+4. **Pipeline improvements.** Reflection can also suggest a change to a pipeline (tighter filter, different threshold); it is listed on the Rules page and in that pipeline's chat (one not started yet too), where "Turn into a change" has the builder make it a diff for approval. Saving that diff marks the suggestion done.
 5. **Run feedback.** After each run and in the daily digest: failure patterns, selectors that broke, rules worth adding.
 
 There's no fine-tuning. Everything learned is visible and editable.
@@ -827,7 +836,7 @@ Monorepo setup: **pnpm** workspaces with a version **catalog** in `pnpm-workspac
 
 ## 12. Reporting
 
-- **Run page**: live view (only a step that opens a window draws on the display: teach mode, `browser.submit`, `browser.fillAndSubmit`, a step with `headed: true`, or one waiting for you; while a step works in the hidden browser, or between steps, the live view says so and shows the latest screenshot instead of an empty desktop), step timeline (per `forEach` item), screenshots, payloads, results, LLM usage, trace download. A failed run has **Retry from the failed step**: the failed steps run again, those before keep their outputs (no LLM call paid twice) and nothing that ran is repeated; not when a side effect failed (or was left running), since it may have gone out: that is a new run, after you checked.
+- **Run page**: live view (only a step that opens a window draws on the display: teach mode, `browser.submit`, `browser.fillAndSubmit`, a step with `headed: true`, or one waiting for you; while a step works in the hidden browser, or between steps, the live view says so and shows the latest screenshot instead of an empty desktop), step timeline (per `forEach` item), screenshots, payloads, results, LLM usage, trace download. A failed run has **Retry from the failed step**: the failed steps run again, those before keep their outputs (no LLM call paid twice) and nothing that ran is repeated; not when a side effect failed (or was left running), since it may have gone out: that is a new run, after you checked, and the run's other proposals expire (none waits in the inbox for a run that can't go on).
 - **Cost**: each run's LLM cost in the runs lists; on the pipeline page, its last 30 days (spent, runs, per run) and, for a schedule, about what a month costs (per run × how often it fires); enabling a schedule asks first, with that estimate.
 - **Costs** (M28): every run of the last 7, 30 or 90 days and what it cost; per pipeline, its steps by share of the cost with model, calls per run and tokens per call (input, output, cache); a run opens to its steps. **Copy report** puts it all, with the model each task uses, on the clipboard as Markdown, to paste into a chat about cutting costs; **JSON** downloads the raw runs.
 - **App reports**: tabs of the App, after its lists, one per `report:` page: tiles (counts, sums per currency, states reached, shares of another tile) over a period picked on the page, trends a point per day, week or month, and tables of the tiles by a field or a number's bands. Computed in memory from the type's newest entities, like a list; nothing in it knows what the type is.
@@ -944,6 +953,8 @@ pnpm dev                       # turbo: api, worker (headless: false → browser
 
 pnpm test                      # unit tests (Jest; Vitest for web)
 pnpm test:e2e                  # integration tests: PostgreSQL in Testcontainers (E2E_INFRA=local: a temporary database)
+pnpm coverage                  # coverage, once pnpm test and pnpm test:e2e ran with STORM_COVERAGE=1 (M73-T2)
+pnpm mutation compiler          # mutation testing of a critical part (compiler, policy-guard); --pass 2 for its survivors (M73-T4)
 pnpm --filter @realentity/storm-web-e2e exec playwright install chromium
 pnpm test:web                  # browser tests (Playwright) against the composed stack: database, api, worker, web
 pnpm --filter @realentity/storm-worker eval:email   # LLM evals (real Claude API, ~$0.13): email triage accuracy, reply drafts
@@ -961,6 +972,29 @@ set up through a test api with its database (an example App installed, some of i
 what the designer has open), what the user says goes to the chat, and the chat's answers are judged. The good answers
 recorded from paid runs (`evals/recordings.json`) are replayed the same way in CI, the model answering as it did then
 (`builder-replay.e2e-spec.ts`): a change to the engine that a good answer no longer gets through fails there, for free.
+
+Coverage (M73-T2): with `STORM_COVERAGE=1`, the unit and integration tests write V8 coverage per package
+(`<package>/coverage/<unit|e2e>`; Jest through `packages/config/coverage-tools/jest.cjs`, the web app's Vitest through
+its `vite.config.ts`). Jest's root is then the repository's, so a package's built code counts wherever it runs, against
+its source through the source maps: an api test that runs the compiler counts for `packages/steps`. `pnpm coverage`
+merges the runs by line (a line is covered when any run covered it; a branch by where it starts) and writes
+`coverage/summary.md`, `coverage/files.md` (per file, most lines not covered first) and `coverage/summary.json`. CI runs
+the test steps this way and puts the summary on the run's page, the files in its download; the api's integration tests
+only on pull requests into `dev` and `main`, since V8 crashes now and then in their long run with coverage on (in the
+debugger Jest's coverage turns on), and the summary says when they weren't. The worker's run, shorter, crashes so
+rarely (once in some 60 runs, exit 132) that it is measured on every pull request and run again when it does. V8
+counts a line as covered when the code around it ran, so the lines read high: the branches say more. There is no
+floor: the critical parts (the compiler, the policy guard, the runner and triggers, sealing, the gates, the resources)
+are listed on their own, to be covered well first. The browser tests aren't measured.
+
+Mutation testing (M73-T4): coverage says a line ran, not that a test would notice it wrong. `pnpm mutation <part>`
+(`packages/config/mutation-tools/mutate.mjs`, our own, no Stryker) changes one line of the part's source at a time
+(`===` for `!==`, `<` for `<=`, `&&` for `||`, a `!` dropped, `true` for `false`, ...) and runs its tests on each: pass 1
+its own unit tests, pass 2 (`--pass 2`) the survivors against integration tests too (Docker; the package built first
+when they use its built code). What survives both is a test missing or a change that means the same; each is read.
+Results go to `coverage/mutation/<part>.json` as they come (a run stopped goes on where it was) and the survivors to
+`<part>.md`. The parts: the compiler and the policy guard. It isn't in CI (a pass takes up to two hours): run it after
+changing them.
 
 **Mail (Phase 1):** in Gmail, turn on 2-step verification and create an app password. In Settings → Email
 add the Gmail address with that app password (several accounts are fine: one is the default, and a pipeline's email

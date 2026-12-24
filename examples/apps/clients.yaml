@@ -53,7 +53,7 @@ types:
       score: { type: number }
       score_reason: { type: longtext, label: Why }
       message_id: { type: text }
-      client: { type: text, mine: true }               # the Client's name, set by you: proposals go to their address
+      client: { type: ref, to: client, mine: true }    # the Client, picked by you: proposals go to their address
       notes: { type: longtext, mine: true }
   invoice:
     key: lead                      # one invoice per won lead
@@ -117,7 +117,7 @@ pipelines:
   client_inquiries:
     # Inquiries from email, in the Clients App: someone asking you for work
     # becomes a Lead, by its email thread, with what they need, their budget and deadline, and a score against the work you
-    # take (edit it in the read step's instruction). A reply in the same thread updates its Lead. Nothing is sent.
+    # take (edit it in the score step's `against`). A reply in the same thread updates its Lead. Nothing is sent.
     title: Inquiries
     description: Inquiries from email become scored Leads.
     trigger: { schedule: "*/15 * * * *" }
@@ -142,18 +142,13 @@ pipelines:
         forEach: "{{triage.kept}}"
         with:
           content: "{{item}}"
-          instruction: >-
-            The work I take (edit it): software development and consulting, such as web applications, APIs and
-            integrations, remote, a few weeks or longer, with a budget. Not: unpaid work, equity only, design-only jobs.
-            My clients, to tell which one writes: {{clients.items}}
+          instruction: "My clients, to tell which one writes: {{clients.items}}"
           fields:
             summary: what they need, in two or three sentences
             budget: the budget they name, a number
             currency: the budget's currency code, like EUR
             deadline: when they need it done, a date
             known_client: the name of the client in my list who writes (by email address or company), exactly as written there; empty when none fits
-            score: how well it fits the work I take, a number from 0 to 100
-            score_reason: why that score, in one sentence
       - id: leads
         type: data.map
         with:
@@ -169,9 +164,22 @@ pipelines:
                 "message_id": emails[$i].messageId
               }])
             })
+      - id: score
+        type: llm.score
+        with:
+          items: "{{leads.items}}"
+          against: >-
+            The work I take (edit it): software development and consulting, such as web applications, APIs and
+            integrations, remote, a few weeks or longer, with a budget. Not: unpaid work, equity only, design-only jobs.
+      - id: scored
+        type: data.map
+        with:
+          from: "{{score.scored}}"
+          # llm.score gives each its scoreReason; a Lead keeps it as score_reason (data.save matches keys exactly).
+          expression: '$map($, function($l) { $merge([$sift($l, function($v, $k) { $k != "scoreReason" }), { "score_reason": $l.scoreReason }]) })'
       - id: save
         type: data.save
-        with: { items: "{{leads.items}}", type: lead }
+        with: { items: "{{scored.items}}", type: lead }
       - id: tell
         type: notify.telegram
         forEach: "{{save.added}}"
@@ -180,7 +188,7 @@ pipelines:
   proposal:
     # From a qualified Lead's button in the Clients App: a proposal, sent to the Client you
     # set on the Lead (its form), after you Act at the gate, where you can edit it; then the Lead moves to proposal. A Lead
-    # without a Client of that name sends nothing: add the Client first. The address is the Client's, which you wrote,
+    # without a Client set sends nothing: add the Client first. The address is the Client's, which you wrote,
     # never the one the inquiry came from.
     title: Proposal
     description: A proposal to a lead's client, from its button, sent after you approve it.
@@ -232,16 +240,16 @@ pipelines:
           from: "{{trigger.item}}"
           expression: |-
             (
-              $today := $toMillis($now());
+              $day := $toMillis($today);
               {
                 "lead": thread,
-                "number": "INV-" & $fromMillis($today, "[Y0001][M01][D01]") & "-" & $uppercase($substring($replace(thread, /[^A-Za-z0-9]/, ""), 0, 4)),
+                "number": "INV-" & $fromMillis($day, "[Y0001][M01][D01]") & "-" & $uppercase($substring($replace(thread, /[^A-Za-z0-9]/, ""), 0, 4)),
                 "client": client,
                 "title": title,
                 "quoted": budget,
                 "currency": currency,
-                "issued": $fromMillis($today, "[Y0001]-[M01]-[D01]"),
-                "due": $fromMillis($today + 14 * 24 * 60 * 60 * 1000, "[Y0001]-[M01]-[D01]")
+                "issued": $today,
+                "due": $fromMillis($day + 14 * 24 * 60 * 60 * 1000, "[Y0001]-[M01]-[D01]")
               }
             )
       - id: save
@@ -269,7 +277,7 @@ pipelines:
           from: "{{open.items}}"
           # Past due; each as a pipeline writes it, without its stage and the amount you set.
           expression: |-
-            $filter($, function($i) { $exists($i.due) and $toMillis($i.due) < $toMillis($now()) }).$sift($, function($v, $k) { $not($k in ["status", "amount"]) })
+            $filter($, function($i) { $exists($i.due) and $i.due < $today }).$sift($, function($v, $k) { $not($k in ["status", "amount"]) })
       - id: save
         type: data.save
         with: { items: "{{late.items}}", type: invoice, stage: overdue }

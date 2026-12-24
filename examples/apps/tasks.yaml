@@ -64,10 +64,9 @@ pipelines:
         type: data.map
         with:
           from: { tasks: "{{open.items}}" }
-          # One message: today's, then the overdue ones with since when.
+          # One message: today's, then the overdue ones with since when ($today: in Storm's time zone).
           expression: |-
             (
-              $today := $substring($now(), 0, 10);
               $due := tasks[due and due <= $today]^(due);
               $count($due) > 0 ? {
                 "count": $count($due),

@@ -2,11 +2,12 @@ import { payloadHash } from "@realentity/storm-crypto";
 import { createPrismaConnection, type Prisma, type PrismaConnection, type Proposal } from "@realentity/storm-db";
 import { emptyUsage } from "@realentity/storm-llm";
 import { type AppEvent, type TelegramMessage } from "@realentity/storm-shared";
+import { defaultCatalog } from "@realentity/storm-steps";
 import { TestEnvironment } from "@realentity/storm-testing";
 import { PipelineRunner } from "../src/runner/pipeline-runner";
 import { RunControls } from "../src/runner/run-controls";
 import { ExecutorRegistry, type StepExecutor } from "../src/runner/step-executor";
-import { catalog, Counting, createVersion, JOBS } from "./support/test-steps";
+import { catalog, Counting, createVersion, JOBS, TEST_STEPS } from "./support/test-steps";
 
 describe("PipelineRunner", () => {
   let db: PrismaConnection;
@@ -294,6 +295,14 @@ steps:
     expect(failed.error).toBe("test.note failed on purpose");
     expect((await db.client.run.findUniqueOrThrow({ where: { runId } })).summary).toBe("summary: test.note failed on purpose");
     expect(telegram.calls).toHaveLength(0);
+
+    // With retries, the error says how many attempts it had.
+    const retried = await runner.start(await version(DIGEST.replace("type: test.note", "type: test.note\n    retries: 1")), { trigger: "manual" });
+    note.failuresLeft = 5;
+    await expect(runner.advance(retried)).resolves.toBe("FAILED");
+    expect((await db.client.step.findFirstOrThrow({ where: { runId: retried, stepKey: "summary" } })).error).toBe(
+      "test.note failed on purpose (after 2 attempts)",
+    );
   });
 
   it("says which field didn't fit and the reference it came from, not the validator's JSON", async () => {
@@ -718,6 +727,149 @@ steps:
       expect(sent[0]?.buttons).toBeUndefined();
       await controls.tellBudget(userId);
       expect(sent).toHaveLength(1);
+    });
+  });
+
+  // M73-T2: what the runner does when something it relies on isn't there or doesn't fit
+  describe("when something doesn't fit", () => {
+    const SEND_ONE = `
+title: Send one
+steps:
+  - id: send
+    type: test.send
+    with: { to: "me@example.com", body: hi }
+  - id: tell
+    type: notify.telegram
+    with: { text: done }
+`;
+    const executors = () => new ExecutorRegistry([search, note, send, submit, telegram]);
+    const without = (type: string) => new PipelineRunner(db.client, defaultCatalog().with(...TEST_STEPS.filter((s) => s.type !== type)), executors());
+    const run = (runId: string) => db.client.run.findUniqueOrThrow({ where: { runId } });
+    const stepOf = (runId: string, stepKey: string) => db.client.step.findFirstOrThrow({ where: { runId, stepKey } });
+    const later = (body: string) => `title: Later ${body.length}\ntrigger: { on: flow.later }\nsteps:\n${body}`;
+
+    it("a step type no longer in the catalog fails the run, saying so; before a side effect, its gate fails", async () => {
+      const runId = await runner.start(await version(DIGEST), { trigger: "manual" });
+      await expect(without("test.note").advance(runId)).resolves.toBe("FAILED");
+      expect((await run(runId)).summary).toBe("Runner error: Step type test.note is not in the catalog");
+      expect(telegram.calls).toHaveLength(0);
+
+      const sendRun = await runner.start(await version(SEND_ONE), { trigger: "manual" });
+      await expect(without("test.send").advance(sendRun)).resolves.toBe("FAILED");
+      expect((await stepOf(sendRun, "sendGate")).error).toBe('gate.act for unknown step "send"');
+      await expect(proposals(sendRun)).resolves.toEqual([]);
+    });
+
+    it("a step whose executor isn't there fails, the steps after it don't run", async () => {
+      const runId = await runner.start(await version(DIGEST), { trigger: "manual" });
+      const missing = new PipelineRunner(db.client, catalog, new ExecutorRegistry([search, send, submit, telegram]));
+      await expect(missing.advance(runId)).resolves.toBe("FAILED");
+      expect((await stepOf(runId, "summary")).error).toBe("No executor for test.note");
+      expect(telegram.calls).toHaveLength(0);
+    });
+
+    it("a forEach over something that isn't a list fails the run, naming it", async () => {
+      const source = later(`  - id: tell\n    type: notify.telegram\n    forEach: "{{trigger.data.items}}"\n    with: { text: "{{item}}" }\n`);
+      const runId = await runner.start(await version(source), { trigger: "event", triggerData: { data: { items: "just one" } } });
+      await expect(runner.advance(runId)).resolves.toBe("FAILED");
+      expect((await run(runId)).summary).toBe("Runner error: forEach {{trigger.data.items}} of step tell is not a list");
+      expect(telegram.calls).toHaveLength(0);
+    });
+
+    it("more than ten items failed: the run is done, naming the first ten", async () => {
+      const source = later(`  - id: summary\n    type: test.note\n    forEach: "{{trigger.data.items}}"\n    onError: continue\n    with: { text: "{{item}}" }\n`);
+      const items = Array.from({ length: 12 }, (_, i) => `item ${i + 1}`);
+      note.failuresLeft = 11;
+      const runId = await runner.start(await version(source), { trigger: "event", triggerData: { data: { items } } });
+      await expect(runner.advance(runId)).resolves.toBe("DONE");
+      const named = Array.from({ length: 10 }, (_, i) => `summary #${i + 1}`).join(", ");
+      expect((await run(runId)).summary).toBe(`11 items failed: ${named}, …`);
+    });
+
+    it("a payload that isn't valid input of its side effect fails at the gate: nothing is proposed", async () => {
+      const source = later(`  - id: send\n    type: test.send\n    with: { to: "me@example.com", body: "{{trigger.data.body}}" }\n`);
+      const runId = await runner.start(await version(source), { trigger: "event", triggerData: { data: {} } });
+      await expect(runner.advance(runId)).resolves.toBe("FAILED");
+      expect((await stepOf(runId, "sendGate")).error).toBe(
+        "Invalid payload for send: body expected string, received undefined (from {{trigger.data.body}})",
+      );
+      await expect(proposals(runId)).resolves.toEqual([]);
+      expect(send.calls).toHaveLength(0);
+    });
+
+    it("a target the policy refuses outright fails at the gate: nothing is proposed", async () => {
+      // What a source step produced can't be read as an address, so nothing proves it.
+      search = new Counting("test.search", () => ({ items: [{ ...JOBS[0], recruiter: "not an address" }] }));
+      const source = `title: Reply\nsteps:\n  - id: search\n    type: test.search\n    with: { query: dotnet }\n  - id: send\n    type: test.send\n    forEach: "{{search.items}}"\n    with: { to: "{{item.recruiter}}", body: hi }\n`;
+      const runId = await runner.start(await version(source), { trigger: "manual" });
+      await expect(new PipelineRunner(db.client, catalog, executors()).advance(runId)).resolves.toBe("FAILED");
+      expect((await stepOf(runId, "sendGate")).error).toBe('Policy refused recipient "not an address" (to)');
+      await expect(proposals(runId)).resolves.toEqual([]);
+      expect(send.calls).toHaveLength(0);
+    });
+
+    it("a review of something that isn't a list fails: nothing to pick from", async () => {
+      const source = later(`  - id: shortlist\n    type: gate.review\n    with: { items: "{{trigger.data.items}}" }\n`);
+      const runId = await runner.start(await version(source), { trigger: "event", triggerData: { data: { items: "all of them" } } });
+      await expect(runner.advance(runId)).resolves.toBe("FAILED");
+      expect((await stepOf(runId, "shortlist")).error).toMatch(/^Invalid input: items /);
+      await expect(proposals(runId)).resolves.toEqual([]);
+    });
+
+    it("a rejected review picks nothing: the steps over its selection act on no item", async () => {
+      const source = `
+title: Pick
+steps:
+  - id: search
+    type: test.search
+    with: { query: dotnet }
+  - id: shortlist
+    type: gate.review
+    with: { items: "{{search.items}}" }
+  - id: reply
+    type: test.send
+    forEach: "{{shortlist.selected}}"
+    with: { to: "{{item.recruiter}}", body: "Hi" }
+`;
+      const runId = await runner.start(await version(source), { trigger: "manual" });
+      await expect(runner.advance(runId)).resolves.toBe("WAITING_FOR_USER");
+      await reject((await proposals(runId))[0]);
+      await expect(runner.advance(runId)).resolves.toBe("DONE");
+      expect((await stepOf(runId, "shortlist")).output).toEqual({ selected: [] });
+      await expect(proposals(runId)).resolves.toHaveLength(1);
+      expect(send.calls).toHaveLength(0);
+    });
+
+    it("a rejected single side effect is skipped; the steps after it go on", async () => {
+      const runId = await runner.start(await version(SEND_ONE), { trigger: "manual" });
+      await runner.advance(runId);
+      await reject((await proposals(runId))[0]);
+      await expect(runner.advance(runId)).resolves.toBe("DONE");
+      expect(await stepOf(runId, "send")).toMatchObject({ status: "SKIPPED", error: "Rejected at the gate" });
+      expect(send.calls).toHaveLength(0);
+      expect(telegram.calls).toEqual([{ text: "done" }]);
+    });
+
+    it("a side effect found running is failed, never run again, even when no recovery marked it", async () => {
+      const runId = await runner.start(await version(SEND_ONE), { trigger: "manual" });
+      await runner.advance(runId);
+      await approve((await proposals(runId))[0]);
+      // A worker died while sending, and the run was queued again without the recovery seeing it.
+      await db.client.step.create({ data: { runId, stepKey: "send", type: "test.send", status: "RUNNING", startedAt: new Date() } });
+      await expect(runner.advance(runId)).resolves.toBe("FAILED");
+      expect((await stepOf(runId, "send")).error).toBe("Interrupted while acting; not retried automatically");
+      expect(send.calls).toHaveLength(0);
+    });
+
+    it("an approved payload that isn't valid input of the step is refused: nothing acts", async () => {
+      const runId = await runner.start(await version(SEND_ONE), { trigger: "manual" });
+      await runner.advance(runId);
+      const [proposal] = await proposals(runId);
+      await approve(proposal, (p) => ({ ...p, body: 42 }));
+      await expect(runner.advance(runId)).resolves.toBe("FAILED");
+      expect((await stepOf(runId, "send")).error).toMatch(/^Invalid approved payload: body expected string, received number/);
+      expect((await proposals(runId))[0].status).toBe("FAILED");
+      expect(send.calls).toHaveLength(0);
     });
   });
 

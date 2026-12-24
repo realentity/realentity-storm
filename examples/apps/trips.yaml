@@ -204,6 +204,12 @@ pipelines:
     title: Bookings
     description: Bookings from your email, matched to your trips, with a calendar event each.
     trigger: { schedule: "*/30 * * * *" }
+    needs:
+      calendar:
+        kind: text
+        label: "The calendar, by its id"
+        help: "Google Calendar, the calendar's settings, Calendar ID; primary is your main calendar"
+        default: primary
     steps:
       - id: fetch
         type: email.fetch
@@ -232,8 +238,8 @@ pipelines:
             title: a short title, like "Flight SOF → LIS" or "Hotel Avenida"
             kind: one of flight, train, bus, hotel, car, event, other
             provider: the airline, hotel, company or venue
-            start: when it starts (departure, check-in, pick-up), date and time
-            end: when it ends (arrival, check-out, return), date and time
+            start: when it starts (departure, check-in, pick-up), as an ISO 8601 date and time like 2027-05-02T07:30
+            end: when it ends (arrival, check-out, return), as an ISO 8601 date and time like 2027-05-06T11:00
             place: from → to, or the address
             price: the total price, a number
             currency: the price's currency code, like EUR
@@ -251,7 +257,7 @@ pipelines:
                 "status": $contains($lowercase($v.status), "cancel") ? "cancelled" : "booked",
                 "from": emails[$i].from,
                 "subject": emails[$i].subject,
-                "message_id": emails[$i].message_id
+                "message_id": emails[$i].messageId
               }])
             })[reference != ""]
       - id: save
@@ -262,6 +268,7 @@ pipelines:
         forEach: "{{save.added}}"
         when: "{{item.start}}"
         with:
+          calendar: "{{setting.calendar}}"
           title: "{{item.title}}"
           start: "{{item.start}}"
           location: "{{item.place}}"

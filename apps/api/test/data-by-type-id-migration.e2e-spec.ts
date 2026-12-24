@@ -1,4 +1,5 @@
 import { createPrismaConnection, type PrismaConnection } from "@realentity/storm-db";
+import { dropTestDatabase } from "@realentity/storm-testing";
 import { randomBytes } from "node:crypto";
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -72,7 +73,7 @@ describe("the migration to data by type id (M74-T5b1)", () => {
 
   afterAll(async () => {
     await db.close();
-    await main.client.$executeRawUnsafe(`DROP DATABASE IF EXISTS "${name}" WITH (FORCE)`);
+    await dropTestDatabase(main.pool, name);
     await main.close();
   });
 

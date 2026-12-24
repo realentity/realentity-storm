@@ -205,7 +205,7 @@ test("the Bills App made in the designer, as examples/apps/bills.yaml has it", a
   await row("bill_key").getByLabel("bill.bill_key's label").fill("Bill");
   await row("bill_key").getByLabel("bill.bill_key's label").press("Enter");
   await add("Issuer", "issuer", "text");
-  await add("Issuer key", "issuer_key", "text", "Sender");
+  await add("Issuer key", "issuer_key", "text");
   await add("amount", "amount", "money");
   await add("Currency", "currency", "text");
   await add("Due date", "due_date", "date", "Due");

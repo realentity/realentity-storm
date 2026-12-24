@@ -44,6 +44,12 @@ export const TextNeedSchema = z
     label: Label.optional(),
     help: Help.optional(),
     example: z.string().max(200).optional().describe("shown in its input: me/infra"),
+    default: z
+      .string()
+      .min(1)
+      .max(2000)
+      .optional()
+      .describe("what it is while the user hasn't typed one: primary"),
   })
   .strict()
   .describe("something the user types (a repository, an account id), as {{setting.<slot>}}");
@@ -82,6 +88,8 @@ export type Needs = z.infer<typeof NeedsSchema>;
 
 /** {{cred:slot}} anywhere in a text. */
 export const CRED_REFERENCE = /\{\{\s*cred:([a-z0-9][a-z0-9_-]{0,39})\s*\}\}/g;
+/** A value that is exactly {{cred:slot}}: what a step's credential input takes. */
+export const CRED_VALUE = /^\{\{\s*cred:([a-z0-9][a-z0-9_-]{0,39})\s*\}\}$/;
 /** {{setting.slot}} anywhere in a text. */
 export const SETTING_REFERENCE = /\{\{\s*setting\.([a-z0-9][a-z0-9_-]{0,39})\s*\}\}/g;
 
@@ -117,7 +125,7 @@ export function slotsUsed(steps: readonly { type: string; with?: Record<string, 
 /** The slot of a value that is exactly {{cred:slot}}; null otherwise. */
 export function credSlotOf(value: unknown): string | null {
   if (typeof value !== "string") return null;
-  return /^\{\{\s*cred:([a-z0-9][a-z0-9_-]{0,39})\s*\}\}$/.exec(value.trim())?.[1] ?? null;
+  return CRED_VALUE.exec(value.trim())?.[1] ?? null;
 }
 
 /** A binding as the api shows it: the slot, what it needs, and what fills it. */
@@ -136,15 +144,26 @@ export interface BindingView {
   fits: { id: string; name: string }[];
 }
 
-/** M50-T13: the slots not filled: a setting with no text, a credential slot with none. An account slot is never empty: without one chosen, the default account. */
+/**
+ * M50-T13: the slots not filled: a setting with no text, a credential slot with none. An account slot is never empty:
+ * without one chosen, the default account; nor is a setting with a default (M73-T10).
+ */
 export function emptySlots(views: readonly BindingView[]): BindingView[] {
   return views.filter((v) =>
     v.need.kind === "email" || v.need.kind === "google"
       ? false
       : v.need.kind === "credential"
         ? v.credential === null
-        : v.text === null || v.text === "",
+        : !v.need.default && (v.text === null || v.text === ""),
   );
+}
+
+/** M73-T10: the settings a run starts with, before what the user typed: each setting's default. */
+export function settingDefaults(...needs: readonly (Needs | undefined)[]): Record<string, string> {
+  const defaults: Record<string, string> = {};
+  for (const slots of needs)
+    for (const [slot, need] of Object.entries(slots ?? {})) if (need.kind === "text" && need.default) defaults[slot] = need.default;
+  return defaults;
 }
 
 /** M50: setting one slot: a credential by id, or a text (null clears it). */

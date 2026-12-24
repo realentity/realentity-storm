@@ -1,5 +1,5 @@
 import { type LoginRequest, type ServerEnv } from "@realentity/storm-shared";
-import { Inject, Injectable, ServiceUnavailableException, UnauthorizedException } from "@nestjs/common";
+import { ForbiddenException, Inject, Injectable, ServiceUnavailableException, UnauthorizedException } from "@nestjs/common";
 import { verify } from "argon2";
 import { authenticator } from "otplib";
 import { SERVER_ENV } from "../config/server-env";
@@ -44,13 +44,14 @@ export class AuthService {
 
   /**
    * M62-T6: the authenticator code asked again before a change that could send your data elsewhere (a model server's
-   * address or key). A code used once (here or at login) isn't accepted again.
+   * address or key). A code used once (here or at login) isn't accepted again. Refused with 403, not 401: the session
+   * is fine, and the web app takes a 401 as signed out (M73-T9).
    */
   checkCode(code: string | undefined): void {
     const totpSecret = this.env.APP_TOTP_SECRET;
     if (!totpSecret) throw new ServiceUnavailableException("Login is not configured: run pnpm auth:setup and set the values in .env");
     if (!code || !authenticator.check(code, totpSecret) || code === this.lastAcceptedTotp) {
-      throw new UnauthorizedException("The code from your authenticator app is needed for this change, and this one isn't valid");
+      throw new ForbiddenException("The code from your authenticator app is needed for this change, and this one isn't valid");
     }
     this.lastAcceptedTotp = code;
   }

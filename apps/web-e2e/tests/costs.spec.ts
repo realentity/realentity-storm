@@ -53,4 +53,70 @@ test.describe("costs", () => {
     expect(report).toContain(`### ${name}: 1 runs, $0.0135, $0.0135 per run`);
     expect(report).toContain("| draft | email.draftReply | claude-sonnet-5-5 | 1.0 | 3.1K | 700 | 0 | 0 | $0.0132 | 98% |");
   });
+
+  // M73-T5: the window, the pipeline, dry runs and the order of the runs
+  test("the window of 7, 30 or 90 days, one pipeline, dry runs left out, the runs by cost or newest first", async ({ page }) => {
+    const name = unique("Filtered costs");
+    const pipeline = await createPipeline(page, `title: ${name}\nsteps:\n  - id: search\n    type: test.search\n    with: { query: costs }\n`);
+    const runs: string[] = [];
+    for (let i = 0; i < 4; i++) runs.push((await startRun(page, pipeline.pipelineId)).runId);
+    await expect
+      .poll(async () => {
+        const statuses = await Promise.all(runs.map(async (id) => ((await (await page.request.get(`/api/runs/${id}`)).json()) as { status: string }).status));
+        return statuses.every((s) => s === "DONE");
+      }, { timeout: 30_000 })
+      .toBe(true);
+    // Today; 10 days ago; 60 days ago; a dry run today. Each with what its LLM step cost.
+    const day = 86_400_000;
+    const seeded = [
+      { startedAt: new Date(Date.now() - 60_000), costUsd: 0.01, dryRun: false },
+      { startedAt: new Date(Date.now() - 10 * day), costUsd: 0.02, dryRun: false },
+      { startedAt: new Date(Date.now() - 60 * day), costUsd: 0.04, dryRun: false },
+      { startedAt: new Date(Date.now() - 120_000), costUsd: 0.005, dryRun: true },
+    ];
+    const db = createPrismaConnection();
+    try {
+      for (const [i, run] of seeded.entries()) {
+        await db.client.run.update({ where: { runId: runs[i] }, data: { startedAt: run.startedAt, dryRun: run.dryRun } });
+        await db.client.step.create({
+          data: { runId: runs[i], stepKey: "score", type: "llm.score", status: "DONE", startedAt: run.startedAt, llmUsage: usage("claude-haiku-5-5", 1000, 50, run.costUsd) },
+        });
+      }
+    } finally {
+      await db.close();
+    }
+
+    await page.goto("/costs");
+    await page.getByLabel("Pipeline").selectOption({ label: name });
+    const total = page.getByTestId("costs-total");
+    const rows = page.getByTestId("costs-run");
+    // 30 days: today's two and the one of 10 days ago, the dearest first.
+    await expect(total).toHaveText("$0.0350");
+    await expect(rows.locator("td:last-child")).toHaveText(["$0.0200", "$0.0100", "$0.0050"]);
+    await expect(rows.nth(2)).toContainText("dry run");
+    await expect(page.getByTestId("costs-pipeline")).toContainText("3 (1 dry)");
+    // Newest first.
+    await page.getByRole("group", { name: "Sort" }).getByRole("button", { name: "Newest" }).click();
+    await expect(rows.locator("td:last-child")).toHaveText(["$0.0100", "$0.0050", "$0.0200"]);
+
+    // Without the dry run.
+    await page.getByLabel("Dry runs").uncheck();
+    await expect(total).toHaveText("$0.0300");
+    await expect(rows).toHaveCount(2);
+    await page.getByLabel("Dry runs").check();
+
+    // 7 days: today's; 90: all four. The pipeline stays chosen.
+    const window = page.getByRole("group", { name: "Window" });
+    await window.getByRole("button", { name: "7 days" }).click();
+    await expect(total).toHaveText("$0.0150");
+    await expect(rows).toHaveCount(2);
+    await window.getByRole("button", { name: "90 days" }).click();
+    await expect(total).toHaveText("$0.0750");
+    await expect(rows).toHaveCount(4);
+    await expect(page.getByLabel("Pipeline")).toHaveValue(pipeline.pipelineId);
+
+    // All pipelines again: this one's among them.
+    await page.getByLabel("Pipeline").selectOption({ label: "All pipelines" });
+    await expect(rows.filter({ hasText: name })).toHaveCount(4);
+  });
 });

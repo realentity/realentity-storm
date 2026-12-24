@@ -66,6 +66,7 @@ describe("a batch of proposals", () => {
     await db.client.pipeline.deleteMany();
     // M77-T3c1: the small Apps its pipelines were saved in.
     await db.client.app.deleteMany({ where: { kind: "USER" } });
+    await db.client.user.deleteMany({ where: { email: { startsWith: "other-" } } });
     await db.client.$executeRaw`DELETE FROM pgboss.job`;
   });
 
@@ -151,6 +152,31 @@ describe("a batch of proposals", () => {
       .send({ approve: [first.ids[0]], reject: [first.ids[0]] })
       .expect(400);
     await agent.post("/api/proposals/batch").send({}).expect(400);
+  });
+
+  it("decides nothing when one of them is another user's", async () => {
+    const { runId, ids } = await waiting();
+    const stranger = await db.client.user.create({ data: { email: `other-${Date.now()}@storm.test` } });
+    await db.client.proposal.update({ where: { proposalId: ids[2] }, data: { userId: stranger.userId } });
+    const refused = await agent.post("/api/proposals/batch").send({ approve: [ids[0], ids[1]], reject: [ids[2]] }).expect(404);
+    expect((refused.body as { message: string }).message).toBe("Some of these proposals aren't there");
+    expect(await db.client.proposal.count({ where: { runId, status: "PENDING_REVIEW" } })).toBe(3);
+    expect(await runJobs(runId)).toHaveLength(0);
+  });
+
+  it("two batches at the same moment: one decides them all, the other nothing; the run goes on once", async () => {
+    const { runId, ids } = await waiting();
+    const responses = await Promise.all([
+      agent.post("/api/proposals/batch").send({ approve: ids }),
+      agent.post("/api/proposals/batch").send({ reject: ids }),
+    ]);
+    expect(responses.map((r) => r.status).sort()).toEqual([200, 409]);
+    const won = responses.find((r) => r.status === 200)!.body as BatchDecisionView;
+    const rows = await db.client.proposal.findMany({ where: { runId }, include: { decision: true } });
+    expect(new Set(rows.map((p) => p.status))).toEqual(new Set([won.approved > 0 ? "APPROVED" : "REJECTED"]));
+    expect(rows.every((p) => p.decision !== null)).toBe(true);
+    expect(await db.client.decision.count({ where: { proposalId: { in: ids } } })).toBe(3);
+    expect(await runJobs(runId)).toHaveLength(1);
   });
 
   // M59-T5

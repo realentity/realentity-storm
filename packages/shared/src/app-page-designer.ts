@@ -11,7 +11,7 @@ export type PageKind = "list" | "view" | "form";
 
 /** What is written first on each kind of page, in this order. */
 const ORDER: Record<PageKind, string[]> = {
-  list: ["list", "menu", "columns", "filters", "search", "sort", "group", "removed", "actions", "moves", "chart"],
+  list: ["list", "menu", "add", "columns", "filters", "search", "sort", "group", "removed", "actions", "moves", "chart"],
   view: ["view", "fields", "sections", "history", "actions"],
   form: ["form", "fields"],
 };

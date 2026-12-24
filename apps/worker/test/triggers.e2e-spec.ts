@@ -1,13 +1,16 @@
 import { batchHash, KeyRing, seal } from "@realentity/storm-crypto";
 import { createPrismaConnection, type PrismaConnection, type RunStatus } from "@realentity/storm-db";
+import { emptyUsage, ModelRouter, type LlmClient } from "@realentity/storm-llm";
 import { JobQueue, QUEUES, type EventJob } from "@realentity/storm-queue";
 import { AppDefinitionSchema } from "@realentity/storm-shared";
 import { TestEnvironment } from "@realentity/storm-testing";
 import { createHash, createHmac, randomBytes, randomUUID } from "node:crypto";
 import { JobHandlers } from "../src/jobs/job-handlers";
+import { LaterStarts } from "../src/runner/later";
 import { ProposalNotifier } from "../src/jobs/proposal-notifier";
 import { PipelineRunner } from "../src/runner/pipeline-runner";
 import { ExecutorRegistry } from "../src/runner/step-executor";
+import { EmailClassifyStep } from "../src/steps/email-steps";
 import { MAX_CHAIN_DEPTH, Triggers } from "../src/runner/triggers";
 import { catalog, Counting, createVersion, JOBS } from "./support/test-steps";
 
@@ -117,6 +120,7 @@ describe("M12: event and webhook triggers", () => {
     await db.client.pipeline.deleteMany();
     await db.client.app.deleteMany();
     await db.client.userSetting.deleteMany();
+    await db.client.scheduledStart.deleteMany();
   });
 
   afterAll(async () => {
@@ -288,6 +292,188 @@ describe("M12: event and webhook triggers", () => {
     expect(events).toEqual([]);
   });
 
+  // M73-T2: the filters and the refusals the other tests didn't reach
+  describe("what starts what", () => {
+    const noting = (title: string, trigger: string) =>
+      `title: ${title}\ntrigger: ${trigger}\nsteps:\n  - id: note\n    type: test.note\n    with: { text: hi }\n`;
+    const event = (name: string, data: Record<string, unknown>, depth = 0): EventJob => ({ userId, event: name as EventJob["event"], data, source: { depth } });
+    const startedBy = async (job: EventJob) =>
+      (await db.client.run.findMany({ where: { runId: { in: await triggers.fire(job) } }, include: { pipelineVersion: { include: { pipeline: true } } } }))
+        .map((r) => r.pipelineVersion.pipeline.name)
+        .sort();
+
+    it("recipe.broken: a pipeline for one site starts for that site only; one for any site, for every site", async () => {
+      await enabled(noting("Jobs site", "{ on: recipe.broken, site: jobs.example.org }"));
+      await enabled(noting("Any site", "{ on: recipe.broken }"));
+      expect(await startedBy(event("recipe.broken", { site: "jobs.example.org" }))).toEqual(["Any site", "Jobs site"]);
+      expect(await startedBy(event("recipe.broken", { site: "other.example.org" }))).toEqual(["Any site"]);
+    });
+
+    it("email.classified: a pipeline for some labels starts for those only; one for any label, for every label", async () => {
+      await enabled(noting("Leads", "{ on: email.classified, label: [lead, offer] }"));
+      await enabled(noting("Every email", "{ on: email.classified }"));
+      expect(await startedBy(event("email.classified", { label: "offer" }))).toEqual(["Every email", "Leads"]);
+      expect(await startedBy(event("email.classified", { label: "newsletter" }))).toEqual(["Every email"]);
+    });
+
+    it("what only Storm starts, an event of its name starts nothing: flow.later, an entity's button, a bot command", async () => {
+      await enabled(noting("Later", "{ on: flow.later }"));
+      // An entity's button is only in an App.
+      const shelf = AppDefinitionSchema.parse({ title: "Shelf", types: { book: { key: "isbn", fields: { isbn: { type: "text", required: true } } } } });
+      const button = await createVersion(db.client, userId, noting("Button", "{ on: entity.action, type: book }").replace("steps:", "app: shelf\nsteps:"), undefined, { app: shelf });
+      await db.client.pipeline.updateMany({ where: { versions: { some: { pipelineVersionId: button } } }, data: { enabled: true } });
+      await enabled(noting("Command", '{ on: telegram.command, command: milk, description: "Add milk" }'));
+      expect(await triggers.fire(event("flow.later", {}))).toEqual([]);
+      expect(await triggers.fire(event("entity.action", { type: "book" }))).toEqual([]);
+      expect(await triggers.fire(event("telegram.command", { command: "milk" }))).toEqual([]);
+      expect(await db.client.run.count()).toBe(0);
+    });
+
+    it("entity.changed for a stage: only a move into that stage starts it, not another change of the item", async () => {
+      const appId = "00000000-0000-4000-8000-0000000000e5";
+      const shelf = AppDefinitionSchema.parse({ title: "Shelf", types: { book: { key: "isbn", fields: { isbn: { type: "text", required: true } } } } });
+      const watcher = await createVersion(db.client, userId, noting("Read books", "{ on: entity.changed, type: book }").replace("steps:", "app: shelf\nsteps:"), undefined, { app: shelf });
+      await db.client.pipeline.updateMany({ where: { versions: { some: { pipelineVersionId: watcher } } }, data: { enabled: true } });
+      // As a type with stages saves it: the stage it watches, and its App by id.
+      const saved = { trigger: { on: "entity.changed", type: "book", stage: "read" }, refs: { appId, pipelines: {} } };
+      await db.client.$executeRaw`UPDATE "PipelineVersions" SET definition = definition || ${JSON.stringify(saved)}::jsonb WHERE "pipelineVersionId" = ${watcher}::uuid`;
+      const changed = (stage: unknown) => event("entity.changed", { appId, type: "book", key: "978-0", changed: ["title"], stage });
+      expect(await triggers.fire(changed(null))).toEqual([]);
+      expect(await triggers.fire(changed({ from: "new", to: "reading" }))).toEqual([]);
+      expect(await triggers.fire(changed({ from: "reading", to: "read" }))).toHaveLength(1);
+    });
+
+    // M12-T1: what emits it, end to end: email.classify labels each email, and a pipeline acting on a label starts
+    it("email.classified: each email email.classify labels starts the pipelines acting on its label, with the email", async () => {
+      const email = (uid: number, from: string, subject: string) => ({
+        uid,
+        messageId: `<${uid}@mail.test>`,
+        threadId: `<${uid}@mail.test>`,
+        inReplyTo: null,
+        references: [],
+        from,
+        fromName: null,
+        replyTo: from,
+        to: ["me@mail.test"],
+        cc: [],
+        subject,
+        date: "2026-12-01T09:00:00.000Z",
+        text: "Hello",
+        attachments: [],
+        account: null,
+      });
+      // The model: the first email a lead, the second not.
+      const llm: LlmClient = {
+        structured: (request) => {
+          const indexes = [...request.prompt.matchAll(/<email index="(\d+)">/g)].map((m) => Number(m[1]));
+          const results = indexes.map((index) => ({ index, label: index === 0 ? "lead" : "skip", reason: index === 0 ? "asks for a quote" : "a newsletter" }));
+          return Promise.resolve({ output: request.schema.parse({ results }), usage: emptyUsage() });
+        },
+      };
+      await enabled(noting("Leads", "{ on: email.classified, label: [lead] }"));
+      await enabled(noting("Every email", "{ on: email.classified }"));
+      const fired: EventJob[] = [];
+      const classifying = new PipelineRunner(
+        db.client,
+        catalog,
+        new ExecutorRegistry([new EmailClassifyStep(llm, new ModelRouter(() => Promise.resolve(null))), note]),
+        undefined,
+        undefined,
+        undefined,
+        (job) => Promise.resolve(void fired.push(job)),
+      );
+      const source = `title: Triage\ntrigger: { on: flow.later }\nsteps:\n  - id: triage\n    type: email.classify\n    with: { messages: "{{trigger.data.messages}}", instruction: "Leads", labels: [lead, skip], keep: [lead] }\n`;
+      const messages = [email(1, "ana@client.test", "A quote, please"), email(2, "news@shop.test", "This week")];
+      const runId = await classifying.start(await createVersion(db.client, userId, source), { trigger: "event", triggerData: { data: { messages } } });
+      expect(await classifying.advance(runId)).toBe("DONE");
+
+      // The run's own run.finished goes the same way; the emails' events are these.
+      const classified = fired.filter((job) => job.event === "email.classified");
+      expect(classified.map((job) => [job.event, job.data.label, (job.data.message as { subject: string }).subject, job.source.runId])).toEqual([
+        ["email.classified", "lead", "A quote, please", runId],
+        ["email.classified", "skip", "This week", runId],
+      ]);
+      const started: string[] = [];
+      for (const job of classified) started.push(...(await triggers.fire(job)));
+      const runs = await db.client.run.findMany({ where: { runId: { in: started } }, include: { pipelineVersion: { include: { pipeline: true } } } });
+      expect(runs.map((r) => [r.pipelineVersion.pipeline.name, (r.triggerData as { label: string }).label]).sort()).toEqual([
+        ["Every email", "lead"],
+        ["Every email", "skip"],
+        ["Leads", "lead"],
+      ]);
+      expect(runs.find((r) => r.pipelineVersion.pipeline.name === "Leads")).toMatchObject({
+        chainDepth: 1,
+        triggeredByRunId: runId,
+        triggerData: { label: "lead", reason: "asks for a quote", message: { from: "ana@client.test", subject: "A quote, please" } },
+      });
+
+      // A dry run (Try) emits nothing; a run deep in a chain carries its depth, so what it would start past the limit doesn't.
+      fired.length = 0;
+      const dry = await classifying.start(await createVersion(db.client, userId, source), { trigger: "dry-run", dryRun: true, triggerData: { data: { messages } } });
+      expect(await classifying.advance(dry)).toBe("DONE");
+      expect(fired).toEqual([]);
+      const deep = await classifying.start(await createVersion(db.client, userId, source), {
+        trigger: "event",
+        triggerData: { data: { messages } },
+        chainDepth: MAX_CHAIN_DEPTH,
+      });
+      expect(await classifying.advance(deep)).toBe("DONE");
+      const deepClassified = fired.filter((job) => job.event === "email.classified");
+      expect(deepClassified.map((job) => job.source.depth)).toEqual([MAX_CHAIN_DEPTH, MAX_CHAIN_DEPTH]);
+      expect(await triggers.fire(deepClassified[0])).toEqual([]);
+    });
+
+    it("a failure to start is not taken for a paused App: it is thrown, so the event is tried again", async () => {
+      await enabled(noting("Any site", "{ on: recipe.broken }"));
+      const failing = new Triggers(db.client, { start: () => Promise.reject(new Error("the database went away")) } as unknown as PipelineRunner, queue, keys);
+      await expect(failing.fire(event("recipe.broken", { site: "jobs.example.org" }))).rejects.toThrow("the database went away");
+    });
+
+    describe("flow.later", () => {
+      let later: LaterStarts;
+      beforeEach(() => {
+        later = new LaterStarts(db.client, { enqueueLater: () => Promise.resolve() });
+        triggers = new Triggers(db.client, runner, queue, keys, later);
+      });
+
+      /** A start due now, as flow.later leaves it; by the run given, if any. */
+      async function due(versionId: string, scheduledByRunId: string | null = null) {
+        const { pipelineId } = await db.client.pipelineVersion.findUniqueOrThrow({ where: { pipelineVersionId: versionId } });
+        return db.client.scheduledStart.create({ data: { userId, pipelineId, data: {}, fireAt: new Date(), scheduledByRunId } });
+      }
+      const outcome = (scheduledStartId: string) => db.client.scheduledStart.findUniqueOrThrow({ where: { scheduledStartId } });
+
+      it("starts nothing past the chain's depth: skipped, saying why", async () => {
+        const versionId = await enabled(noting("Later", "{ on: flow.later }"));
+        const deep = await runner.start(versionId, { trigger: "event", chainDepth: MAX_CHAIN_DEPTH });
+        const row = await due(versionId, deep);
+        expect(await triggers.fireLater({ scheduledStartId: row.scheduledStartId })).toBeNull();
+        expect(await outcome(row.scheduledStartId)).toMatchObject({ status: "SKIPPED", reason: `${MAX_CHAIN_DEPTH} triggered runs in a chain already` });
+
+        const shallow = await runner.start(versionId, { trigger: "event", chainDepth: MAX_CHAIN_DEPTH - 1 });
+        const next = await due(versionId, shallow);
+        const runId = await triggers.fireLater({ scheduledStartId: next.scheduledStartId });
+        expect(await db.client.run.findUniqueOrThrow({ where: { runId: runId! } })).toMatchObject({ chainDepth: MAX_CHAIN_DEPTH, triggeredByRunId: shallow });
+      });
+
+      it("skips a pipeline whose trigger changed since: started by another event now", async () => {
+        const versionId = await enabled(noting("Later", "{ on: flow.later }"));
+        const row = await due(versionId);
+        await db.client
+          .$executeRaw`UPDATE "PipelineVersions" SET definition = jsonb_set(definition, '{trigger}', '{"on":"recipe.broken"}') WHERE "pipelineVersionId" = ${versionId}::uuid`;
+        expect(await triggers.fireLater({ scheduledStartId: row.scheduledStartId })).toBeNull();
+        expect(await outcome(row.scheduledStartId)).toMatchObject({ status: "SKIPPED", reason: '"Later" isn\'t triggered by flow.later any more' });
+        expect(await db.client.run.count()).toBe(0);
+      });
+
+      it("without flow.later's starts, none is claimed", async () => {
+        const row = await due(await enabled(noting("Later", "{ on: flow.later }")));
+        expect(await new Triggers(db.client, runner, queue, keys).fireLater({ scheduledStartId: row.scheduledStartId })).toBeNull();
+        expect(await outcome(row.scheduledStartId)).toMatchObject({ status: "PENDING" });
+      });
+    });
+  });
+
   describe("webhooks", () => {
     async function hook(auth: "hmac-sha256" | "token"): Promise<{ webhookId: string; secret: string }> {
       const versionId = await enabled(HOOK(auth));
@@ -342,6 +528,19 @@ describe("M12: event and webhook triggers", () => {
       expect(await triggers.webhook(call(webhookId, "{}", null))).toBeNull();
       await db.client.userSetting.update({ where: { userId }, data: { paused: false } });
       await db.client.pipeline.updateMany({ data: { enabled: false } });
+      expect(await triggers.webhook(call(webhookId, "{}", null))).toBeNull();
+      expect(await db.client.run.count()).toBe(0);
+    });
+
+    it("a body that isn't JSON arrives as its text", async () => {
+      const { webhookId } = await hook("token");
+      const runId = await triggers.webhook(call(webhookId, "ref=refs/heads/main", null));
+      expect((await db.client.run.findUniqueOrThrow({ where: { runId: runId! } })).triggerData).toMatchObject({ body: "ref=refs/heads/main", event: "push" });
+    });
+
+    it("starts nothing once the pipeline isn't started by a webhook any more", async () => {
+      const { webhookId } = await hook("token");
+      await db.client.$executeRaw`UPDATE "PipelineVersions" SET definition = jsonb_set(definition, '{trigger}', '{"on":"recipe.broken"}')`;
       expect(await triggers.webhook(call(webhookId, "{}", null))).toBeNull();
       expect(await db.client.run.count()).toBe(0);
     });

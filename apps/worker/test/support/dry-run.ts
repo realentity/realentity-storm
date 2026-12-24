@@ -222,7 +222,7 @@ export class DryRuns {
       const version = await this.db.client.pipelineVersion.findUniqueOrThrow({ where: { pipelineVersionId: versionId } });
       const definition = version.definition as unknown as CompiledDefinition;
       // A made-up value each.
-      const settings = [...new Set([...JSON.stringify(definition).matchAll(/\{\{\s*setting\.([A-Za-z][A-Za-z0-9]*)/g)].map(([, name]) => name))];
+      const settings = [...new Set([...JSON.stringify(definition).matchAll(/\{\{\s*setting\.([A-Za-z][A-Za-z0-9_]*)/g)].map(([, name]) => name))];
       if (settings.length > 0) await bindSlots(this.db.client, versionId, {}, Object.fromEntries(settings.map((name) => [name, "example"])));
       saved.push({ name: definition.title, versionId, definition });
     }
@@ -258,13 +258,18 @@ export const EMPTY_EVENT: Record<string, RegExp> = {
   invite_candidate: /to Invalid email address \(from \{\{trigger\.item\.email\}\}\)/,
 };
 
+/** A value read from the empty data of a flow.later event: the reason EMPTY_EVENT gives for any pipeline it starts. */
+const LATER_EMPTY = /received undefined \(from \{\{trigger\.data\./;
+
 /** What its dry runs found wrong, but for a pipeline that stops early only for the reason EMPTY_EVENT gives. */
 export async function problemsOf(runs: DryRuns, pipelines: SavedPipeline[]): Promise<string[]> {
   const problems: string[] = [];
   for (const pipeline of pipelines) {
     const found = await runs.dryRun(pipeline);
     const acronym = pipeline.definition.acronym;
-    const expected = acronym ? EMPTY_EVENT[acronym] : undefined;
+    // M73-T8: any pipeline started by flow.later stops so on a value its event's data doesn't have yet, whatever its name.
+    const later = typeof pipeline.definition.trigger === "object" && "on" in pipeline.definition.trigger && pipeline.definition.trigger.on === "flow.later";
+    const expected = (acronym ? EMPTY_EVENT[acronym] : undefined) ?? (later ? LATER_EMPTY : undefined);
     problems.push(...(expected && found.length > 0 && found.every((p) => expected.test(p)) ? [] : found));
   }
   return problems;

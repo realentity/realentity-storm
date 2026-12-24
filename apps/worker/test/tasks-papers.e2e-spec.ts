@@ -1,10 +1,11 @@
-import { payloadHash } from "@realentity/storm-crypto";
+import { KeyRing, payloadHash } from "@realentity/storm-crypto";
 import { exampleYaml } from "@realentity/storm-shared/example-files";
 import { ANY_OWNER, createPrismaConnection, type Prisma, type PrismaConnection, type Proposal } from "@realentity/storm-db";
 import { emptyUsage, ModelRouter, type LlmClient, type LlmFile, type LlmUsage, type StructuredRequest } from "@realentity/storm-llm";
 import { acronymFromTitle, appAcronym, entityItem, readAppSource } from "@realentity/storm-shared";
 import { defaultCatalog, PipelineCompiler } from "@realentity/storm-steps";
-import { TestEnvironment } from "@realentity/storm-testing";
+import { type EventJob, type JobQueue } from "@realentity/storm-queue";
+import { testDay, TestEnvironment } from "@realentity/storm-testing";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -13,6 +14,7 @@ import { type z } from "zod";
 import { recordFile, storeFile } from "@realentity/storm-files";
 import { PipelineRunner } from "../src/runner/pipeline-runner";
 import { ExecutorRegistry } from "../src/runner/step-executor";
+import { Triggers } from "../src/runner/triggers";
 import { AppFileStore, FileKeepStep } from "../src/steps/app-file-steps";
 import { type MailConnector, type OutgoingMail } from "../src/mail/mail-connector";
 import { EmailSendStep } from "../src/steps/email-steps";
@@ -105,7 +107,7 @@ describe("Tasks and Papers", () => {
   };
   const add = async (appId: string, type: string, key: string, mine: Record<string, unknown>, stage: string | null = null) =>
     saveRow(db.client, appId, type, { key, value: { id: key }, mine: mine, stage });
-  const day = (offset: number) => new Date(Date.now() + offset * 86_400_000).toISOString().slice(0, 10);
+  const day = testDay;
 
   it("examples/apps/tasks.yaml: the open tasks due today or overdue in one message, nothing when there are none", async () => {
     const { appId, definition } = await install("apps/tasks.yaml");
@@ -172,6 +174,7 @@ describe("Tasks and Papers", () => {
     let send: Counting;
     let later: Counting;
     let cancel: Counting;
+    let calendar: Counting;
     let actions: PipelineRunner;
 
     beforeEach(() => {
@@ -179,10 +182,11 @@ describe("Tasks and Papers", () => {
       send = new Counting("email.send", (input) => ({ messageId: "<m1@example.com>", accepted: [input.to], from: "me@example.com" }));
       later = new Counting("flow.later", (input) => ({ scheduledStartId: "s1", fireAt: input.at, replaced: 0 }));
       cancel = new Counting("flow.cancel", () => ({ cancelled: 0 }));
+      calendar = new Counting("calendar.create", () => ({ created: true, eventId: "ev-1", link: "https://calendar.example/ev-1", meetLink: null, invited: [] }));
       actions = new PipelineRunner(
         db.client,
         defaultCatalog(),
-        new ExecutorRegistry([new ReadStep(db.client), new SaveStep(db.client, root), new MapStep(), generate, send, later, cancel, telegram]),
+        new ExecutorRegistry([new ReadStep(db.client), new SaveStep(db.client, root), new MapStep(), generate, send, later, cancel, calendar, telegram]),
       );
     });
 
@@ -252,6 +256,34 @@ describe("Tasks and Papers", () => {
       await approve((await proposals(runId))[0]);
       await finish(runId);
       expect(send.calls).toEqual([expect.objectContaining({ to: "contracts@fibrenet.example", subject: "Cancellation: Home internet" })]);
+    });
+
+    // M73-T3: warranty_in_calendar, run
+    it("a warranty end typed or read goes into the calendar at 09:00 after its gate; a past one, a cleared one or another field's change, nothing", async () => {
+      const { appId, definition } = await install("apps/papers.yaml");
+      const versionId = await createVersion(db.client, userId, read("warranty_in_calendar.yaml"), compiler, { app: definition });
+      await db.client.pipeline.updateMany({ where: { versions: { some: { pipelineVersionId: versionId } } }, data: { enabled: true } });
+      const triggers = new Triggers(db.client, actions, { enqueueRun: () => Promise.resolve() } as unknown as JobQueue, KeyRing.fromEnv(process.env));
+      // As the api, or read_paper's data.save, tells it.
+      const changed = async (item: Record<string, unknown>, fields = ["warranty_until"]) => {
+        const job: EventJob = { userId, event: "entity.changed", data: { app: "Papers", appId, type: "paper", key: "p1", item, before: null, changed: fields, by: "me", stage: null }, source: { depth: 0 } };
+        for (const runId of await triggers.fire(job)) {
+          // At the event's gate, approved as the inbox does it; none when nothing is ahead.
+          if ((await actions.advance(runId)) === "WAITING_FOR_USER") for (const proposal of await proposals(runId)) await approve(proposal);
+          await finish(runId);
+        }
+      };
+      const paper = { id: "p1", title: "Washing machine", kind: "receipt", merchant: "Northwind Appliances", warranty_until: day(700) };
+      await changed(paper);
+      expect(calendar.calls).toEqual([expect.objectContaining({ title: "Warranty ends: Washing machine", start: `${day(700)}T09:00`, durationMinutes: 30, description: "Northwind Appliances" })]);
+
+      // Its last day is still ahead; a day gone, a cleared date or a change of its notes aren't.
+      await changed({ ...paper, warranty_until: day(0) });
+      expect(calendar.calls.at(-1)).toMatchObject({ start: `${day(0)}T09:00` });
+      await changed({ ...paper, warranty_until: day(-1) });
+      await changed({ ...paper, warranty_until: undefined });
+      await changed({ ...paper, notes: "the box is in the attic" }, ["notes"]);
+      expect(calendar.calls).toHaveLength(2);
     });
 
     it("a contract is told two weeks before its notice runs out; no longer a contract, the reminder is cancelled", async () => {

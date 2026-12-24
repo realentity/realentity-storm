@@ -1,6 +1,7 @@
 import { KeyRing } from "@realentity/storm-crypto";
 import { createPrismaConnection, type PrismaConnection } from "@realentity/storm-db";
 import { emptyUsage, ModelRouter, type LlmClient, type StructuredRequest } from "@realentity/storm-llm";
+import { JobQueue, QUEUES, type EventJob } from "@realentity/storm-queue";
 import { TestEnvironment } from "@realentity/storm-testing";
 import { type TelegramMessage } from "@realentity/storm-shared";
 import { defaultCatalog, type CompileContext, type Recipe } from "@realentity/storm-steps";
@@ -15,6 +16,7 @@ import { PipelineRunner } from "../src/runner/pipeline-runner";
 import { RunControls } from "../src/runner/run-controls";
 import { ExecutorRegistry } from "../src/runner/step-executor";
 import { TakeoverDesk } from "../src/runner/takeovers";
+import { Triggers } from "../src/runner/triggers";
 import { CredentialVault } from "../src/secrets/credential-vault";
 import { DedupeStep, SaveStep } from "../src/steps/data-steps";
 import { BrowserDetailsStep, BrowserExtractStep } from "../src/steps/recipe-steps";
@@ -54,6 +56,7 @@ describe("recipes and job postings", () => {
   let llm: ScriptedLlm;
   let runner: PipelineRunner;
   const notified: string[] = [];
+  const emitted: EventJob[] = [];
   /** The agent of the fallback (M11-T3). */
   const chat = new ScriptedChat();
 
@@ -107,7 +110,10 @@ describe("recipes and job postings", () => {
       teach,
     ]);
     const desk = new TakeoverDesk(db.client, () => Promise.resolve(), { timeoutMs: 10_000, pollMs: 100 });
-    runner = new PipelineRunner(db.client, defaultCatalog(), executors, new RunControls(db.client), undefined, desk);
+    // What the run emits for the triggers (recipe.broken), kept to look at.
+    runner = new PipelineRunner(db.client, defaultCatalog(), executors, new RunControls(db.client), undefined, desk, (job) =>
+      Promise.resolve(void emitted.push(job)),
+    );
   });
 
   afterEach(async () => {
@@ -117,6 +123,7 @@ describe("recipes and job postings", () => {
     await db.client.recipe.deleteMany();
     await db.client.collection.deleteMany();
     notified.length = 0;
+    emitted.length = 0;
     sites.reset();
   });
 
@@ -360,6 +367,30 @@ steps:
     });
     expect(notified).toEqual([expect.stringContaining("recipe jobs_search v1 is broken") as unknown]);
 
+    // M12-T1: recipe.broken, once per breakage too; a pipeline watching the site's recipes starts with it.
+    const broken = emitted.filter((job) => job.event === "recipe.broken");
+    expect(broken.map((job) => job.data)).toEqual([
+      { site: "jobs.localhost", recipe: "jobs_search", version: 1, reason: expect.stringContaining('"article.job" matched nothing') as unknown, fixProposed: false },
+    ]);
+    const queue = await JobQueue.start({ connectionString: process.env.DATABASE_URL!, role: "worker" });
+    try {
+      const watchVersion = await createVersion(
+        db.client,
+        userId,
+        "title: Recipe watch\ntrigger: { on: recipe.broken, site: jobs.localhost }\nsteps:\n  - id: note\n    type: test.note\n    with: { text: \"{{trigger.recipe}} v{{trigger.version}}\" }\n",
+      );
+      await db.client.pipeline.updateMany({ where: { versions: { some: { pipelineVersionId: watchVersion } } }, data: { enabled: true } });
+      const [started] = await new Triggers(db.client, runner, queue, KeyRing.fromEnv(process.env)).fire(broken[0]);
+      expect(await db.client.run.findUniqueOrThrow({ where: { runId: started } })).toMatchObject({
+        pipelineVersionId: watchVersion,
+        trigger: "event",
+        triggerData: { site: "jobs.localhost", recipe: "jobs_search", version: 1, fixProposed: false },
+      });
+      await queue.boss.deleteAllJobs(QUEUES.runs);
+    } finally {
+      await queue.stop();
+    }
+
     sites.reset(); // the site is back (or a new version taught): it works and is no longer marked broken
     expect((await run(SEARCH())).status).toBe("DONE");
     expect((await db.client.recipeVersion.findUniqueOrThrow({ where: { recipeVersionId: recipe.recipeVersionId } })).brokenAt).toBeNull();
@@ -558,6 +589,113 @@ steps:
       await continueTakeover(runId, /Continue saves it as v1/, "ABORTED");
       expect(await advancing).toBe("ABORTED");
       expect(await db.client.recipe.count()).toBe(0);
+    });
+
+    // M73-T3: each check on the page sends what failed back; three that fail end it, saying the last.
+    describe("what the recipe is checked for", () => {
+      type Proposal = ReturnType<typeof proposal>;
+      const job = (change: (p: Proposal) => Partial<Proposal>): Proposal => {
+        const p = proposal("article.job");
+        return { ...p, ...change(p) };
+      };
+      const failing = async (proposals: Proposal[]) => {
+        llm = new ScriptedLlm(proposals);
+        const runId = await runner.start(await createVersion(db.client, userId, TEACH()), { trigger: "manual" });
+        const advancing = runner.advance(runId);
+        await continueTakeover(runId, /show the list/);
+        expect(await advancing).toBe("FAILED");
+        expect(llm.prompts).toHaveLength(3);
+        // Each retry's problems, all of them.
+        const problems = llm.prompts.slice(1).map((p) =>
+          /<problems>\n.*\n([\s\S]*?)\nFix it\./
+            .exec(p)?.[1]
+            .split("\n")
+            .map((line) => line.slice(2)),
+        );
+        return { problems, error: (await db.client.step.findFirstOrThrow({ where: { runId, stepKey: "teach" } })).error };
+      };
+      const link = (selector: string) => ({ next: { kind: "link" as const, selector } }) as unknown as Partial<Proposal>;
+
+      it("its shape, its key, and a next link without an address", async () => {
+        const { problems, error } = await failing([job(() => ({ item: "" })), job(() => ({ key: "nope" })), job(() => link(".nope"))]);
+        expect(problems).toEqual([[expect.stringMatching(/^item: /)], ['key "nope" is not one of the fields']]);
+        expect(error).toBe('No working recipe after 3 attempts: next link ".nope" has no href on this page');
+      });
+
+      it("its address filled with the params, a param without a value, and fields most items lack", async () => {
+        const search = (query: string) => sites.url("jobs", `/search?${query}`);
+        const { problems, error } = await failing([
+          job(() => ({ url: search("q={query}&sort=new") })),
+          job(() => ({
+            url: search("q={query}&city={city}"),
+            params: [
+              { name: "query", description: "what to search" },
+              { name: "city", description: "where" },
+            ],
+          })),
+          job((p) => ({ fields: [...p.fields, { name: "salary", selector: ".salary", required: true }] })),
+        ]);
+        expect(problems).toEqual([
+          [`url filled with the params gives ${search("q=net&sort=new")}, but the page is at ${search("q=net")}`],
+          ['The recipe needs "city" (params.city)'],
+        ]);
+        expect(error).toBe(
+          "No working recipe after 3 attempts: only 0 of 5 items have every required field; mark optional ones not required",
+        );
+      });
+
+      it("a key that repeats, a next page without items, and one with the same items", async () => {
+        const { problems, error } = await failing([
+          job(() => ({ key: "location" })),
+          job(() => link("div.ad a")),
+          job(() => link("a.page")),
+        ]);
+        expect(problems).toEqual([
+          ['key "location" repeats across items: it must identify each one'],
+          [`the next page ${sites.url("jobs", "/promo")} has no items (if there is only one page, use next kind none)`],
+        ]);
+        expect(error).toBe(
+          `No working recipe after 3 attempts: the next page ${sites.url("jobs", "/search?q=net&page=1")} shows the same items as the first`,
+        );
+      });
+
+      it("a dry run reads the list and saves nothing; a new recipe without a title is titled by its acronym, its second page 2", async () => {
+        const fieldsOfTheItem = (p: Proposal) =>
+          ({
+            // A field of the item itself; the visible text when the attribute is left empty.
+            fields: [
+              ...p.fields.map((f) => (f.name === "title" ? { ...f, attr: "" } : f)),
+              { name: "id", selector: "", attr: "data-id", required: false },
+            ],
+            next: { kind: "none" },
+          }) as unknown as Partial<Proposal>;
+        llm = new ScriptedLlm([job(fieldsOfTheItem)]);
+        const dry = await runner.start(await createVersion(db.client, userId, TEACH()), { trigger: "manual", dryRun: true });
+        const trying = runner.advance(dry);
+        await continueTakeover(dry, /show the list/);
+        await continueTakeover(dry, /Continue saves it as v1/);
+        expect(await trying).toBe("DONE");
+        const tried = await output(dry, "teach");
+        expect(tried).toMatchObject({ recipe: "jobs_search", version: null });
+        expect((tried.items as Record<string, unknown>[])[0]).toMatchObject({ id: "100", title: "Senior .NET Developer" });
+        expect(await db.client.recipe.count()).toBe(0);
+
+        llm = new ScriptedLlm([
+          job((p) => ({ next: { kind: "page", url: (p.next as { url: string }).url } }) as unknown as Partial<Proposal>),
+        ]);
+        const runId = await runner.start(await createVersion(db.client, userId, TEACH()), { trigger: "manual" });
+        const advancing = runner.advance(runId);
+        await continueTakeover(runId, /show the list/);
+        await continueTakeover(runId, /Continue saves it as v1/);
+        expect(await advancing).toBe("DONE");
+        const saved = await db.client.recipe.findFirstOrThrow({ include: { versions: true } });
+        expect(saved.title).toBe("Jobs search");
+        expect((saved.versions[0].steps as Recipe).next).toEqual({
+          kind: "page",
+          url: sites.url("jobs", "/search?q={query}&page={page}"),
+          start: 2,
+        });
+      });
     });
   });
 });

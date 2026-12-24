@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { exampleFiles } from "@realentity/storm-shared/example-files";
-import { readAppPackage } from "@realentity/storm-shared";
+import { readAppPackage, systemAppOfAcronym } from "@realentity/storm-shared";
 import { DryRuns, problemsOf } from "./support/dry-run";
 
 jest.setTimeout(120_000);
@@ -34,7 +34,7 @@ function resultOf(r: Recording): { app: string | null; pipelines: string[] } {
   const lastApp = r.turns.findLast((t) => t.appProposal)?.appProposal ?? null;
   const proposed = lastApp ? lastApp.pipelines : [r.turns.findLast((t) => t.proposal)!.proposal!];
   const had = starts.find((c) => c.name === r.name)?.installed;
-  if (!had) return { app: lastApp?.source ?? null, pipelines: proposed };
+  if (!had) return { app: lastApp?.source ?? ownApp(proposed), pipelines: proposed };
   const [app, ...pipelines] = readAppPackage(exampleFiles()[had.file.replace(/^apps\/|\.yaml$/g, "")]).documents.map((d) => d.source);
   const changed = new Set(proposed.map(nameOf));
   const kept = pipelines.filter((p) => !changed.has(nameOf(p)) && !had.without?.includes(nameOf(p)));
@@ -42,17 +42,20 @@ function resultOf(r: Recording): { app: string | null; pipelines: string[] } {
 }
 
 /**
+ * M73-T8: a pipeline written again in its chat keeps the App it names, one of the user's that keeps nothing (a small App
+ * of its own), as the eval compiles it (apps/api/evals/builder.eval.ts, M77-T3c1); one of Storm's own is there already.
+ */
+function ownApp(pipelines: string[]): string | null {
+  const named = pipelines.map((p) => /^app:\s*(\w+)\s*$/m.exec(p)?.[1]).find(Boolean);
+  return named && !systemAppOfAcronym(named) ? `title: ${named}\nacronym: ${named}\n` : null;
+}
+
+/**
  * Answers whose dry run fails for a reason found here and not fixed yet (M67-I1): each a follow-up. Only for this reason;
  * anything else that fails is an answer that doesn't run.
  */
-const KNOWN: Record<string, RegExp> = {
-  // Started by flow.later with nothing scheduled for it: Try has only an empty event.
-  "Papers: receipts, warranties, contracts": /contract-reminder.*\{\{trigger\.data\.text\}\}/,
-  // $eval of an LLM's text, which the stand-in model doesn't write as JSON.
-  "rule: a recipient never comes from text an LLM read (M67-T3)": /data\.map: Syntax error in expression passed to function eval/,
-  // A number of mine (the expected status) sampled as 1, where http.check takes 100–599: a user types 200.
-  "rule: an address to check is one I typed, never one from an email (M67-T3)": /expect Too small: expected number to be >=100/,
-};
+// M73-T8: none; the answers recorded again run (Papers', the two rules' of M67-T3).
+const KNOWN: Record<string, RegExp> = {};
 
 // M67-I1: the builder's recorded good answers (M67-T6) installed as they would be saved, each on its own, and every
 // pipeline of theirs run as a dry run on the generic steps: an answer that compiles but doesn't run fails here.
@@ -64,9 +67,8 @@ describe("every recorded answer installs and runs as a dry run", () => {
   afterAll(() => runs.stop());
 
   it("has the recordings, and every known failure is a recording's", () => {
-    // M59-T5c: Hiring's and Tenders' to be recorded again (builder-recordings.spec.ts, NOT_YET); M59-T8b: Announcements'; M59-T7b: Newsletter's;
-    // Follow-ups' and Meetings', their nudge now email.draftReply; M78-T2: Prices', on page.data.
-    expect(recordings.length).toBeGreaterThanOrEqual(31);
+    // M73-T8: recorded again from the paid run; the ones not yet are builder-recordings.spec.ts' NOT_YET.
+    expect(recordings.length).toBeGreaterThanOrEqual(41);
     expect(Object.keys(KNOWN).filter((name) => !recordings.some((r) => r.name === name))).toEqual([]);
   });
 

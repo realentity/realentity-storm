@@ -15,7 +15,7 @@ app:
     - { kind: telegram, label: "Telegram, to tell you about new bills and the ones due soon" }
 types:
   bill:
-    key: bill_key                 # the sender's domain with the bill's reference, period or due date: the same bill again is the same Bill
+    key: bill_key                 # who bills (as the bill names them) with its reference, period or due date: the same bill again is the same Bill
     titleField: issuer
     stages:
       field: status
@@ -27,7 +27,7 @@ types:
     fields:
       bill_key: { type: text, required: true, label: Bill }
       issuer: { type: text, required: true }
-      issuer_key: { type: text, label: Sender }
+      issuer_key: { type: text }
       amount: { type: money, required: true, currency: currency }
       currency: { type: text }
       due_date: { type: date, label: Due }
@@ -58,6 +58,12 @@ pipelines:
     title: Read bills
     description: Bills from email, kept with a reminder before they're due.
     trigger: { schedule: "0 8,18 * * *" }
+    needs:
+      calendar:
+        kind: text
+        label: "The calendar, by its id"
+        help: "Google Calendar, the calendar's settings, Calendar ID; primary is your main calendar"
+        default: primary
     steps:
       - id: fetch
         type: email.fetch
@@ -95,7 +101,8 @@ pipelines:
         type: data.map
         with:
           from: { emails: "{{files.messages}}", read: "{{read.values}}" }
-          # A bill's key: the sender's domain with its reference, else its period, else its due date, else the email.
+          # A bill's key: who bills, as the bill names them (else the sender's domain: a bill you forward is still
+          # theirs), with its reference, else its period, else its due date, else the email.
           expression: |-
             (
               $all := $;
@@ -105,7 +112,8 @@ pipelines:
                 $text := $replace($string($v.amount), /[\s']/, "");
                 $digits := $contains($text, ".") ? $replace($text, ",", "") : $replace($text, ",", ".");
                 $amount := $contains($digits, /^[0-9]+(\.[0-9]+)?$/) ? $round($number($digits), 2) : 0;
-                $issuer_key := $lowercase($substringAfter($e.from, "@"));
+                $name := $trim($replace($lowercase($string($v.issuer)), /\s+/, " "));
+                $issuer_key := $name ? $name : $lowercase($substringAfter($e.from, "@"));
                 $due := $date($v.due_date, /^[0-9]{4}-[0-9]{2}-[0-9]{2}$/);
                 $period := $date($v.period, /^[0-9]{4}-[0-9]{2}$/);
                 $reference := $trim($string($v.reference)) ? $trim($v.reference) : undefined;
@@ -117,7 +125,7 @@ pipelines:
                   "amount": $amount,
                   "currency": $currency ? $currency : undefined,
                   "due_date": $due,
-                  "month": ($period ? $period : $due ? $substring($due, 0, 7) : $substring($now(), 0, 7)) & "-01",
+                  "month": ($period ? $period : $due ? $substring($due, 0, 7) : $substring($today, 0, 7)) & "-01",
                   "period": $period,
                   "reference": $reference,
                   "from": $e.from,
@@ -144,6 +152,7 @@ pipelines:
         type: calendar.create
         forEach: "{{reminders.items}}"
         with:
+          calendar: "{{setting.calendar}}"
           title: "{{item.title}}"
           start: "{{item.start}}"
           durationMinutes: 15
@@ -185,8 +194,7 @@ pipelines:
           from: "{{unpaid.items}}"
           expression: |-
             (
-              $today := $substring($now(), 0, 10);
-              $until := $fromMillis($millis() + 3 * 86400000, "[Y0001]-[M01]-[D01]");
+              $until := $fromMillis($toMillis($today) + 3 * 86400000, "[Y0001]-[M01]-[D01]");
               $due := $[due_date and due_date <= $until];
               $count($due) = 0 ? "" : "Bills:\n" & $join($map($due, function($b) {
                 "• " & $b.issuer & ": " & $formatNumber($b.amount, "0.00") & ($b.currency ? " " & $b.currency : "") & ", " &

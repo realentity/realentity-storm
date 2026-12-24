@@ -1,4 +1,4 @@
-import { AcronymSchema, CONDITION_OPS, defaultTimeZone, isTimeZone, PipelineRefSchema, TYPE_NAME, type TargetKind } from "@realentity/storm-shared";
+import { AcronymSchema, CONDITION_OPS, CRED_VALUE, defaultTimeZone, isTimeZone, PipelineRefSchema, TYPE_NAME, type TargetKind } from "@realentity/storm-shared";
 import jsonata from "jsonata";
 import { z } from "zod";
 import { RecipeAcronymSchema } from "./recipe";
@@ -143,6 +143,14 @@ export class StepCatalog {
       return headed === true || (headed === "input" && step.with?.headed === true);
     });
   }
+
+  /**
+   * A run's side-effect step that failed or was left running: it may have gone out (an email, a form), so the run
+   * can't go on from it; a new run, after the user checked (M17-T1). Undefined when there is none (M73-T4).
+   */
+  unsureSideEffect<S extends { status: string; type: string }>(steps: readonly S[]): S | undefined {
+    return steps.find((s) => (s.status === "FAILED" || s.status === "RUNNING") && this.get(s.type)?.sideEffect);
+  }
 }
 
 const Items = z.array(z.record(z.string(), z.unknown())).describe("list of objects");
@@ -162,7 +170,12 @@ const HttpHeaders = z
   .optional()
   .describe('request headers, e.g. Authorization: "Bearer {{cred:github}}"');
 const HttpQuery = z
-  .record(z.string().min(1).max(100), z.string().max(2000))
+  // M73-T3: a number or true/false from the data (a place's latitude in an API's JSON) goes as its text; a missing
+  // value or a list is still refused as not text.
+  .record(
+    z.string().min(1).max(100),
+    z.preprocess((value) => (typeof value === "number" || typeof value === "boolean" ? String(value) : value), z.string().max(2000)),
+  )
   .optional()
   .describe('added to the address\'s query, e.g. appid: "{{cred:openweather}}"');
 
@@ -598,7 +611,8 @@ export const CORE_STEPS: StepDefinition[] = [
       'parallel arrays: `$map(hourly.time, function($t, $i) { { "time": $t, "temp": hourly.temperature_2m[$i] } })`; ' +
       'one summary item: `{ "place": "Sofia", "min": $min(hourly.temperature_2m) }`. A list of objects becomes the ' +
       "items, one object a single item, anything else { value }. Write `{ {` with a space: `{{` starts a reference. " +
-      "It reads only its input: no network, no code, stopped after a second.",
+      "It reads only its input: no network, no code, stopped after a second. `$today` is today's date (YYYY-MM-DD) in " +
+      "Storm's time zone; `$now()` is the instant, in UTC.",
     sideEffect: false,
     // M52: an App's encrypted values go through as they are (sealed): only http.request opens them, later.
     keepsSealed: ["from"],
@@ -839,7 +853,7 @@ export const CORE_STEPS: StepDefinition[] = [
     saasSafe: false,
     acceptsCredentials: ["connection"],
     input: z.object({
-      connection: z.string().regex(/^\{\{\s*cred:[a-z0-9._-]+\s*\}\}$/, "a database credential, {{cred:name}}"),
+      connection: z.string().regex(CRED_VALUE, "a database credential, {{cred:name}}"),
       sql: z
         .string()
         .min(1)
@@ -861,7 +875,8 @@ export const CORE_STEPS: StepDefinition[] = [
       "A page's machine-readable data, any schema.org type (a Product and its offers, an Event, a Recipe, a JobPosting): " +
       "one item per page with `data` (its JSON-LD nodes: `type` is the @type's name, an enumeration its name, e.g. " +
       "availability InStock), `meta` (its meta and itemprop values by name: og:title, product:price:amount), `text` " +
-      "(the page's text, for llm.extract when there is no data), `title`, `source` (page or browser; null: not read) " +
+      "(the page's text: a page without the data needed is read by llm.extract from it, only those pages; without " +
+      "that step such a page gives nothing), `title`, `source` (page or browser; null: not read) " +
       "and `problem`. Read without a browser first; a page that refuses that, or holds no JSON-LD (of `types`, when " +
       "given) nor itemprop values, opens in the headless browser. Choosing from the data (a variant, the cheapest " +
       "offer) is data.map's. Only hosts in policy.allowedDomains, never private addresses; a `url` that is a field of " +
@@ -1490,13 +1505,13 @@ export const CORE_STEPS: StepDefinition[] = [
       headed: z.boolean().default(false).describe("watchable in the live view; one headed run at a time"),
       login: z
         .object({
-          credential: z.string().regex(/^\{\{\s*cred:[a-z0-9][a-z0-9._-]{0,63}\s*\}\}$/, 'a credential reference, e.g. "{{cred:jobs-bg}}"'),
+          credential: z.string().regex(CRED_VALUE, 'a credential reference, e.g. "{{cred:jobs-bg}}"'),
           username: Selector.optional().describe("the username field; default: the first email/text field of the sign-in form"),
           password: Selector.optional().describe("default: the password field"),
           submit: Selector.optional().describe("default: the form's submit button"),
         })
         .optional()
-        .describe("signs in when the page shows a password field; only on the credential's allowed hosts"),
+        .describe("signs in when the page shows a password field, or a username field first (the password on the next page); only on the credential's allowed hosts"),
       waitFor: Selector.optional().describe("the page is ready when this appears; if it doesn't, the user takes over"),
       timeoutSeconds: z.number().int().min(5).max(120).default(30),
     }),
@@ -1537,7 +1552,8 @@ export const CORE_STEPS: StepDefinition[] = [
       "recipe's detail fields to it (a job ad's description, a listing's photos), headless and without an LLM, at the " +
       "recipe's pace. Put it after data.dedupe so only new items are opened. Items over maxItems, or whose page " +
       "fails, come back as they were. Fails when none of the pages opened has the detail fields (the pages changed). Read-only. " +
-      "Only for a recipe with detail fields.",
+      "Only for a recipe with detail fields, when the user says it has them (what to read on each item's page): on one " +
+      "without them it fails.",
     sideEffect: false,
     saasSafe: false,
     primary: ["items"],

@@ -168,4 +168,102 @@ describe("notify.digest", () => {
       await db.client.recipe.deleteMany();
     }
   });
+
+  // M73-T3
+  it("a failure without a reason, cut at 200 characters, past ten in one line; reflection's suggestions; a recipe's fix waiting; no Telegram, refused", async () => {
+    const daily = await createVersion(db.client, userId, SIMPLE("Daily"));
+    const now = Date.now();
+    const failedRun = (minutesAgo: number, summary?: string) =>
+      db.client.run.create({
+        data: {
+          userId,
+          pipelineVersionId: daily,
+          trigger: "schedule",
+          status: "FAILED",
+          summary,
+          startedAt: new Date(now - minutesAgo * 60_000),
+        },
+      });
+    const quiet = await failedRun(60);
+    await db.client.step.create({ data: { runId: quiet.runId, stepKey: "fetch", type: "email.fetch", status: "FAILED" } });
+    await failedRun(59);
+    for (let n = 1; n <= 9; n++) await failedRun(50 - n, n === 1 ? `failed 1 ${"x".repeat(250)}` : `failed ${n}`);
+    const { pipelineId } = await db.client.pipelineVersion.findUniqueOrThrow({ where: { pipelineVersionId: daily } });
+    await db.client.pipelineSuggestion.create({ data: { userId, pipelineId, text: "Run it at 8" } });
+    const recipe = await db.client.recipe.create({ data: { userId, acronym: "shop_prices", title: "Prices", site: "shop.example" } });
+    await db.client.recipeVersion.create({
+      data: { userId, recipeId: recipe.recipeId, version: 1, steps: {}, brokenAt: new Date(), proposed: {}, proposedAt: new Date() },
+    });
+    try {
+      const text = await new DigestStep(db.client).compose(userId, 24, null);
+      const lines = text.split("\n");
+      const failed = lines.indexOf("Failed:");
+      expect(lines.slice(failed + 1, failed + 4)).toEqual([
+        "• Tests · Daily: fetch: failed",
+        "• Tests · Daily: failed",
+        `• Tests · Daily: failed 1 ${"x".repeat(191)}`,
+      ]);
+      expect(lines[failed + 10]).toBe("• Tests · Daily: failed 8");
+      expect(lines[failed + 11]).toBe("• … and 1 more");
+      expect(lines).toContain("Suggested by reflection: 0 rule(s), 1 pipeline change(s) (Rules page)");
+      expect(lines).toContain("Broken recipes: shop_prices v1 (a fix waits for you) (Recipes page)");
+
+      const context = {
+        runId: "r",
+        userId,
+        pipelineId,
+        stepId: "s",
+        stepKey: "digest",
+        itemIndex: null,
+        dryRun: false,
+        recordUsage: () => undefined,
+        attention: NO_ATTENTION,
+      };
+      await expect(new DigestStep(db.client).execute({ hours: 24 }, context)).rejects.toThrow("notify.digest has no Telegram sender");
+    } finally {
+      await db.client.recipe.deleteMany();
+    }
+  });
+
+  it("an item to pick is said by its title, subject or name, cut at 80 characters; the best three; one without a score after one scored 0; a list with none, its count; no runs, none", async () => {
+    const picks = await createVersion(db.client, userId, SIMPLE("Picks"));
+    expect((await new DigestStep(db.client).compose(userId, 24, null)).split("\n").slice(1, 3)).toEqual([
+      "Runs: none",
+      "Waiting for you: nothing",
+    ]);
+    const waiting = await db.client.run.create({
+      data: { userId, pipelineVersionId: picks, trigger: "schedule", status: "WAITING_FOR_USER" },
+    });
+    const review = async (stepKey: string, originalPayload: object) => {
+      const gate = await db.client.step.create({ data: { runId: waiting.runId, stepKey, type: "gate.review", status: "WAITING" } });
+      await db.client.proposal.create({
+        data: { userId, runId: waiting.runId, stepId: gate.stepId, stepKey, target: "", originalPayload },
+      });
+    };
+    await review("none", {});
+    await review("named", {
+      items: [
+        { title: 42, score: 3 },
+        { subject: `Invoice ${"x".repeat(100)}`, score: 5 },
+        { title: "Fourth", score: 1 },
+        "not an item",
+        null,
+        ["nor this"],
+        { name: "Ana", score: 4 },
+      ],
+    });
+    await review("unscored", {
+      items: [
+        { title: "Plain", score: "high" },
+        { title: "Scored", score: 0 },
+      ],
+    });
+    const lines = (await new DigestStep(db.client).compose(userId, 24, null)).split("\n");
+    expect(lines.slice(2, 6)).toEqual([
+      "Waiting for you: 3 (Tests · Picks: 3)",
+      "• To pick in Tests · Picks: 0",
+      `• To pick in Tests · Picks: 4, best: Invoice ${"x".repeat(72)} (5); Ana (4); an item (3)`,
+      "• To pick in Tests · Picks: 2, best: Scored (0); Plain",
+    ]);
+  });
 });

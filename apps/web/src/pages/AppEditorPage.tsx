@@ -157,13 +157,11 @@ export function AppEditorPage() {
     if (next) toast.success(`Kept in the draft as version ${next.version}`);
   };
   /**
-   * M72-T2: the draft saved whole (its pipelines too). It asks first (M72-T4: the server too, when the check here is
-   * behind) when the saved App changed since it began, or another App's use would no longer fit.
+   * M72-T2: the draft saved whole (its pipelines too). The server asks first (M72-T4), once, about both: what changed
+   * in the saved App since it began, and the other Apps' uses it would no longer fit. M73-T5: not the check here too,
+   * whose answer could come between two clicks and ask the same in another shape.
    */
   const saveDraft = async (answers: SaveAnswers = {}) => {
-    const breaks = check.result?.usedBy ?? [];
-    if (!answers.breakUses && breaks.length > 0) return setAsking({ usedBy: breaks, answers });
-    setAsking(null);
     setAsked(null);
     const saved = await action.run(
       async () => {
@@ -364,7 +362,7 @@ export function AppEditorPage() {
             <AskModal
               usedBy={asking.usedBy}
               onClose={() => setAsking(null)}
-              onSave={() => void (draftId ? saveDraft : save)({ ...asking.answers, breakUses: true })}
+              onSave={() => void save({ ...asking.answers, breakUses: true })}
             />
           )}
           <EditorChat

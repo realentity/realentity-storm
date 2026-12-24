@@ -219,8 +219,7 @@ export class RunsService {
   private retryCheck(status: string, steps: { status: string; type: string; stepKey: string }[]): RetryView | null {
     if (status !== "FAILED") return null;
     const failed = steps.filter((s) => s.status === "FAILED");
-    // A side effect failed, or left running: it may have gone out.
-    const sideEffect = steps.find((s) => (s.status === "FAILED" || s.status === "RUNNING") && this.catalog.get(s.type)?.sideEffect);
+    const sideEffect = this.catalog.unsureSideEffect(steps);
     if (sideEffect) {
       return {
         possible: false,

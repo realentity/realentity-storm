@@ -234,7 +234,7 @@ pipelines:
           from: { title: "{{setting.title}}", links: "{{pick.selected}}", body: "{{write.text}}" }
           expression: |-
             (
-              $day := $substring($now(), 0, 10);
+              $day := $today;
               { "id": $day, "title": title & " · " & $day, "links": $count(links), "body": body }
             )
       - id: draft

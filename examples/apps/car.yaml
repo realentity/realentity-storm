@@ -72,10 +72,11 @@ pipelines:
         type: data.map
         with:
           from: { papers: "{{papers.items}}", vehicles: "{{vehicles.items}}" }
-          # Each paper with the days left until it runs out, and the km left until a service due at a mileage.
+          # Each paper with the days from today until it runs out (0 on its last day), and the km left until a service
+          # due at a mileage.
           expression: |-
             (
-              $t := $toMillis($now());
+              $day := $toMillis($today);
               $vehicles := vehicles;
               papers.(
                 $p := $;
@@ -84,7 +85,7 @@ pipelines:
                   "name": name,
                   "label": vehicle ? name & " (" & vehicle & ")" : name,
                   "expires": expires,
-                  "daysLeft": expires ? $floor(($toMillis(expires) - $t) / (24 * 60 * 60 * 1000)),
+                  "daysLeft": expires ? $round(($toMillis(expires) - $day) / (24 * 60 * 60 * 1000)),
                   "due_km": due_km,
                   "kmLeft": due_km and $v.mileage ? due_km - $v.mileage
                 }
@@ -123,16 +124,23 @@ pipelines:
     title: Paper in calendar
     description: A car paper's expiry date goes into your calendar.
     trigger: { on: entity.changed, type: paper, field: expires }
+    needs:
+      calendar:
+        kind: text
+        label: "The calendar, by its id"
+        help: "Google Calendar, the calendar's settings, Calendar ID; primary is your main calendar"
+        default: primary
     steps:
       - id: ahead
         type: data.map
         with:
           from: "{{trigger.item}}"
-          expression: 'expires and $toMillis(expires) + 24 * 60 * 60 * 1000 > $toMillis($now()) ? { "start": expires & "T09:00" }'
+          expression: 'expires and expires >= $today ? { "start": expires & "T09:00" }'
       - id: event
         type: calendar.create
         forEach: "{{ahead.items}}"
         with:
+          calendar: "{{setting.calendar}}"
           title: "Runs out: {{trigger.item.name}}"
           start: "{{item.start}}"
           durationMinutes: 30
