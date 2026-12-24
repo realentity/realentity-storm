@@ -9,18 +9,9 @@ const cases = loadCases();
  * one leaves this list.
  */
 const NOT_YET = [
-  // Scores leads with llm.score, and a Lead's client is a ref to the Client where the example keeps its name as text:
-  // three runs alike, both Storm capabilities the example doesn't use (for the example Apps' review).
-  "Clients",
-  // Its nudge is email.draftReply with a follow-up instruction (email.draftFollowUp retired); recorded again from a paid run.
-  "Follow-ups",
-  // No longer cut off (64,000 tokens, streamed); one request's URL taken from its item where the example's map
-  // builds it: the same design, which the eval doesn't see through yet.
+  // M73-T8: its organization's secrets in a request of their own (four where the example makes three): a design of its
+  // own, not the example's.
   "Lockbox",
-  // M78-T2: its shops' pages read with page.data, the offer chosen in data.map; recorded again from a paid run.
-  "Prices watched across shops",
-  // M59-T5c: a new Tender's Apply button; recorded again from a paid run.
-  "Tenders scored against my profile, forms filled for me",
 ];
 
 // M67-T6 (with M70-T8): the builder's good answers, recorded from paid runs (eval:builder --record), judged again on

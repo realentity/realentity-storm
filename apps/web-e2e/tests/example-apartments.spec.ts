@@ -71,9 +71,9 @@ test("Apartments: listings marked against what I look for; a favorite's viewing 
       await expect(park.getByRole("cell", { name: "Favorite", exact: true })).toHaveCount(1);
       await park.getByRole("link", { name: "Two rooms by the park" }).click();
       const listing = page.url();
-      await page.getByTestId("entity-form").getByLabel("Agent", { exact: true }).fill("Mia Hart");
+      await page.getByTestId("entity-form").getByLabel("Agent", { exact: true }).selectOption({ label: "Mia Hart" });
       await page.getByTestId("entity-form").getByRole("button", { name: "Save" }).click();
-      await expect(page.getByTestId("entity-form").getByLabel("Agent", { exact: true })).toHaveValue("Mia Hart");
+      await expect(page.getByTestId("entity-form").getByLabel("Agent", { exact: true }).locator("option:checked")).toHaveText("Mia Hart");
       const asking = await pressed("Ask for a viewing", true);
       await waitForRun(page, asking, "WAITING_FOR_USER");
       await openGate(page, "Ask for a viewing", "send");

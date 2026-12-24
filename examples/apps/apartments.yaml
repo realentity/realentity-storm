@@ -68,7 +68,7 @@ types:
       source: { type: text }
       fit: { type: enum, values: [match, maybe, no] }
       fit_reason: { type: longtext, label: Why }
-      agent: { type: text, mine: true }            # the Agent's name: a request for a viewing goes to their address
+      agent: { type: ref, to: agent, mine: true }  # the Agent, picked by you: a request for a viewing goes to their address
       viewing_at: { type: datetime, mine: true, label: Viewing }
       notes: { type: longtext, mine: true }
 pages:
@@ -188,8 +188,8 @@ pipelines:
 
   ask_for_viewing:
     # From a favorite Listing's button in the Apartments App: a request for a viewing,
-    # sent to the Agent you set on the Listing (its form), after you Act at the gate, where you can edit it; then the Listing
-    # moves to contacted. A Listing without an Agent of that name sends nothing: add the Agent first. The address is the
+    # sent to the Agent you pick on the Listing (its form), after you Act at the gate, where you can edit it; then the Listing
+    # moves to contacted. A Listing without an Agent set sends nothing: add the Agent first. The address is the
     # Agent's, which you wrote, never one the listing's page gave.
     title: Ask for a viewing
     description: A request for a viewing to a listing's agent, from its button, sent after you approve it.
@@ -243,7 +243,7 @@ pipelines:
             viewing_at and $toMillis(viewing_at) > $toMillis($now()) ? $sift($, function($v, $k) { $not($k in ["status", "agent", "viewing_at", "notes"]) })
       - id: event
         type: calendar.create
-        forEach: "{{ahead.items}}"
+        when: "{{ahead.items}}"
         with:
           title: "Viewing: {{trigger.item.title}}"
           start: "{{trigger.item.viewing_at}}"
@@ -252,7 +252,7 @@ pipelines:
           description: "{{trigger.item.url}}"
       - id: moved
         type: data.save
-        forEach: "{{ahead.items}}"
+        when: "{{ahead.items}}"
         with: { items: "{{ahead.items}}", type: listing, stage: viewing }
 
   compare_favorites:

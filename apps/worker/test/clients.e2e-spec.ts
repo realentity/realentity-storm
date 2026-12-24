@@ -41,7 +41,7 @@ const email = (n: number, from: string, subject: string, read: Record<string, st
   account: null,
 });
 type Email = ReturnType<typeof email>;
-const FIELDS = ["summary", "budget", "currency", "deadline", "known_client", "score", "score_reason"];
+const FIELDS = ["summary", "budget", "currency", "deadline", "known_client"];
 
 // M73-T3: the Clients App run, not only tried: inquiries kept as scored Leads by their thread; a proposal sent only to
 // the Client set on the Lead, after its gate; a won Lead's invoice draft; sent invoices past due turned overdue once;
@@ -86,6 +86,17 @@ describe("examples/apps/clients.yaml", () => {
       extract: new Counting("llm.extract", (input) => {
         const read = JSON.parse((input.content as Email).text) as Record<string, string>;
         return { values: Object.fromEntries(FIELDS.map((f) => [f, read[f] ?? ""])), missing: [], found: true };
+      }),
+      // Each Lead scored as its email says (score, score_reason), the way llm.score answers: its scoreReason.
+      score: new Counting("llm.score", (input) => {
+        const said = (lead: Record<string, unknown>) =>
+          JSON.parse(inbox.find((m) => m.messageId === lead.message_id)!.text) as { score: string; score_reason: string };
+        const scored = (input.items as Record<string, unknown>[]).map((lead) => ({
+          ...lead,
+          score: Number(said(lead).score),
+          scoreReason: said(lead).score_reason,
+        }));
+        return { scored, top: scored };
       }),
       generate: new Counting("llm.generate", () => ({ text: "Dear client, here is my proposal." })),
       send: new Counting("email.send", (input) => ({

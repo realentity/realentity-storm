@@ -85,7 +85,7 @@ const INBOXES: Record<string, () => Letter[]> = {
       from: "jane@acme.example",
       fromName: "Jane Roe",
       subject: "API integration project",
-      text: `Hello,\nan inquiry about paid work: we need our shop connected to our stock system.\nsummary: Connect the shop to the stock system through its API\nbudget: 4000\ncurrency: EUR\ndeadline: ${date(30)}\nknown_client: Acme Ltd\nscore: 85\nscore_reason: Remote API work with a budget`,
+      text: `Hello,\nan inquiry about paid work: we need our shop connected to our stock system.\nsummary: Connect the shop to the stock system through its API (score 85)\nbudget: 4000\ncurrency: EUR\ndeadline: ${date(30)}\nknown_client: Acme Ltd`,
       hoursAgo: 6,
     },
     { from: "alerts@jobs.example", subject: "New jobs for you", text: "Ten new permanent jobs match your profile.", hoursAgo: 3 },

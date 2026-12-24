@@ -4,7 +4,7 @@ import { replayable } from "../src/test-replay";
 // M73-T7: each example App built with the chat from its description, as its case in apps/api/evals says it, the
 // builder's answers the ones recorded from a paid run (src/test-replay.ts): said back as a plan, agreed, proposed whole
 // (the App and every pipeline), saved, and opened with its pipelines and pages; a vague one asked about first. The cases with no recording yet
-// (builder-recordings.spec.ts' NOT_YET) come with M73-T8's paid run.
+// (builder-recordings.spec.ts' NOT_YET) are left out.
 for (const { name, description, answers, recorded } of replayable()) {
   test(`built with the chat from its description: ${name}`, async ({ page }) => {
     await page.goto("/builder");

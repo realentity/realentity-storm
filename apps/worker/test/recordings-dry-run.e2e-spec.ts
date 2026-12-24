@@ -68,7 +68,7 @@ describe("every recorded answer installs and runs as a dry run", () => {
 
   it("has the recordings, and every known failure is a recording's", () => {
     // M73-T8: recorded again from the paid run; the ones not yet are builder-recordings.spec.ts' NOT_YET.
-    expect(recordings.length).toBeGreaterThanOrEqual(36);
+    expect(recordings.length).toBeGreaterThanOrEqual(41);
     expect(Object.keys(KNOWN).filter((name) => !recordings.some((r) => r.name === name))).toEqual([]);
   });
 
