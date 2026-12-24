@@ -42,6 +42,8 @@ export interface PipelineApps {
   /** M74-T2c2: each side's App's pipelines' titles by their acronyms: what a run.finished names is compared by its title. */
   expectedTitles?: Readonly<Record<string, string>>;
   actualTitles?: Readonly<Record<string, string>>;
+  /** M73-T8: the actual App's types the example has under another name, each to the example's name (renamedTypes). */
+  actualTypeNames?: ReadonlyMap<string, string>;
 }
 
 /**
@@ -61,7 +63,11 @@ export function pipelineDifferences(
   const same = (what: string, a: unknown, b: unknown) => {
     if (JSON.stringify(a) !== JSON.stringify(b)) problems.push(`${what}: expected ${JSON.stringify(a)}, got ${JSON.stringify(b)}`);
   };
-  same("trigger", triggerShape(expected, apps.expected, apps.expectedTitles), triggerShape(actual, apps.actual, apps.actualTitles));
+  same(
+    "trigger",
+    triggerShape(expected, apps.expected, apps.expectedTitles),
+    triggerShape(actual, apps.actual, apps.actualTitles, apps.actualTypeNames),
+  );
   const kinds = (d: CompiledDefinition) => [...new Set(d.steps.map((s) => s.type).filter((t) => !SHAPING.has(t)))].sort();
   const [wanted, used] = [kinds(expected), kinds(actual)];
   const standsIn = standInsFor(expected);
@@ -96,9 +102,19 @@ export function appDifferences(expected: AppWithPipelines, actual: AppWithPipeli
     if (JSON.stringify(a) !== JSON.stringify(b)) problems.push(`${what}: expected ${JSON.stringify(a)}, got ${JSON.stringify(b)}`);
   };
   const [e, a] = [expected.app, actual.app];
-  same("types", Object.keys(e.types).sort(), Object.keys(a.types).sort());
-  for (const name of Object.keys(e.types).filter((t) => Object.hasOwn(a.types, t))) {
-    const [want, got] = [typeShape(e, name), typeShape(a, name)];
+  // M73-T8: a type named otherwise (bluesky_account for bluesky) is the same type when it is the one left of the very
+  // same shape: its fields, stages and moves alike.
+  const renames = renamedTypes(e, a);
+  const named = (t: string) => renames.get(t) ?? t;
+  same(
+    "types",
+    Object.keys(e.types).sort(),
+    Object.keys(a.types)
+      .map((t) => [...renames].find(([, to]) => to === t)?.[0] ?? t)
+      .sort(),
+  );
+  for (const name of Object.keys(e.types).filter((t) => Object.hasOwn(a.types, named(t)))) {
+    const [want, got] = [typeShape(e, name), typeShape(a, named(name))];
     same(name, { ...want, fieldsOfMine: null, pipelineMoves: null }, { ...got, fieldsOfMine: null, pipelineMoves: null });
     const short = (what: string, of: string[], from: string[]) => {
       const missing = without(of, from);
@@ -122,12 +138,31 @@ export function appDifferences(expected: AppWithPipelines, actual: AppWithPipeli
   if (slotsOf(a, "text").length < texts) problems.push(`text settings: expected at least ${texts}, got ${slotsOf(a, "text").length}`);
   same("uses", usesOf(e), usesOf(a));
   same("pipelines", expected.pipelines.length, actual.pipelines.length);
-  const apps = { expected: e, actual: a, expectedTitles: titlesOf(expected.pipelines), actualTitles: titlesOf(actual.pipelines) };
+  const apps = {
+    expected: e,
+    actual: a,
+    expectedTitles: titlesOf(expected.pipelines),
+    actualTitles: titlesOf(actual.pipelines),
+    actualTypeNames: new Map([...renames].map(([from, to]) => [to, from])),
+  };
   for (const [want, got] of pair(expected.pipelines, actual.pipelines, catalog, apps)) {
     if (!got) problems.push(`pipeline "${want.title}": none like it`);
     else problems.push(...pipelineDifferences(want, got, catalog, apps).map((p) => `pipeline "${want.title}": ${p}`));
   }
   return problems;
+}
+
+/** M73-T8: the example's types the App has under another name: each missing one to the one extra type of its shape. */
+function renamedTypes(e: AppDefinition, a: AppDefinition): Map<string, string> {
+  const missing = Object.keys(e.types).filter((t) => !Object.hasOwn(a.types, t));
+  const extra = Object.keys(a.types).filter((t) => !Object.hasOwn(e.types, t));
+  const renames = new Map<string, string>();
+  for (const name of missing) {
+    const shape = JSON.stringify(typeShape(e, name));
+    const alike = extra.filter((t) => !Array.from(renames.values()).includes(t) && JSON.stringify(typeShape(a, t)) === shape);
+    if (alike.length === 1) renames.set(name, alike[0]);
+  }
+  return renames;
 }
 
 /** The items of `of` that `from` lacks, counting each (two longtexts need two). */
@@ -219,24 +254,27 @@ function titlesOf(pipelines: CompiledDefinition[]): Record<string, string> {
 
 /**
  * A trigger's kind and what it points at: not a command's help text; a field by its kind; another pipeline by its short
- * title (M74-T2c2: named by its acronym, the title of the App's pipeline that has it).
+ * title (M74-T2c2: named by its acronym, the title of the App's pipeline that has it); a type by the example's name for
+ * it (M73-T8: one renamed).
  */
 function triggerShape(
   definition: CompiledDefinition,
   app: AppDefinition | null | undefined,
   titles: Readonly<Record<string, string>> = {},
+  typeNames: ReadonlyMap<string, string> = new Map(),
 ): unknown {
   const trigger = definition.trigger;
   if (trigger === "manual" || !("on" in trigger)) return trigger;
   const { description: _, ...shown } = trigger as typeof trigger & { description?: string };
+  const renamed = "type" in shown && typeof shown.type === "string" ? typeNames.get(shown.type) : undefined;
   if (shown.on === "run.finished")
     return { ...shown, pipeline: Object.hasOwn(titles, shown.pipeline) ? titles[shown.pipeline] : shown.pipeline };
   if (shown.on === "entity.changed" && shown.field) {
     const type = app?.types[shown.type];
     const kind = type?.stages?.field === shown.field ? "stage" : type?.fields[shown.field]?.type;
-    return { ...shown, field: kind ? `a ${kind} field` : shown.field };
+    return { ...shown, ...(renamed ? { type: renamed } : {}), field: kind ? `a ${kind} field` : shown.field };
   }
-  return shown;
+  return renamed ? { ...shown, type: renamed } : shown;
 }
 
 /**
@@ -263,7 +301,10 @@ function shape(definition: CompiledDefinition, catalog: StepCatalog) {
       const fields = [...new Set([...Object.keys(catalog.get(s.type)?.targets ?? {}), ...WHERE_FIELDS])]
         .filter((f) => s.with[f] !== undefined)
         .sort();
-      const where = fields.map((f) => `${f} from ${[...new Set(refs(s.with[f]).map(root))].sort().join("+") || "text"}`);
+      // M73-T8: per item, a value a data.map built and one the item carries are alike: what the step goes over is often
+      // that data.map's output, and either can hold anything (the URL built in a map, or taken from the item it made).
+      const rootOf = (ref: string) => (s.forEach && root(ref) === "data.map" ? "item" : root(ref));
+      const where = fields.map((f) => `${f} from ${[...new Set(refs(s.with[f]).map(rootOf))].sort().join("+") || "text"}`);
       return `${s.type} ${s.forEach ? "per item" : "once"}${where.length > 0 ? `, ${where.join(", ")}` : ""}`;
     })
     .sort();

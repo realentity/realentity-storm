@@ -9,8 +9,6 @@ const cases = loadCases();
  * one leaves this list.
  */
 const NOT_YET = [
-  // M59-T8b: its Bluesky post (a login with http.session, then the post); recorded again from a paid run.
-  "Announcements",
   // Scores leads with llm.score, and a Lead's client is a ref to the Client where the example keeps its name as text:
   // three runs alike, both Storm capabilities the example doesn't use (for the example Apps' review).
   "Clients",
