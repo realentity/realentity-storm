@@ -25,7 +25,8 @@ jest.setTimeout(90_000);
 
 /**
  * Triage: a bill when the email (or its PDF) says "Total"; reading: a bill as the fixtures write it, "Total <amount>
- * <currency>, due <date>, invoice <ref>", the issuer from the sender's domain. Keeps what it was asked.
+ * <currency>, due <date>, invoice <ref>", the issuer from "Bill from <name>." when it says so, else the sender's domain.
+ * Keeps what it was asked.
  */
 class BillReader implements LlmClient {
   prompts: string[] = [];
@@ -41,7 +42,7 @@ class BillReader implements LlmClient {
       return Promise.resolve({ output: request.schema.parse({ results }), usage });
     }
     const found = /Total (\d+\.\d{2}) ([A-Z]{3}), due (\d{4}-\d{2}-\d{2}), invoice ([\w-]+)/.exec(request.prompt);
-    const issuer = /"from":\s*"[^@"]+@([^"]+)"/.exec(request.prompt)?.[1] ?? "";
+    const issuer = /Bill from ([^.]+)\./.exec(request.prompt)?.[1] ?? /"from":\s*"[^@"]+@([^"]+)"/.exec(request.prompt)?.[1] ?? "";
     const values = found
       ? { isBill: "yes", issuer, amount: found[1], currency: found[2], due_date: found[3], period: found[3].slice(0, 7), reference: found[4] }
       : { isBill: "no", issuer: "", amount: "", currency: "", due_date: "", period: "", reference: "" };
@@ -165,6 +166,18 @@ describe("examples/apps/bills.yaml", () => {
     await run(versionId);
     expect((await bills()).map((b) => b.stage)).toEqual(["paid", "due"]);
     expect(calendar.calls).toHaveLength(2);
+  });
+
+  it("M73-T10: bills you forward yourself are kept by who bills, not by your address; the reminders in the calendar set", async () => {
+    await server.deliver({ from: "me@mail.test", subject: "Fwd: Invoice", text: "Bill from Northwind Hosting. Total 18.90 EUR, due 2026-12-10, invoice N-1." });
+    await server.deliver({ from: "me@mail.test", subject: "Fwd: Water", text: "Bill from Harbor  Water. Total 31.00 BGN, due 2026-12-12, invoice N-1." });
+    await run(await createVersion(db.client, userId, exampleYaml("bills"), compiler, { app }));
+    const forwarded = (await bills()).filter((b) => b.value.from === "me@mail.test");
+    expect(forwarded.map((b) => [b.key, b.value.issuer_key]).sort()).toEqual([
+      ["harbor water|N-1", "harbor water"],
+      ["northwind hosting|N-1", "northwind hosting"],
+    ]);
+    expect(calendar.calls.filter((c) => /Northwind|Harbor/.test(String(c.title))).map((c) => c.calendar)).toEqual(["primary", "primary"]);
   });
 
   it("a bill well above the sender's usual (the median of their last six) is told", async () => {

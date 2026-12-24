@@ -28,8 +28,8 @@ test("Meetings: two requests answered with free times, approved together; one bo
     // The two requests answered with times around the busy ones, the newsletter skipped.
     const first = await checkNow();
     const proposing = await waitForRun(page, first, "WAITING_FOR_USER");
-    expect(proposing.steps.find((s) => s.stepKey === "busyText")!.output).toMatchObject({
-      value: expect.stringContaining("T10:00:00 to "),
+    expect(proposing.steps.find((s) => s.stepKey === "asks")!.output).toMatchObject({
+      items: [{ busy: expect.stringContaining("T10:00:00 to ") }, { busy: expect.stringContaining("T10:00:00 to ") }],
     });
     await page.goto("/inbox");
     const batch = page.getByTestId("batch").filter({ hasText: "send" });

@@ -158,6 +158,9 @@ Then in **Settings → Telegram** (nothing goes in `.env`; no restart):
 webhook the bot still **sends** (notifications work), but commands and buttons don't. Everything the bot does:
 [telegram.md](telegram.md).
 
+A bot has one webhook: a second Storm (a test one) needs a bot of its own. With the same bot, its buttons go to the
+first one's address, and **Register** on the second takes the first one's commands and buttons away.
+
 **Webhooks:** a pipeline page creates the address (the hooks address + `/<id>`) and a secret, shown once and rotatable.
 
 | If | Fix |

@@ -192,7 +192,7 @@ export function NeedsCard({
                   <input
                     className="form-control form-control-sm"
                     aria-label={label}
-                    placeholder={view.need.kind === "text" ? view.need.example : undefined}
+                    placeholder={view.need.kind === "text" ? (view.need.default ?? view.need.example) : undefined}
                     value={texts[view.slot] ?? view.text ?? ""}
                     onChange={(e) => setTexts({ ...texts, [view.slot]: e.target.value })}
                     data-testid={`need-text-${view.slot}`}

@@ -124,6 +124,12 @@ pipelines:
     title: Warranty in calendar
     description: A warranty's end goes into your calendar.
     trigger: { on: entity.changed, type: paper, field: warranty_until }
+    needs:
+      calendar:
+        kind: text
+        label: "The calendar, by its id"
+        help: "Google Calendar, the calendar's settings, Calendar ID; primary is your main calendar"
+        default: primary
     steps:
       - id: ahead
         type: data.map
@@ -135,6 +141,7 @@ pipelines:
         type: calendar.create
         forEach: "{{ahead.items}}"
         with:
+          calendar: "{{setting.calendar}}"
           title: "Warranty ends: {{trigger.item.title}}"
           start: "{{item.start}}"
           durationMinutes: 30
