@@ -2,6 +2,7 @@ import { createPrismaConnection, recipes as recipeResources } from "@realentity/
 import { ReadFailure } from "@realentity/storm-shared";
 import { type StepDefinition } from "@realentity/storm-steps";
 import { z } from "zod";
+import { testDay } from "@realentity/storm-testing";
 
 /**
  * Steps only the browser tests have. The catalog's first real side-effect step (email.send) arrives in M4, and these
@@ -276,7 +277,7 @@ export const TEST_EXECUTORS = [
   {
     type: "calendar.find",
     execute: () => {
-      const day = new Date(Date.now() + 86_400_000).toISOString().slice(0, 10);
+      const day = testDay(1);
       const event = { id: "made-up-busy", title: "Team meeting", start: `${day}T10:00:00`, end: `${day}T11:00:00`, allDay: false, location: null };
       return Promise.resolve({ events: [{ ...event, link: null, meetLink: null, attendees: [], organizer: null }], count: 1, none: false });
     },

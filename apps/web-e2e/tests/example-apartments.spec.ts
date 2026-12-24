@@ -1,8 +1,8 @@
 import { expect, test } from "@playwright/test";
 import { enablePipeline, installExample, openGate, pipelineIdOf, waitForRun, withMailbox } from "./support";
+import { testDay } from "@realentity/storm-testing";
 
-const DAY = 86_400_000;
-const date = (days: number) => new Date(Date.now() + days * DAY).toISOString().slice(0, 10);
+const date = testDay;
 
 // M73-T6: Apartments through the UI: installed from the gallery, what I look for and an Agent added on their pages;
 // Check now reading the site (its recipe is a stand-in, src/test-steps.ts: a match, a maybe, one that doesn't fit),

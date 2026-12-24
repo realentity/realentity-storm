@@ -129,7 +129,8 @@ pipelines:
         type: data.map
         with:
           from: "{{trigger.item}}"
-          expression: 'warranty_until and $toMillis(warranty_until) + 24 * 60 * 60 * 1000 > $toMillis($now()) ? { "start": warranty_until & "T09:00" }'
+          # Today or later, in Storm's time zone.
+          expression: 'warranty_until and warranty_until >= $today ? { "start": warranty_until & "T09:00" }'
       - id: event
         type: calendar.create
         forEach: "{{ahead.items}}"

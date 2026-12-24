@@ -11,9 +11,9 @@ import {
   withTelegramBot,
   workerSeesBot,
 } from "./support";
+import { testDay } from "@realentity/storm-testing";
 
-const DAY = 86_400_000;
-const date = (days: number) => new Date(Date.now() + days * DAY).toISOString().slice(0, 10);
+const date = testDay;
 const now = new Date();
 /** The 15th of last month, and that month's name, as the expense report names it. */
 const lastMonth = new Date(Date.UTC(now.getFullYear(), now.getMonth() - 1, 15));

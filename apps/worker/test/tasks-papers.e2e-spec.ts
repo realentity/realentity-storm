@@ -5,7 +5,7 @@ import { emptyUsage, ModelRouter, type LlmClient, type LlmFile, type LlmUsage, t
 import { acronymFromTitle, appAcronym, entityItem, readAppSource } from "@realentity/storm-shared";
 import { defaultCatalog, PipelineCompiler } from "@realentity/storm-steps";
 import { type EventJob, type JobQueue } from "@realentity/storm-queue";
-import { TestEnvironment } from "@realentity/storm-testing";
+import { testDay, TestEnvironment } from "@realentity/storm-testing";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -107,7 +107,7 @@ describe("Tasks and Papers", () => {
   };
   const add = async (appId: string, type: string, key: string, mine: Record<string, unknown>, stage: string | null = null) =>
     saveRow(db.client, appId, type, { key, value: { id: key }, mine: mine, stage });
-  const day = (offset: number) => new Date(Date.now() + offset * 86_400_000).toISOString().slice(0, 10);
+  const day = testDay;
 
   it("examples/apps/tasks.yaml: the open tasks due today or overdue in one message, nothing when there are none", async () => {
     const { appId, definition } = await install("apps/tasks.yaml");

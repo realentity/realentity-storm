@@ -4,7 +4,7 @@ import { type EventJob, type JobQueue } from "@realentity/storm-queue";
 import { appAcronym, defaultTimeZone, readAppSource } from "@realentity/storm-shared";
 import { exampleYaml } from "@realentity/storm-shared/example-files";
 import { defaultCatalog, PipelineCompiler } from "@realentity/storm-steps";
-import { TestEnvironment } from "@realentity/storm-testing";
+import { testDay, TestEnvironment } from "@realentity/storm-testing";
 import { LaterStarts } from "../src/runner/later";
 import { PipelineRunner } from "../src/runner/pipeline-runner";
 import { ExecutorRegistry } from "../src/runner/step-executor";
@@ -20,7 +20,7 @@ import { createRow, keepTypes, readItems, typeIdOf } from "./support/type-ids";
 jest.setTimeout(60_000);
 
 /** The date n days from now, as a date field holds it. */
-const day = (n: number) => new Date(Date.now() + n * 86_400_000).toISOString().slice(0, 10);
+const day = testDay;
 
 /** An email as email.fetch reads it. */
 const email = (n: number, from: string, subject: string, text: string) => ({
