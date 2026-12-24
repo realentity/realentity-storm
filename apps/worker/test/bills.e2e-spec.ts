@@ -4,7 +4,7 @@ import { createPrismaConnection, type Prisma, type PrismaConnection } from "@rea
 import { emptyUsage, ModelRouter, type LlmClient, type LlmUsage, type StructuredRequest } from "@realentity/storm-llm";
 import { acronymFromTitle, readAppSource } from "@realentity/storm-shared";
 import { defaultCatalog, PipelineCompiler } from "@realentity/storm-steps";
-import { TestEnvironment } from "@realentity/storm-testing";
+import { testDay, TestEnvironment } from "@realentity/storm-testing";
 import { type z } from "zod";
 import { ImapSmtpConnector } from "../src/mail/imap-smtp-connector";
 import { PipelineRunner } from "../src/runner/pipeline-runner";
@@ -213,7 +213,7 @@ describe("examples/apps/bills.yaml", () => {
   });
 
   it("Bills due soon: the unpaid ones due in three days, and the overdue ones, every morning", async () => {
-    const day = (n: number) => new Date(Date.now() + n * 86_400_000).toISOString().slice(0, 10);
+    const day = testDay;
     const bill = async (issuer: string, amount: number, dueDate: string, paid = false) =>
       createRow(db.client, {
         data: { appId, typeId: await typeIdOf(db.client, appId, "bill"), key: `${issuer}|${dueDate}`, value: { bill_key: `${issuer}|${dueDate}`, issuer, amount, currency: "BGN", due_date: dueDate }, stage: paid ? "paid" : "due" },

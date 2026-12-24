@@ -1,10 +1,11 @@
 import { expect, test } from "@playwright/test";
 import { installExample, pipelineIdOf, runOf, sendToBot, waitForRun, withTelegramBot } from "./support";
+import { testDay } from "@realentity/storm-testing";
 
 // M73-T6: Tasks through the UI: installed from the gallery, tasks added on its list, the morning's Due run by hand,
 // and a task added with /task on the Storm bot (Telegram is a stand-in: src/test-telegram.ts).
 
-const inDays = (n: number) => new Date(Date.now() + n * 86_400_000).toISOString().slice(0, 10);
+const inDays = testDay;
 
 test("Tasks: added on the list by tag, what is due told in one message, /task on the bot adding one with its tags", async ({ page }) => {
   const appId = await installExample(page, "tasks");

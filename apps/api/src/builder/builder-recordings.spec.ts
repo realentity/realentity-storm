@@ -16,24 +16,13 @@ const NOT_YET = [
   "Clients",
   // Its nudge is email.draftReply with a follow-up instruction (email.draftFollowUp retired); recorded again from a paid run.
   "Follow-ups",
-  // M59-T5c: a new Candidate's Invite button, its address a target from data; recorded again from a paid run.
-  "Hiring",
   // No longer cut off (64,000 tokens, streamed); one request's URL taken from its item where the example's map
   // builds it: the same design, which the eval doesn't see through yet.
   "Lockbox",
-  // Its nudge is email.draftReply with a follow-up instruction (email.draftFollowUp retired); recorded again from a paid run.
-  "Meetings",
-  // M59-T7b: List-Unsubscribe, bounces kept as Bounced, sent 100 an hour; recorded again from a paid run.
-  "Newsletter",
   // M78-T2: its shops' pages read with page.data, the offer chosen in data.map; recorded again from a paid run.
   "Prices watched across shops",
   // M59-T5c: a new Tender's Apply button; recorded again from a paid run.
   "Tenders scored against my profile, forms filled for me",
-  // Its recorded answer put a number in http.fetch's query (count: 1), which the compiler now refuses (M67-I1): it
-  // would have failed on its first run. Recorded again from a paid run.
-  "Trips with bookings from email, reminders and briefings",
-  // M68-T5: new; recorded from a paid run.
-  "a list that shows a field of what its items point at: the merchant's email beside each paper (M68-T5)",
 ];
 
 // M67-T6 (with M70-T8): the builder's good answers, recorded from paid runs (eval:builder --record), judged again on

@@ -11,9 +11,9 @@ import {
   withTelegramBot,
   workerSeesBot,
 } from "./support";
+import { testDay } from "@realentity/storm-testing";
 
-const DAY = 86_400_000;
-const date = (days: number) => new Date(Date.now() + days * DAY).toISOString().slice(0, 10);
+const date = testDay;
 const now = new Date();
 /** The 15th of last month, and that month's name, as the expense report names it. */
 const lastMonth = new Date(Date.UTC(now.getFullYear(), now.getMonth() - 1, 15));
@@ -195,13 +195,14 @@ test("Papers: a contract sent with /paper read, its reminder scheduled; its canc
         await act(page);
         await waitForRun(page, cancel, "DONE");
 
-        // No longer a contract: its reminder cancelled.
+        // No longer a contract: its reminder cancelled. Each change of the paper schedules it again under its key, the
+        // one before cancelled, so how many were cancelled depends on how its changes came (M73-T8: two in CI).
         await page.goto(paper);
         await page.getByTestId("entity-form").getByLabel("Kind", { exact: true }).selectOption("other");
         await page.getByTestId("entity-form").getByRole("button", { name: "Save" }).click();
         await page.goto(`/pipelines/${reminder}`);
-        await expect(starts.filter({ hasText: "cancelled" })).toHaveCount(1, { timeout: 20_000 });
-        await expect(starts.filter({ hasText: "pending" })).toHaveCount(0);
+        await expect(starts.filter({ hasText: "cancelled" }).first()).toBeVisible({ timeout: 20_000 });
+        await expect(starts.filter({ hasText: "pending" })).toHaveCount(0, { timeout: 20_000 });
       }),
     );
   });

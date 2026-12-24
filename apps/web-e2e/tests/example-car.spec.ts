@@ -1,11 +1,12 @@
 import { expect, test, type Page } from "@playwright/test";
 import { installExample, openGate, pipelineIdOf, waitForRun } from "./support";
+import { testDay } from "@realentity/storm-testing";
 
 // M73-T6: the Car example through the UI: installed from the gallery, its vehicle and papers added on its pages, what
 // runs out told (Telegram is a stand-in), and a paper's date put in the calendar once acted on at its gate.
 
 /** A day from today, as a date field takes it. */
-const inDays = (n: number) => new Date(Date.now() + n * 86_400_000).toISOString().slice(0, 10);
+const inDays = testDay;
 
 async function add(page: Page, appId: string, type: string, values: Record<string, string>, select: Record<string, string> = {}) {
   await page.goto(`/a/${appId}/${type}`);

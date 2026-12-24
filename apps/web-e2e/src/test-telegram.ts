@@ -1,4 +1,5 @@
 import { pdfWithText } from "./test-pdf";
+import { testDay } from "@realentity/storm-testing";
 
 /**
  * M73-T5: Telegram's Bot API as the browser stack's api and worker see it (their TELEGRAM_FETCH): nothing leaves the
@@ -10,8 +11,7 @@ export const TEST_BOT = "storm_e2e_bot";
 
 /** A 1×1 PNG: a photo sent to the bot. */
 const PHOTO = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==", "base64");
-const DAY = 86_400_000;
-const date = (days: number) => new Date(Date.now() + days * DAY).toISOString().slice(0, 10);
+const date = testDay;
 
 /** M73-T6: the files the tests send the bot, by their file_id. */
 export const TELEGRAM_FILES: Record<string, () => Buffer> = {

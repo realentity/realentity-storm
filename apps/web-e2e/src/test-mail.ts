@@ -1,6 +1,7 @@
 import { emailAccounts } from "@realentity/storm-db";
 import { type EmailMessage } from "@realentity/storm-steps";
 import { pdfWithText } from "./test-pdf";
+import { testDay } from "@realentity/storm-testing";
 
 /**
  * M73-T6: the mailbox the email steps read and send through in the browser stack (the worker's MAIL_CONNECTOR): no IMAP,
@@ -28,7 +29,7 @@ interface Letter {
 }
 
 const DAY = 86_400_000;
-const date = (days: number) => new Date(Date.now() + days * DAY).toISOString().slice(0, 10);
+const date = testDay;
 
 /** Each App's inbox, by the start of the account's address. */
 const INBOXES: Record<string, () => Letter[]> = {

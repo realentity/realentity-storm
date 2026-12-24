@@ -3,7 +3,7 @@ import { createPrismaConnection, type Prisma, type PrismaConnection } from "@rea
 import { acronymFromTitle, entityItem, readAppSource } from "@realentity/storm-shared";
 import { exampleYaml } from "@realentity/storm-shared/example-files";
 import { defaultCatalog, PipelineCompiler } from "@realentity/storm-steps";
-import { TestEnvironment } from "@realentity/storm-testing";
+import { testDay, TestEnvironment } from "@realentity/storm-testing";
 import { PipelineRunner } from "../src/runner/pipeline-runner";
 import { ExecutorRegistry, type StepContext } from "../src/runner/step-executor";
 import { DedupeStep, SaveStep } from "../src/steps/data-steps";
@@ -200,7 +200,7 @@ describe("examples/apps/newsletter.yaml", () => {
     expect(context.links.find((l) => l.url.endsWith("queues"))?.note).toBe("The best intro to queues I've read.");
 
     expect(send.calls.map((c) => c.to)).toEqual(["ana@mail.example", "cy@mail.example"]);
-    const day = new Date().toISOString().slice(0, 10);
+    const day = testDay();
     expect(send.calls[0]).toMatchObject({ subject: `Weekly links · ${day}` });
     expect(send.calls[0].body).toMatch(/^Hello Ana,\n\nTwo good reads/);
     expect(send.calls[0].body).toMatch(/To stop, reply to this email with the word unsubscribe\.$/);
@@ -262,7 +262,7 @@ describe("examples/apps/newsletter.yaml", () => {
     await hourLater();
     expect(await runner.advance(runId)).toBe("DONE");
     expect(new Set(send.calls.map((c) => c.to)).size).toBe(250);
-    const day = new Date().toISOString().slice(0, 10);
+    const day = testDay();
     expect((await rows("issue"))[day]).toMatchObject({ stage: "sent", recipients: 250 });
   });
 });

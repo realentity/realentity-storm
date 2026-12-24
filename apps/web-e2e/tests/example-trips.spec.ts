@@ -1,8 +1,8 @@
 import { expect, test } from "@playwright/test";
 import { enablePipeline, installExample, pipelineIdOf, runNow, waitForRun, withMailbox } from "./support";
+import { testDay } from "@realentity/storm-testing";
 
-const DAY = 86_400_000;
-const date = (days: number) => new Date(Date.now() + days * DAY).toISOString().slice(0, 10);
+const date = testDay;
 
 // M73-T6: Trips through the UI: installed from the gallery, an email account its mailbox (src/test-mail.ts: a flight
 // and a hotel booked, an offer; next read, the hotel cancelled), a trip added on its page, its briefing scheduled;
