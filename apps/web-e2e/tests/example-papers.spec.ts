@@ -107,7 +107,8 @@ test("Papers: a receipt's PDF read, its warranty in the calendar, a claim with t
       await page.goto(paper);
       await page.getByTestId("entity-form").getByLabel("Write to", { exact: true }).selectOption({ label: "Tech Store" });
       await page.getByTestId("entity-form").getByRole("button", { name: "Save" }).click();
-      await expect(page.getByTestId("entity-fields").first()).toContainText("Tech Store");
+      // The merchant read from the receipt is shown already: wait for the one chosen to write to.
+      await expect(page.getByTestId("entity-fields").first()).toContainText(/Write to\s*Tech Store/);
       const claim = await pressed(page, "Claim warranty");
       await waitForRun(page, claim, "WAITING_FOR_USER");
       await openGate(page, "Warranty claim", "send");
