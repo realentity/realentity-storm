@@ -330,7 +330,13 @@ test("Telegram: the bot set up, its Test says it works and a message went to the
     const dialog = page.getByRole("dialog");
     await dialog.getByTestId("telegram-token").fill(`123456:${"b".repeat(35)}`);
     await dialog.getByTestId("telegram-chat").fill("4242");
-    await dialog.getByTestId("telegram-code").fill(await authenticatorCode());
+    // M73-T9: a code that isn't valid is refused in the form; you stay signed in.
+    const code = await authenticatorCode();
+    await dialog.getByTestId("telegram-code").fill(String((Number(code) + 1) % 1_000_000).padStart(6, "0"));
+    await dialog.getByTestId("telegram-save").click();
+    await expect(dialog).toContainText("this one isn't valid");
+    await expect(page).toHaveURL(/\/settings\/telegram$/);
+    await dialog.getByTestId("telegram-code").fill(code);
     await dialog.getByTestId("telegram-save").click();
     // The generated secret, shown once.
     await expect(page.getByRole("dialog")).toContainText("Shown this once");
