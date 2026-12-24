@@ -27,7 +27,7 @@ types:
     fields:
       bill_key: { type: text, required: true, label: Bill }
       issuer: { type: text, required: true }
-      issuer_key: { type: text, label: Issuer key }
+      issuer_key: { type: text }
       amount: { type: money, required: true, currency: currency }
       currency: { type: text }
       due_date: { type: date, label: Due }
