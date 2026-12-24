@@ -661,7 +661,7 @@ steps:
 
 - **`needs:`** on a pipeline, or on an App (its pipelines share them; each install fills its own): `kind: credential`
   (`type`: password, api_key, database, oauth_token, storage_state, totp_seed; `for`: the host it is for),
-  `kind: text` (`example`), `kind: email`: one of your email accounts (§4.4), or `kind: google` (`uses`: calendar,
+  `kind: text` (`example`; `default`: what it is while you haven't typed one), `kind: email`: one of your email accounts (§4.4), or `kind: google` (`uses`: calendar,
   drive): one of your Google accounts allowing them (§4.5). An account slot is the default account until you choose. A
   slot a step uses without one is added from where it is used: a database for `db.query`'s connection, the host of an
   address written in the step, an email or Google account for an email or calendar step's `account: <name>`, and text
@@ -1537,7 +1537,8 @@ Needs a Google account connected in Settings, allowing the calendar (see [google
 connect several; one is the default. A calendar step's `account` is a google slot, written as a name (`account: work`),
 which you fill on the pipeline's or its App's page with one of your accounts that allows the calendar (§2.6); left out,
 or not filled, the default account. `calendar` is which of the account's calendars, by its id (Google Calendar → the
-calendar's settings → Calendar ID): usually a setting, `calendar: "{{setting.calendar}}"`; left out, the primary one.
+calendar's settings → Calendar ID): usually a setting, `calendar: "{{setting.calendar}}"` with `default: primary`
+(M73-T10: the example Apps that use a calendar have one); left out, the primary one.
 
 #### `calendar.find`
 Your events between `from` and `to` (default: the next 7 days), optionally matching `query`. `durationMinutes` gives a

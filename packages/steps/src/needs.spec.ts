@@ -1,4 +1,13 @@
-import { AppDefinitionSchema, readAppPackage, readAppSource, slotsUsed, type CompileResult } from "@realentity/storm-shared";
+import {
+  AppDefinitionSchema,
+  emptySlots,
+  readAppPackage,
+  readAppSource,
+  settingDefaults,
+  slotsUsed,
+  type BindingView,
+  type CompileResult,
+} from "@realentity/storm-shared";
 import { exampleFiles } from "@realentity/storm-shared/example-files";
 import { defaultCatalog } from "./catalog";
 import { PipelineCompiler } from "./compiler";
@@ -184,5 +193,48 @@ describe("slotsUsed", () => {
     const opsApp = readAppSource(ops[0].source);
     const using = ops.slice(1).filter((d) => slotsUsed(ok(compiler.compileText(d.source, { app: opsApp })).definition.steps).has("database"));
     expect(using.map((d) => d.key)).toEqual(["database_check"]);
+  });
+});
+
+// M73-T10: a setting with a default is never empty: a run takes the default until one is typed
+describe("a setting's default", () => {
+  const view = (slot: string, need: BindingView["need"], text: string | null): BindingView =>
+    ({ slot, need, owner: "pipeline", credential: null, text, account: null, fits: [] });
+
+  it("isn't an empty slot; one without a default and no text is", () => {
+    const views = [
+      view("calendar", { kind: "text", default: "primary" }, null),
+      view("calendar2", { kind: "text", default: "primary" }, ""),
+      view("repository", { kind: "text" }, null),
+      view("owner", { kind: "text" }, "me"),
+    ];
+    expect(emptySlots(views).map((v) => v.slot)).toEqual(["repository"]);
+  });
+
+  it("the defaults, the App's then the pipeline's over them; only settings", () => {
+    expect(
+      settingDefaults(
+        { calendar: { kind: "text", default: "primary" }, repo: { kind: "text", default: "me/app" }, mail: { kind: "email" } },
+        { calendar: { kind: "text", default: "team@group.calendar.example" }, token: { kind: "credential" } },
+        undefined,
+      ),
+    ).toEqual({ calendar: "team@group.calendar.example", repo: "me/app" });
+  });
+
+  it("the example Apps that use a calendar choose it by a setting, primary by default", () => {
+    const using: string[] = [];
+    for (const [id, text] of Object.entries(exampleFiles())) {
+      const documents = readAppPackage(text).documents;
+      const app = readAppSource(documents[0].source);
+      for (const document of documents.slice(1)) {
+        const { definition } = ok(compiler.compileText(document.source, { app }));
+        const steps = definition.steps.filter((s) => s.type.startsWith("calendar."));
+        if (steps.length === 0) continue;
+        using.push(`${id}.${document.key}`);
+        expect({ id, calendars: steps.map((s) => s.with.calendar) }).toEqual({ id, calendars: steps.map(() => "{{setting.calendar}}") });
+        expect({ id, need: definition.needs?.calendar }).toMatchObject({ id, need: { kind: "text", default: "primary" } });
+      }
+    }
+    expect(using.length).toBeGreaterThanOrEqual(6);
   });
 });

@@ -45,6 +45,7 @@ describe("examples/apps/meetings.yaml", () => {
   let appId: string;
   let inbox: ReturnType<typeof email>[];
   let chosen: string;
+  let asked: string;
   let steps: Record<string, Counting>;
   let runner: PipelineRunner;
 
@@ -61,6 +62,7 @@ describe("examples/apps/meetings.yaml", () => {
     appId = app.appId;
     inbox = [];
     chosen = "2026-11-25T10:00:00+01:00";
+    asked = "";
     type Message = ReturnType<typeof email>;
     steps = {
       fetch: new Counting("email.fetch", () => ({ messages: inbox })),
@@ -80,7 +82,11 @@ describe("examples/apps/meetings.yaml", () => {
       })),
       reply: new Counting("email.draftReply", () => ({ subject: "Re: Can we meet?", body: "Tuesday 10:00, Wednesday 10:00 or Thursday 14:00?", language: "en", drewOn: [] })),
       send: new Counting("email.send", (input) => ({ messageId: `<sent-${steps.send.calls.length}@mail.example>`, accepted: [input.to], from: "me@mail.example" })),
-      extract: new Counting("llm.extract", () => ({ values: { start: chosen }, missing: chosen ? [] : ["start"], found: !!chosen })),
+      extract: new Counting("llm.extract", (input) =>
+        Object.hasOwn(input.fields as object, "from")
+          ? { values: { from: asked }, missing: asked ? [] : ["from"], found: !!asked }
+          : { values: { start: chosen }, missing: chosen ? [] : ["start"], found: !!chosen },
+      ),
       create: new Counting("calendar.create", (input) => ({
         created: true,
         eventId: "ev-1",
@@ -145,6 +151,19 @@ describe("examples/apps/meetings.yaml", () => {
     await finish(runId);
     expect(steps.send.calls.map((c) => c.to)).toEqual(["ana@client.example"]);
     expect(await meeting()).toMatchObject({ stage: "proposed", item: { name: "Ana", email: "ana@client.example", subject: "Can we meet next week?" } });
+  });
+
+  it("M73-T10: a request for a later week: the free times from its first day, in the calendar set (primary by default)", async () => {
+    asked = "2027-01-11T00:00";
+    inbox = [email(THREAD, "ana@client.example", "Can we meet in the week of 11 January?", "Could we have a call then?")];
+    const runId = await start("meetings");
+    expect(await runner.advance(runId)).toBe("WAITING_FOR_USER");
+    expect(steps.find.calls).toEqual([expect.objectContaining({ from: asked, calendar: "primary" })]);
+    expect(steps.reply.calls[0]).toMatchObject({
+      context: "My calendar in the 7 days from 2027-01-11T00:00 is busy at: 2026-11-24T10:00:00+01:00 to 2026-11-24T11:00:00+01:00.",
+    });
+    const [gate] = await approveAll(runId);
+    expect(gate.originalPayload).toMatchObject({ to: "ana@client.example", inReplyTo: THREAD });
   });
 
   it("nothing asking to meet: the calendar isn't read", async () => {

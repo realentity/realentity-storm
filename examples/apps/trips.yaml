@@ -204,6 +204,12 @@ pipelines:
     title: Bookings
     description: Bookings from your email, matched to your trips, with a calendar event each.
     trigger: { schedule: "*/30 * * * *" }
+    needs:
+      calendar:
+        kind: text
+        label: "The calendar, by its id"
+        help: "Google Calendar, the calendar's settings, Calendar ID; primary is your main calendar"
+        default: primary
     steps:
       - id: fetch
         type: email.fetch
@@ -262,6 +268,7 @@ pipelines:
         forEach: "{{save.added}}"
         when: "{{item.start}}"
         with:
+          calendar: "{{setting.calendar}}"
           title: "{{item.title}}"
           start: "{{item.start}}"
           location: "{{item.place}}"

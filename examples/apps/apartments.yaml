@@ -233,6 +233,12 @@ pipelines:
     title: Viewing
     description: A viewing time you set goes into your calendar.
     trigger: { on: entity.changed, type: listing, field: viewing_at }
+    needs:
+      calendar:
+        kind: text
+        label: "The calendar, by its id"
+        help: "Google Calendar, the calendar's settings, Calendar ID; primary is your main calendar"
+        default: primary
     steps:
       - id: ahead
         type: data.map
@@ -245,6 +251,7 @@ pipelines:
         type: calendar.create
         when: "{{ahead.items}}"
         with:
+          calendar: "{{setting.calendar}}"
           title: "Viewing: {{trigger.item.title}}"
           start: "{{trigger.item.viewing_at}}"
           durationMinutes: 45

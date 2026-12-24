@@ -44,6 +44,12 @@ export const TextNeedSchema = z
     label: Label.optional(),
     help: Help.optional(),
     example: z.string().max(200).optional().describe("shown in its input: me/infra"),
+    default: z
+      .string()
+      .min(1)
+      .max(2000)
+      .optional()
+      .describe("what it is while the user hasn't typed one: primary"),
   })
   .strict()
   .describe("something the user types (a repository, an account id), as {{setting.<slot>}}");
@@ -138,15 +144,26 @@ export interface BindingView {
   fits: { id: string; name: string }[];
 }
 
-/** M50-T13: the slots not filled: a setting with no text, a credential slot with none. An account slot is never empty: without one chosen, the default account. */
+/**
+ * M50-T13: the slots not filled: a setting with no text, a credential slot with none. An account slot is never empty:
+ * without one chosen, the default account; nor is a setting with a default (M73-T10).
+ */
 export function emptySlots(views: readonly BindingView[]): BindingView[] {
   return views.filter((v) =>
     v.need.kind === "email" || v.need.kind === "google"
       ? false
       : v.need.kind === "credential"
         ? v.credential === null
-        : v.text === null || v.text === "",
+        : !v.need.default && (v.text === null || v.text === ""),
   );
+}
+
+/** M73-T10: the settings a run starts with, before what the user typed: each setting's default. */
+export function settingDefaults(...needs: readonly (Needs | undefined)[]): Record<string, string> {
+  const defaults: Record<string, string> = {};
+  for (const slots of needs)
+    for (const [slot, need] of Object.entries(slots ?? {})) if (need.kind === "text" && need.default) defaults[slot] = need.default;
+  return defaults;
 }
 
 /** M50: setting one slot: a credential by id, or a text (null clears it). */

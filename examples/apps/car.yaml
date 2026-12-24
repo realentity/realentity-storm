@@ -124,6 +124,12 @@ pipelines:
     title: Paper in calendar
     description: A car paper's expiry date goes into your calendar.
     trigger: { on: entity.changed, type: paper, field: expires }
+    needs:
+      calendar:
+        kind: text
+        label: "The calendar, by its id"
+        help: "Google Calendar, the calendar's settings, Calendar ID; primary is your main calendar"
+        default: primary
     steps:
       - id: ahead
         type: data.map
@@ -134,6 +140,7 @@ pipelines:
         type: calendar.create
         forEach: "{{ahead.items}}"
         with:
+          calendar: "{{setting.calendar}}"
           title: "Runs out: {{trigger.item.name}}"
           start: "{{item.start}}"
           durationMinutes: 30
