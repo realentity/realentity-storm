@@ -67,7 +67,7 @@ catalog:
   cron-parser: ^5.10.7
 
   # events: the api forwards worker events to the web app over a WebSocket
-  ws: ^8.18.0
+  ws: ^8.23.0
   "@types/ws": ^8.5.13
 
   # mail: IMAP (imapflow), SMTP (nodemailer), MIME parsing (mailparser); each ships CommonJS and its own types
@@ -76,7 +76,7 @@ catalog:
   mailparser: ^3.14.0
 
   # files: text of downloaded PDFs (file.read); ships CommonJS and its own types
-  fast-xml-parser: ^5.12.0
+  fast-xml-parser: ^5.12.1
   pdf-parse: ^2.4.5
 
   # data.map: JSONata expressions over JSON an API returned
@@ -92,7 +92,7 @@ catalog:
   react-dom: ^18.2.0
   "@types/react": ^18.2.42
   "@types/react-dom": ^18.2.17
-  vite: ^6.3.1
+  vite: ^6.4.6
   "@vitejs/plugin-react": ^4.3.4
   vitest: ^4.1.12
   "@vitest/coverage-v8": ^4.1.12
