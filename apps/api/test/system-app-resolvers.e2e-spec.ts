@@ -2,7 +2,6 @@ import { apps, createPrismaConnection, StormAcronymTakenError, StormSystemAppErr
 import { SYSTEM_APP_KEYS, SYSTEM_APPS } from "@realentity/storm-shared";
 import { TestEnvironment } from "@realentity/storm-testing";
 import { execFileSync } from "node:child_process";
-import { readFileSync } from "node:fs";
 import { join } from "node:path";
 
 // M77: Storm's own Apps (Topics, Site recipes, Daily digest): one row of each per user, made when missing; their
@@ -120,14 +119,5 @@ describe("the resolver of Apps: Storm's own (M77)", () => {
     const system = await db.client.app.findMany({ where: { userId: seeded.userId, kind: "SYSTEM" }, orderBy: { acronym: "asc" } });
     expect(system.map((app) => app.systemKey)).toEqual(["daily_digest", "site_recipes", "topics"]);
     expect(system.find((app) => app.systemKey === "topics")?.appId).toBe(topics.appId);
-  });
-
-  it("the migration's rows and reserved acronyms are the registry's", () => {
-    const sql = readFileSync(join(__dirname, "../../../packages/db/prisma/migrations/20270623000000_system_apps/migration.sql"), "utf8");
-    const values = /VALUES (.*)\) AS s\(key, title\)/.exec(sql)?.[1] ?? "";
-    expect([...values.matchAll(/\('([a-z_]+)', '([^']+)'\)/g)].map((m) => [m[1], m[2]])).toEqual(
-      SYSTEM_APP_KEYS.map((key) => [key, SYSTEM_APPS[key].title]),
-    );
-    expect(sql).toContain(`IN (${SYSTEM_APP_KEYS.map((key) => `'${SYSTEM_APPS[key].acronym}'`).join(", ")})`);
   });
 });

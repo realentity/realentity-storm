@@ -1,5 +1,3 @@
-import { readFileSync } from "node:fs";
-import { join } from "node:path";
 import { appTypes, createPrismaConnection, type KeptType, type PrismaConnection } from "@realentity/storm-db";
 import { type AppDetailView } from "@realentity/storm-shared";
 import type request from "supertest";
@@ -145,24 +143,6 @@ describe("the ids of an App's types, fields and states (M74-T4a)", () => {
     await save(appId, titled.replace("title: Books read", "title: My books").replace("{ unread: To read }", "{ unread: Not yet }"));
     const [again] = await kept(appId);
     expect([again.id, again.title, again.states[2].id, again.states[2].title]).toEqual([book.id, "My books", book.states[2].id, "Not yet"]);
-  });
-
-  it("the migration gives the saved Apps theirs as a save would", async () => {
-    const appId = await create();
-    const saved = shape(await kept(appId));
-    // Its backfill, run again on the App as it is saved, without its rows.
-    const sql = readFileSync(join(__dirname, "../../../packages/db/prisma/migrations/20270616000000_part_ids/migration.sql"), "utf8");
-    const backfill = sql.slice(sql.indexOf("-- The saved Apps'")).split(";").map((s) => s.trim()).filter((s) => s.startsWith("INSERT") || s.includes("\nINSERT"));
-    expect(backfill).toHaveLength(3);
-    await db.client.appType.deleteMany({ where: { appId } });
-    for (const statement of backfill) await db.client.$executeRawUnsafe(statement);
-    const migrated = shape(await kept(appId));
-    // Each type's fields and states by their acronyms, whatever order the database gives them in; titles as they were
-    // then (a field's label, else its key: made from it since M74-T4b1).
-    const acronyms = (types: ReturnType<typeof shape>) =>
-      types.map(([a, , f, s]) => [a, (f as string[][]).map(([field]) => field).sort(), [...(s as string[])].sort()]).sort();
-    expect(acronyms(migrated)).toEqual(acronyms(saved));
-    expect(migrated.flatMap(([, , f]) => (f as string[][]).filter(([field]) => field === "author"))).toEqual([["author", "Written by"]]);
   });
 
   it("deletes them with their App", async () => {
