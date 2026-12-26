@@ -17,7 +17,9 @@ type Choice = CredentialKind | "GITHUB";
 
 /** What each choice is for, said once under the list. */
 const HINTS: Record<Choice, string> = {
-  GITHUB: "A fine-grained personal access token, read-only: for a topic's GitHub source, or http.fetch to api.github.com.",
+  GITHUB:
+    "A fine-grained personal access token, sent only to api.github.com. Give it only the permissions its use needs: " +
+    "read-only for a topic's GitHub source.",
   PASSWORD: "A sign-in: browser.open's login types it into the site's form. Put the account's user name under Username.",
   TOTP_SEED: "The secret behind a site's one-time codes (base32). Kept for a sign-in's second step; no step reads one yet.",
   API_KEY: "Sent in http.fetch's or http.request's headers or query, by the pipelines you choose it for, to the allowed hosts only.",

@@ -39,12 +39,13 @@ acronym: release_watch                   # its key, what run:, flow.later and ru
 description: New releases, summarized.   # optional
 trigger: { schedule: "0 9 * * *", tz: Europe/Sofia }   # see §3; default: manual
 policy:
-  allowedDomains: [github.com]           # hosts the pipeline may read from or act on
+  allowedDomains: [github.com]           # hosts the pipeline may read from or act on; *.github.com: its subdomains
   allowedRecipients: []                  # extra email addresses it may send to
 limits:
-  email.send: 10/day                     # at most N runs of a step type per hour or day
+  email.send: 10/day                     # at most N runs of a side-effect step type (⚡) per hour or day
 steps:
-  - id: feeds                            # letters, digits, _; used in references
+  - id: feeds                            # a lowercase letter first, then letters, digits, _ (up to 40); not item,
+                                         # cred or trigger; used in references
     type: http.fetch                     # a step type from the catalog
     with: { url: https://github.com/nodejs/node/releases.atom }
   - id: tell
@@ -146,15 +147,16 @@ transformed only as `http.request` sends it, after its gate. A credential (`{{cr
   written keeps nothing. The App's page lists them under **Approved addresses** (when first approved, by which run,
   and last); **Forget** (it asks first) makes one new again at the next gate. Another App's data (`uses:`), a
   `data.mapTo`'s items and `trigger.before` stay refused.
-- **Domains are allowlisted.** `http.fetch`, `page.data` and the browser steps only go to hosts the pipeline names
-  in `policy.allowedDomains` (or a host literally written in the step). Private and VPN addresses are never read.
+- **Domains are allowlisted.** `http.fetch`, `http.session`, `page.data` and the browser steps only go to hosts the
+  pipeline names in `policy.allowedDomains` (or a host literally written in the step); `http.request` to one of those or
+  one approved at its gate. A host may be `*.example.com`: its subdomains. Private and VPN addresses are never read.
 - **Checks reach only addresses you chose (M47).** `http.check`'s and `net.check`'s address is written in the pipeline
   or is exactly a field of mine of an App's data item (a Monitor's address you typed); never from emails, pages, webhooks or
   other steps. Only the latter may be a private, LAN or Tailscale address; loopback, link-local and a cloud's metadata
   service never. A check says only whether it answers: it never reads the page.
 - **Credentials only go where a step takes them.** `{{cred:…}}` is accepted only by `browser.open` (for its `login`),
-  `http.fetch`'s and `http.request`'s `headers` and `query`, and `db.query`'s `connection`, and opened only on the
-  hosts the credential allows. LLM steps never see one, nor its name (§2.6).
+  `http.fetch`'s and `http.request`'s `headers` and `query`, `http.session`'s `headers`, and `db.query`'s `connection`,
+  and opened only on the hosts the credential allows. LLM steps never see one, nor its name (§2.6).
 - **A session's token stays the run's (M59-T8).** `http.session` sends only what you typed (literals, fields of a type
   of mine, settings, and a secret: an encrypted or credential field, or `{{cred:…}}`), never outside data, another
   step's output or LLM text, and must send a secret: it is a login, not a request that changes something (that is
@@ -213,12 +215,14 @@ types:
 - **Keys (M74-T4b2):** a type, a field (each part of a dotted one: `company.legal_name`), a stage's field and its
   states are keyed as an App and a pipeline are, by acronyms: lowercase snake_case (`job`, `job_offer`, `due_date`,
   `in_review`), at most 64 characters, never changed. Another form (`Job`, `dueDate`, `In review`) is refused, and the
-  check says so. Pipelines, pages and uses name them by these keys. An item `data.save` keeps fills a field only
+  check says so. Pipelines, pages and uses name them by these keys. A type's `key` field is text, a url, an email or a
+  number, and never `mine` (pipelines write it). An item `data.save` keeps fills a field only
   under that exact key: what an API or a site gives (`dueDate`, `issuer.legalName`) is mapped to the type's keys
   first (`data.mapTo`, M75), never matched by a guess (see `data.save`).
 - **Titles (M74-T4b1):** a type's `title` is what you read for it, a field's `label`, a stage's state's title under
   `titles` (below); one without is shown by its key in words (`due_date`: Due date). Changing one renames it and
   nothing else. A type's `titleField` is the field a data item is named by: the link on its list, the heading of its page.
+  A type may have a `description` (what it is, up to 500 characters), a stage a `label` (its field's name on the pages).
 - **Kinds:** `text`, `longtext`, `number`, `money` (with `currency`: the field holding its code), `date`,
   `datetime`, `url` (http(s) only), `email`, `yesno`, `enum` (with `values`), `list`, `file`, `image`, `ref` (with
   `to`, M55), `credential` (with `for`, M57). A field may be nested by a dotted name (`company.name`). `help` (any
@@ -363,16 +367,31 @@ changes them:
 pages:
   - list: bill
     menu: { label: Bills, icon: receipt }    # its tab; or menu: false (no tab)
-    columns: [payee, amount, due, status]
+    columns: [payee, amount, { field: due, due: { days: 3, unless: { status: paid } } }, status]
     filters: [status, paid]                  # enum and yes/no fields
+    search: [payee, reference]               # the fields the search box looks in (default: the text fields)
     sort: -due
-    group: { by: due, period: month, totals: [amount] }   # a group per month, its amounts summed per currency
+    group:                                   # a group per month, its amounts summed per currency
+      by: due
+      period: month
+      totals: [amount, { field: amount, label: Unpaid, when: { status: due } }]
+    moves: true                              # the stage moves that are yours, as buttons on each row (Mark paid)
     removed: true                            # a Removed tab
   - view: bill
-    sections:
+    sections:                                # or fields: [amount, due, status], without sections
       - { title: Payment, fields: [amount, due, status] }
     history: { collection: bill_amounts }    # a data.history collection, by the data item's key, as a chart
 ```
+
+- **A column** is a field, or `{ field, label, due }`. `due` (on a date field) puts a badge on it when the date is past,
+  today or within `days` (default 3, at most 60), unless the data item is as `unless` says (`{ status: paid }`).
+- **`search`** names 1 to 10 fields the list's search box looks in; left out, its text fields (and lists of text).
+- **`group.totals`** (up to 4) sums number and money fields per group; `{ field, label, when }` sums only the data
+  items `when` says (the unpaid ones).
+- **`moves: true`** shows, on each row, the moves of its stage that are yours (`by` includes `me`) as buttons.
+- **Icons:** an App's `icon` and a menu's `icon` are one of `list` (the default), `package`, `news`, `rss`, `bell`,
+  `tag`, `star`, `bookmark`, `calendar`, `chart`, `world`, `home`, `car`, `book`, `cpu`, `heart`, `briefcase`,
+  `receipt`, `cloud`, `lock`.
 
 **Filters and sources (M65).** A list filters by an enum, a yes/no or a ref field (equals), a list's values
 (contains: one of the tags; its choices the values in use), or a date (`@firstSeen` too: a day, `2026-11-25`, or a
@@ -511,7 +530,8 @@ first is shown first, *All time* is always offered). A data item is in the perio
 `sum: <field>` (a number or money field; money per currency), or `reached: <state>` (or a list: any of them), which
 counts the data items that were ever at that stage, wherever they are now. `of: <tile>` also shows a tile as a share of
 another (counts and number sums, not money). A trend draws a measure over the period, a point per `day`, `week` or
-`month`. A table shows tiles again (`columns`), a row per value of a field, the most first (an enum's in its order), or
+`month` (default `week`). Left out, `periods` is `[30, 90, 365]`. A table shows tiles again (`columns`), a row per
+value of a field, the most first (an enum's in its order), or
 per band of a number field (`bands`, their lower bounds). A report reads a type's newest 5000 data items, removed ones
 included, and is a tab after the App's lists.
 
@@ -556,6 +576,7 @@ app:
   icon: lock
   setup:                     # what to set up first: the checklist on the App's page (without it: what its steps need)
     - { kind: entities, type: github_owner, label: "A GitHub owner with its token" }
+    - { kind: entities, type: entry, label: "Your variables and secrets, and a Bundle to send them" }
 types: { ... }
 pages:
   - view: bundle
@@ -567,6 +588,9 @@ pipelines:
     trigger: { on: entity.action, type: bundle }
     steps: [ ... ]
 ```
+
+`setup` lists up to 10 things, each with a `label`: `email` (an email account), `google-calendar`, `telegram`, `llm`,
+`recipe` (with `name`: a site recipe it reads) and `entities` (with `type`: data items of one of its types you add first).
 
 A pipeline's key is its acronym (`compare-favorites` is read as `compare_favorites`): a button's `run:`, a
 `run.finished` trigger's `pipeline` and a `flow.later` step's `pipeline` name it by it, and the import holds it there by
@@ -634,6 +658,10 @@ uses:
 - **Its acronym** can't be one of the App's own types: when the App has a `bill` of its own, call the use `bills_bill`.
 
 Where several Apps' types appear together, a type is shown as *App › Type*.
+
+**Sizes.** An App has at most 20 types, 40 pages and 10 uses; a type at most 60 fields and a stage 20 states. A list
+page shows at most 8 columns, 6 filters and 4 buttons; a data item's page at most 6 buttons, 6 sections and 4 related
+lists; a report at most 6 periods.
 
 ---
 
