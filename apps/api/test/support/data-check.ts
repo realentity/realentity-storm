@@ -177,7 +177,7 @@ export function converted(value: unknown, field: FieldSpec): { value: unknown } 
     case "url":
       return text !== undefined && /^https:\/\/[a-z.]+\/\w*$/.test(text) ? ok(text) : undefined;
     case "email":
-      return text !== undefined && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(text) ? ok(text.toLowerCase()) : undefined;
+      return text !== undefined && /^[^\s@]+@[^\s@.]+(?:\.[^\s@.]+)+$/.test(text) ? ok(text.toLowerCase()) : undefined;
     case "yesno":
       if (typeof value === "boolean") return ok(value);
       if (text !== undefined && /^(true|yes|1)$/i.test(text)) return ok(true);

@@ -38,7 +38,7 @@ import { triggerDataSchema, triggerTargetIssue } from "./triggers";
 import { entityTypeInfo, entityTypeOf, mappedTypeInfo } from "./entity-types";
 import { describeSchema, formatType, isAssignable, isOptional, navigate, UNKNOWN, type TypeInfo } from "./type-info";
 
-const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+const EMAIL = /^[^\s@]+@[^\s@.]+(?:\.[^\s@.]+)+$/;
 
 /** M59-T8: the steps a session's token may go into (in headers or query). */
 const SESSION_TAKERS = ["http.request", "http.fetch"];

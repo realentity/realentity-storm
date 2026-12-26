@@ -95,7 +95,7 @@ function normalizeAll(value: unknown, kind: TargetKind): string[] {
 /** Domains compare by host (from a URL), recipients by lowercase address. */
 function normalize(value: unknown, kind: TargetKind): string | null {
   if (typeof value !== "string") return null;
-  if (kind === "recipient") return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value.trim()) ? value.trim().toLowerCase() : null;
+  if (kind === "recipient") return /^[^\s@]+@[^\s@.]+(?:\.[^\s@.]+)+$/.test(value.trim()) ? value.trim().toLowerCase() : null;
   try {
     const url = new URL(value);
     return url.protocol === "https:" || url.protocol === "http:" ? url.hostname.toLowerCase() : null;
