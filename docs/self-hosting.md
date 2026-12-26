@@ -207,6 +207,11 @@ git pull --ff-only && ./docker/storm up && ./docker/storm check
 - A run in progress continues after the restart: the interrupted step runs again (an interrupted LLM call is paid
   twice). An interrupted **send** is never repeated: it fails and shows on the run.
 - After a `.env` change: `./docker/storm up --force-recreate`.
+- **Once, from 0.7.0 to 0.8.0:** a new database. 0.8.0's migrations are one, made new, so a 0.7.0 database (and a
+  dump of one) isn't brought up to date: `./docker/storm stop`, a dump to keep if you want one, then drop the database
+  and create it again as in [step 1](#1-database), with its two extensions; then `git pull --ff-only`,
+  `./docker/storm up` and set up Settings again. `.env` stays as it is. The old run and App files that no row names
+  are deleted by the nightly maintenance once a day old.
 - **Once, updating to a version with M72:** the api and the worker go together. Don't save an App until both are the
   new version: the old worker doesn't wait for a save of the App, so it could write by the App as it was before.
   The same when going back to an older version.
