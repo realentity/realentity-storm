@@ -2,8 +2,6 @@ import { createPrismaConnection, lockAppAlone, type PrismaConnection } from "@re
 import { acronymFromTitle, type AppDraftConflictView, type AppSaveRefusal, type AppDraftSummaryView, type AppDraftView, type BuilderChatView } from "@realentity/storm-shared";
 import { TestEnvironment } from "@realentity/storm-testing";
 import { ConflictException } from "@nestjs/common";
-import { readFileSync } from "node:fs";
-import { join } from "node:path";
 import type request from "supertest";
 import { PrismaService } from "../src/database/prisma.service";
 import { PipelinesService } from "../src/pipelines/pipelines.service";
@@ -11,9 +9,6 @@ import { holding, waiting } from "./support/holding";
 import { callTools, createAppWith, planFor, say, ScriptedChat, statePlan, toolResults } from "./support/scripted-chat";
 import { createTestApp, type TestApp } from "./support/test-app";
 import { saveRow } from "./support/type-ids";
-
-const MIGRATION = join(__dirname, "../../../packages/db/prisma/migrations/20270607000000_app_drafts/migration.sql");
-const BY_ID = join(__dirname, "../../../packages/db/prisma/migrations/20270613000000_app_drafts_by_id/migration.sql");
 
 const BOOK = {
   key: "url",
@@ -528,52 +523,5 @@ describe("App drafts (M72-T2)", () => {
       await agent.post(versions).send({ source: JSON.stringify(withField("isbn")) }).expect(400);
       await agent.post(versions).send({ source: JSON.stringify({ ...withField("isbn"), title: "My books" }) }).expect(201);
     });
-  });
-
-  it("the migration: each App's latest open proposal is its draft, its pipelines with the versions they change", async () => {
-    const appId = await savedApp();
-    const feed = await db.client.pipeline.findFirstOrThrow({ where: { userId, name: "Book feed" } });
-    const app = await db.client.app.findUniqueOrThrow({ where: { appId } });
-    // Two chats about the App, the second proposing later; and a new App's proposal in a third.
-    const older = await newChat({ appId });
-    llm.answer(changeApp(withField("year"), [], "The year"), say("Added."));
-    await send(older.chatId, "Add the year.");
-    const later = await newChat({ appId });
-    llm.answer(changeApp(withField("pages"), [{ ...COLLECT, description: "New books" }], "The pages"), say("Added."));
-    await send(later.chatId, "Add the pages.");
-    llm.answer(proposeApp({ ...READING, title: "Films", types: { film: BOOK } }, [], "Films"), say("Here."));
-    const films = await send((await briefedChat()).chatId, "And my films.");
-
-    // As it was before drafts: the proposals on the messages only.
-    await db.client.builderChat.updateMany({ data: { appDraftId: null } });
-    await db.client.appDraft.deleteMany();
-    await db.client.$executeRawUnsafe(`DROP INDEX "AppDrafts_appId_open_key"`);
-    // Their pipelines as proposals had them then: under "name" (M74-T2c1 made it "title").
-    await db.client.$executeRawUnsafe(`
-      UPDATE "BuilderMessages" SET proposal = jsonb_set(proposal, '{pipelines}',
-        (SELECT jsonb_agg((p - 'title') || jsonb_build_object('name', p->'title')) FROM jsonb_array_elements(proposal->'pipelines') p))
-      WHERE proposal->>'kind' = 'app' AND jsonb_array_length(proposal->'pipelines') > 0`);
-    const sql = readFileSync(MIGRATION, "utf8").replace(/^--.*$/gm, "");
-    const from = sql.indexOf('CREATE UNIQUE INDEX "AppDrafts_appId_open_key"');
-    for (const statement of sql.slice(from).split(/;\s*\n/).filter((s) => s.trim())) await db.client.$executeRawUnsafe(statement);
-    // And M72-T10's after it, as a database migrated now has them.
-    await db.client.$executeRawUnsafe(readFileSync(BY_ID, "utf8").replace(/^--.*$/gm, "").trim());
-
-    const rows = await db.client.appDraft.findMany({ where: { userId }, include: { versions: true, chats: true }, orderBy: { name: "asc" } });
-    expect(rows.map((d) => [d.name, d.appId, d.baseVersionId, d.status, d.versions.length])).toEqual([
-      ["Films", null, null, "open", 1],
-      ["Reading list", appId, app.currentVersionId, "open", 1],
-    ]);
-    const reading = rows[1];
-    expect(reading.versions[0].source).toContain("pages");
-    expect(reading.versions[0].builderChatId).toBe(later.chatId);
-    expect((reading.versions[0].pipelines as { definition: { name: string }; baseVersionId: string }[]).map((p) => [p.definition.name, p.baseVersionId])).toEqual([
-      ["Book feed", feed.currentVersionId],
-    ]);
-    expect(reading.chats.map((c) => c.builderChatId)).toEqual([later.chatId]);
-    expect(rows[0].versions[0].builderMessageId).toBe(lastMessage(films));
-    expect(rows[0].versions[0].pipelines).toEqual([]);
-    // The indexes hold from now on: a second open draft of the App is refused.
-    await expect(db.client.appDraft.create({ data: { userId, appId, name: "Reading list" } })).rejects.toThrow();
   });
 });

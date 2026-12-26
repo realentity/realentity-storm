@@ -249,7 +249,9 @@ sudo cat /path/to/storm-YYYY-MM-DD.dump | sudo -u postgres pg_restore -d storm -
 ./docker/storm up && ./docker/storm check
 ```
 
-`ENCRYPTION_KEY` must be the one from when the dump was made. The migrations bring an older dump up to date on `up`.
+`ENCRYPTION_KEY` must be the one from when the dump was made. The migrations bring an older dump up to date on `up`;
+not one from before the migrations were made one (`00000000000000_init`, after 0.7.0): such an install starts with a
+new database.
 
 ### Health reports
 
