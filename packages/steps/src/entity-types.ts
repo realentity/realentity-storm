@@ -35,8 +35,13 @@ const KIND_TYPES: Record<FieldKind, TypeInfo> = {
 
 /** An entity as the compiler sees it: its fields by their kinds, dotted names as nested objects. */
 export function entityTypeInfo(type: DataType): TypeInfo {
+  return mappedTypeInfo(type, Object.keys(type.fields));
+}
+
+/** M75-T1: an item with only these fields of the type (a mapper's), by their kinds. */
+export function mappedTypeInfo(type: DataType, names: readonly string[]): TypeInfo {
   const root: { kind: "object"; fields: Record<string, TypeInfo> } = { kind: "object", fields: {} };
-  for (const [name, field] of Object.entries(type.fields)) {
+  for (const [name, field] of Object.entries(type.fields).filter(([name]) => names.includes(name))) {
     const segments = name.split(".");
     let current = root;
     for (const segment of segments.slice(0, -1)) {

@@ -10,6 +10,7 @@ import {
   type CompiledDefinition,
   type ProposalStatusName,
   type ProposalView,
+  type TargetView,
 } from "@realentity/storm-shared";
 import { StepCatalog } from "@realentity/storm-steps";
 import { BadRequestException, ConflictException, Injectable, NotFoundException } from "@nestjs/common";
@@ -65,6 +66,7 @@ export class ProposalsService {
     assertPending(proposal);
     const original = proposal.originalPayload as Record<string, unknown>;
     const final = body.payload ? this.validEdit(proposal, body.payload) : original;
+    assertTicked([{ targets: proposal.targets, payload: final }], body.approveNewTargets);
     const edited = canonicalJson(final) !== canonicalJson(original);
 
     await this.decide(proposal, {
@@ -104,6 +106,10 @@ export class ProposalsService {
     }
     proposals.forEach(assertPending);
     const approving = new Set(body.approve);
+    assertTicked(
+      proposals.filter((p) => approving.has(p.proposalId)).map((p) => ({ targets: p.targets, payload: p.originalPayload as Record<string, unknown> })),
+      body.approveNewTargets,
+    );
 
     await this.prisma.client.$transaction(async (tx) => {
       for (const proposal of proposals) {
@@ -252,4 +258,19 @@ function assertPending(proposal: ProposalWithContext): void {
 function changedFields(before: Record<string, unknown>, after: Record<string, unknown>): string[] {
   const keys = [...new Set([...Object.keys(before), ...Object.keys(after)])].sort();
   return keys.filter((key) => canonicalJson(before[key] ?? null) !== canonicalJson(after[key] ?? null));
+}
+
+/**
+ * M59-T5: a target from an App's data the App hasn't approved before (a Candidate's email) is approved only ticked, in
+ * Storm: one left unticked refuses the approval, saying where it comes from, before anything acts.
+ */
+function assertTicked(proposals: readonly { targets: unknown; payload: Record<string, unknown> }[], ticked: readonly string[]): void {
+  // Only what the approved payload still sends to: an edit may have taken one out (what it puts in is validEdit's).
+  const sends = (p: { payload: Record<string, unknown> }, t: TargetView) => JSON.stringify(p.payload[t.field] ?? null).toLowerCase().includes(t.value);
+  const unticked = proposals.flatMap((p) =>
+    ((p.targets as TargetView[] | null) ?? []).filter((t) => t.from && t.isNew && !ticked.includes(t.value) && sends(p, t)),
+  );
+  if (unticked.length === 0) return;
+  const said = [...new Set(unticked.map((t) => `${t.value} (from a ${t.from}, written by a pipeline)`))].join(", ");
+  throw new BadRequestException(`Not approved before: ${said}. Tick it to approve it`);
 }

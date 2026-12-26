@@ -1,6 +1,6 @@
 import { payloadHash } from "@realentity/storm-crypto";
 import { createPrismaConnection, type Prisma, type PrismaConnection, type Proposal } from "@realentity/storm-db";
-import { entityItem, readAppSource } from "@realentity/storm-shared";
+import { acronymFromTitle, entityItem, readAppSource } from "@realentity/storm-shared";
 import { exampleYaml } from "@realentity/storm-shared/example-files";
 import { defaultCatalog, PipelineCompiler } from "@realentity/storm-steps";
 import { TestEnvironment } from "@realentity/storm-testing";
@@ -9,7 +9,9 @@ import { ExecutorRegistry } from "../src/runner/step-executor";
 import { SaveStep } from "../src/steps/data-steps";
 import { ReadStep } from "../src/steps/entity-steps";
 import { MapStep } from "../src/steps/map-alert-steps";
+import { MapToStep } from "../src/steps/map-to-step";
 import { Counting, createVersion } from "./support/test-steps";
+import { itemKey, keepTypes, readItem, readItems, saveRow, updateRow } from "./support/type-ids";
 
 jest.setTimeout(60_000);
 
@@ -65,13 +67,14 @@ describe("examples/apps/follow-ups.yaml", () => {
   });
 
   beforeEach(async () => {
-    const app = await db.client.app.create({ data: { userId, name: "Follow-ups" } });
+    const app = await db.client.app.create({ data: { userId, name: "Follow-ups", acronym: acronymFromTitle("Follow-ups")! } });
     const version = await db.client.appVersion.create({ data: { appId: app.appId, version: 1, definition: {}, source: appSource } });
     await db.client.app.update({ where: { appId: app.appId }, data: { currentVersionId: version.appVersionId } });
+    await keepTypes(db.client, app.appId);
     appId = app.appId;
     threads = [thread(1, "ana@client.example"), thread(2, "bo@client.example"), thread(3, "cy@client.example")];
     awaiting = new Counting("email.awaiting", () => ({ threads }));
-    draft = new Counting("email.draftFollowUp", (input) => ({
+    draft = new Counting("email.draftReply", (input) => ({
       subject: `Re: ${(input.message as { subject: string }).subject}`,
       body: "Did you have a chance to look at it?",
       language: "en",
@@ -82,7 +85,7 @@ describe("examples/apps/follow-ups.yaml", () => {
     runner = new PipelineRunner(
       db.client,
       defaultCatalog(),
-      new ExecutorRegistry([new ReadStep(db.client), new SaveStep(db.client), new MapStep(), awaiting, draft, send, later]),
+      new ExecutorRegistry([new ReadStep(db.client), new SaveStep(db.client), new MapStep(), new MapToStep(db.client), awaiting, draft, send, later]),
     );
   });
 
@@ -99,7 +102,7 @@ describe("examples/apps/follow-ups.yaml", () => {
   const version = (name: string) => createVersion(db.client, userId, exampleYaml(`${name}.yaml`), compiler, { app: definition });
   const rows = async () =>
     Object.fromEntries(
-      (await db.client.dataEntity.findMany({ where: { appId, type: "FollowUp" }, orderBy: { key: "asc" } })).map((r) => [r.key, r.stage]),
+      (await readItems(db.client, appId, "follow_up")).map((r) => [r.key, r.stage]),
     );
   const finish = async (runId: string) => {
     const status = await runner.advance(runId);
@@ -121,14 +124,20 @@ describe("examples/apps/follow-ups.yaml", () => {
     return batch;
   };
   const weekly = async () => {
-    const runId = await runner.start(await version("follow-ups"), { trigger: "schedule", triggerData: {} });
+    const runId = await runner.start(await version("follow_ups"), { trigger: "schedule", triggerData: {} });
     expect(await runner.advance(runId)).toBe("WAITING_FOR_USER");
     return runId;
   };
 
   it("lists the unanswered emails, a nudge each in one batch; the approved ones sent in their thread, the unticked one snoozed", async () => {
     const runId = await weekly();
-    expect(awaiting.calls[0]).toMatchObject({ remember: false, maxFollowUps: 2 });
+    expect(awaiting.calls[0]).toMatchObject({ maxFollowUps: 2 });
+    // The nudge is email.draftReply on my own email, its instruction asking for a follow-up.
+    expect(draft.calls[0]).toMatchObject({
+      message: { messageId: "<sent-1@mail.example>", from: "me@mail.example" },
+      context: "No answer for 11 days.",
+      instruction: expect.stringContaining("A follow-up to my email") as string,
+    });
     expect(await rows()).toEqual({ "<thread-1@mail.example>": "waiting", "<thread-2@mail.example>": "waiting", "<thread-3@mail.example>": "waiting" });
     expect(send.calls).toEqual([]);
 
@@ -139,13 +148,15 @@ describe("examples/apps/follow-ups.yaml", () => {
 
     expect(send.calls.map((c) => c.to)).toEqual(["ana@client.example", "cy@client.example"]);
     expect(await rows()).toEqual({ "<thread-1@mail.example>": "nudged", "<thread-2@mail.example>": "snoozed", "<thread-3@mail.example>": "nudged" });
-    const ana = await db.client.dataEntity.findUniqueOrThrow({ where: { appId_type_key: { appId, type: "FollowUp", key: "<thread-1@mail.example>" } } });
-    expect(entityItem(ana.value, ana.mine)).toMatchObject({ to: "ana@client.example", followUps: 1 });
+    const ana = await readItem(db.client, appId, "follow_up", "<thread-1@mail.example>");
+    expect(entityItem(ana.value, ana.mine)).toMatchObject({ to: "ana@client.example", follow_ups: 1 });
+    // M75-T5: each field mapped from the thread (data.mapTo).
+    expect(entityItem(ana.value, ana.mine)).toMatchObject({ subject: "Proposal 1", sent_at: "2026-11-10T09:00:00.000Z", days_waiting: 11 });
   });
 
   it("a snoozed or dropped thread gets no nudge; a nudged one still unanswered gets its second", async () => {
-    const save = (key: string, stage: string) =>
-      db.client.dataEntity.create({ data: { appId, type: "FollowUp", key, value: { threadId: key, subject: "x" }, stage } });
+    const save = async (key: string, stage: string) =>
+      saveRow(db.client, appId, "follow_up", { key, value: { thread_id: key, subject: "x" }, stage });
     await save("<thread-1@mail.example>", "snoozed");
     await save("<thread-2@mail.example>", "dropped");
     await save("<thread-3@mail.example>", "nudged");
@@ -161,7 +172,7 @@ describe("examples/apps/follow-ups.yaml", () => {
 
   it("nothing waiting: no gate, nothing sent", async () => {
     threads = [];
-    const runId = await runner.start(await version("follow-ups"), { trigger: "schedule", triggerData: {} });
+    const runId = await runner.start(await version("follow_ups"), { trigger: "schedule", triggerData: {} });
     await finish(runId);
     expect(send.calls).toEqual([]);
     expect(await rows()).toEqual({});
@@ -169,21 +180,21 @@ describe("examples/apps/follow-ups.yaml", () => {
 
   it("Snooze: it waits again in two weeks, unless you moved it in the meantime", async () => {
     const key = "<thread-1@mail.example>";
-    await db.client.dataEntity.create({ data: { appId, type: "FollowUp", key, value: { threadId: key, subject: "Proposal 1" }, stage: "snoozed" } });
+    await saveRow(db.client, appId, "follow_up", { key, value: { thread_id: key, subject: "Proposal 1" }, stage: "snoozed" });
     const snooze = await runner.start(await version("snooze"), {
       trigger: "event",
-      triggerData: { app: "Follow-ups", appId, type: "FollowUp", key, item: { threadId: key }, stage: { from: "waiting", to: "snoozed" }, by: "me" },
+      triggerData: { app: "Follow-ups", appId, type: "follow_up", key, item: { thread_id: key }, stage: { from: "waiting", to: "snoozed" }, by: "me" },
     });
     await finish(snooze);
     expect(later.calls).toHaveLength(1);
-    expect(later.calls[0]).toMatchObject({ after: "14d", key: `snooze:${key}`, data: { threadId: key } });
+    expect(later.calls[0]).toMatchObject({ after: "14d", key: `snooze:${key}`, data: { thread_id: key } });
 
     const wake = await version("wake");
-    await finish(await runner.start(wake, { trigger: "event", triggerData: { data: { threadId: key } } }));
+    await finish(await runner.start(wake, { trigger: "event", triggerData: { data: { thread_id: key } } }));
     expect(await rows()).toEqual({ [key]: "waiting" });
 
-    await db.client.dataEntity.update({ where: { appId_type_key: { appId, type: "FollowUp", key } }, data: { stage: "dropped" } });
-    await finish(await runner.start(wake, { trigger: "event", triggerData: { data: { threadId: key } } }));
+    await updateRow(db.client, { where: await itemKey(db.client, appId, "follow_up", key), data: { stage: "dropped" } });
+    await finish(await runner.start(wake, { trigger: "event", triggerData: { data: { thread_id: key } } }));
     expect(await rows()).toEqual({ [key]: "dropped" });
   });
 });

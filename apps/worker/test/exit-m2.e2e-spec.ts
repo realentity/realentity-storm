@@ -17,7 +17,7 @@ import { createVersion } from "./support/test-steps";
  * side-effect step (and with it gate.act in a real pipeline) arrives in M4.
  */
 const DAILY = `
-name: Daily jobs
+title: Daily jobs
 trigger: { schedule: "0 8 * * 1-5" }
 steps:
   - id: jobs

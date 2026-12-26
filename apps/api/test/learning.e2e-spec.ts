@@ -1,9 +1,10 @@
 import { createPrismaConnection, type PrismaConnection } from "@realentity/storm-db";
 import { QUEUES } from "@realentity/storm-queue";
-import { type LearningView, type RuleView } from "@realentity/storm-shared";
+import { acronymFromTitle, type LearningView, type RuleView } from "@realentity/storm-shared";
 import { TestEnvironment } from "@realentity/storm-testing";
 import type request from "supertest";
 import { createTestApp, type TestApp } from "./support/test-app";
+import { testsApp } from "./support/in-app";
 
 // M6-T6: the Rules page
 describe("rules, suggestions and reflection", () => {
@@ -21,7 +22,7 @@ describe("rules, suggestions and reflection", () => {
   });
 
   beforeEach(async () => {
-    pipelineId = (await db.client.pipeline.create({ data: { userId, name: "Recruiter replies" } })).pipelineId;
+    pipelineId = (await db.client.pipeline.create({ data: { userId, name: "Recruiter replies", acronym: acronymFromTitle("Recruiter replies")!, appId: (await testsApp(db.client, userId)).appId } })).pipelineId;
   });
 
   afterEach(async () => {
@@ -29,6 +30,8 @@ describe("rules, suggestions and reflection", () => {
     await db.client.reflection.deleteMany();
     await db.client.example.deleteMany();
     await db.client.pipeline.deleteMany();
+    // M77-T3c1: the small Apps its pipelines were saved in.
+    await db.client.app.deleteMany({ where: { kind: "USER" } });
     await db.client.$executeRaw`DELETE FROM pgboss.job`;
   });
 
@@ -43,7 +46,7 @@ describe("rules, suggestions and reflection", () => {
     const rule = (
       await agent.post("/api/rules").send({ text: "Keep replies under 80 words.", stepType: "email.draftReply", pipelineId }).expect(201)
     ).body as RuleView;
-    expect(rule).toMatchObject({ status: "ACTIVE", source: "manual", stepType: "email.draftReply", pipelineName: "Recruiter replies" });
+    expect(rule).toMatchObject({ status: "ACTIVE", source: "manual", stepType: "email.draftReply", pipelineName: "Tests · Recruiter replies" });
 
     await agent.post("/api/rules").send({ text: "x" }).expect(400);
     await agent.post("/api/rules").send({ text: "Valid text", stepType: "browser.click" }).expect(400);
@@ -88,7 +91,7 @@ describe("rules, suggestions and reflection", () => {
     expect((await view()).suggestions).toEqual([
       expect.objectContaining({
         suggestionId,
-        pipelineName: "Recruiter replies",
+        pipelineName: "Tests · Recruiter replies",
         text: "Skip agency recruiters in triage.",
         status: "OPEN",
       }),

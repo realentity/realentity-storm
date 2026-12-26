@@ -75,7 +75,7 @@ describe("connections in Settings", () => {
 
     it("is set up only with the code; the token sealed and never returned; a generated secret shown once, kept as its hash", async () => {
       expect((await agent.get("/api/telegram/connection").expect(200)).body).toMatchObject({ configured: false, webhookSecretSet: false });
-      await agent.put("/api/telegram/connection").send({ botToken: TOKEN, chatId: "4242" }).expect(401);
+      await agent.put("/api/telegram/connection").send({ botToken: TOKEN, chatId: "4242" }).expect(403);
       await agent.put("/api/telegram/connection").send({ chatId: "4242", code: code() }).expect(400);
       await hook("anything").expect(404);
 
@@ -127,7 +127,7 @@ describe("connections in Settings", () => {
       expect(refused).not.toHaveProperty("webhookSecret");
       expect(refused.webhookUrl).toBeNull();
 
-      await agent.put("/api/telegram/connection").send({ chatId: "5151" }).expect(401);
+      await agent.put("/api/telegram/connection").send({ chatId: "5151" }).expect(403);
       await agent.put("/api/telegram/connection").send({ register: "https://hooks.test/x" }).expect(400);
       await agent.put("/api/telegram/connection").send({ webhook: { secret: "paste", value: "short" }, code: code() }).expect(400);
       expect((await agent.put("/api/telegram/connection").send({ chatId: "5151", code: code() }).expect(200)).body).toMatchObject({ chatId: "5151", tokenHint: "…tttt" });
@@ -221,7 +221,7 @@ describe("connections in Settings", () => {
     it("the download limit applies to uploads from the next one on", async () => {
       await agent.put("/api/settings").send({ downloadMaxMb: 1 }).expect(200);
       const big = Buffer.alloc(1_048_576 + 10, 0x41);
-      await agent.post("/api/documents").field("name", "cv-big").attach("file", big, { filename: "cv.pdf", contentType: "application/pdf" }).expect(413);
+      await agent.post("/api/documents").field("title", "CV big").attach("file", big, { filename: "cv.pdf", contentType: "application/pdf" }).expect(413);
       await agent.put("/api/settings").send({ downloadMaxMb: null }).expect(200);
     });
   });

@@ -27,8 +27,6 @@ const GROUP_OF_TASK: Record<string, keyof typeof GROUPS> = {
   "llm.summarize": "writing",
   // A time and its zone out of an email: worth the writing model (M14-T2).
   "llm.extract": "writing",
-  // Which application an email is about, and whether it is an answer: a classification (M16-T3).
-  "application.outcome": "classify",
   "email.classify": "classify",
   // Which topics an email belongs to, when no direction says (M41-T3).
   "topic.match": "classify",
@@ -39,15 +37,10 @@ const GROUP_OF_TASK: Record<string, keyof typeof GROUPS> = {
   // Which of a topic's facts say one thing together, and which no longer hold (M44-T8).
   "topic.tidy": "writing",
   "email.draftReply": "writing",
-  "email.draftFollowUp": "writing",
-  // Amounts and dates out of a bill's text: worth the writing model.
-  "bill.read": "writing",
   reflection: "reflection",
   builder: "builder",
   // Selectors from a page outline: Sonnet does it at half Opus's price (M13 follow-up; Settings can choose Opus).
   "browser.teach": "writing",
-  // A price from a page's text, only when the page has no product data (M13 follow-up).
-  "shop.product": "classify",
   "browser.mapForm": "writing",
   "browser.agent": "writing",
   // The agent's second try, when the first model keeps failing (docs/design.md §5).

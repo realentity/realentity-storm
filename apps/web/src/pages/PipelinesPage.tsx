@@ -12,8 +12,6 @@ export function PipelinesPage() {
   const pipelines = useLoad(() => api.pipelines.list(), [], (signal) => signal.type === "run");
   const [query, setQuery] = useState("");
   const groups = useMemo(() => groupByApp(pipelines.data ?? [], query), [pipelines.data, query]);
-  // Headings only when there is an App to tell apart: pipelines in no App alone are just a list.
-  const headings = groups.some((g) => g.app !== null);
   return (
     <>
       <PageHeader
@@ -69,22 +67,17 @@ export function PipelinesPage() {
               </thead>
               <tbody>
                 {groups.map((group) => (
-                  <Fragment key={group.app?.appId ?? "none"}>
-                    {headings && (
-                      <tr className="pipelines-group" data-testid="pipelines-group">
-                        <th colSpan={5} className="bg-body-tertiary">
-                          {group.app ? (
-                            <Link to={`/apps/${group.app.appId}`} className="d-inline-flex align-items-center gap-1">
-                              <IconApps size={16} />
-                              {group.app.name}
-                            </Link>
-                          ) : (
-                            <span className="text-secondary">Not in an App</span>
-                          )}
-                          <span className="text-secondary fw-normal ms-2">{group.pipelines.length}</span>
-                        </th>
-                      </tr>
-                    )}
+                  <Fragment key={group.app.appId}>
+                    {/* M77-T3c2: every pipeline is in an App: each under its App's heading. */}
+                    <tr className="pipelines-group" data-testid="pipelines-group">
+                      <th colSpan={5} className="bg-body-tertiary">
+                        <Link to={`/apps/${group.app.appId}`} className="d-inline-flex align-items-center gap-1">
+                          <IconApps size={16} />
+                          {group.app.name}
+                        </Link>
+                        <span className="text-secondary fw-normal ms-2">{group.pipelines.length}</span>
+                      </th>
+                    </tr>
                     {group.pipelines.map((p) => (
                       <tr key={p.pipelineId} data-testid="pipeline-row">
                         <td>

@@ -1,5 +1,5 @@
 import { type PrismaClient } from "@realentity/storm-db";
-import { type TelegramMessage } from "@realentity/storm-shared";
+import { credSlotOf, type TelegramMessage } from "@realentity/storm-shared";
 import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -23,6 +23,8 @@ const PASSWORD = 'input[type="password"]';
 const USERNAME =
   'input[autocomplete="username"], input[type="email"], input[name*="user" i], input[name*="email" i], input[name*="login" i], input[type="text"]';
 const SUBMIT = 'button[type="submit"], input[type="submit"], button:not([type])';
+/** A field marked for the username (not any text or email box, a newsletter's say): a sign-in that asks for it first starts on it. */
+const USERNAME_FIRST = 'input[autocomplete="username"]';
 
 interface OpenInput {
   url: string;
@@ -77,7 +79,7 @@ export class BrowserOpenStep implements StepExecutor {
       await unblock(page, attention);
 
       let signedIn = false;
-      if (login && (await signInForm(page))) {
+      if (login && (await signInForm(page, login.username ?? USERNAME_FIRST))) {
         signedIn = await this.signIn(page, login, context, secrets, attention, timeout);
       }
       if (waitFor) await waitForSelector(page, waitFor, timeout, attention);
@@ -112,7 +114,7 @@ export class BrowserOpenStep implements StepExecutor {
     attention: Attention,
     timeout: number,
   ): Promise<boolean> {
-    const name = /cred:([a-z0-9][a-z0-9_-]{0,39})/.exec(login.credential)?.[1] ?? "";
+    const name = credSlotOf(login.credential) ?? "";
     for (let stage = 0; stage < 2; stage++) {
       const host = new URL(page.url()).hostname;
       const credential = await this.deps.vault.revealFor(asker, name, host);
@@ -138,8 +140,9 @@ export class BrowserOpenStep implements StepExecutor {
       await submit(page, login.submit, hasPassword ? password : username);
       await settle(page, timeout);
       await unblock(page, attention);
-      if (!(await signInForm(page))) return true;
-      // Username first, password on the next page (most SSO providers): one more round.
+      // Username first, password on the next page (most SSO providers): one more round. Still asked for the username, it
+      // didn't go through either.
+      if (!(await signInForm(page, hasPassword ? undefined : (login.username ?? USERNAME_FIRST)))) return true;
       if (hasPassword) break;
     }
     // Still on a sign-in form: wrong password, an extra question, a consent screen.
@@ -205,12 +208,15 @@ async function waitForSelector(page: Page, selector: string, timeout: number, at
   if (!(await found(5_000))) throw new Error(`"${selector}" didn't appear within ${Math.round(timeout / 1000)} s`);
 }
 
-async function signInForm(page: Page): Promise<boolean> {
-  return page
-    .locator(PASSWORD)
-    .first()
-    .isVisible()
-    .catch(() => false);
+/** A sign-in form: a password field shows, or (given) a username field does. */
+async function signInForm(page: Page, username?: string): Promise<boolean> {
+  const visible = (selector: string) =>
+    page
+      .locator(selector)
+      .first()
+      .isVisible()
+      .catch(() => false);
+  return (await visible(PASSWORD)) || (username !== undefined && (await visible(username)));
 }
 
 async function firstVisible(page: Page, selector: string): Promise<Locator | null> {

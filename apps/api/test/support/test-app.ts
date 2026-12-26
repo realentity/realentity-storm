@@ -6,6 +6,9 @@ import { type INestApplication } from "@nestjs/common";
 import { Test } from "@nestjs/testing";
 import { argon2id, hash } from "argon2";
 import { createHash } from "node:crypto";
+import { mkdtemp } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { authenticator } from "otplib";
 import request from "supertest";
 import { type App } from "supertest/types";
@@ -52,6 +55,8 @@ export async function createTestApp(
     process.env.APP_TOTP_SECRET = totpSecret;
   }
 
+  // M72-T7e: the api sweeps DOCUMENTS_DIR at start: a folder of the tests', never the development stack's (data/documents).
+  process.env.DOCUMENTS_DIR ??= await mkdtemp(join(tmpdir(), "storm-api-test-documents-"));
   const builder = Test.createTestingModule({ imports: [AppModule] });
   if (options.catalog) builder.overrideProvider(StepCatalog).useValue(options.catalog);
   if (options.builderLlm !== undefined) builder.overrideProvider(BUILDER_LLM).useValue(options.builderLlm);

@@ -1,8 +1,21 @@
-import { mkdtemp, readdir, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, rm, stat, utimes, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import sharp from "sharp";
-import { detectFile, FileProblem, forVision, insideRoot, readStored, removeStored, safeName, storeFile } from "./index";
+import {
+  appFileOrphans,
+  detectFile,
+  FileProblem,
+  forVision,
+  ID_NAME,
+  insideRoot,
+  readStored,
+  removeStored,
+  safeName,
+  storeFile,
+  sweepOrphans,
+  type OrphanPlace,
+} from "./index";
 
 const PDF = Buffer.from("%PDF-1.4\n% made up\n%%EOF\n");
 
@@ -61,4 +74,89 @@ describe("App files", () => {
     expect(insideRoot(root, "app-files/a.pdf")).toBe(join(root, "app-files", "a.pdf"));
     expect(safeName('../../a<b>"c".pdf')).toBe("abc.pdf");
   });
+});
+
+// M72-T7e: files no row names, left when a process stopped between a file and its row.
+describe("sweepOrphans", () => {
+  const ID = "0b31c9ce-1f2a-4b3c-8d4e-5f6a7b8c9d0e";
+  const OTHER = "1c42dadf-2a3b-4c4d-9e5f-6a7b8c9d0e1f";
+  const NOW = new Date("2026-12-17T12:00:00Z");
+  const DAY = 24 * 3_600_000;
+  let root: string;
+  beforeEach(async () => {
+    root = await mkdtemp(join(tmpdir(), "storm-orphans-"));
+  });
+  afterEach(async () => {
+    await rm(root, { recursive: true, force: true });
+  });
+
+  /** A file, last changed `age` ms before NOW. */
+  const file = async (path: string, age = 2 * DAY) => {
+    await mkdir(dirname(join(root, path)), { recursive: true });
+    await writeFile(join(root, path), "x");
+    const at = new Date(NOW.getTime() - age);
+    await utimes(join(root, path), at, at);
+  };
+  const files = async (dir = "") => (await readdir(join(root, dir), { recursive: true, withFileTypes: true })).filter((e) => e.isFile()).length;
+  const exists = (path: string) => stat(join(root, path)).then(() => true, () => false);
+
+  it("removes an App's files and thumbnails no row names once a day old; keeps those a row names, the younger, and others' names", async () => {
+    await file(`app-files/${ID}.pdf`);
+    await file(`app-files/${ID}.thumb.webp`);
+    await file(`app-files/${OTHER}.png`);
+    await file(`app-files/${OTHER}.thumb.webp`);
+    await file(`app-files/${ID}.jpg`, DAY - 60_000);
+    await file("app-files/notes.txt");
+    await file(`${ID}.pdf`);
+    const asked: string[][] = [];
+    const place = { ...appFileOrphans({} as never), known: async (paths: string[]) => (asked.push(paths), new Set(paths.filter((p) => p.includes(OTHER)))) };
+
+    expect(await sweepOrphans(root, place, NOW)).toBe(2);
+    expect(await exists(`app-files/${ID}.pdf`)).toBe(false);
+    expect(await exists(`app-files/${ID}.thumb.webp`)).toBe(false);
+    for (const kept of [`app-files/${OTHER}.png`, `app-files/${OTHER}.thumb.webp`, `app-files/${ID}.jpg`, "app-files/notes.txt", `${ID}.pdf`]) {
+      expect(await exists(kept)).toBe(true);
+    }
+    expect(asked.flat().sort()).toEqual([`app-files/${ID}.pdf`, `app-files/${ID}.thumb.webp`, `app-files/${OTHER}.png`, `app-files/${OTHER}.thumb.webp`].sort());
+    expect(await sweepOrphans(root, place, new Date(NOW.getTime() + DAY))).toBe(1);
+    expect(await exists("app-files")).toBe(true);
+  });
+
+  it("looks into the folders it is told, and only those; a folder it emptied goes, the one it started in stays", async () => {
+    const place: OrphanPlace = {
+      dir: "",
+      folders: new RegExp(String.raw`^(q|(q/)?${ID_NAME})$`),
+      files: new RegExp(String.raw`^(q/)?${ID_NAME}/[^/]+$`),
+      known: async (paths) => new Set(paths.filter((p) => p.endsWith("kept.png"))),
+    };
+    await file(`${ID}/gone.png`);
+    await file(`${OTHER}/gone.png`);
+    await file(`${OTHER}/kept.png`);
+    await file(`q/${ID}/download.pdf`);
+    await file(`other/${ID}/gone.png`);
+    await file(`${ID}.png`);
+    await mkdir(join(root, "q", OTHER), { recursive: true });
+
+    expect(await sweepOrphans(root, place, NOW)).toBe(3);
+    expect(await exists(ID)).toBe(false);
+    expect(await exists(`q/${ID}`)).toBe(false);
+    expect(await exists("q")).toBe(true);
+    expect(await exists(`${OTHER}/kept.png`)).toBe(true);
+    expect(await exists(`other/${ID}/gone.png`)).toBe(true);
+    expect(await exists(`${ID}.png`)).toBe(true);
+    expect(await files()).toBe(3);
+    // A folder it removed nothing from stays, empty or not (a run may be about to write into it).
+    expect(await exists(`q/${OTHER}`)).toBe(true);
+  });
+
+  // M73-T5: some 2,500 file operations; 5 s wasn't always enough on CI, next to the other suites.
+  it("asks about the files a batch of 500 at a time, and finds none in a folder that isn't there", async () => {
+    await Promise.all(Array.from({ length: 501 }, (_, i) => file(`app-files/${ID.slice(0, -3)}${String(i).padStart(3, "0")}.pdf`)));
+    const sizes: number[] = [];
+    const place = { ...appFileOrphans({} as never), known: async (paths: string[]) => (sizes.push(paths.length), new Set<string>()) };
+    expect(await sweepOrphans(root, place, NOW)).toBe(501);
+    expect(sizes).toEqual([500, 1]);
+    expect(await exists("app-files")).toBe(true);
+    expect(await sweepOrphans(join(root, "missing"), place, NOW)).toBe(0);
+  }, 30_000);
 });

@@ -1,4 +1,5 @@
 import { type CompiledDefinition, type TopicUpkeepView } from "@realentity/storm-shared";
+import { apps as appResources, pipelines as pipelineResources, topics as topicResources } from "@realentity/storm-db";
 import { Injectable } from "@nestjs/common";
 import { PrismaService } from "../database/prisma.service";
 import { ExamplesService } from "../examples/examples.service";
@@ -7,7 +8,7 @@ import { topicCounts } from "./topics.service";
 /** The pipelines the Topics page offers (docs/design.md §8.1). */
 export type TopicPipelineKind = "upkeep" | "replies" | "tidy";
 
-/** How each is recognized among the user's pipelines, whatever its name. */
+/** How each is recognized among the Topics App's pipelines (M77), whatever its name. */
 const IS: Record<TopicPipelineKind, (definition: CompiledDefinition) => boolean> = {
   // M42: it writes to the topics' memory.
   upkeep: (d) => d.steps.some((s) => s.type === "topic.extract"),
@@ -21,8 +22,9 @@ const IS: Record<TopicPipelineKind, (definition: CompiledDefinition) => boolean>
 
 /**
  * Topic upkeep (M42), Topic replies (M44) and Topic tidy-up (M44-T8), docs/design.md §8.1: whether a pipeline keeps the
- * topics' memory up to date, answers their email, or tidies their facts, and what is left before it does. Each is an ordinary pipeline of the user's, installed
- * from the Topics page: edited, copied or deleted like any other; deleted, the card offers it again.
+ * topics' memory up to date, answers their email, or tidies their facts, and what is left before it does. Each is a
+ * pipeline of the user's in the Topics App (M77: Storm's own), set up from the Topics page (examples/system/topics):
+ * edited, copied or deleted like any other; deleted, the card offers it again.
  */
 @Injectable()
 export class TopicUpkeepService {
@@ -32,16 +34,25 @@ export class TopicUpkeepService {
   ) {}
 
   async status(userId: string, kind: TopicPipelineKind = "upkeep"): Promise<TopicUpkeepView> {
+    const topicsApp = await appResources.system(this.prisma.client, { userId }, "topics");
     const [pipelines, setup, topicsWithDirections, topicsOverRoom] = await Promise.all([
-      this.prisma.client.pipeline.findMany({ where: { userId, currentVersionId: { not: null } }, orderBy: { dateCreated: "desc" } }),
+      pipelineResources.list(
+        this.prisma.client,
+        { userId },
+        { where: { appId: topicsApp.appId, currentVersionId: { not: null } }, orderBy: { dateCreated: "desc" } },
+      ),
       this.examples.setup(userId),
-      this.prisma.client.topic.count({ where: { userId, status: "ACTIVE", directions: { some: {} } } }),
+      topicResources.count(this.prisma.client, { userId }, { status: "ACTIVE", directions: { some: {} } }),
       kind === "tidy" ? this.overRoom(userId) : Promise.resolve(0),
     ]);
-    const versions = await this.prisma.client.pipelineVersion.findMany({
-      where: { pipelineVersionId: { in: pipelines.map((p) => p.currentVersionId!) } },
-      select: { pipelineVersionId: true, definition: true },
-    });
+    const versions = await pipelineResources.versions.list(
+      this.prisma.client,
+      { userId },
+      {
+        where: { pipelineVersionId: { in: pipelines.map((p) => p.currentVersionId!) } },
+        select: { pipelineVersionId: true, definition: true },
+      },
+    );
     const upkeeps = pipelines.filter((p) => {
       const definition = versions.find((v) => v.pipelineVersionId === p.currentVersionId)?.definition as unknown as
         CompiledDefinition | undefined;
@@ -76,10 +87,11 @@ export class TopicUpkeepService {
 
   /** Active topics with more current facts than a draft has room for. */
   private async overRoom(userId: string): Promise<number> {
-    const topics = await this.prisma.client.topic.findMany({
-      where: { userId, status: "ACTIVE" },
-      select: { topicId: true, description: true },
-    });
+    const topics = await topicResources.list(
+      this.prisma.client,
+      { userId },
+      { where: { status: "ACTIVE" }, select: { topicId: true, description: true } },
+    );
     const counts = await topicCounts(this.prisma, userId, topics);
     return [...counts.values()].filter((c) => c.facts > c.fit).length;
   }

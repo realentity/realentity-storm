@@ -2,7 +2,6 @@ import { Global, Module } from "@nestjs/common";
 import { APP_GUARD, APP_INTERCEPTOR } from "@nestjs/core";
 import { ThrottlerGuard, ThrottlerModule } from "@nestjs/throttler";
 import { AuthModule } from "./auth/auth.module";
-import { BillsModule } from "./bills/bills.module";
 import { BuilderModule } from "./builder/builder.module";
 import { BundlesModule } from "./bundles/bundles.module";
 import { ExamplesModule } from "./examples/examples.module";
@@ -19,18 +18,19 @@ import { FactsModule } from "./facts/facts.module";
 import { TopicsModule } from "./topics/topics.module";
 import { GoogleModule } from "./google/google.module";
 import { HooksModule } from "./hooks/hooks.module";
-import { JobsModule } from "./jobs/jobs.module";
+import { RecipesModule } from "./recipes/recipes.module";
 import { LearningModule } from "./learning/learning.module";
 import { LiveModule } from "./live/live.module";
 import { PipelinesModule } from "./pipelines/pipelines.module";
-import { PricesModule } from "./prices/prices.module";
 import { ProposalsModule } from "./proposals/proposals.module";
 import { QueueModule } from "./queue/queue.module";
 import { RunsModule } from "./runs/runs.module";
+import { OutsideSystemsModule } from "./outside-systems/outside-systems.module";
 import { AppsModule } from "./apps/apps.module";
+import { DataModule } from "./data-types/data.module";
 import { StepsModule } from "./steps/steps.module";
-import { ViewsModule } from "./views/views.module";
 import { MaskSealedInterceptor } from "./mask-sealed.interceptor";
+import { StormLookupsInterceptor } from "./storm-lookups.interceptor";
 import { IntegrationsModule } from "./integrations/integrations.module";
 import { Integrations } from "@realentity/storm-db";
 
@@ -55,6 +55,7 @@ export class CoreModule {}
     PipelinesModule,
     ProposalsModule,
     RunsModule,
+    OutsideSystemsModule,
     ControlsModule,
     IntegrationsModule,
     LearningModule,
@@ -62,22 +63,22 @@ export class CoreModule {}
     BundlesModule,
     ExamplesModule,
     LiveModule,
-    JobsModule,
+    RecipesModule,
     DocumentsModule,
     HooksModule,
-    BillsModule,
-    PricesModule,
     GoogleModule,
     FactsModule,
     TopicsModule,
     HealthModule,
-    ViewsModule,
     AppsModule,
+    DataModule,
   ],
   providers: [
     { provide: APP_GUARD, useClass: ThrottlerGuard },
     // M52: no answer carries an encrypted field's sealed value, whichever endpoint reads it.
     { provide: APP_INTERCEPTOR, useClass: MaskSealedInterceptor },
+    // M74-T2b: a resource a resolver doesn't find is a 404; a title more than one has, a 409.
+    { provide: APP_INTERCEPTOR, useClass: StormLookupsInterceptor },
   ],
 })
 export class AppModule {}

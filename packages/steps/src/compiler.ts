@@ -1,6 +1,8 @@
 import {
   ACCOUNT_STEPS,
+  appAcronym,
   type AppDefinition,
+  type AppUse,
   addedByHand,
   CRED_REFERENCE,
   SETTING_REFERENCE,
@@ -26,17 +28,20 @@ import {
   type Trigger,
   hostMatches,
   isEventTrigger,
-  isWebhookTrigger,
+  mapToIssues,
+  type DataType,
 } from "@realentity/storm-shared";
 import { parse as parseYaml } from "yaml";
 import { type z } from "zod";
-import { defaultCatalog, type EntityContract, type StepCatalog, type StepDefinition } from "./catalog";
+import { defaultCatalog, RETIRED_STEP_TYPES, type StepCatalog, type StepDefinition } from "./catalog";
 import { triggerDataSchema, triggerTargetIssue } from "./triggers";
-import { contractProblems } from "./domain-entities";
-import { entityTypeInfo, entityTypeOf } from "./entity-types";
+import { entityTypeInfo, entityTypeOf, mappedTypeInfo } from "./entity-types";
 import { describeSchema, formatType, isAssignable, isOptional, navigate, UNKNOWN, type TypeInfo } from "./type-info";
 
 const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+
+/** M59-T8: the steps a session's token may go into (in headers or query). */
+const SESSION_TAKERS = ["http.request", "http.fetch"];
 
 interface CompiledStepInfo {
   definition: StepDefinition;
@@ -48,6 +53,11 @@ interface CompiledStepInfo {
   untrusted?: string;
   /** data.read (M47): the type its items are, so a check knows a field of mine in them. */
   entityType?: string;
+  /**
+   * M59-T8: its whole output is the user's own: data.read of a type of mine, or a data.map of only such (and of fields
+   * of mine, settings and literals). What http.session may send.
+   */
+  mine?: boolean;
 }
 
 /** What a pipeline is compiled against besides the catalog: its App's current version (M30), found by the caller. */
@@ -103,8 +113,10 @@ export class PipelineCompiler {
       provenance: [],
     };
     const privateHosts: string[] = [];
-    const app = definition.app && context.app?.name === definition.app ? context.app : undefined;
-    if (definition.app && !app) errors.push({ path: "app", message: `there is no App named "${definition.app}"` });
+    const ownHosts: string[] = [];
+    // M74-T2c1: by its acronym.
+    const app = definition.app && context.app && appAcronym(context.app) === definition.app ? context.app : undefined;
+    if (definition.app && !app) errors.push({ path: "app", message: `there is no App "${definition.app}" (by its acronym)` });
     checkAppTrigger(definition.trigger, app, Boolean(definition.app), errors);
 
     definition.steps.forEach((step, index) => {
@@ -114,7 +126,8 @@ export class PipelineCompiler {
 
       const stepDefinition = this.catalog.get(step.type);
       if (!stepDefinition) {
-        errors.push({ path: `${path}.type`, message: `unknown step type "${step.type}"` });
+        const instead = Object.hasOwn(RETIRED_STEP_TYPES, step.type) ? RETIRED_STEP_TYPES[step.type] : undefined;
+        errors.push({ path: `${path}.type`, message: instead ? `no longer a step type: ${instead}` : `unknown step type "${step.type}"` });
         return;
       }
 
@@ -155,10 +168,13 @@ export class PipelineCompiler {
 
       this.checkInputs(scope, known, errors);
       const entities = this.checkEntitySteps(scope, Boolean(definition.app), known, errors);
-      for (const contract of stepDefinition.entities ?? []) checkContract(stepDefinition, contract, definition.app, app, path, errors);
+      const session = step.type === "http.session" ? this.checkSession(scope, known, errors) : {};
+      // M59-T8: a data.map of only what is the user's own is the user's own.
+      const mapped = step.type === "data.map" && referencesIn(step.with.from).every((r) => this.isOwnReference(r, scope, known)) ? { mine: true } : {};
       if (stepDefinition.sideEffect) this.collectTargets(scope, known, policy, errors);
       if (stepDefinition.checks && this.checkAddress(scope, stepDefinition.checks, known, errors)) privateHosts.push(step.id);
-      known.set(step.id, { definition: stepDefinition, forEach: scope.forEach, ...entities });
+      if (stepDefinition.ownAddress && this.isOwnAddress(scope, stepDefinition.ownAddress, known)) ownHosts.push(step.id);
+      known.set(step.id, { definition: stepDefinition, forEach: scope.forEach, ...entities, ...session, ...mapped });
     });
 
     for (const [type] of Object.entries(definition.limits)) {
@@ -168,12 +184,11 @@ export class PipelineCompiler {
       else if (!limited.sideEffect) errors.push({ path: `limits.${type}`, message: "only side-effect steps have rate limits" });
     }
 
-    if (definition.view) checkView(definition, errors);
-
     const steps = errors.length === 0 ? this.placeGates(definition.steps, known, errors, warnings) : [];
     if (errors.length > 0) return { ok: false, errors };
 
     if (privateHosts.length > 0) policy.privateHosts = privateHosts;
+    if (ownHosts.length > 0) policy.ownHosts = ownHosts;
     policy.allowedDomains = unique(policy.allowedDomains);
     policy.allowedRecipients = unique(policy.allowedRecipients);
     const needs = collectNeeds(definition, app, errors);
@@ -189,7 +204,11 @@ export class PipelineCompiler {
     const provided = scope.step.with;
 
     for (const key of Object.keys(provided)) {
-      if (!(key in shape)) {
+      const retired = scope.definition.retired;
+      if (retired && Object.hasOwn(retired, key)) {
+        // M77-T4: one it had and has no more: what to write instead.
+        errors.push({ path: `${scope.path}.with.${key}`, message: `no longer a parameter of ${scope.step.type}: ${retired[key]}` });
+      } else if (!(key in shape)) {
         errors.push({
           path: `${scope.path}.with.${key}`,
           message: `unknown parameter for ${scope.step.type} (parameters: ${Object.keys(shape).join(", ")})`,
@@ -210,8 +229,16 @@ export class PipelineCompiler {
       for (const reference of referencesIn(value)) {
         hasReferences = true;
         const resolved = this.resolve(reference, scope, known);
+        const from = known.get(reference.split(".")[0] ?? "");
         if (!resolved.ok) errors.push({ path: fieldPath, message: resolved.message });
         else if (resolved.credential) credentialUsed = true;
+        // M59-T8: a session's token only where it is sent, to the host that gave it (the worker checks the host).
+        else if (from?.definition.type === "http.session" && !(SESSION_TAKERS.includes(scope.step.type) && ["headers", "query"].includes(key))) {
+          errors.push({
+            path: fieldPath,
+            message: `{{${reference}}} is a session's token: it goes only in http.request's or http.fetch's headers or query, to the host that gave it`,
+          });
+        }
         // M52: an encrypted field's value only where the step opens it as it sends, or keeps it sealed.
         else if (resolved.type.kind === "sealed" && !sealedFields(scope.definition).includes(key)) {
           const accepts = sealedFields(scope.definition);
@@ -266,8 +293,15 @@ export class PipelineCompiler {
         describeSchema(fieldSchema).kind !== "unknown"
       ) {
         errors.push({ path: fieldPath, message: `expects ${formatType(describeSchema(fieldSchema))}; text with references is a string` });
+      } else if (typeof value === "object" && value !== null) {
+        // Its literal parts checked now (a number where text goes, a field missing): only the parts with references wait
+        // for the runner, which checks them once resolved.
+        const literal = fieldSchema.safeParse(value);
+        for (const issue of literal.success ? [] : literal.error.issues) {
+          if (referencesIn(valueAt(value, issue.path)).length > 0) continue;
+          errors.push({ path: `${fieldPath}${issue.path.length ? `.${formatPath(issue.path)}` : ""}`, message: issue.message });
+        }
       }
-      // Values with references nested deeper are validated by the runner against the schema once resolved.
     }
   }
 
@@ -280,26 +314,35 @@ export class PipelineCompiler {
     inApp: boolean,
     known: Map<string, CompiledStepInfo>,
     errors: CompileIssue[],
-  ): Pick<CompiledStepInfo, "output" | "untrusted" | "entityType"> {
+  ): Pick<CompiledStepInfo, "output" | "untrusted" | "entityType" | "mine"> {
     const { step, path } = scope;
     if (step.type === "file.keep") {
       this.checkFileKeep(scope, inApp, errors);
       return {};
     }
-    if (step.type !== "data.save" && step.type !== "data.read" && step.type !== "data.dedupe") return {};
+    if (step.type !== "data.save" && step.type !== "data.read" && step.type !== "data.dedupe" && step.type !== "data.mapTo") return {};
     const typeName = step.type === "data.dedupe" ? step.with.againstType : step.with.type;
     if (typeof typeName !== "string") return {};
     const at = `${path}.with`;
     if (!inApp) {
-      errors.push({ path: `${at}.type`, message: "entity types belong to an App: say which with `app:` at the top of the pipeline" });
+      errors.push({ path: `${at}.type`, message: "data types belong to an App: say which with `app:` at the top of the pipeline" });
       return {};
     }
     if (!scope.app) return {}; // the missing App is already said
+    // M66: another App's type this App uses: data.read only.
+    const use = Object.hasOwn(scope.app.uses ?? {}, typeName) ? scope.app.uses![typeName] : undefined;
+    if (use && step.type === "data.mapTo") {
+      errors.push({ path: `${at}.type`, message: `${typeName} is another App's type (uses:): this App only reads it` });
+      return {};
+    }
+    if (use) return checkUseRead(scope, typeName, use, errors);
     const type = entityTypeOf(scope.app, typeName);
     if (!type) {
+      const uses = Object.keys(scope.app.uses ?? {});
+      const listed = uses.length ? "; uses: " + uses.join(", ") : "";
       errors.push({
         path: `${at}.type`,
-        message: `"${scope.app.name}" has no type "${typeName}" (types: ${Object.keys(scope.app.types).join(", ")})`,
+        message: `"${scope.app.title}" has no type "${typeName}" (types: ${Object.keys(scope.app.types).join(", ")}${listed})`,
       });
       return {};
     }
@@ -309,10 +352,26 @@ export class PipelineCompiler {
         return;
       }
       if (typeof field !== "string" || extra.includes(field) || field in type.fields) return;
+      if (field.startsWith("@stages.") && step.type === "data.read") {
+        const message = !type.stages
+          ? `${typeName} has no stages`
+          : step.with.stageDates !== true
+            ? `${field} needs stageDates: true`
+            : `"${field.slice(8)}" is not a state of ${typeName} (states: ${type.stages.states.join(", ")})`;
+        errors.push({ path: where, message });
+        return;
+      }
       errors.push({ path: where, message: `${typeName} has no field "${field}" (fields: ${Object.keys(type.fields).join(", ")})` });
     };
+    // M71: data.read's stageDates: when each entity first reached each of its type's states, "@stages.applied".
+    const stageDates = step.with.stageDates === true && type.stages ? type.stages.states.map((state) => `@stages.${state}`) : [];
+    if (step.type === "data.read" && step.with.stageDates === true && !type.stages) {
+      errors.push({ path: `${at}.stageDates`, message: `${typeName} has no stages` });
+    }
 
     if (step.type === "data.dedupe") return {};
+    // M75-T1: a mapper names the type's fields, each by the path of its value; its items are typed by what it maps.
+    if (step.type === "data.mapTo") return checkMapTo(type, typeName, step.with.fields, at, errors);
     if (step.type === "data.save") {
       const stage = step.with.stage;
       if (typeof stage === "string" && referencesIn(stage).length === 0) {
@@ -335,10 +394,7 @@ export class PipelineCompiler {
           message: `${typeName} is added by hand too: a pipeline's list isn't the whole of it, so it can't be complete`,
         });
       }
-      if (step.with.collection !== undefined)
-        errors.push({ path: `${at}.collection`, message: "saves into a type or a collection, not both" });
-      if (step.with.key !== undefined)
-        errors.push({ path: `${at}.key`, message: `${typeName}'s key (${type.key}) identifies its entities` });
+      // M77-T4: `collection` and `key` are retired (StepDefinition.retired): the type's key identifies its data items.
       if (Array.isArray(step.with.fields)) step.with.fields.forEach((field, i) => fieldIssue(field, `${at}.fields[${i}]`));
       const items = typeof step.with.items === "string" ? WHOLE_REFERENCE.exec(step.with.items)?.[1]?.trim() : undefined;
       const resolved = items ? this.resolve(items, scope, known) : undefined;
@@ -366,17 +422,17 @@ export class PipelineCompiler {
     if (Array.isArray(step.with.where)) {
       step.with.where.forEach((condition, i) => {
         if (!condition || typeof condition !== "object") return;
-        fieldIssue((condition as { field?: unknown }).field, `${at}.where[${i}].field`);
+        fieldIssue((condition as { field?: unknown }).field, `${at}.where[${i}].field`, stageDates);
         sealedIssue((condition as { field?: unknown }).field, `${at}.where[${i}].field`, "a condition");
       });
     }
     if (typeof step.with.sort === "string") {
-      fieldIssue(step.with.sort.replace(/^-/, ""), `${at}.sort`, ["@firstSeen", "@lastSeen"]);
+      fieldIssue(step.with.sort.replace(/^-/, ""), `${at}.sort`, ["@firstSeen", "@lastSeen", ...stageDates]);
       sealedIssue(step.with.sort.replace(/^-/, ""), `${at}.sort`, "sorted by");
     }
     return {
       output: { kind: "object", fields: { items: { kind: "array", element: entityTypeInfo(type) }, count: { kind: "number" } } },
-      ...(type.mine ? {} : { untrusted: typeName }),
+      ...(type.mine ? { mine: true } : { untrusted: typeName }),
       entityType: typeName,
     };
   }
@@ -393,7 +449,7 @@ export class PipelineCompiler {
     const at = `${scope.path}.with.${field}`;
     const whole = WHOLE_REFERENCE.exec(value)?.[1]?.trim();
     const why =
-      "a check's address is written in the pipeline, or is exactly a field of mine of an App entity (a Monitor's url you " +
+      "a check's address is written in the pipeline, or is exactly a field of mine of an App's data item (a Monitor's url you " +
       "typed: {{item.url}} over data.read's items, or {{trigger.item.url}}), never from emails, pages or other steps";
     if (!whole) {
       if (referencesIn(value).length > 0) errors.push({ path: at, message: why });
@@ -404,9 +460,68 @@ export class PipelineCompiler {
     return false;
   }
 
+  /**
+   * M59-T6: a read's address (http.fetch's url) that is exactly a field of mine of an App entity, as a check's may be:
+   * its host is then read though not in allowedDomains. Anything else is read as before, on allowedDomains only.
+   */
+  /**
+   * M59-T8: http.session sends only what the user typed: in headers and body, literals, a secret (a credential, an
+   * encrypted or credential field) and the user's own data; at least one secret, so it is a login (a POST that does
+   * something is http.request, behind its gate). Its output: each field of `keep`, sealed.
+   */
+  private checkSession(scope: Scope, known: Map<string, CompiledStepInfo>, errors: CompileIssue[]): Pick<CompiledStepInfo, "output"> {
+    let secret = false;
+    for (const key of ["headers", "body"] as const) {
+      for (const reference of referencesIn(scope.step.with[key])) {
+        const resolved = this.resolve(reference, scope, known);
+        if (!resolved.ok) continue; // said by checkInputs
+        if (resolved.credential || resolved.type.kind === "sealed") secret = true;
+        // Through a data.map its kind isn't known here: it may be the secret (the worker refuses a login without one).
+        else if (resolved.type.kind === "unknown" && this.isOwnReference(reference, scope, known)) secret = true;
+        else if (!this.isOwnReference(reference, scope, known)) {
+          errors.push({
+            path: `${scope.path}.with.${key}`,
+            message: `{{${reference}}} isn't yours: http.session sends only what you typed (literals, fields of a type of mine, an encrypted field or a credential), never outside data, another step's output or LLM text`,
+          });
+        }
+      }
+    }
+    if (!secret) {
+      errors.push({
+        path: `${scope.path}.with.body`,
+        message: "http.session is a login: it needs a secret in body or headers (an encrypted field, a credential field or {{cred:name}}); a request that changes something is http.request, behind its gate",
+      });
+    }
+    const keep = Array.isArray(scope.step.with.keep) ? scope.step.with.keep.filter((k): k is string => typeof k === "string") : [];
+    return { output: { kind: "object", fields: Object.fromEntries(keep.map((k) => [k, { kind: "sealed" }])) } };
+  }
+
+  /**
+   * M59-T8: a reference to what is the user's own: a setting, a field of mine ({{item.x}} over data.read's items,
+   * {{trigger.item.x}}), or a step whose whole output is theirs (`mine`), an item of it too.
+   */
+  private isOwnReference(reference: string, scope: Scope, known: Map<string, CompiledStepInfo>): boolean {
+    const root = reference.split(".")[0] ?? "";
+    if (root === "setting") return true;
+    if (root === "item" || root === "trigger") {
+      if (this.isMineField(reference, scope, known)) return true;
+      return root === "item" && known.get((scope.forEach ?? "").split(".")[0] ?? "")?.mine === true;
+    }
+    return known.get(root)?.mine === true;
+  }
+
+  private isOwnAddress(scope: Scope, field: string, known: Map<string, CompiledStepInfo>): boolean {
+    const value = scope.step.with[field];
+    const whole = typeof value === "string" ? WHOLE_REFERENCE.exec(value)?.[1]?.trim() : undefined;
+    return whole !== undefined && this.isMineField(whole, scope, known);
+  }
+
   /** {{item.x}} over data.read's items, or {{trigger.item.x}}: x is a field of mine of that type. */
   private isMineField(source: string, scope: Scope, known: Map<string, CompiledStepInfo>): boolean {
     if (!scope.app) return false;
+    // M66-T6: over a use's items, a field the use lists under mine:.
+    const read = known.get((scope.forEach ?? "").split(".")[0] ?? "")?.untrusted;
+    if (read && source.startsWith("item.") && scope.app.uses && Object.hasOwn(scope.app.uses, read)) return useMineField(source, scope, read) !== null;
     let typeName: string | undefined;
     let field: string;
     if (source.startsWith("item.")) {
@@ -438,7 +553,7 @@ export class PipelineCompiler {
     if (!type) {
       errors.push({
         path: `${at}.type`,
-        message: `"${scope.app.name}" has no type "${typeName}" (types: ${Object.keys(scope.app.types).join(", ")})`,
+        message: `"${scope.app.title}" has no type "${typeName}" (types: ${Object.keys(scope.app.types).join(", ")})`,
       });
       return;
     }
@@ -530,8 +645,12 @@ export class PipelineCompiler {
       for (const [i, entry] of values.entries()) {
         const path = `${scope.path}.with.${field}${Array.isArray(value) ? `[${i}]` : ""}`;
         const entity = entityTargetIssue(entry, scope, known);
+        if (entity && "issue" in entity) {
+          errors.push({ path, message: entity.issue });
+          continue;
+        }
         if (entity) {
-          errors.push({ path, message: entity });
+          policy.provenance.push({ stepId: scope.step.id, field, kind, source: entity.source, data: entity.data });
           continue;
         }
         const issue = addTarget(entry, kind, scope.step.id, field, policy, (root) => known.get(root)?.definition, scope.trigger, scope.app);
@@ -604,35 +723,91 @@ export class PipelineCompiler {
 }
 
 /**
- * A step that writes entities of its own (bill.save, M33) needs its pipeline's App to have that type: the key, each
- * field of the kind it writes, and the states it sets.
+ * M75-T1: data.mapTo's fields: each a field of the type a pipeline writes, each path a path, the key mapped (mapToIssues,
+ * as the mapper's page says them), a path written as it is, never through a reference. Its items are typed by the fields
+ * it maps, so {{bills.items}} has those and no others; untrusted, as what pages, feeds and emails said.
  */
-function checkContract(
-  step: StepDefinition,
-  contract: EntityContract,
-  appName: string | undefined,
-  app: AppDefinition | undefined,
-  path: string,
+function checkMapTo(
+  type: DataType,
+  typeName: string,
+  fields: unknown,
+  at: string,
   errors: CompileIssue[],
-): void {
-  const at = `${path}.type`;
-  const verb = contract.mine ? "reads" : "writes";
-  if (!appName && contract.optional) return;
-  if (!appName) {
-    errors.push({
-      path: at,
-      message: `${step.type} ${verb} ${contract.type} entities: say which App with \`app:\` (one with a ${contract.type} type)`,
+): Pick<CompiledStepInfo, "output" | "untrusted" | "entityType"> {
+  if (!fields || typeof fields !== "object" || Array.isArray(fields)) return {}; // the schema says so
+  const given = fields as Record<string, unknown>;
+  for (const [name, path] of Object.entries(given)) {
+    if (typeof path === "string" && referencesIn(path).length > 0)
+      errors.push({ path: `${at}.fields.${name}`, message: "is the path of its value in an item, written as it is, not through a reference" });
+  }
+  for (const issue of mapToIssues(type, typeName, given)) {
+    errors.push({ path: issue.field ? `${at}.fields.${issue.field}` : `${at}.type`, message: issue.message });
+  }
+  const mapped = Object.keys(given).filter((name) => Object.hasOwn(type.fields, name));
+  return {
+    output: {
+      kind: "object",
+      fields: {
+        items: { kind: "array", element: mappedTypeInfo(type, mapped) },
+        invalid: { kind: "array", element: { kind: "object", fields: { index: { kind: "number" }, key: { kind: "string" }, problems: { kind: "array", element: { kind: "string" } } } } },
+      },
+    },
+    // Outside data, never the user's: no entityType, so no field of it counts as mine (a target).
+    untrusted: typeName,
+  };
+}
+
+/**
+ * M66: a use of another App's type, in data.read: only its declared fields in `where` and `sort`, and its items are
+ * only those fields. Their kinds are the chosen App's, known only when it runs, so they are typed as unknown: the
+ * pipeline compiles the same before and after the use is filled. Never a target or a check's address (a field the
+ * user typed there isn't one here yet), never written (data.save) nor deduplicated against.
+ */
+function checkUseRead(
+  scope: Scope,
+  typeName: string,
+  use: AppUse,
+  errors: CompileIssue[],
+): Pick<CompiledStepInfo, "output" | "untrusted" | "entityType"> {
+  const { step, path } = scope;
+  const at = `${path}.with`;
+  if (step.type !== "data.read") {
+    const where = step.type === "data.dedupe" ? `${at}.againstType` : `${at}.type`;
+    errors.push({ path: where, message: `${typeName} is ${use.from.app} › ${use.from.type} (uses:): this App only reads it, with data.read` });
+    return {};
+  }
+  const declared = (field: unknown, where: string, extra: string[] = []) => {
+    if (typeof field === "string" && referencesIn(field).length > 0) {
+      errors.push({ path: where, message: "names a field of the type as it is, not through a reference" });
+      return;
+    }
+    if (typeof field !== "string" || extra.includes(field) || use.fields.includes(field)) return;
+    errors.push({ path: where, message: `${typeName} reads only the fields its use names (${use.fields.join(", ")}): add "${field}" there to use it` });
+  };
+  if (Array.isArray(step.with.where)) {
+    step.with.where.forEach((condition, i) => {
+      if (condition && typeof condition === "object") declared((condition as { field?: unknown }).field, `${at}.where[${i}].field`);
     });
-    return;
   }
-  if (!app) return; // the missing App is already said
-  const type = entityTypeOf(app, contract.type);
-  if (!type) {
-    errors.push({ path: at, message: `${step.type} ${verb} ${contract.type} entities, and "${app.name}" has no type ${contract.type}` });
-    return;
+  if (typeof step.with.sort === "string") declared(step.with.sort.replace(/^-/, ""), `${at}.sort`, ["@firstSeen", "@lastSeen"]);
+  const root: { kind: "object"; fields: Record<string, TypeInfo> } = { kind: "object", fields: {} };
+  for (const name of use.fields) {
+    let current = root;
+    const segments = name.split(".");
+    for (const segment of segments.slice(0, -1)) {
+      let next = current.fields[segment];
+      if (next?.kind !== "object") {
+        next = { kind: "object", fields: {} };
+        current.fields[segment] = next;
+      }
+      current = next;
+    }
+    current.fields[segments.at(-1)!] = UNKNOWN;
   }
-  const problems = contractProblems(type, contract);
-  if (problems.length > 0) errors.push({ path: at, message: `${step.type} ${verb} ${contract.type} entities: ${problems.join("; ")}` });
+  return {
+    output: { kind: "object", fields: { items: { kind: "array", element: root }, count: { kind: "number" } } },
+    untrusted: typeName,
+  };
 }
 
 /** entity.changed (M30) watches a type of the pipeline's own App. */
@@ -647,7 +822,7 @@ function checkAppTrigger(trigger: Trigger, app: AppDefinition | undefined, inApp
   if (!type) {
     errors.push({
       path: "trigger.type",
-      message: `"${app.name}" has no type "${trigger.type}" (types: ${Object.keys(app.types).join(", ")})`,
+      message: `"${app.title}" has no type "${trigger.type}" (types: ${Object.keys(app.types).join(", ")})`,
     });
     return;
   }
@@ -685,59 +860,57 @@ function triggerType(data: TypeInfo, trigger: Trigger, app: AppDefinition | unde
 }
 
 /**
- * A target from data.read's items (M32): only from a type of mine, which the user wrote on its form; a type pipelines write
- * holds what pages, feeds and emails said.
+ * M66-T6: {{item.x}} in a loop over a use's items (`forEach: {{read.items}}`), x listed under the use's mine:; the field,
+ * else null.
  */
-function entityTargetIssue(value: unknown, scope: Scope, known: Map<string, CompiledStepInfo>): string | null {
+function useMineField(source: string, scope: Scope, use: string): string | null {
+  if (!source.startsWith("item.")) return null;
+  const [, output, ...rest] = (scope.forEach ?? "").split(".");
+  if (output !== "items" || rest.length > 0) return null;
+  const field = source.slice("item.".length);
+  return scope.app?.uses?.[use]?.mine?.includes(field) ? field : null;
+}
+
+/**
+ * A target from data.read's items (M32): from a type of mine, which the user wrote on its form, as any other. One of a
+ * type of the App that pipelines write holds what pages, feeds and emails said (M59-T5): `{{item.<field>}}` over
+ * data.read's items of it is a target from data, approved once in Storm and then known to the App; anything else of it
+ * (a data.mapTo's items, a list, a field it hasn't) is refused.
+ */
+function entityTargetIssue(
+  value: unknown,
+  scope: Scope,
+  known: Map<string, CompiledStepInfo>,
+): { issue: string } | { source: string; data: string } | null {
   const source = typeof value === "string" ? WHOLE_REFERENCE.exec(value)?.[1]?.trim() : undefined;
   if (!source) return null;
   const root = source.split(".")[0] ?? "";
   const step = root === "item" ? scope.forEach?.split(".")[0] : root;
   const untrusted = step ? known.get(step)?.untrusted : undefined;
-  return untrusted
-    ? `{{${source}}} can't be a target: ${untrusted} is written by pipelines, from what pages, feeds or emails said; only a type of mine can be`
-    : null;
+  if (!untrusted) return null;
+  // M66: another App's type: what it holds isn't a target here, whoever wrote it there; M66-T6: but a field its use
+  // says is mine there (and only a type where it is fits), in a loop over its items.
+  if (scope.app?.uses && Object.hasOwn(scope.app.uses, untrusted)) {
+    const field = useMineField(source, scope, untrusted);
+    if (field) return null;
+    return {
+      issue: `{{${source}}} can't be a target: ${untrusted} comes from another App (uses:); only a field its use lists under mine: ({{item.<field>}} over its items) can be`,
+    };
+  }
+  if (overDataRead(scope, known, untrusted) && source.startsWith("item.")) return { source, data: untrusted };
+  return {
+    issue: `{{${source}}} can't be a target: ${untrusted} is written by pipelines, from what pages, feeds or emails said; only a field of it ({{item.<field>}} over data.read's items), approved at the gate in Storm, or a type of mine can be`,
+  };
 }
 
 /**
- * The page (M27) shows what this pipeline keeps: its collection is one a data.save step of it writes, its chart one
- * its data.history writes. A page button runs a pipeline as a manual run, which one started by an event can't be.
+ * M59-T5: a loop over data.read's items of the App's type `typeName` (its {{item.<field>}} is checked against the type
+ * as every reference is).
  */
-function checkView(definition: PipelineDefinition, errors: CompileIssue[]): void {
-  const view = definition.view!;
-  const written = (type: string) =>
-    new Set(
-      definition.steps.filter((s) => s.type === type && typeof s.with.collection === "string").map((s) => s.with.collection as string),
-    );
-  if (!written("data.save").has(view.collection)) {
-    errors.push({ path: "view.collection", message: `no data.save step of this pipeline writes the collection "${view.collection}"` });
-  }
-  if (view.detail.history && !written("data.history").has(view.detail.history)) {
-    errors.push({ path: "view.detail.history", message: `no data.history step of this pipeline writes "${view.detail.history}"` });
-  }
-  if (view.chart && !written("data.history").has(view.chart.history)) {
-    errors.push({ path: "view.chart.history", message: `no data.history step of this pipeline writes "${view.chart.history}"` });
-  }
-  const marks = new Set<string>();
-  view.marks.forEach((mark, i) => {
-    if (marks.has(mark.id)) errors.push({ path: `view.marks[${i}].id`, message: `"${mark.id}" is used by an earlier mark` });
-    marks.add(mark.id);
-  });
-  const labels = new Set<string>();
-  view.actions.forEach((action, i) => {
-    if (labels.has(action.label))
-      errors.push({ path: `view.actions[${i}].label`, message: `"${action.label}" is used by an earlier button` });
-    labels.add(action.label);
-    const self = action.run === "self" || action.run === definition.name;
-    if (self && action.row) {
-      errors.push({
-        path: `view.actions[${i}].run`,
-        message: "a row's button starts another pipeline, one triggered by { on: view.action }",
-      });
-    } else if (self && (isEventTrigger(definition.trigger) || isWebhookTrigger(definition.trigger))) {
-      errors.push({ path: `view.actions[${i}].run`, message: "a pipeline started by an event or a webhook can't be run from a button" });
-    }
-  });
+function overDataRead(scope: Scope, known: Map<string, CompiledStepInfo>, typeName: string): boolean {
+  const [stepId, output, ...rest] = (scope.forEach ?? "").split(".");
+  const read = known.get(stepId ?? "");
+  return output === "items" && rest.length === 0 && read?.definition.type === "data.read" && read.entityType === typeName;
 }
 
 function addTarget(
@@ -757,10 +930,13 @@ function addTarget(
     if (source.startsWith("cred:")) return "a credential can't be a target";
     if (source === "trigger" || source.startsWith("trigger.")) {
       // An entity of a type of mine (M32): the user wrote it on its form, so its fields may be targets.
-      const mine = triggerEntityType(trigger, app)?.mine && source.startsWith("trigger.item.");
-      const issue = mine ? null : triggerTargetIssue(trigger, source);
+      const entity = triggerEntityType(trigger, app);
+      const mine = entity?.mine && source.startsWith("trigger.item.");
+      // M59-T5: a field of one pipelines write: a target from data, approved once in Storm, then known to the App.
+      const data = !mine && entity && Object.hasOwn(entity.fields, source.slice("trigger.item.".length)) && source.startsWith("trigger.item.");
+      const issue = mine || data ? null : triggerTargetIssue(trigger, source);
       if (issue) return issue;
-      policy.provenance.push({ stepId, field, kind, source });
+      policy.provenance.push({ stepId, field, kind, source, ...(data ? { data: (trigger as { type: string }).type } : {}) });
       return null;
     }
     // Targets come from data (a fetched email, a job posting), never from text an LLM wrote (docs/design.md §1.4).
@@ -811,13 +987,10 @@ export function rawReferencesIn(value: unknown): string[] {
   return [];
 }
 
-/** The literal URLs of a field (text without references), with their index in a list. */
-/** The literal addresses in a reads field, with where each is: a string, a list of them, or a list of { url } (shop.product). */
+/** The literal addresses in a reads field (text without references): a string or a list of them, with where each is. */
 function literalUrls(value: unknown): [string, string][] {
   const values = Array.isArray(value) ? value.map((v, i): [string, unknown] => [`[${i}]`, v]) : [["", value] as [string, unknown]];
-  return values
-    .map(([at, v]): [string, unknown] => (typeof v === "object" && v !== null && "url" in v ? [`${at}.url`, v.url] : [at, v]))
-    .filter((entry): entry is [string, string] => typeof entry[1] === "string" && referencesIn(entry[1]).length === 0);
+  return values.filter((entry): entry is [string, string] => typeof entry[1] === "string" && referencesIn(entry[1]).length === 0);
 }
 
 function referencePath(wholeReference: string): string {
@@ -888,6 +1061,13 @@ const KIND_NAMES: Record<Need["kind"], string> = {
   email: "an email account",
   google: "a Google account",
 };
+
+/** The part of a value an issue's path points to (undefined: a key that isn't there). */
+function valueAt(value: unknown, path: PropertyKey[]): unknown {
+  let at = value;
+  for (const key of path) at = at !== null && typeof at === "object" ? (at as Record<PropertyKey, unknown>)[key] : undefined;
+  return at;
+}
 
 function formatPath(path: PropertyKey[]): string {
   return path.map((segment, i) => (typeof segment === "number" ? `[${segment}]` : `${i ? "." : ""}${String(segment)}`)).join("");

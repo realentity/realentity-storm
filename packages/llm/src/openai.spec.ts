@@ -363,3 +363,162 @@ describe("M62 model choice", () => {
     expect(costUsd("claude-unknown", tokens)).toBe(10);
   });
 });
+
+// M73-T2: what the other tests didn't reach
+describe("an OpenAI-compatible server, the rest", () => {
+  const ask = (server: ReturnType<typeof fakeServer>, apiKey?: string) => client(server, apiKey).structured({ choice, system: "s", prompt: "p", schema });
+
+  it("counts the tokens the server read from its cache as cache reads, not input; none said, none counted", async () => {
+    const cached = fakeServer({ ...completion('{"category":"bill","amount":1}'), usage: { prompt_tokens: 1000, completion_tokens: 50, prompt_tokens_details: { cached_tokens: 800 } } });
+    expect((await ask(cached)).usage).toMatchObject({ inputTokens: 200, outputTokens: 50, cacheReadTokens: 800, cacheWriteTokens: 0, costUsd: 0 });
+    const silent = fakeServer({ choices: completion('{"category":"bill","amount":1}').choices });
+    expect((await ask(silent)).usage).toMatchObject({ calls: 1, inputTokens: 0, outputTokens: 0, cacheReadTokens: 0 });
+  });
+
+  it("doesn't retry an answer its content filter stopped", async () => {
+    const filtered = fakeServer(completion("", {}, "content_filter"));
+    const error = (await ask(filtered).catch((e: unknown) => e)) as LlmError;
+    expect(error).toBeInstanceOf(LlmError);
+    expect(error.message).toBe("The model declined the request (content filter)");
+    expect(error.usage.calls).toBe(1);
+    expect(filtered.requests).toHaveLength(1);
+  });
+
+  it("says what was wrong when asking again: an empty answer, an answer that isn't an object", async () => {
+    const server = fakeServer(completion(""), completion("[1, 2]"));
+    const error = (await ask(server).catch((e: unknown) => e)) as LlmError;
+    const retry = (server.requests[1].body.messages as { role: string; content: string }[]).at(-1);
+    expect(retry).toEqual({ role: "user", content: "That answer doesn't match the format (empty). Answer again with only the JSON object." });
+    expect(error.message).toMatch(/^The model's answer did not match the expected format: \(root\) /);
+  });
+
+  it("says what the server refused when it isn't JSON, a plain error, or nothing; hides the key only when there is one", async () => {
+    const server = fakeServer(
+      () => new Response(`upstream exploded near ${KEY}`, { status: 502 }),
+      () => new Response(JSON.stringify({ error: "rate limited" }), { status: 429 }),
+      () => new Response("", { status: 503 }),
+      () => new Response(JSON.stringify({ error: { code: 1 } }), { status: 400 }),
+    );
+    const messages: string[] = [];
+    for (let i = 0; i < 4; i++) messages.push(((await ask(server, KEY).catch((e: unknown) => e)) as Error).message);
+    expect(messages).toEqual([
+      "The model server (localhost:11434) refused the request (502: upstream exploded near …)",
+      "The model server (localhost:11434) refused the request (429: rate limited)",
+      "The model server (localhost:11434) refused the request (503)",
+      'The model server (localhost:11434) refused the request (400: {"error":{"code":1}})',
+    ]);
+    const open = fakeServer(() => new Response("no such model", { status: 404 }));
+    await expect(ask(open)).rejects.toThrow("refused the request (404: no such model)");
+  });
+
+  it("lists only the models the server names, none when it lists nothing", async () => {
+    const server = fakeServer({ data: [{ id: "b" }, { id: 7 }, {}, { id: "a" }] }, {});
+    const api = new OpenAiApi({ baseUrl: "http://x.test/v1/", send: server.send });
+    expect(await api.models()).toEqual(["a", "b"]);
+    expect(await api.models()).toEqual([]);
+    expect(server.requests[0].url).toBe("http://x.test/v1/models");
+  });
+
+  it("chat: a refusal or the content filter is a refusal; a tool call without a name or arguments is still a call", async () => {
+    const server = fakeServer(
+      completion(null, { refusal: "I can't help with that." }),
+      completion("Partly", {}, "content_filter"),
+      completion(null, { tool_calls: [{ id: "c1", type: "function", function: {} }] }, "tool_calls"),
+    );
+    const chat = new OpenAiChat(new OpenAiApi({ baseUrl: "http://x.test/v1", send: server.send }));
+    const request = { choice: { model: "openai:m", effort: "low" as const }, system: "s", tools: [], messages: [] };
+    expect(await chat.send(request)).toMatchObject({ content: [{ type: "text", text: "I can't help with that." }], stopReason: "refusal" });
+    expect(await chat.send(request)).toMatchObject({ content: [{ type: "text", text: "Partly" }], stopReason: "refusal" });
+    const call = await chat.send(request);
+    expect([call.content, call.stopReason]).toEqual([[{ type: "tool_use", id: "c1", name: "", input: {} }], "tool_use"]);
+    // No tools: none sent.
+    expect(server.requests[0].body).not.toHaveProperty("tools");
+  });
+
+  it("translates the rest: text with a call, an image by link or of no type, a result of no content, a turn of nothing it sends", () => {
+    expect(
+      toOpenAiMessages([
+        { role: "assistant", content: [{ type: "text", text: "Looking." }, { type: "tool_use", id: "t1", name: "look" }] },
+        {
+          role: "user",
+          content: [
+            { type: "tool_result", tool_use_id: "t1" },
+            { type: "image", source: { type: "url", url: "https://site.example.com/a.png" } },
+            { type: "image", source: { type: "base64", data: "BBB" } },
+          ],
+        },
+        { role: "user", content: [{ type: "document", source: { type: "base64", data: "%PDF" } }] },
+      ]),
+    ).toEqual([
+      { role: "assistant", content: "Looking.", tool_calls: [{ id: "t1", type: "function", function: { name: "look", arguments: "{}" } }] },
+      { role: "tool", tool_call_id: "t1", content: "" },
+      { role: "user", content: [{ type: "image_url", image_url: { url: "data:image/jpeg;base64,BBB" } }] },
+    ]);
+  });
+});
+
+// M62, M73-T2: the routing the other tests didn't reach
+describe("providers, the rest", () => {
+  const request = (model: string, owner?: string) => ({ choice: { model, effort: "low" as const, owner }, system: "s", prompt: "p", schema });
+  const answer = completion('{"category":"bill","amount":1}');
+
+  it("each owner's model goes to that owner's server; a server changed in Settings is used from the next call", async () => {
+    const ana = fakeServer(answer, answer);
+    const bob = fakeServer(answer);
+    const moved = fakeServer(answer);
+    const servers: Record<string, { baseUrl: string; send: typeof fetch }> = {
+      ana: { baseUrl: "http://ana.test/v1", send: ana.send },
+      bob: { baseUrl: "http://bob.test/v1", send: bob.send },
+    };
+    const llm = llmOver({ claude: () => Promise.resolve(null), server: (_id, owner) => Promise.resolve(servers[owner ?? ""] ?? null) });
+
+    await llm.client.structured(request("openai:m", "ana"));
+    await llm.client.structured(request("openai:m", "bob"));
+    await llm.client.structured(request("openai:m", "ana"));
+    expect([ana.requests.length, bob.requests.length]).toEqual([2, 1]);
+
+    servers.ana = { baseUrl: "http://ana-new.test/v1", send: moved.send };
+    await llm.client.structured(request("openai:m", "ana"));
+    expect(moved.requests.map((r) => r.url)).toEqual(["http://ana-new.test/v1/chat/completions"]);
+    await expect(llm.client.structured(request("openai:m", "eve"))).rejects.toThrow("This model's server isn't set up");
+  });
+
+  it("a chat goes to the model's server too", async () => {
+    const server = fakeServer(completion("Hi."));
+    const llm = llmOver({ claude: () => Promise.resolve(null), server: () => Promise.resolve({ baseUrl: "http://x.test/v1", send: server.send }) });
+    const response = await llm.chat.send({ choice: { model: "openai:m", effort: "low" }, system: "s", tools: [], messages: [] });
+    expect(response.content).toEqual([{ type: "text", text: "Hi." }]);
+  });
+
+  it("a batch on a model server: answered one by one, polled and read through its id once; each failure with its usage", async () => {
+    const server = fakeServer(answer, () => new Response("", { status: 500 }), completion("not JSON"), completion("still not"));
+    const llm = llmOver({ claude: () => Promise.resolve(null), server: () => Promise.resolve({ baseUrl: "http://x.test/v1", send: server.send }) });
+    const id = await llm.batches.submit(["a", "b", "c"].map((customId) => ({ customId, request: request("openai:m") })));
+    expect(id).toMatch(/^seq_/);
+    while (!(await llm.batches.ended(id))) await new Promise((resolve) => setImmediate(resolve));
+    const results = await llm.batches.results(id, schema, "openai:m");
+    expect(results.map((r) => [r.customId, r.ok, r.usage.calls])).toEqual(
+      expect.arrayContaining([
+        ["a", true, 1],
+        ["b", false, 0],
+        ["c", false, 2],
+      ]),
+    );
+    await expect(llm.batches.results(id, schema, "openai:m")).rejects.toThrow("The batch is gone");
+  });
+
+  it("a batch of nothing, or of a Claude model without a key, isn't submitted; a batch id from before owners has none", async () => {
+    const claude = jest.fn((_owner: string | undefined) => Promise.resolve(null));
+    const { batches } = llmOver({ claude, server: () => Promise.resolve(null) });
+    await expect(batches.submit([])).rejects.toThrow("Claude isn't set up");
+    await expect(batches.ended("msgbatch_old")).rejects.toThrow("Claude isn't set up");
+    await expect(batches.results("claude::msgbatch_x", schema, "claude-haiku-5-5")).rejects.toThrow("Claude isn't set up");
+    expect(claude.mock.calls.slice(-2)).toEqual([[undefined], [undefined]]);
+  });
+
+  it("a SequentialBatches says an unknown batch has ended, so its caller reads it and learns it's gone", async () => {
+    const direct = new SequentialBatches(new OpenAiClient(new OpenAiApi({ baseUrl: "http://x.test/v1", send: fakeServer().send })));
+    expect(await direct.ended("seq_unknown")).toBe(true);
+    await expect(direct.results("seq_unknown")).rejects.toThrow("The batch is gone");
+  });
+});

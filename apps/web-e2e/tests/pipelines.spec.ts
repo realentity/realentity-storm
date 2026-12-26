@@ -8,6 +8,10 @@ test.describe("pipelines", () => {
     await page.goto("/pipelines/new");
     await page.getByTestId("pipeline-tab-yaml").click();
     await page.getByTestId("pipeline-source").fill(REPLIES(name, '{ schedule: "0 8 * * 1-5", tz: Europe/Sofia }'));
+    // M77-T3a: a new one that names no App goes into a new App of its own, titled as it, made with its first dry run.
+    await page.getByTestId("pipeline-tab-cards").click();
+    await expect(page.getByTestId("pipeline-app").locator("option:checked")).toHaveText("in a new App of its own");
+    await page.getByTestId("pipeline-tab-yaml").click();
 
     await page.getByTestId("check").click();
     await expect(page.getByTestId("policy-summary")).toContainText(
@@ -27,6 +31,9 @@ test.describe("pipelines", () => {
     await expect(page).toHaveURL(/\/pipelines\/[0-9a-f-]{36}$/);
     await expect(page.getByRole("heading", { name })).toBeVisible();
     await expect(page.getByTestId("versions")).toContainText("v1");
+    const apps = (await (await page.request.get("/api/apps")).json()) as { name: string; pipelines: { name: string }[] }[];
+    // One App: the dry run made it, the save went to it.
+    expect(apps.filter((a) => a.name === name).map((a) => a.pipelines.map((p) => p.name))).toEqual([[name]]);
     // The dry run previewed the draft that became v1, so it stays with v1.
     await expect(page.getByTestId("runs")).toContainText("dry-run");
 
@@ -106,6 +113,10 @@ test.describe("pipelines", () => {
     const row = page.getByTestId("pipeline-row").filter({ hasText: name });
     await expect(row.getByTestId("pipeline-last-run")).toContainText("failed");
     await expect(row.getByTestId("pipeline-last-run").getByRole("link")).toHaveAttribute("href", `/runs/${run.runId}`);
+    // M77-T3c2: made alone, it is in a small App of its own: listed under that App's heading.
+    await page.getByTestId("pipelines-search").fill(name);
+    await expect(page.getByTestId("pipelines-group").filter({ hasText: name })).toBeVisible();
+    await page.getByTestId("pipelines-search").fill("");
 
     await page.getByRole("link", { name: /History/ }).click();
     await expect(page.getByTestId("history-failures")).toHaveCount(0);
@@ -146,7 +157,7 @@ test.describe("pipelines", () => {
       type: "test.search",
       with: { query: n === 0 ? "dotnet" : `after {{stage${n}.items}}` },
     }));
-    const pipeline = await createPipeline(page, JSON.stringify({ name: unique("Long graph"), steps }));
+    const pipeline = await createPipeline(page, JSON.stringify({ title: unique("Long graph"), steps }));
     await page.goto(`/pipelines/${pipeline.pipelineId}`);
     const graph = page.getByTestId("step-graph");
     await expect(graph).toContainText("stage9");

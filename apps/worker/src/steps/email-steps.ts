@@ -1,15 +1,18 @@
-import { type PrismaClient } from "@realentity/storm-db";
+import { createHash } from "node:crypto";
+import { emailAccounts, type PrismaClient } from "@realentity/storm-db";
 import { embeddingsSource, type Embeddings, type EmbeddingsSource, type LlmClient, type ModelRouter } from "@realentity/storm-llm";
+import { type FileRef } from "@realentity/storm-shared";
 import { isNoReplyAddress, unanswerable, type EmailMessage } from "@realentity/storm-steps";
 import { z } from "zod";
-import { mailWho, NoEmailAccountError, TOPICS_ACCOUNT, type MailConnector } from "../mail/mail-connector";
+import { mailWho, NoEmailAccountError, TOPICS_ACCOUNT, type MailConnector, type OutgoingAttachment } from "../mail/mail-connector";
+import { type AppFileStore } from "./app-file-steps";
 import { topicMailboxes } from "../sources/topic-mailboxes";
 import { type StepContext, type StepExecutor } from "../runner/step-executor";
 import { type StepLearning } from "../learning/learning";
 import { emailBlock } from "./email-block";
 import { readThread, THREAD_RULE } from "./email-thread";
-import { BillReadStep, BillSaveStep } from "./bill-steps";
-import { DraftFollowUpStep, EmailAwaitingStep } from "./follow-up-steps";
+import { EmailAttachmentsStep } from "./attachment-steps";
+import { EmailAwaitingStep } from "./follow-up-steps";
 import { DATA_ONLY, EXAMPLES_RULE, LlmStep } from "./llm-steps";
 import { drewOn, MEMORY_RULE, topicMemory, UsedFacts } from "./topic-context";
 
@@ -48,11 +51,7 @@ export class EmailFetchStep implements StepExecutor {
   private async accountOf(context: StepContext, account: string | undefined): Promise<string> {
     const who = mailWho(context, account);
     if (who.account) return who.account;
-    const fallback = await this.prisma.emailAccount.findFirst({
-      where: { userId: context.userId },
-      orderBy: [{ isDefault: "desc" }, { dateCreated: "asc" }],
-      select: { emailAccountId: true },
-    });
+    const fallback = await emailAccounts.tryDefault(this.prisma, { userId: context.userId }, { select: { emailAccountId: true } });
     if (!fallback) throw new NoEmailAccountError();
     return fallback.emailAccountId;
   }
@@ -128,7 +127,8 @@ export class EmailClassifyStep extends LlmStep {
 /**
  * email.draftReply: a reply to one email (Sonnet by default), with the thread's earlier messages read from the mailbox
  * (M41-T1). Only a body: the subject is the original's with "Re:", and the recipient is never the LLM's to choose (it
- * comes from the fetched email at email.send).
+ * comes from the fetched email at email.send). A follow-up too, a nudge on the user's own email that got
+ * no answer (email.awaiting's), which its instruction asks for: email.draftFollowUp was this step with another one.
  */
 export class DraftReplyStep extends LlmStep {
   readonly type = "email.draftReply";
@@ -158,20 +158,24 @@ export class DraftReplyStep extends LlmStep {
       signature?: string;
       topic?: string;
     };
-    const memory = await topicMemory(this.prisma, context.userId, message, topic, {
+    const memory = await topicMemory(this.prisma, context, message, topic, {
       embeddings: (await embeddingsSource(this.embeddings)?.current(context.userId)) ?? null,
       recordUsage: (usage) => context.recordUsage(usage),
     });
     const system = [
-      "You draft email replies for the user, to be reviewed and sent by them. Rules:",
-      "- Reply in the language the email is written in.",
-      "- Reply to <email>, the latest message. Use only facts from it, its thread, <memory>, the instruction and the user's background. Never invent dates, prices, rates, " +
+      "You draft emails for the user in a thread, to be reviewed and sent by them: a reply to <email>, the latest " +
+        "message, or, when the instruction asks for a follow-up, a nudge on <email>, the user's own email that got no " +
+        "answer, in the same thread to its recipient. Rules:",
+      "- Write in the language <email> is written in.",
+      "- Use only facts from <email>, its thread, <memory>, the instruction and the user's background. Never invent dates, prices, rates, " +
         "availability, names, links or commitments; where one is needed and unknown, write a placeholder like [date] " +
         "for the user to fill in.",
       "- Never accept, confirm or propose a date, time, rate or term on the user's behalf (not even one the sender " +
         "offered): leave it to the user with a placeholder like [my available times] or [my rate].",
       "- Don't state anything about the user (their experience, skills, situation, what they have read or done) beyond " +
         "their background, and don't promise follow-ups with a deadline.",
+      "- A follow-up is short: a greeting, two or three sentences, a sign-off. It refers to <email> without repeating " +
+        'it, politely and without pressure: no guilt, no deadline, no "just checking in" filler twice.',
       "- Plain text, no subject line, no quoted original. Start with the greeting.",
       signature ? "- End with the user's signature exactly as given." : "- End with a short sign-off, without a name.",
       `- ${THREAD_RULE}`,
@@ -186,7 +190,7 @@ export class DraftReplyStep extends LlmStep {
     ].join("\n");
     const schema = z.object({
       body: z.string().min(1),
-      language: z.string().min(2).max(16).describe("ISO 639-1 code of the reply's language, e.g. en, bg"),
+      language: z.string().min(2).max(16).describe("ISO 639-1 code of the draft's language, e.g. en, bg"),
       ...(memory.block ? { used: UsedFacts } : {}),
     });
     const email = emailBlock(message);
@@ -218,27 +222,57 @@ export function replySubject(subject: string): string {
   return /^(re|aw|отн)\s*:/i.test(trimmed) ? trimmed : `Re: ${trimmed || "(no subject)"}`;
 }
 
-/** email.send: exactly the approved payload; a reply in the thread when `inReplyTo` is set. */
+/**
+ * email.send: exactly the approved payload; a reply in the thread when `inReplyTo` is set. M59-T1: its attachments are
+ * files of the pipeline's App, each the one approved (its name, type and size; its content as it was kept).
+ */
 export class EmailSendStep implements StepExecutor {
   readonly type = "email.send";
 
-  constructor(private readonly mail: MailConnector) {}
+  constructor(
+    private readonly mail: MailConnector,
+    private readonly files?: { prisma: PrismaClient; store: AppFileStore },
+  ) {}
 
-  execute(input: Record<string, unknown>, context: StepContext): Promise<unknown> {
-    const { to, subject, body, inReplyTo, references, account } = input as {
+  async execute(input: Record<string, unknown>, context: StepContext): Promise<unknown> {
+    const { to, subject, body, inReplyTo, references, attachments, account, listUnsubscribe } = input as {
       to: string;
       subject: string;
       body: string;
       inReplyTo?: string;
       references?: string[];
+      attachments?: FileRef[];
       account?: string | null;
+      listUnsubscribe?: string;
     };
     // Never a reply to an address nobody reads, whatever the pipeline says (the user's own address: the connector refuses).
-    if (inReplyTo && isNoReplyAddress(to))
-      return Promise.reject(new Error(`Not sent: ${to} is a no-reply address, nobody reads replies to it`));
+    if (inReplyTo && isNoReplyAddress(to)) throw new Error(`Not sent: ${to} is a no-reply address, nobody reads replies to it`);
     // The thread is the original's references plus the message replied to (RFC 5322 §3.6.4).
     const thread = inReplyTo ? [...(references ?? []).filter((id) => id !== inReplyTo), inReplyTo] : references;
-    return this.mail.send(mailWho(context, account), { to, subject, body, inReplyTo, references: thread });
+    const files = attachments?.length ? await this.attached(attachments, context) : undefined;
+    return this.mail.send(mailWho(context, account), {
+      to,
+      subject,
+      body,
+      inReplyTo,
+      references: thread,
+      ...(files ? { attachments: files } : {}),
+      ...(listUnsubscribe ? { listUnsubscribe } : {}),
+    });
+  }
+
+  /** Each file as approved, read from the pipeline's App; one changed or gone since sends nothing. */
+  private async attached(refs: FileRef[], context: StepContext): Promise<OutgoingAttachment[]> {
+    if (!this.files) throw new Error("Not sent: an App's files aren't available here to attach");
+    const files: OutgoingAttachment[] = [];
+    for (const ref of refs) {
+      const { row, content } = await this.files.store.read(this.files.prisma, context, ref);
+      const sha256 = createHash("sha256").update(content).digest("hex");
+      if (row.filename !== ref.name || row.size !== ref.size || row.mime !== ref.mime || sha256 !== row.sha256)
+        throw new Error(`Not sent: the attachment ${ref.name} isn't the file approved (it changed since)`);
+      files.push({ filename: row.filename, contentType: row.mime, content });
+    }
+    return files;
   }
 }
 
@@ -250,6 +284,8 @@ export interface EmailStepDependencies {
   learning?: StepLearning;
   /** Drafts' passages closest to the email (M43-T4); without them, by its words. */
   embeddings?: Embeddings | EmbeddingsSource | null;
+  /** M59-T1: an App's files, for email.send's attachments. */
+  appFiles?: AppFileStore;
 }
 
 export function emailSteps(deps: EmailStepDependencies): StepExecutor[] {
@@ -257,10 +293,8 @@ export function emailSteps(deps: EmailStepDependencies): StepExecutor[] {
     new EmailFetchStep(deps.mail, deps.prisma),
     new EmailClassifyStep(deps.llm, deps.router, deps.learning),
     new DraftReplyStep(deps.llm, deps.router, deps.learning, deps.mail, deps.prisma, deps.embeddings),
-    new EmailAwaitingStep(deps.mail, deps.prisma),
-    new DraftFollowUpStep(deps.llm, deps.router, deps.learning, deps.mail, deps.prisma, deps.embeddings),
-    new BillReadStep(deps.mail, deps.llm, deps.router, deps.learning),
-    new BillSaveStep(deps.prisma),
-    new EmailSendStep(deps.mail),
+    new EmailAwaitingStep(deps.mail),
+    new EmailAttachmentsStep(deps.mail),
+    new EmailSendStep(deps.mail, deps.appFiles ? { prisma: deps.prisma, store: deps.appFiles } : undefined),
   ];
 }

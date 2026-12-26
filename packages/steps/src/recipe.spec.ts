@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { parse as parseYaml } from "yaml";
-import { fillTemplate, onSite, RECIPE_NAME, recipeProblems, RecipeSchema } from "./recipe";
+import { fillTemplate, onSite, RecipeAcronymSchema, recipeProblems, RecipeSchema, siteOfUrl } from "./recipe";
 
 const ROOT = join(__dirname, "../../..");
 
@@ -20,21 +20,35 @@ describe("recipes", () => {
     const guide = readFileSync(join(ROOT, "docs/recipes.md"), "utf8");
     const walkthrough = [...guide.matchAll(/```yaml\r?\n(url:[\s\S]*?)```/g)].map((match) => match[1]);
     expect(walkthrough).toHaveLength(1);
-    const examples: [string, string][] = [
-      ["jobs.example.com/search", readFileSync(join(ROOT, "recipes/example-jobs.yaml"), "utf8")],
-      ["listings.example/rent", readFileSync(join(ROOT, "recipes/example-listings.yaml"), "utf8")],
-      ["tenders.example/search", readFileSync(join(ROOT, "recipes/example-tenders.yaml"), "utf8")],
-      ["simpler.grants.gov/search", readFileSync(join(ROOT, "recipes/grants-gov-search.yaml"), "utf8")],
-      ["ec.europa.eu/calls-for-proposals", readFileSync(join(ROOT, "recipes/eu-funding-calls.yaml"), "utf8")],
-      ["jobs.example.com/search", walkthrough[0]],
+    const examples = [
+      readFileSync(join(ROOT, "recipes/example-jobs.yaml"), "utf8"),
+      readFileSync(join(ROOT, "recipes/example-listings.yaml"), "utf8"),
+      readFileSync(join(ROOT, "recipes/example-tenders.yaml"), "utf8"),
+      readFileSync(join(ROOT, "recipes/grants-gov-search.yaml"), "utf8"),
+      readFileSync(join(ROOT, "recipes/eu-funding-calls.yaml"), "utf8"),
+      walkthrough[0],
     ];
-    for (const [name, text] of examples) expect(recipeProblems(name, RecipeSchema.parse(parseYaml(text)))).toEqual([]);
+    for (const text of examples) {
+      const parsed = RecipeSchema.parse(parseYaml(text));
+      const site = siteOfUrl(parsed.url);
+      expect(site).not.toBeNull();
+      expect(recipeProblems(site!, parsed)).toEqual([]);
+    }
   });
 
-  it("names a site and what is read there", () => {
-    expect(RECIPE_NAME.test("dev.bg/search")).toBe(true);
-    expect(RECIPE_NAME.test("jobs.localhost/search")).toBe(true);
-    for (const name of ["dev.bg", "/search", "dev.bg/Search", "https://dev.bg/search", "dev/search"]) expect(RECIPE_NAME.test(name)).toBe(false);
+  // M74-T6c2: a pipeline names a recipe by its acronym; the recipe's site is fixed when it is made, from its address.
+  it("is named by acronym", () => {
+    expect(RecipeAcronymSchema.safeParse("jobs_search").success).toBe(true);
+    for (const name of ["dev.bg/search", "Jobs", "jobs-search", "1jobs", ""]) expect(RecipeAcronymSchema.safeParse(name).success).toBe(false);
+  });
+
+  it("gets its site from its address: the host, lowercase, without www.; none for a placeholder in the host", () => {
+    expect(siteOfUrl("https://dev.bg/company/jobs/{category}/")).toBe("dev.bg");
+    expect(siteOfUrl("https://WWW.Dev.bg/x?q={q}")).toBe("dev.bg");
+    expect(siteOfUrl("http://jobs.localhost:4100/search?q={query}")).toBe("jobs.localhost");
+    for (const url of ["https://{city}.example.com/", "ftp://dev.bg/", "dev.bg/search", "javascript:alert(1)", "https:///x"]) {
+      expect(siteOfUrl(url)).toBeNull();
+    }
   });
 
   it("stays on its site: the host or its www. host, http(s) only", () => {
@@ -54,14 +68,14 @@ describe("recipes", () => {
   });
 
   it("is checked beyond its shape: key, declared params, its own site, {page} only for paging", () => {
-    expect(recipeProblems("dev.bg/search", recipe())).toEqual([]);
-    expect(recipeProblems("dev.bg/search", recipe({ key: "link" }))).toEqual(['key "link" is not one of the fields']);
-    expect(recipeProblems("dev.bg/search", recipe({ params: {} }))).toEqual([
+    expect(recipeProblems("dev.bg", recipe())).toEqual([]);
+    expect(recipeProblems("dev.bg", recipe({ key: "link" }))).toEqual(['key "link" is not one of the fields']);
+    expect(recipeProblems("dev.bg", recipe({ params: {} }))).toEqual([
       "{category} in https://dev.bg/company/jobs/{category}/ is not in params",
       "{category} in https://dev.bg/company/jobs/{category}/?_paged={page} is not in params",
     ]);
-    expect(recipeProblems("dev.bg/search", recipe({ url: "https://{category}.evil.net/" }))).toContain("https://{category}.evil.net/ is not on dev.bg");
-    expect(recipeProblems("dev.bg/search", recipe({ next: { kind: "page", url: "https://dev.bg/jobs/{category}/" } }))).toEqual([
+    expect(recipeProblems("dev.bg", recipe({ url: "https://{category}.evil.net/" }))).toContain("https://{category}.evil.net/ is not on dev.bg");
+    expect(recipeProblems("dev.bg", recipe({ next: { kind: "page", url: "https://dev.bg/jobs/{category}/" } }))).toEqual([
       "next.url has no {page}",
     ]);
   });
@@ -69,7 +83,7 @@ describe("recipes", () => {
   it('pages by a link, a page number, a "Load more" button or scrolling', () => {
     expect(recipe({ next: { kind: "more", selector: "button.load-more" } }).next).toEqual({ kind: "more", selector: "button.load-more" });
     expect(recipe({ next: { kind: "scroll" } }).next).toEqual({ kind: "scroll" });
-    expect(recipeProblems("dev.bg/search", recipe({ next: { kind: "scroll" } }))).toEqual([]);
+    expect(recipeProblems("dev.bg", recipe({ next: { kind: "scroll" } }))).toEqual([]);
     expect(RecipeSchema.safeParse({ ...recipe(), next: { kind: "more" } }).success).toBe(false);
     expect(RecipeSchema.safeParse({ ...recipe(), next: { kind: "scroll", selector: "#bottom" } }).success).toBe(false);
     expect(RecipeSchema.safeParse({ ...recipe(), next: { kind: "click", selector: "a" } }).success).toBe(false);
@@ -78,11 +92,11 @@ describe("recipes", () => {
   it("reads more fields on each item's own page: from a field of the list, under new names", () => {
     const detail = (d: Record<string, unknown>) => recipe({ detail: d });
     expect(detail({ fields: { salary: { selector: ".salary" } } }).detail).toEqual({ link: "url", fields: { salary: { selector: ".salary", required: false } } });
-    expect(recipeProblems("dev.bg/search", detail({ fields: { salary: { selector: ".salary" } } }))).toEqual([]);
-    expect(recipeProblems("dev.bg/search", detail({ link: "page", fields: { title: { selector: "h1" }, source: {} } }))).toEqual([
+    expect(recipeProblems("dev.bg", detail({ fields: { salary: { selector: ".salary" } } }))).toEqual([]);
+    expect(recipeProblems("dev.bg", detail({ link: "page", fields: { title: { selector: "h1" }, source: {} } }))).toEqual([
       'detail.link "page" is not one of the fields',
       'detail field "title" is already a field of the list',
-      '"source" is the recipe\'s name in each item: name the detail field otherwise',
+      '"source" is the recipe\'s acronym in each item: name the detail field otherwise',
     ]);
     expect(RecipeSchema.safeParse({ ...recipe(), detail: { fields: {} } }).success).toBe(false);
   });

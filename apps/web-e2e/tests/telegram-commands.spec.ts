@@ -7,7 +7,7 @@ test("Telegram commands in Settings: a pipeline's command, off until it is on, a
   const name = unique("Note it");
   const pipeline = await createPipeline(
     page,
-    `name: ${name}
+    `title: ${name}
 trigger: { on: telegram.command, command: ${command}, description: "Keep a note" }
 steps:
   - id: tell

@@ -65,7 +65,7 @@ const INBOX: StepDefinition = {
 };
 
 const UPKEEP = `
-name: Orion upkeep
+title: Orion upkeep
 steps:
   - id: inbox
     type: test.inbox
@@ -95,7 +95,7 @@ describe("topic.extract and topic.apply", () => {
   });
 
   beforeEach(async () => {
-    orion = (await db.client.topic.create({ data: { userId, name: "Orion", description: "The customer portal rebuild" } })).topicId;
+    orion = (await db.client.topic.create({ data: { userId, name: "Orion", acronym: "orion", description: "The customer portal rebuild" } })).topicId;
   });
 
   afterEach(async () => {
@@ -181,7 +181,7 @@ describe("topic.extract and topic.apply", () => {
       ]),
     );
     const source = `
-name: Orion upkeep, dry
+title: Orion upkeep, dry
 steps:
   - id: inbox
     type: test.inbox
@@ -463,7 +463,7 @@ steps:
   });
   // M44-T5: what keeping a topic up to date cost, shared out among the topics
   it("the screen's cost is shared over what it read, a writing call's over its email's topics; a dry run records none", async () => {
-    const billing = (await db.client.topic.create({ data: { userId, name: "Billing" } })).topicId;
+    const billing = (await db.client.topic.create({ data: { userId, name: "Billing", acronym: "billing" } })).topicId;
     const both = email({ subject: "Invoice for the launch", text: "The launch invoice is 2 000 EUR." });
     const only = email({ subject: "Kickoff", text: "Hi." });
     await link(both);

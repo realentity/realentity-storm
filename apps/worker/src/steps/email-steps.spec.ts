@@ -105,12 +105,37 @@ describe("email steps", () => {
     });
     const [request] = llm.requests;
     expect(request?.cacheSystem).toBe(true);
-    expect(request?.system).toMatch(/Reply in the language the email is written in/);
+    expect(request?.system).toMatch(/Write in the language <email> is written in/);
     expect(request?.system).toMatch(/Never invent dates, prices/);
     expect(request?.system).toContain('"availability": "from December"');
     expect(request?.system).toContain("<signature>\nAlex\n</signature>");
     expect(request?.prompt).toMatch(/^<email>\nFrom: Sender 3 <sender3@acme.test>/);
     expect(Object.keys(request.schema.shape)).toEqual(["body", "language"]);
+  });
+
+  it("email.draftReply drafts a follow-up when its instruction asks: the nudge's rules, the subject still the email's with Re:", async () => {
+    const llm = new FakeLlm(() => ({ body: "Hi Eve,\n\nDid you have a chance to look at the quote?\n\nBest", language: "en" }));
+    const mine = email(4, { from: "me@storm.test", fromName: null, subject: "Quote" });
+    const raw = await new DraftReplyStep(llm, router).execute(
+      input("email.draftReply", { message: mine, instruction: "A follow-up to my email: a short nudge.", context: "No answer for 6 days." }),
+      context,
+    );
+    expect(output("email.draftReply", raw)).toEqual({
+      subject: "Re: Quote",
+      body: "Hi Eve,\n\nDid you have a chance to look at the quote?\n\nBest",
+      language: "en",
+      drewOn: [],
+    });
+    const [request] = llm.requests;
+    expect(request?.system).toContain("when the instruction asks for a follow-up, a nudge on <email>, the user's own email that got no answer");
+    expect(request?.system).toContain("A follow-up is short: a greeting, two or three sentences, a sign-off.");
+    expect(request?.system).toContain('no guilt, no deadline, no "just checking in" filler twice');
+    // The reply's rules hold for a nudge too: nothing invented, nothing agreed on the user's behalf.
+    expect(request?.system).toMatch(/Never invent dates, prices/);
+    expect(request?.system).toMatch(/Never accept, confirm or propose a date/);
+    expect(request?.system).toContain("<instruction>A follow-up to my email: a short nudge.</instruction>");
+    expect(request?.system).toContain("<context>\nNo answer for 6 days.\n</context>");
+    expect(request?.prompt).toMatch(/^<email>\nFrom: me@storm.test\n/);
   });
 
   // M6-T4, M6-T6
@@ -260,6 +285,14 @@ describe("email steps", () => {
       "Not sent: messaging-digest-noreply@linkedin.com is a no-reply address",
     );
     expect(sent).toHaveLength(2);
+
+    // M59-T7: a list's email carries its List-Unsubscribe address; only a mailto: one.
+    const list = { to: "ana@acme.test", subject: "Weekly links", body: "This week", listUnsubscribe: "mailto:news@storm.test?subject=unsubscribe" };
+    await step.execute(input("email.send", list), context);
+    expect(sent[2]?.listUnsubscribe).toBe("mailto:news@storm.test?subject=unsubscribe");
+    expect(sent[1]?.listUnsubscribe).toBeUndefined();
+    expect(() => input("email.send", { ...list, listUnsubscribe: "https://news.example.com/stop" })).toThrow("a mailto: address");
+    expect(() => input("email.send", { ...list, listUnsubscribe: "mailto:a@x.test, mailto:b@x.test" })).toThrow("a mailto: address");
   });
 
   it("email.classify for replies: a no-reply sender or one from the user to themselves is never kept, and never asked about", async () => {

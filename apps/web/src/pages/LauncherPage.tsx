@@ -6,10 +6,10 @@ import { VIEW_ICON } from "../lib/view";
 
 /**
  * The first screen after signing in: every installed App as a tile that opens it, with what waits for you in it and
- * whether anything of it runs by itself; under them, the pages pipelines keep without an App.
+ * whether anything of it runs by itself.
  */
 export function LauncherPage() {
-  const { apps, views, pending } = useLayout();
+  const { apps, pending } = useLayout();
   if (!apps.data) return apps.error ? <ErrorAlert error={apps.error} /> : <Loading />;
 
   return (
@@ -23,11 +23,13 @@ export function LauncherPage() {
           {pending === 1 ? "1 proposal waits" : `${pending} proposals wait`} for your decision in the Inbox
         </Link>
       )}
-      {apps.data.length === 0 ? (
+      {/* M77-T2b: Storm's own Apps are always there; the hint is about the user's. */}
+      {apps.data.every((app) => app.opens !== null) && (
         <Empty>
           No Apps yet. <Link to="/apps">Install one of the examples</Link> or make your own.
         </Empty>
-      ) : (
+      )}
+      {apps.data.length > 0 && (
         <div className="row row-cards" data-testid="launcher">
           {apps.data.map((app) => {
             const Icon = VIEW_ICON[app.icon] ?? VIEW_ICON.list;
@@ -61,7 +63,7 @@ export function LauncherPage() {
                       )}
                     </div>
                     <div className="text-secondary small">
-                      {app.pages.length === 0 ? "No pages" : app.pages.map((p) => p.label).join(" · ")}
+                      {app.opens ? app.description : app.pages.length === 0 ? "No pages" : app.pages.map((p) => p.label).join(" · ")}
                     </div>
                   </div>
                 </Link>
@@ -79,26 +81,6 @@ export function LauncherPage() {
             </Link>
           </div>
         </div>
-      )}
-      {(views.data?.length ?? 0) > 0 && (
-        <>
-          <h3 className="mt-4 mb-2">Pipeline pages</h3>
-          <div className="row row-cards">
-            {views.data?.map((view) => {
-              const Icon = VIEW_ICON[view.icon] ?? VIEW_ICON.list;
-              return (
-                <div key={view.pipelineId} className="col-6 col-sm-4 col-lg-3">
-                  <Link to={`/v/${view.pipelineId}`} className="card card-link text-reset text-decoration-none" title={view.pipelineName} data-testid="view-tile">
-                    <div className="card-body d-flex align-items-center gap-2 py-2">
-                      <Icon size={20} />
-                      {view.label}
-                    </div>
-                  </Link>
-                </div>
-              );
-            })}
-          </div>
-        </>
       )}
     </>
   );

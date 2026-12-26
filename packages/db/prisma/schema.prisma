@@ -85,21 +85,6 @@ enum CredentialKind {
   DATABASE
 }
 
-enum JobPostingStatus {
-  NEW
-  SHORTLISTED
-  SKIPPED
-  APPLIED
-}
-
-enum ApplicationStatus {
-  PREPARED
-  SUBMITTED
-  RESPONDED
-  REJECTED
-  INTERVIEW
-}
-
 // #endregion
 
 // #region Identity
@@ -114,28 +99,27 @@ model User {
 
   sessions         UserSession[]
   settings         UserSetting?
-  followUps        FollowUp[]
-  bills            Bill[]
-  watched          WatchedProduct[]
   pipelines        Pipeline[]
   builderChats     BuilderChat[]
-  siteRecipes      SiteRecipe[]
+  recipes          Recipe[]
+  recipeVersions   RecipeVersion[]
   runs             Run[]
+  outsideRequests  OutsideRequest[]
   proposals        Proposal[]
   rules            Rule[]
   examples         Example[]
   credentials      Credential[]
   modelSettings    ModelSetting[]
   artifacts        Artifact[]
-  jobPostings      JobPosting[]
-  applications     Application[]
   documents        Document[]
+  documentFiles    DocumentFile[]
   mailCursors      MailCursor[]
   reflections      Reflection[]
   suggestions      PipelineSuggestion[]
   webhooks         Webhook[]
-  dataRecords      DataRecord[]
+  collections      Collection[]
   apps             App[]
+  appDrafts        AppDraft[]
   dataPoints       DataPoint[]
   httpCaches       HttpCache[]
   alertStates      AlertState[]
@@ -155,6 +139,7 @@ model User {
   topicCosts       TopicCost[]
   unlinkedEmails   UnlinkedEmail[]
   scheduled        ScheduledStart[]
+  approvedTargets  ApprovedTarget[]
 
   @@map("Users")
 }
@@ -177,46 +162,50 @@ model UserSession {
 
 /// Run-time controls (docs/design.md §2.2, §2.6, §5). One row per user, created on first change.
 model UserSetting {
-  userId                String    @id @db.Uuid
-  user                  User      @relation(fields: [userId], references: [userId], onDelete: Cascade)
+  userId                  String       @id @db.Uuid
+  user                    User         @relation(fields: [userId], references: [userId], onDelete: Cascade)
   /// Kill switch: no run starts or continues, no side effect executes.
-  paused                Boolean   @default(false)
-  pausedAt              DateTime?
+  paused                  Boolean      @default(false)
+  pausedAt                DateTime?
   /// Step type → "N/day" | "N/hour": caps across all pipelines (a pipeline's own `limits` count only its runs).
-  rateLimits            Json      @default("{}")
+  rateLimits              Json         @default("{}")
   /// Non-essential pipelines pause when this month's LLM cost reaches it; null: no limit.
-  monthlyBudgetUsd      Decimal?  @db.Decimal(10, 2)
+  monthlyBudgetUsd        Decimal?     @db.Decimal(10, 2)
   /// Facts about the user for application forms (name, contacts, location, work permit, notice period...), as they write them.
-  profile               String?
+  profile                 String?
   /// Approve and Reject on the Storm bot's messages (M12-T4); off: they only link to the inbox.
-  telegramApprovals     Boolean   @default(true)
+  telegramApprovals       Boolean      @default(true)
   /// Told on Telegram that 80% of the budget is spent, and that it is reached (M19-T2): once a month each.
-  budgetWarnedAt        DateTime?
-  budgetReachedAt       DateTime?
+  budgetWarnedAt          DateTime?
+  budgetReachedAt         DateTime?
   /// The weekly review on Telegram, Sunday evening (M19-T4).
-  weeklyReview          Boolean   @default(true)
+  weeklyReview            Boolean      @default(true)
   /// The morning brief on Telegram, every day at 07:30 (M25).
-  morningBrief          Boolean   @default(true)
+  morningBrief            Boolean      @default(true)
   /// M62: the model of every task without its own choice (ModelSetting), e.g. "claude-sonnet-5-5" or a model on a
   /// server ("openai:<integrationId>:qwen3:14b"); null: each task group's built-in default.
-  defaultModel          String?
+  defaultModel            String?
   /// M62: the server embeddings come from (an OPENAI_COMPATIBLE Integration) and its model; null: no embeddings.
-  embeddingsIntegrationId String?    @db.Uuid
-  embeddingsIntegration Integration? @relation("Embeddings", fields: [embeddingsIntegrationId], references: [integrationId], onDelete: SetNull)
-  embeddingsModel       String?
-  /// M62: a builder chat stops once its calls used this many tokens (cache reads included); null: 2,000,000.
-  builderChatMaxTokens  Int?
+  embeddingsIntegrationId String?      @db.Uuid
+  embeddingsIntegration   Integration? @relation("Embeddings", fields: [embeddingsIntegrationId], references: [integrationId], onDelete: SetNull)
+  embeddingsModel         String?
+  /// M62: a builder chat stops once its calls used this many tokens (cache reads included); null: 2,000,000. Since
+  /// M72-T5 only for a model without a price.
+  builderChatMaxTokens    Int?
+  /// M72-T5: what a builder message and a builder chat may cost; null: $1 and $5.
+  builderMessageMaxUsd    Decimal?     @db.Decimal(10, 2)
+  builderChatMaxUsd       Decimal?     @db.Decimal(10, 2)
   /// M63: the public address of the webhooks, e.g. https://hooks.example.com/hooks; null: only their paths are shown.
-  hooksPublicUrl        String?
+  hooksPublicUrl          String?
   /// M63: run files older than this many days are deleted nightly (0 keeps them); null: 90.
-  artifactsRetentionDays Int?
+  artifactsRetentionDays  Int?
   /// M63: a run waiting in the live view gives up after this many minutes; null: 30.
-  takeoverTimeoutMinutes Int?
+  takeoverTimeoutMinutes  Int?
   /// M63: downloads and uploads larger than this many MB are refused; null: 25.
-  downloadMaxMb         Int?
+  downloadMaxMb           Int?
   /// The builder chat the user's plain messages to the Storm bot continue (M21); /new clears it.
-  telegramBuilderChatId String?   @db.Uuid
-  dateUpdated           DateTime  @updatedAt
+  telegramBuilderChatId   String?      @db.Uuid
+  dateUpdated             DateTime     @updatedAt
 
   @@map("UserSettings")
 }
@@ -226,30 +215,39 @@ model UserSetting {
 // #region Pipelines
 
 model Pipeline {
-  pipelineId       String   @id @default(uuid()) @db.Uuid
-  userId           String   @db.Uuid
-  user             User     @relation(fields: [userId], references: [userId], onDelete: Cascade)
+  pipelineId           String   @id @default(uuid()) @db.Uuid
+  userId               String   @db.Uuid
+  user                 User     @relation(fields: [userId], references: [userId], onDelete: Cascade)
   /// Unique per user among saved pipelines (M39-T1): a partial unique index in its migration, which Prisma can't express.
-  name             String
-  enabled          Boolean  @default(false) // runs on its schedule
+  /// M74: what people read (its title).
+  name                 String
+  /// M74 (everything by id): the text's key, never changed: unique in its App (M77-T3c2: every pipeline is in one).
+  acronym              String
+  /// M74: the App its current version is in (its `refs.appId`), kept by every save. M77-T3c2: every pipeline is in
+  /// one; an App with pipelines isn't deleted.
+  appId                String   @db.Uuid
+  app                  App      @relation(fields: [appId], references: [appId], onDelete: NoAction)
+  enabled              Boolean  @default(false) // runs on its schedule
   /// Keeps running when the monthly LLM budget is exhausted (docs/design.md §5).
-  essential        Boolean  @default(false)
-  currentVersionId String?  @db.Uuid
+  essential            Boolean  @default(false)
+  currentVersionId     String?  @db.Uuid
   /// M54: acts without asking at its gates when the user starts it (Run, a button, /run), for this version only: a new
   /// version leaves it off until the user turns it on again. Never in the pipeline's YAML, so the builder can't set it.
-  autoApproveVersionId String? @db.Uuid
-  dateCreated      DateTime @default(now())
-  dateUpdated      DateTime @updatedAt
+  autoApproveVersionId String?  @db.Uuid
+  dateCreated          DateTime @default(now())
+  dateUpdated          DateTime @updatedAt
 
-  versions     PipelineVersion[]
-  builderChats BuilderChat[]
-  mailCursors  MailCursor[]
-  suggestions  PipelineSuggestion[]
-  webhook      Webhook?
-  bindings     Binding[]
-  scheduled    ScheduledStart[]
-  alertStates  AlertState[]
+  versions        PipelineVersion[]
+  builderChats    BuilderChat[]
+  mailCursors     MailCursor[]
+  suggestions     PipelineSuggestion[]
+  webhook         Webhook?
+  bindings        Binding[]
+  scheduled       ScheduledStart[]
+  alertStates     AlertState[]
+  outsideRequests OutsideRequest[]
 
+  @@unique([appId, acronym])
   @@index([userId])
   @@map("Pipelines")
 }
@@ -279,106 +277,18 @@ model Webhook {
 
 /// Where a pipeline's email.fetch stopped in a mailbox: messages with a higher UID are new. A new UIDVALIDITY (the
 /// server renumbered the mailbox) starts over from the look-back window.
-/// A product the user watches on the Prices page (M24): a target price, and the shops that sell it.
-model WatchedProduct {
-  watchedProductId String         @id @default(uuid()) @db.Uuid
-  userId           String         @db.Uuid
-  user             User           @relation(fields: [userId], references: [userId], onDelete: Cascade)
-  name             String
-  targetPrice      Decimal?       @db.Decimal(12, 2)
-  /// The target's currency; a shop in another currency is never compared with it.
-  currency         String?
-  enabled          Boolean        @default(true)
-  offers           WatchedOffer[]
-  dateCreated      DateTime       @default(now())
-  dateUpdated      DateTime       @updatedAt
-
-  @@index([userId])
-  @@map("WatchedProducts")
-}
-
-/// One shop's page for a watched product, with what price.watch read last. Its history is in DataPoint
-/// (collection "price-watch", key: watchedOfferId).
-model WatchedOffer {
-  watchedOfferId   String         @id @default(uuid()) @db.Uuid
-  watchedProductId String         @db.Uuid
-  product          WatchedProduct @relation(fields: [watchedProductId], references: [watchedProductId], onDelete: Cascade)
-  url              String
-  /// The variant, as shop.product's select: { size: M, color: Black }.
-  select           Json?
-  lastPrice        Decimal?       @db.Decimal(12, 2)
-  lastCurrency     String?
-  lastInStock      Boolean?
-  lastTitle        String?
-  lastProblem      String?
-  lastCheckedAt    DateTime?
-  dateCreated      DateTime       @default(now())
-
-  @@index([watchedProductId])
-  @@map("WatchedOffers")
-}
-
-/// A bill read from an email or its PDF (M23, bill.save): one row per bill, however many emails mention it.
-model Bill {
-  billId      String    @id @default(uuid()) @db.Uuid
-  userId      String    @db.Uuid
-  user        User      @relation(fields: [userId], references: [userId], onDelete: Cascade)
-  /// Who bills, as the bill names it (e.g. "EVN Bulgaria").
-  issuer      String
-  /// The sender's domain: bills from one issuer are compared with each other by it.
-  issuerKey   String
-  /// issuerKey with the bill's reference, else its period, else its due date, else the email: the same bill again is
-  /// the same row.
-  billKey     String
-  amount      Decimal   @db.Decimal(12, 2)
-  currency    String
-  dueDate     DateTime? @db.Date
-  /// The month it is for, YYYY-MM.
-  period      String?
-  reference   String?
-  messageId   String
-  from        String
-  subject     String
-  paidAt      DateTime?
-  runId       String?   @db.Uuid
-  dateCreated DateTime  @default(now())
-  dateUpdated DateTime  @updatedAt
-
-  @@unique([userId, billKey])
-  @@index([userId, issuerKey])
-  @@map("Bills")
-}
-
-/// One of the user's sent emails that email.awaiting proposed a follow-up for (M22): never proposed again, whatever they
-/// decided. Another message of theirs in the thread is a new one to follow up.
-model FollowUp {
-  followUpId  String   @id @default(uuid()) @db.Uuid
-  userId      String   @db.Uuid
-  user        User     @relation(fields: [userId], references: [userId], onDelete: Cascade)
-  /// The Message-ID of the user's email that got no answer.
-  messageId   String
-  threadId    String
-  to          String
-  subject     String
-  runId       String?  @db.Uuid
-  dateCreated DateTime @default(now())
-
-  @@unique([userId, messageId])
-  @@map("FollowUps")
-}
-
 model MailCursor {
-  mailCursorId String   @id @default(uuid()) @db.Uuid
-  userId       String   @db.Uuid
-  user         User     @relation(fields: [userId], references: [userId], onDelete: Cascade)
-  pipelineId   String   @db.Uuid
-  pipeline     Pipeline @relation(fields: [pipelineId], references: [pipelineId], onDelete: Cascade)
-  mailbox      String
+  mailCursorId   String   @id @default(uuid()) @db.Uuid
+  userId         String   @db.Uuid
+  user           User     @relation(fields: [userId], references: [userId], onDelete: Cascade)
+  pipelineId     String   @db.Uuid
+  pipeline       Pipeline @relation(fields: [pipelineId], references: [pipelineId], onDelete: Cascade)
+  mailbox        String
   /// M50-T7: the account it was read from; M50-T16: one cursor per account (a pipeline may read several).
   emailAccountId String?  @db.Uuid
-  uidValidity  BigInt
-  lastUid      BigInt
-  dateUpdated  DateTime @updatedAt
+  uidValidity    BigInt
+  lastUid        BigInt
+  dateUpdated    DateTime @updatedAt
 
   @@unique([pipelineId, mailbox, emailAccountId])
   @@index([userId])
@@ -415,13 +325,18 @@ model BuilderChat {
   /// M34: the App this chat changes (null: none).
   appId         String?   @db.Uuid
   app           App?      @relation(fields: [appId], references: [appId], onDelete: SetNull)
+  /// M72-T2: the App draft this chat works on (a new App's, before it is saved; a saved App's changes).
+  appDraftId    String?   @db.Uuid
+  appDraft      AppDraft? @relation(fields: [appDraftId], references: [appDraftId], onDelete: SetNull)
   model         String
   effort        String
   /// The system prompt the chat started with (catalog included), kept for its lifetime: earlier thinking blocks are
   /// bound to it. Null for chats from before it was kept: they get the current one.
   system        String?
-  /// All tokens of the chat's calls, failed turns included: the per-chat cap (BUILDER_CHAT_MAX_TOKENS).
+  /// All tokens of the chat's calls, failed turns included: its limit, for a model without a price (M72-T5).
   tokensUsed    Int       @default(0)
+  /// M72-T9: started as a question about runs: it only reads; what would change something is refused.
+  readOnly      Boolean   @default(false)
   dateCreated   DateTime  @default(now())
   dateUpdated   DateTime  @updatedAt
 
@@ -455,12 +370,31 @@ model BuilderMessage {
   @@map("BuilderMessages")
 }
 
-model SiteRecipe {
-  siteRecipeId    String    @id @default(uuid()) @db.Uuid
+/// A site recipe of the user's (docs/design.md §2.4). M74-T6c2: its identity: a pipeline names it by its acronym
+/// (snake_case, unique among the user's recipes, never changed) and holds its id; its title is for people. Its site is
+/// fixed when it is made (the host of its list's address) and never changed: every version reads only that site. Its
+/// content is its versions: runs use the latest.
+model Recipe {
+  recipeId    String          @id @default(uuid()) @db.Uuid
+  userId      String          @db.Uuid
+  user        User            @relation(fields: [userId], references: [userId], onDelete: Cascade)
+  acronym     String // e.g. "jobs_search"
+  title       String
+  site        String // host, e.g. "jobs.example.com"
+  versions    RecipeVersion[]
+  dateCreated DateTime        @default(now())
+
+  @@unique([userId, acronym])
+  @@map("Recipes")
+}
+
+/// A version of a recipe.
+model RecipeVersion {
+  recipeVersionId String    @id @default(uuid()) @db.Uuid
+  recipeId        String    @db.Uuid
+  recipe          Recipe    @relation(fields: [recipeId], references: [recipeId], onDelete: Cascade)
   userId          String    @db.Uuid
   user            User      @relation(fields: [userId], references: [userId], onDelete: Cascade)
-  site            String // host, e.g. "jobs.bg"
-  name            String // e.g. "jobs.bg/search"
   version         Int
   steps           Json // the recipe (@realentity/storm-steps RecipeSchema): selectors, fields, paging
   // Last run that read items with it (browser.extract or teach mode).
@@ -481,8 +415,8 @@ model SiteRecipe {
   proposedInRunId String?   @db.Uuid
   dateCreated     DateTime  @default(now())
 
-  @@unique([userId, name, version])
-  @@map("SiteRecipes")
+  @@unique([recipeId, version])
+  @@map("RecipeVersions")
 }
 
 // #endregion
@@ -513,11 +447,12 @@ model Run {
   resumeAt          DateTime?
   summary           String?
 
-  steps     Step[]
-  proposals Proposal[]
-  artifacts Artifact[]
-  takeovers Takeover[]
-  questions Question[]
+  steps           Step[]
+  proposals       Proposal[]
+  artifacts       Artifact[]
+  takeovers       Takeover[]
+  questions       Question[]
+  outsideRequests OutsideRequest[]
 
   @@index([userId, status])
   @@map("Runs")
@@ -556,20 +491,22 @@ model Takeover {
 }
 
 model Step {
-  stepId     String     @id @default(uuid()) @db.Uuid
-  runId      String     @db.Uuid
-  run        Run        @relation(fields: [runId], references: [runId], onDelete: Cascade)
-  stepKey    String // id from the definition, e.g. "score"
-  itemIndex  Int? // for forEach fan-out
-  type       String // e.g. "llm.score"
-  status     StepStatus @default(PENDING)
-  input      Json?
-  output     Json?
-  llmUsage   Json? // model, input/output/cached tokens
-  screenshot String?
-  error      String?
-  startedAt  DateTime?
-  finishedAt DateTime?
+  stepId      String     @id @default(uuid()) @db.Uuid
+  runId       String     @db.Uuid
+  run         Run        @relation(fields: [runId], references: [runId], onDelete: Cascade)
+  stepKey     String // id from the definition, e.g. "score"
+  itemIndex   Int? // for forEach fan-out
+  type        String // e.g. "llm.score"
+  status      StepStatus @default(PENDING)
+  input       Json?
+  output      Json?
+  llmUsage    Json? // model, input/output/cached tokens
+  screenshot  String?
+  error       String?
+  /// M75-T3: a failed read's kind: connection, auth, answer, shape (READ_FAILURE_KINDS); null for any other failure.
+  failureKind String?
+  startedAt   DateTime?
+  finishedAt  DateTime?
 
   proposals Proposal[]
 
@@ -602,7 +539,8 @@ model Proposal {
   notifiedAt         DateTime?
   telegramMessageId  Int?
 
-  decision Decision?
+  decision        Decision?
+  approvedTargets ApprovedTarget[]
 
   @@index([userId, status])
   @@index([runId])
@@ -812,76 +750,42 @@ model ModelSetting {
 
 // #region Jobs
 
-model JobPosting {
-  jobPostingId String           @id @default(uuid()) @db.Uuid
-  userId       String           @db.Uuid
-  user         User             @relation(fields: [userId], references: [userId], onDelete: Cascade)
-  source       String
-  externalId   String?
-  url          String
-  title        String
-  company      String?
-  location     String?
-  description  String           @default("")
-  score        Float?
-  scoreReason  String?
-  status       JobPostingStatus @default(NEW)
-  firstSeenAt  DateTime         @default(now())
-  lastSeenAt   DateTime         @default(now())
-  dateUpdated  DateTime         @updatedAt
-
-  applications Application[]
-
-  @@unique([userId, url])
-  @@index([userId, status])
-  @@map("JobPostings")
-}
-
-model Application {
-  applicationId String            @id @default(uuid()) @db.Uuid
-  userId        String            @db.Uuid
-  user          User              @relation(fields: [userId], references: [userId], onDelete: Cascade)
-  jobPostingId  String            @db.Uuid
-  jobPosting    JobPosting        @relation(fields: [jobPostingId], references: [jobPostingId], onDelete: Cascade)
-  proposalId    String?           @db.Uuid
-  status        ApplicationStatus @default(PREPARED)
-  cvArtifactId  String?           @db.Uuid
-  /// The run that prepared or submitted it.
-  runId         String?           @db.Uuid
-  submittedAt   DateTime?
-  /// When the employer first answered, invited the user to an interview, turned them down (M16): kept when the status moves
-  /// on, so an interview that ended in a rejection still counts as an interview.
-  respondedAt   DateTime?
-  interviewAt   DateTime?
-  rejectedAt    DateTime?
-  notes         String?
-  dateCreated   DateTime          @default(now())
-  dateUpdated   DateTime          @updatedAt
-
-  @@unique([jobPostingId])
-  @@index([userId])
-  @@map("Applications")
-}
-
-/// A file of the user's that application forms may attach (their CV, a cover letter), under DOCUMENTS_DIR. Uploading one
-/// with the same name replaces it: the old row keeps its file (an approved payload names it by id and SHA-256) and
-/// gets replacedAt.
+/// A document of the user's that application forms may attach (their CV, a cover letter). M74-T6b2: its identity: a
+/// pipeline names it by its acronym (snake_case, unique among the user's documents, never changed) and holds its id; its
+/// title is for people. Its content is its files: the current one is the newest not replaced.
 model Document {
-  documentId  String    @id @default(uuid()) @db.Uuid
-  userId      String    @db.Uuid
-  user        User      @relation(fields: [userId], references: [userId], onDelete: Cascade)
-  name        String // e.g. "cv-main"
-  filename    String // as uploaded, made safe
-  mime        String
-  size        Int
-  sha256      String    @db.VarChar(64)
-  /// Relative to DOCUMENTS_DIR.
-  path        String
-  replacedAt  DateTime?
-  dateCreated DateTime  @default(now())
+  documentId  String         @id @default(uuid()) @db.Uuid
+  userId      String         @db.Uuid
+  user        User           @relation(fields: [userId], references: [userId], onDelete: Cascade)
+  acronym     String // e.g. "cv_main"
+  title       String
+  files       DocumentFile[]
+  dateCreated DateTime       @default(now())
 
-  @@index([userId, name])
+  @@unique([userId, acronym])
   @@map("Documents")
+}
+
+/// A file of a document, under DOCUMENTS_DIR. Uploading a new one replaces the document's current file: the old row
+/// keeps its file (an approved payload names it by id and SHA-256) and gets replacedAt. Removing a document marks its
+/// current file replaced (M74-T6b2).
+model DocumentFile {
+  documentFileId String    @id @default(uuid()) @db.Uuid
+  documentId     String    @db.Uuid
+  document       Document  @relation(fields: [documentId], references: [documentId], onDelete: Cascade)
+  userId         String    @db.Uuid
+  user           User      @relation(fields: [userId], references: [userId], onDelete: Cascade)
+  filename       String // as uploaded, made safe
+  mime           String
+  size           Int
+  sha256         String    @db.VarChar(64)
+  /// Relative to DOCUMENTS_DIR.
+  path           String
+  replacedAt     DateTime?
+  dateCreated    DateTime  @default(now())
+
+  @@index([documentId])
+  @@map("DocumentFiles")
 }
 
 // #endregion
@@ -918,57 +822,165 @@ model ServiceHeartbeat {
 
 // #region Data (M13)
 
-/// An item data.save keeps in a collection of the user's, by its key: what it looked like last, for added / changed /
-/// removed next time.
-model DataRecord {
-  dataRecordId String    @id @default(uuid()) @db.Uuid
-  userId       String    @db.Uuid
-  user         User      @relation(fields: [userId], references: [userId], onDelete: Cascade)
-  collection   String
-  key          String
-  value        Json
-  firstSeenAt  DateTime  @default(now())
-  lastSeenAt   DateTime  @default(now())
-  /// Missing from a complete save; back when it appears again.
-  removedAt    DateTime?
-  /// The user's (M27): mark id → when they set it on the row's page. data.save never writes it.
-  marks        Json      @default("{}")
+/// A collection of the user's (M13): the numbers data.history keeps over time (M77-T4: data.save's rows, DataRecords, are
+/// retired; a pipeline's items are an App's type). M74-T6d2:
+/// its identity: a pipeline names it by its acronym (snake_case, unique among the user's collections, never changed) and
+/// holds its id; its title is for people. Made by the first run that writes into it.
+model Collection {
+  collectionId String      @id @default(uuid()) @db.Uuid
+  userId       String      @db.Uuid
+  user         User        @relation(fields: [userId], references: [userId], onDelete: Cascade)
+  acronym      String // e.g. "listing_prices"
+  title        String
+  points       DataPoint[]
+  dateCreated  DateTime    @default(now())
 
-  @@unique([userId, collection, key])
-  @@map("DataRecords")
+  @@unique([userId, acronym])
+  @@map("Collections")
+}
+
+/// M77: what an App is. More kinds may come.
+enum AppKind {
+  /// The user's own: made in the designer, by the builder or from an example.
+  USER
+  /// Storm's own (Topics, Site recipes, Daily digest): one per user, made with the user; a shell whose screens and steps
+  /// are Storm's code. Never deleted, renamed or edited; its pipelines are the user's.
+  SYSTEM
 }
 
 /// An App (M30): what belongs together (Job Search, Bills), with its data types. Its pipelines name it (`app:`).
 model App {
-  appId            String   @id @default(uuid()) @db.Uuid
-  userId           String   @db.Uuid
-  user             User     @relation(fields: [userId], references: [userId], onDelete: Cascade)
+  appId            String    @id @default(uuid()) @db.Uuid
+  userId           String    @db.Uuid
+  user             User      @relation(fields: [userId], references: [userId], onDelete: Cascade)
+  /// M74: what people read (its title).
   name             String
-  currentVersionId String?  @db.Uuid
+  /// M74 (everything by id): the text's key, unique among the user's Apps, never changed.
+  acronym          String
+  currentVersionId String?   @db.Uuid
   /// M40: { id, needs }: the example it was installed from; its App page shows a checklist of what is left (M40-T3).
   example          Json?
   /// Pinned to the sidebar, a square among the Apps there (and first in the Start menu).
-  pinned           Boolean  @default(false)
-  dateCreated      DateTime @default(now())
-  dateUpdated      DateTime @updatedAt
+  pinned           Boolean   @default(false)
+  /// M72-T7e: paused by the user, since then: no new run of its pipelines starts, and its data changes only by runs
+  /// that started before it. Null: it runs.
+  pausedAt         DateTime?
+  /// M77: the user's, or Storm's own.
+  kind             AppKind   @default(USER)
+  /// M77: which of Storm's own Apps it is (SYSTEM_APPS in storm-shared): set for SYSTEM, null for USER (a check).
+  systemKey        String?
+  dateCreated      DateTime  @default(now())
+  dateUpdated      DateTime  @updatedAt
 
-  versions     AppVersion[]
-  entities     DataEntity[]
-  builderChats BuilderChat[]
-  files        AppFile[]
-  bindings     Binding[]
+  versions        AppVersion[]
+  entities        DataEntity[]
+  builderChats    BuilderChat[]
+  files           AppFile[]
+  drafts          AppDraft[]
+  savePoints      AppSavePoint[]
+  /// M72-T7e: its data actions, newest last.
+  dataActions     AppDataAction[]
+  bindings        Binding[]
+  /// M66: the other Apps' types it uses, and which App fills each.
+  uses            AppUse[]         @relation("AppUses")
+  /// M66: the uses its types fill in other Apps.
+  usedBy          AppUse[]         @relation("AppUsedBy")
+  /// M74: the pipelines its current versions are in.
+  pipelines       Pipeline[]
+  /// M74-T4a: its data types, as its current version has them.
+  types           AppType[]
+  outsideRequests OutsideRequest[]
+  approvedTargets ApprovedTarget[]
 
-  @@unique([userId, name])
+  @@unique([userId, acronym])
+  @@unique([userId, systemKey])
   @@map("Apps")
 }
 
+/// M74-T4a (everything by id): a data type of an App, as its current version has it. Its id is what Storm holds it by;
+/// its acronym, the key its text names it by (unique in its App, never changed); its title, what people read. Kept by
+/// each save of the App: a new acronym gets a new id, a kept one keeps its own, one removed goes, for good.
+model AppType {
+  typeId      String       @id @default(uuid()) @db.Uuid
+  appId       String       @db.Uuid
+  app         App          @relation(fields: [appId], references: [appId], onDelete: Cascade)
+  acronym     String
+  title       String
+  dateCreated DateTime     @default(now())
+  dateUpdated DateTime     @updatedAt
+  fields      AppField[]
+  states      AppState[]
+  /// M74-T5b1: what refers to it by its id.
+  items       DataEntity[]
+  files       AppFile[]
+  usedBy      AppUse[]
+
+  @@unique([appId, acronym])
+  @@map("AppTypes")
+}
+
+/// M74-T4a: a field of a data type, kept as its type is: its acronym unique in its type.
+model AppField {
+  fieldId     String    @id @default(uuid()) @db.Uuid
+  typeId      String    @db.Uuid
+  type        AppType   @relation(fields: [typeId], references: [typeId], onDelete: Cascade)
+  acronym     String
+  title       String
+  dateCreated DateTime  @default(now())
+  dateUpdated DateTime  @updatedAt
+  files       AppFile[]
+
+  @@unique([typeId, acronym])
+  @@map("AppFields")
+}
+
+/// M74-T4a: a state of a data type's stages, kept as its type is: its acronym unique in its type.
+model AppState {
+  stateId     String       @id @default(uuid()) @db.Uuid
+  typeId      String       @db.Uuid
+  type        AppType      @relation(fields: [typeId], references: [typeId], onDelete: Cascade)
+  acronym     String
+  title       String
+  dateCreated DateTime     @default(now())
+  dateUpdated DateTime     @updatedAt
+  /// M74-T5b2: the data items in it.
+  items       DataEntity[]
+
+  @@unique([typeId, acronym])
+  @@map("AppStates")
+}
+
+/// M66: which of the user's Apps fills a use of another App's type (`uses:` in the App's YAML), by id: chosen at
+/// install or in the App's settings. M74-T5b1: its type by id. The owner deleted, or its type removed: the row goes,
+/// and the use is unfilled again.
+model AppUse {
+  appUseId     String   @id @default(uuid()) @db.Uuid
+  appId        String   @db.Uuid
+  app          App      @relation("AppUses", fields: [appId], references: [appId], onDelete: Cascade)
+  /// The use's local name in the App (`uses: { Bill: ... }`).
+  name         String
+  sourceAppId  String   @db.Uuid
+  sourceApp    App      @relation("AppUsedBy", fields: [sourceAppId], references: [appId], onDelete: Cascade)
+  sourceTypeId String   @db.Uuid
+  sourceType   AppType  @relation(fields: [sourceTypeId], references: [typeId], onDelete: Cascade)
+  dateCreated  DateTime @default(now())
+  dateUpdated  DateTime @updatedAt
+
+  @@unique([appId, name])
+  @@index([sourceAppId])
+  @@map("AppUses")
+}
+
 /// M46: a file or image of an entity's field, uploaded on its form; the entity holds { id, name, mime, size }.
+/// M74-T5b1: its type and field by id; the field removed, its row goes (its bytes are swept from disk later).
 model AppFile {
   appFileId   String   @id @default(uuid()) @db.Uuid
   appId       String   @db.Uuid
   app         App      @relation(fields: [appId], references: [appId], onDelete: Cascade)
-  type        String
-  field       String
+  typeId      String   @db.Uuid
+  type        AppType  @relation(fields: [typeId], references: [typeId], onDelete: Cascade)
+  fieldId     String   @db.Uuid
+  field       AppField @relation(fields: [fieldId], references: [fieldId], onDelete: Cascade)
   /// The entity it belongs to; null between the upload and the form's save (swept after a day).
   key         String?
   filename    String
@@ -981,11 +993,58 @@ model AppFile {
   thumbPath   String?
   dateCreated DateTime @default(now())
 
-  @@index([appId, type, key])
+  @@index([typeId, key])
+  @@index([appId])
   @@map("AppFiles")
 }
 
 /// A saved version of an App's definition; immutable, a change is a new one.
+/// M72-T2: an App's draft: what the builder (or the user) changed and hasn't saved yet. One open draft per App: a
+/// saved App's by its id, a new App's by its name (partial unique indexes in its migration, which Prisma can't
+/// express). Every change is a version of it; Save applies the latest, whole. Saved or discarded, it is kept.
+model AppDraft {
+  appDraftId    String   @id @default(uuid()) @db.Uuid
+  userId        String   @db.Uuid
+  user          User     @relation(fields: [userId], references: [userId], onDelete: Cascade)
+  /// The saved App it changes; null: a new App, until it is saved.
+  appId         String?  @db.Uuid
+  app           App?     @relation(fields: [appId], references: [appId], onDelete: SetNull)
+  /// The App's name in its latest version.
+  name          String
+  /// The App's version it started from (null: a new App): Save shows what changed there since.
+  baseVersionId String?  @db.Uuid
+  /// open | saved | discarded
+  status        String   @default("open")
+  dateCreated   DateTime @default(now())
+  dateUpdated   DateTime @updatedAt
+
+  versions AppDraftVersion[]
+  chats    BuilderChat[]
+
+  @@index([userId, status])
+  @@map("AppDrafts")
+}
+
+/// M72-T2: one version of an App draft: the App as written and its pipelines that are new or changed, each whole.
+model AppDraftVersion {
+  appDraftVersionId String   @id @default(uuid()) @db.Uuid
+  appDraftId        String   @db.Uuid
+  draft             AppDraft @relation(fields: [appDraftId], references: [appDraftId], onDelete: Cascade)
+  version           Int
+  /// The App's YAML, as written.
+  source            String
+  /// DraftPipeline[]: { definition, baseVersionId } each; baseVersionId null: a new pipeline.
+  pipelines         Json
+  summary           String?
+  /// The chat and its message that made it; null: the user, by hand.
+  builderChatId     String?  @db.Uuid
+  builderMessageId  String?  @db.Uuid
+  dateCreated       DateTime @default(now())
+
+  @@unique([appDraftId, version])
+  @@map("AppDraftVersions")
+}
+
 model AppVersion {
   appVersionId  String   @id @default(uuid()) @db.Uuid
   appId         String   @db.Uuid
@@ -999,8 +1058,29 @@ model AppVersion {
   refs          Json?
   dateCreated   DateTime @default(now())
 
+  savePoints AppSavePoint[]
+
   @@unique([appId, version])
   @@map("AppVersions")
+}
+
+/// M72-T7: the versions of an App and its pipelines that belong together, after a save of any of them: what Restore
+/// goes back to. Never changed; there is none for what was saved before this table.
+model AppSavePoint {
+  appSavePointId String     @id @default(uuid()) @db.Uuid
+  appId          String     @db.Uuid
+  app            App        @relation(fields: [appId], references: [appId], onDelete: Cascade)
+  /// 1, 2, …: the order they were saved in.
+  number         Int
+  appVersionId   String     @db.Uuid
+  appVersion     AppVersion @relation(fields: [appVersionId], references: [appVersionId], onDelete: Cascade)
+  /// { pipelineId, pipelineVersionId, name }[]: by id, not by a relation, as one deleted since is still named.
+  pipelines      Json
+  dateCreated    DateTime   @default(now())
+
+  @@unique([appId, number])
+  @@index([appVersionId])
+  @@map("AppSavePoints")
 }
 
 /// An entity of an App's type (M30): what pipelines write with data.save { type }, by the type's key.
@@ -1008,36 +1088,46 @@ model DataEntity {
   dataEntityId String    @id @default(uuid()) @db.Uuid
   appId        String    @db.Uuid
   app          App       @relation(fields: [appId], references: [appId], onDelete: Cascade)
-  type         String
+  /// M74-T5b1: its type by id. A type with data items isn't removed (an App's save is refused, M72-T7e); here too.
+  typeId       String    @db.Uuid
+  type         AppType   @relation(fields: [typeId], references: [typeId], onDelete: NoAction)
   key          String
-  /// What pipelines wrote, each field as its kind; fields the type doesn't name kept as they came.
+  /// What pipelines wrote, each field as its kind, by the field's id (M74-T5b2: a dotted field's path is one id).
   value        Json
-  /// The user's fields (M32's forms), by name; data.save never writes them.
+  /// What pipelines wrote that no field names (keys the type doesn't have, and what holds them), as it came.
+  extra        Json      @default("{}")
+  /// The user's fields (M32's forms), by the field's id; data.save never writes them.
   mine         Json      @default("{}")
-  /// Its stage (M32), moved as the type's moves allow; null for a type without stages.
-  stage        String?
-  /// State → when it first reached it.
+  /// The user's values no field names, as they came.
+  mineExtra    Json      @default("{}")
+  /// Its stage (M32) by the state's id, moved as the type's moves allow; null for a type without stages. A state with
+  /// data items in it isn't removed (an App's save is refused, M72-T7e); here too.
+  stageId      String?   @db.Uuid
+  stage        AppState? @relation(fields: [stageId], references: [stateId], onDelete: NoAction)
+  /// The state's id → when it first reached it. One of a state removed since stays, and isn't read.
   stageDates   Json      @default("{}")
   firstSeenAt  DateTime  @default(now())
   lastSeenAt   DateTime  @default(now())
   /// Missing from a complete save; back when it appears again.
   removedAt    DateTime?
 
-  @@unique([appId, type, key])
+  @@unique([typeId, key])
+  @@index([appId])
   @@map("DataEntities")
 }
 
 /// One value of data.history: a number per key over time (prices, counts).
 model DataPoint {
-  dataPointId String   @id @default(uuid()) @db.Uuid
-  userId      String   @db.Uuid
-  user        User     @relation(fields: [userId], references: [userId], onDelete: Cascade)
-  collection  String
-  key         String
-  value       Float
-  at          DateTime @default(now())
+  dataPointId  String     @id @default(uuid()) @db.Uuid
+  userId       String     @db.Uuid
+  user         User       @relation(fields: [userId], references: [userId], onDelete: Cascade)
+  collectionId String     @db.Uuid
+  collection   Collection @relation(fields: [collectionId], references: [collectionId], onDelete: Cascade)
+  key          String
+  value        Float
+  at           DateTime   @default(now())
 
-  @@index([userId, collection, key, at])
+  @@index([collectionId, key, at])
   @@map("DataPoints")
 }
 
@@ -1236,6 +1326,8 @@ model Topic {
   userId      String            @db.Uuid
   user        User              @relation(fields: [userId], references: [userId], onDelete: Cascade)
   name        String            @db.Citext
+  /// M74-T6a2: what a pipeline names it by: snake_case, unique among the user's topics, never changed. `name` is its title.
+  acronym     String
   /// A few lines the user writes: what the subject is.
   description String            @default("")
   status      TopicStatus       @default(ACTIVE)
@@ -1252,6 +1344,7 @@ model Topic {
   dateUpdated DateTime          @updatedAt
 
   @@unique([userId, name])
+  @@unique([userId, acronym])
   @@map("Topics")
 }
 
@@ -1344,11 +1437,11 @@ enum TopicFactSource {
  * facts about the user (Fact, M15). Written only by the user or by a proposal they approved.
  */
 model TopicFact {
-  topicFactId    String          @id @default(uuid()) @db.Uuid
-  userId         String          @db.Uuid
-  user           User            @relation(fields: [userId], references: [userId], onDelete: Cascade)
-  topicId        String          @db.Uuid
-  topic          Topic           @relation(fields: [topicId], references: [topicId], onDelete: Cascade)
+  topicFactId    String                       @id @default(uuid()) @db.Uuid
+  userId         String                       @db.Uuid
+  user           User                         @relation(fields: [userId], references: [userId], onDelete: Cascade)
+  topicId        String                       @db.Uuid
+  topic          Topic                        @relation(fields: [topicId], references: [topicId], onDelete: Cascade)
   /// What it is about, short ("Launch date"): facts about the same thing replace each other.
   about          String
   statement      String
@@ -1359,21 +1452,21 @@ model TopicFact {
   sourceLabel    String
   sourceDate     DateTime
   /// The source's own words that show it.
-  quote          String          @default("")
-  status         TopicFactStatus @default(CURRENT)
-  supersededById String?         @db.Uuid
-  supersededBy   TopicFact?      @relation("TopicFactSuperseded", fields: [supersededById], references: [topicFactId], onDelete: SetNull)
-  supersedes     TopicFact[]     @relation("TopicFactSuperseded")
+  quote          String                       @default("")
+  status         TopicFactStatus              @default(CURRENT)
+  supersededById String?                      @db.Uuid
+  supersededBy   TopicFact?                   @relation("TopicFactSuperseded", fields: [supersededById], references: [topicFactId], onDelete: SetNull)
+  supersedes     TopicFact[]                  @relation("TopicFactSuperseded")
   /// The user wrote, edited or settled it: later evidence can only propose a conflict.
-  pinned         Boolean         @default(false)
+  pinned         Boolean                      @default(false)
   /// M44-T9: made when a draft first needs it (more facts than fit), by embeddingModel, of embeddingOf ("about: statement"):
   /// a fact whose text changed since is embedded again.
   embedding      Unsupported("vector(1024)")?
   embeddingModel String?
   embeddingOf    String?
-  runId          String?         @db.Uuid
-  dateCreated    DateTime        @default(now())
-  dateUpdated    DateTime        @updatedAt
+  runId          String?                      @db.Uuid
+  dateCreated    DateTime                     @default(now())
+  dateUpdated    DateTime                     @updatedAt
 
   @@index([topicId, status])
   @@index([userId, sourceId])
@@ -1440,39 +1533,39 @@ enum TopicSourceKind {
  * it has read; the passages it indexes from it are a cache.
  */
 model TopicSource {
-  topicSourceId String          @id @default(uuid()) @db.Uuid
-  userId        String          @db.Uuid
-  user          User            @relation(fields: [userId], references: [userId], onDelete: Cascade)
-  topicId       String          @db.Uuid
-  topic         Topic           @relation(fields: [topicId], references: [topicId], onDelete: Cascade)
-  kind          TopicSourceKind
+  topicSourceId   String          @id @default(uuid()) @db.Uuid
+  userId          String          @db.Uuid
+  user            User            @relation(fields: [userId], references: [userId], onDelete: Cascade)
+  topicId         String          @db.Uuid
+  topic           Topic           @relation(fields: [topicId], references: [topicId], onDelete: Cascade)
+  kind            TopicSourceKind
   /// GITHUB: owner/repo. DRIVE: the folder's id.
-  location      String
+  location        String
   /// GITHUB: the branch; null: the repository's default.
-  branch        String?
+  branch          String?
   /// Which files: a glob ("docs/adr/**", "**/*.md").
-  path          String          @default("**")
+  path            String          @default("**")
   /// M50-T9: a read-only token for the host (a credential allowing api.github.com), by id; null for a public repository.
-  credentialId  String?     @db.Uuid
-  credential    Credential? @relation(fields: [credentialId], references: [credentialId], onDelete: SetNull)
+  credentialId    String?         @db.Uuid
+  credential      Credential?     @relation(fields: [credentialId], references: [credentialId], onDelete: SetNull)
   /// ATTACHMENT: where its email is, to read it again (a rebuild).
-  mailbox       String?
-  uid           Int?
+  mailbox         String?
+  uid             Int?
   /// M50-T7: the email account the attachment's message is in; null: the default one. M50-T16: a MAILBOX source's account
   /// (removing the account removes its MAILBOX sources; an attachment keeps what was indexed from it).
-  emailAccountId String?       @db.Uuid
-  emailAccount   EmailAccount? @relation(fields: [emailAccountId], references: [emailAccountId], onDelete: SetNull)
+  emailAccountId  String?         @db.Uuid
+  emailAccount    EmailAccount?   @relation(fields: [emailAccountId], references: [emailAccountId], onDelete: SetNull)
   /// M50-T8: a Drive source's Google account; null: the default one.
-  googleAccountId String?        @db.Uuid
-  googleAccount   GoogleAccount? @relation(fields: [googleAccountId], references: [googleAccountId], onDelete: SetNull)
+  googleAccountId String?         @db.Uuid
+  googleAccount   GoogleAccount?  @relation(fields: [googleAccountId], references: [googleAccountId], onDelete: SetNull)
   /// ATTACHMENT: what to show, "Maria <maria@client.example>: Kickoff". DRIVE: the folder's name, as last read.
-  title         String          @default("")
+  title           String          @default("")
   /// The last commit indexed (ATTACHMENT: "read"; DRIVE: Drive's changes page token): the next read continues from it.
   /// Null: not read yet.
-  cursor        String?
-  readAt        DateTime?
-  passages      TopicPassage[]
-  dateCreated   DateTime        @default(now())
+  cursor          String?
+  readAt          DateTime?
+  passages        TopicPassage[]
+  dateCreated     DateTime        @default(now())
 
   @@index([topicId])
   @@map("TopicSources")
@@ -1650,23 +1743,23 @@ model UnlinkedEmail {
 /// M50: what fills a slot ({{cred:github}}, {{setting.repository}}) of a pipeline, or of an App install (its pipelines
 /// share it): one of the user's credentials by id, or a text. Never by a credential's name.
 model Binding {
-  bindingId    String      @id @default(uuid()) @db.Uuid
-  pipelineId   String?     @db.Uuid
-  pipeline     Pipeline?   @relation(fields: [pipelineId], references: [pipelineId], onDelete: Cascade)
-  appId        String?     @db.Uuid
-  app          App?        @relation(fields: [appId], references: [appId], onDelete: Cascade)
-  slot         String
-  credentialId String?     @db.Uuid
-  credential   Credential? @relation(fields: [credentialId], references: [credentialId], onDelete: Cascade)
+  bindingId       String         @id @default(uuid()) @db.Uuid
+  pipelineId      String?        @db.Uuid
+  pipeline        Pipeline?      @relation(fields: [pipelineId], references: [pipelineId], onDelete: Cascade)
+  appId           String?        @db.Uuid
+  app             App?           @relation(fields: [appId], references: [appId], onDelete: Cascade)
+  slot            String
+  credentialId    String?        @db.Uuid
+  credential      Credential?    @relation(fields: [credentialId], references: [credentialId], onDelete: Cascade)
   /// M50-T7: an email slot's account.
-  emailAccountId String?       @db.Uuid
-  emailAccount   EmailAccount? @relation(fields: [emailAccountId], references: [emailAccountId], onDelete: Cascade)
+  emailAccountId  String?        @db.Uuid
+  emailAccount    EmailAccount?  @relation(fields: [emailAccountId], references: [emailAccountId], onDelete: Cascade)
   /// M50-T8: a google slot's account.
   googleAccountId String?        @db.Uuid
   googleAccount   GoogleAccount? @relation(fields: [googleAccountId], references: [googleAccountId], onDelete: Cascade)
-  text         String?
-  dateCreated  DateTime    @default(now())
-  dateUpdated  DateTime    @updatedAt
+  text            String?
+  dateCreated     DateTime       @default(now())
+  dateUpdated     DateTime       @updatedAt
 
   @@unique([pipelineId, slot])
   @@unique([appId, slot])
@@ -1676,9 +1769,9 @@ model Binding {
 /// M50-T7: one of the user's mailboxes (Gmail with an app password, or any IMAP/SMTP server), one the default. Its
 /// password is sealed like a credential's (AAD: emailAccountId) and opened by the worker only for these servers.
 model EmailAccount {
-  emailAccountId String    @id @db.Uuid
-  userId         String    @db.Uuid
-  user           User      @relation(fields: [userId], references: [userId], onDelete: Cascade)
+  emailAccountId String        @id @db.Uuid
+  userId         String        @db.Uuid
+  user           User          @relation(fields: [userId], references: [userId], onDelete: Cascade)
   /// The address: what it signs in with, and what it sends from.
   address        String
   label          String?
@@ -1687,19 +1780,95 @@ model EmailAccount {
   smtpHost       String
   smtpPort       Int
   /// TLS from the first byte (993/465); off only for a local test server.
-  tls            Boolean   @default(true)
-  isDefault      Boolean   @default(false)
+  tls            Boolean       @default(true)
+  isDefault      Boolean       @default(false)
   ciphertext     Bytes
   iv             Bytes
   authTag        Bytes
   wrappedDek     Bytes
-  keyVersion     Int       @default(1)
+  keyVersion     Int           @default(1)
   lastUsedAt     DateTime?
-  dateCreated    DateTime  @default(now())
-  dateUpdated    DateTime  @updatedAt
+  dateCreated    DateTime      @default(now())
+  dateUpdated    DateTime      @updatedAt
   bindings       Binding[]
   topicSources   TopicSource[]
 
   @@unique([userId, address])
   @@map("EmailAccounts")
+}
+
+/// M72-T7e: a data action of the user's on a paused App (data deleted, items moved to another stage): what, when and how
+/// many, never a value. Kept while the App is.
+model AppDataAction {
+  appDataActionId String   @id @default(uuid()) @db.Uuid
+  appId           String   @db.Uuid
+  app             App      @relation(fields: [appId], references: [appId], onDelete: Cascade)
+  /// deleteField, deleteItems, deleteStages, moveStage
+  kind            String
+  /// What it was about: "Bill.period", "Bill", "Job: new → applied"
+  target          String
+  /// How many items, values and files it changed: { items, values, files }
+  counts          Json
+  dateCreated     DateTime @default(now())
+
+  @@index([appId, dateCreated])
+  @@map("AppDataActions")
+}
+
+/// M75-T4: every outside request a step made (an API, a database, a mail server, Google, Telegram), one row each, for
+/// Settings → Outside systems. Never a secret: an origin and a path without its query; what it was reached with by id.
+/// Kept 30 days (the worker's nightly maintenance). An App, pipeline or run deleted leaves its rows, unlinked.
+model OutsideRequest {
+  requestId   String    @id @default(uuid()) @db.Uuid
+  userId      String    @db.Uuid
+  user        User      @relation(fields: [userId], references: [userId], onDelete: Cascade)
+  at          DateTime  @default(now())
+  appId       String?   @db.Uuid
+  app         App?      @relation(fields: [appId], references: [appId], onDelete: SetNull)
+  pipelineId  String?   @db.Uuid
+  pipeline    Pipeline? @relation(fields: [pipelineId], references: [pipelineId], onDelete: SetNull)
+  runId       String?   @db.Uuid
+  run         Run?      @relation(fields: [runId], references: [runId], onDelete: SetNull)
+  stepKey     String?
+  stepType    String
+  dryRun      Boolean   @default(false)
+  /// What it reached: https://api.example.com, postgres://db.example.com:5432/app, imap://mail.example.com:993.
+  connection  String
+  /// GET, POST, …; QUERY for a database; FETCH and SEND for mail.
+  method      String
+  /// The path, never its query; a mailbox for IMAP; empty for a database.
+  path        String
+  /// The HTTP status, when there was one.
+  status      Int?
+  /// A failed request's kind (READ_FAILURE_KINDS); null: it worked.
+  failureKind String?
+  durationMs  Int
+  /// What it was reached with, by id: credential:<id>, email:<id>, google:<id>.
+  using       String[]
+
+  @@index([userId, connection, at])
+  @@index([at])
+  @@map("OutsideRequests")
+}
+
+/// M59-T5: a target from an App's data (a Candidate's email, a Tender's url) approved at a gate in Storm and sent to:
+/// known to the App's later gates. Forgotten on the App's page; gone with the App.
+model ApprovedTarget {
+  approvedTargetId String    @id @default(uuid()) @db.Uuid
+  userId           String    @db.Uuid
+  user             User      @relation(fields: [userId], references: [userId], onDelete: Cascade)
+  appId            String    @db.Uuid
+  app              App       @relation(fields: [appId], references: [appId], onDelete: Cascade)
+  /// recipient or domain (TargetKind).
+  kind             String
+  /// The address, in lowercase, or the host.
+  value            String
+  firstApprovedAt  DateTime  @default(now())
+  lastApprovedAt   DateTime  @default(now())
+  /// The proposal that first approved it; null once its run is deleted.
+  proposalId       String?   @db.Uuid
+  proposal         Proposal? @relation(fields: [proposalId], references: [proposalId], onDelete: SetNull)
+
+  @@unique([appId, kind, value])
+  @@map("ApprovedTargets")
 }

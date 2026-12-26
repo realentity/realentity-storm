@@ -18,6 +18,8 @@ export function FactsCard() {
   const action = useAction();
   const [editing, setEditing] = useState<FactView | "new" | null>(null);
   const remove = async (fact: FactView) => {
+    // M73-T5: a removal asks first.
+    if (!window.confirm(`Delete the fact "${fact.question}: ${fact.answer}"?`)) return;
     const done = await action.run(async () => {
       await api.facts.remove(fact.factId);
       return true;

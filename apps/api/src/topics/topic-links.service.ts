@@ -1,4 +1,4 @@
-import { type Topic, type TopicLink } from "@realentity/storm-db";
+import { topics as topicResources, type Topic, type TopicLink } from "@realentity/storm-db";
 import { type TopicLinkView } from "@realentity/storm-shared";
 import { BadRequestException, Injectable, NotFoundException } from "@nestjs/common";
 import { PrismaService } from "../database/prisma.service";
@@ -54,7 +54,7 @@ export class TopicLinksService {
   async move(userId: string, topicLinkId: string, topicId: string): Promise<TopicLinkView> {
     const link = await this.own(userId, topicLinkId);
     if (link.topicId === topicId) throw new BadRequestException("It is in this topic already");
-    const target = await this.prisma.client.topic.findFirst({ where: { topicId, userId } });
+    const target = await topicResources.tryGet(this.prisma.client, { userId }, topicId);
     if (!target) throw new NotFoundException();
     const email = { userId, messageId: link.messageId, threadId: link.threadId, from: link.from, subject: link.subject, date: link.date };
     const [, moved] = await this.prisma.client.$transaction([

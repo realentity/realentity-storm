@@ -17,7 +17,8 @@ holds, and says when a topic's facts no longer all fit in a draft. A topic's nam
 directions, facts, sources and emails on tabs.
 
 1. **Make a topic and say which email belongs to it.** Give it a name and a line about what it is ("Orion: the
-   customer portal rebuild for Client Ltd"). Then add **directions**:
+   customer portal rebuild for Client Ltd"). Its **acronym** (`orion`), what a pipeline names it by, is made from the
+   name unless you choose one, and never changes. Then add **directions**:
 
    | Direction      | Matches                                                                       | Checked by     |
    | -------------- | ----------------------------------------------------------------------------- | -------------- |
@@ -28,8 +29,8 @@ directions, facts, sources and emails on tabs.
 
    An email can belong to no topic, to one, or to several. Without a direction, no email is linked.
 
-2. **Keep topics up to date.** On the card of that name, press **Set up**. That installs _Topic upkeep_, an ordinary
-   pipeline of yours, switched off. Try it with a dry run, which saves nothing, then switch it on. Every 15 minutes it
+2. **Keep topics up to date.** On the card of that name, press **Set up**. That installs _Topic upkeep_ in the Topics App
+   (Storm's own; the pipeline is yours to change), switched off. Try it with a dry run, which saves nothing, then switch it on. Every 15 minutes it
    does three things. It sorts your new and sent email into your topics, setting newsletters and notifications aside.
    It reads what changed in your topics' documents. And it proposes what they state that is worth remembering. It
    sends nothing.
@@ -39,8 +40,9 @@ directions, facts, sources and emails on tabs.
 
 4. **Answer your topics' email.** On the card of that name, press **Set up**. That installs _Topic replies_, switched
    off like upkeep. Every 15 minutes it drafts a reply to each new email of a topic that expects one, using what the
-   topic knows. Each draft waits in the Inbox for you to edit and **Act**. If you also use _Recruiter and client
-   replies_, it leaves your topics' email to Topic replies, so no email gets two drafts.
+   topic knows. Each draft waits in the Inbox for you to edit and **Act**. A reply pipeline of your own that drafts
+   only for the email no topic took (`{{topics.unlinked}}`) leaves your topics' email to Topic replies, so no email gets
+   two drafts.
 
 Later, when a topic knows more than a draft has room for: **Tidy up topics' facts.** On the card of that name, press
 **Set up**. That installs _Topic tidy-up_, switched off. Once a week it reads the topics whose facts don't all fit, and
@@ -49,7 +51,7 @@ passed, a status a later fact overtook), each with why. You pick at its gate wha
 a retired fact stays in the history, and what you leave out isn't proposed again. Topics whose facts all fit aren't
 read.
 
-Your existing drafting pipelines use topics too. `email.draftReply` and `email.draftFollowUp` take `topic: auto` by
+Your existing drafting pipelines use topics too. `email.draftReply`, for replies and follow-ups, takes `topic: auto` by
 default, so any email already linked to a topic gets the topic's knowledge.
 
 ## Which email belongs to a topic
@@ -111,14 +113,14 @@ A topic can point to where its documents live. Storm links them and never keeps 
   own, which that organization may have to approve. A topic can have several sources, each with its own token.
 - **A Google Drive folder.** Add it under **Sources → Google Drive folder** by its link (open the folder in Drive and
   copy the address). Storm reads it with its subfolders: Google Docs (as Markdown, so their headings split the
-  passages), Slides, PDFs and text files; **Files** narrows it (`Specs/**`, `**/*.pdf`). It is read through one of your
+  passages), Slides, PDFs, Word documents (.docx) and text files; **Files** narrows it (`Specs/**`, `**/*.pdf`). It is read through one of your
   Google accounts (the one chosen in the folder's form, else the default), which must allow Drive (read-only):
   Settings → Google shows whether it does, and [google-setup.md](google-setup.md)
   says how. Every upkeep run asks Drive what changed in your Drive since the last one, which is one call when nothing
   did, and reads only the files that changed under the folder. A file deleted, binned or moved out of the folder loses
   its passages; a renamed or moved one keeps its place by its id. A folder moved into the source's folder is read at
   the next **Rebuild**. A draft cites a Drive file by its path and folder, such as `Specs/API, in the Drive folder Orion`.
-- **Email attachments.** PDFs and text files attached to a topic's email are added by themselves.
+- **Email attachments.** PDFs, Word documents and text files attached to a topic's email are added by themselves.
 
 Documents are split into passages at their headings and kept in an index, so a draft can quote the passage closest to
 the email it answers. The draft cites the passage's file and commit, such as `docs/adr/0012-database.md @ a1b2c3d`. A
@@ -137,8 +139,8 @@ and the topic's documents for facts:
 ## How a draft uses a topic
 
 - **Which topics:** with `topic: auto`, the email's linked or confirmed topics; for your own email, as in a follow-up,
-  its thread's. A suggestion still waiting for you doesn't count. `topic: none` uses no topic, and `topic: Orion` uses
-  that one whatever the email.
+  its thread's. A suggestion still waiting for you doesn't count. `topic: none` uses no topic, and `topic: orion` (a topic's
+  acronym) uses that one whatever the email.
 - **What it gets:** the topic's line about what it is, its current facts, and up to four passages of its documents,
   the closest to the email. It must never contradict a fact, and what none of them says stays a placeholder.
 - **When there are too many facts:** a draft has room for about 6,000 characters of them. While they fit, all go in.

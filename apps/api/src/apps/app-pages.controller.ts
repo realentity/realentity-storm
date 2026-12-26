@@ -8,6 +8,7 @@ import {
   PinAppRequestSchema,
   type AppEntityView,
   type AppListQueryParsed,
+  type AppUseChoiceView,
   type AppListView,
   type AppMenuItem,
   type AppPreviewRequest,
@@ -20,10 +21,11 @@ import {
   type PinAppRequest,
   type RunDetailView,
 } from "@realentity/storm-shared";
-import { Body, Controller, Delete, Get, HttpCode, Param, ParseIntPipe, ParseUUIDPipe, Post, Put, Query } from "@nestjs/common";
+import { Body, Controller, Delete, Get, HttpCode, Param, ParseIntPipe, ParseUUIDPipe, Post, Put, Query, StreamableFile } from "@nestjs/common";
 import { CurrentUser, type AuthenticatedUser } from "../auth/public.decorator";
 import { ZodBodyPipe } from "../common/zod-body.pipe";
 import { AppPagesService } from "./app-pages.service";
+import { TypeItemsService } from "./type-items.service";
 import { EntityActionsService } from "./entity-actions.service";
 
 /** An App's pages (M31): the menu, a type's list, an entity's page. Registered before AppsController: /apps/menu. */
@@ -31,6 +33,7 @@ import { EntityActionsService } from "./entity-actions.service";
 export class AppPagesController {
   constructor(
     private readonly pages: AppPagesService,
+    private readonly items: TypeItemsService,
     private readonly actions: EntityActionsService,
   ) {}
 
@@ -72,13 +75,28 @@ export class AppPagesController {
   }
 
   @Get(":appId/pages/:type")
-  list(
+  async list(
     @CurrentUser() user: AuthenticatedUser,
     @Param("appId", ParseUUIDPipe) appId: string,
     @Param("type") type: string,
     @Query(new ZodBodyPipe(AppListQuerySchema)) query: AppListQueryParsed,
-  ): Promise<AppListView> {
-    return this.pages.list(user.userId, appId, type, query);
+  ): Promise<AppListView | StreamableFile> {
+    if (query.format !== "csv") return this.items.list(user.userId, appId, type, query);
+    // M68-T4: the same list as CSV, a download.
+    const { name, text } = await this.items.csv(user.userId, appId, type, query);
+    return new StreamableFile(Buffer.from(text, "utf8"), { type: "text/csv; charset=utf-8", disposition: `attachment; filename="${name}"` });
+  }
+
+  /** M76-T3: a select's choices on a form (`match`: the form's value of the field it matches). */
+  @Get(":appId/choices/:type/:field")
+  choices(
+    @CurrentUser() user: AuthenticatedUser,
+    @Param("appId", ParseUUIDPipe) appId: string,
+    @Param("type") type: string,
+    @Param("field") field: string,
+    @Query("match") match?: string,
+  ): Promise<AppUseChoiceView[]> {
+    return this.pages.fieldChoices(user.userId, appId, type, field, match);
   }
 
   @Get(":appId/pages/:type/:key")

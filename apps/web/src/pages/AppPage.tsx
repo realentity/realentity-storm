@@ -1,11 +1,15 @@
-import { entityValueAt, type AppPipelineView, type DataType, type EntityView } from "@realentity/storm-shared";
+import { entityValueAt, titleFromAcronym, typeTitle, type AppPipelineView, type DataType, type EntityView } from "@realentity/storm-shared";
 import { NeedsCard } from "../components/NeedsCard";
-import { IconAlertTriangle, IconMessage, IconPencil } from "@tabler/icons-react";
+import { UsesCard } from "../components/UsesCard";
+import { ApprovedTargetsCard } from "../components/ApprovedTargetsCard";
+import { IconAlertTriangle, IconHistory, IconMessage, IconPencil } from "@tabler/icons-react";
 import { useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { AppMap } from "../components/AppMap";
+import { AppDataActions } from "../components/AppDataActions";
+import { PausedNotice, PauseButton } from "../components/AppPause";
 import { DeleteButton } from "../components/DeleteButton";
-import { ExampleChecklist } from "../components/ExampleChecklist";
+import { AppChecklist } from "../components/AppChecklist";
 import { ExportYaml } from "../components/ImportYaml";
 import { toast } from "react-toastify";
 import { Empty, ErrorAlert, Loading, PageHeader } from "../components/ui";
@@ -28,12 +32,13 @@ export function AppPage() {
   const navigate = useNavigate();
   const drift = useLoad(() => api.apps.drift(appId), [appId]);
   const map = useLoad(() => api.apps.map(appId), [appId]);
-  const [into, setInto] = useState<Record<string, string>>({});
   if (!app.data) return app.error ? <ErrorAlert error={app.error} /> : <Loading />;
   const { data } = app;
   const Icon = VIEW_ICON[data.icon] ?? VIEW_ICON.list;
-  const shown = type && type in data.definition.types ? type : Object.keys(data.definition.types)[0];
+  const shown: string | undefined = type && type in data.definition.types ? type : Object.keys(data.definition.types)[0];
   const entities = data.types.reduce((n, t) => n + t.entities, 0);
+  // M74-T4b2: a type as people read it.
+  const titleOf = (name: string) => (data.definition.types[name] ? typeTitle(data.definition.types[name], name) : titleFromAcronym(name));
   const pipelines = data.pipelines.length === 1 ? "pipeline" : `${data.pipelines.length} pipelines`;
 
   return (
@@ -65,6 +70,7 @@ export function AppPage() {
               <IconMessage size={18} className="me-1" />
               Describe a change
             </button>
+            <PauseButton app={data} onChange={app.reload} />
             <ExportYaml what="app" id={appId} />
             <Link to={`/apps/${appId}/edit`} className="btn" data-testid="edit-app">
               <IconPencil size={18} className="me-1" />
@@ -74,11 +80,25 @@ export function AppPage() {
               what="App"
               name={data.name}
               consequences={
-                data.pipelines.length > 0
-                  ? `Its pipelines (${data.pipelines.map((p) => p.name).join(", ")}) go with it, with every run of them, and its versions and the ${entities} entities it keeps. To keep a pipeline, move it to another App first.`
-                  : `Its versions and the ${entities} entities it keeps go with it.`
+                <>
+                  {data.pipelines.length > 0
+                    ? `Its pipelines (${data.pipelines.map((p) => p.name).join(", ")}) go with it, with every run of them, and its versions and the ${entities} entities it keeps. To keep a pipeline, move it to another App first.`
+                    : `Its versions and the ${entities} entities it keeps go with it.`}
+                  {data.usedBy.length > 0 && (
+                    <div className="mt-2" data-testid="delete-used-by">
+                      Other Apps read its data; each will have to choose where it comes from again:
+                      <ul className="mb-0 mt-1">
+                        {data.usedBy.map((u) => (
+                          <li key={`${u.appId}:${u.use}`}>
+                            <Link to={`/apps/${u.appId}`}>{u.app}</Link> reads its {u.typeTitle} ({u.fields.join(", ")})
+                          </li>
+                        ))}
+                      </ul>
+                    </div>
+                  )}
+                </>
               }
-              confirm={data.pipelines.length > 0 ? `Delete the App and its ${pipelines}` : undefined}
+              confirm={data.pipelines.length > 0 ? `Delete the App and its ${pipelines}` : data.usedBy.length > 0 ? "Delete it anyway" : undefined}
               onDelete={() => api.apps.uninstall(appId)}
               then="/apps"
             />
@@ -86,8 +106,10 @@ export function AppPage() {
         }
       />
       {data.definition.description && <p className="text-secondary">{data.definition.description}</p>}
+      {data.paused && <PausedNotice paused={data.paused} />}
+      <AppDataActions app={data} onDone={app.reload} />
       <PipelinesOff pipelines={data.pipelines} />
-      <ExampleChecklist appId={appId} />
+      <AppChecklist appId={appId} />
       <div className="mb-3">
         <NeedsCard
           title="What it needs (shared by its pipelines)"
@@ -95,48 +117,12 @@ export function AppPage() {
           save={(body) => api.apps.setBindings(appId, body)}
         />
       </div>
-      {data.imports.map((i) => (
-        <div key={i.collection ?? i.from} className="alert alert-info d-flex align-items-center gap-3" data-testid="app-import">
-          <div>
-            {i.count} kept by {i.label} can move here, once: the old page stays until it goes.
-          </div>
-          {i.from === "collection" && (
-            <select
-              className="form-select w-auto ms-auto"
-              aria-label={`Type for ${i.collection}`}
-              value={into[i.collection!] ?? ""}
-              onChange={(e) => setInto({ ...into, [i.collection!]: e.target.value })}
-            >
-              <option value="">into…</option>
-              {Object.entries(data.definition.types)
-                .filter(([, t]) => !t.mine)
-                .map(([name]) => (
-                  <option key={name} value={name}>
-                    {name}
-                  </option>
-                ))}
-            </select>
-          )}
-          <button
-            type="button"
-            className={`btn btn-primary ${i.from === "collection" ? "" : "ms-auto"}`}
-            disabled={mover.busy || (i.from === "collection" && !into[i.collection!])}
-            onClick={() =>
-              void mover
-                .run(() =>
-                  api.apps.importFrom(appId, i.from, i.collection ? { collection: i.collection, type: into[i.collection] } : undefined),
-                )
-                .then((result) => {
-                  if (!result) return;
-                  toast.success(`Moved ${result.moved}${result.skipped ? `, ${result.skipped} already here` : ""}`);
-                  app.reload();
-                })
-            }
-          >
-            Move them here
-          </button>
-        </div>
-      ))}
+      <div className="mb-3">
+        <UsesCard load={() => api.apps.uses(appId)} save={(body) => api.apps.setUses(appId, body)} />
+      </div>
+      <div className="mb-3">
+        <ApprovedTargetsCard appId={appId} />
+      </div>
       <ErrorAlert error={mover.error} />
       {map.data && (
         <div className="card mb-3">
@@ -162,7 +148,7 @@ export function AppPage() {
               <div key={`${d.type}.${d.field}`} className="list-group-item d-flex align-items-center gap-3">
                 <div>
                   <strong>
-                    {d.type}.{d.field}
+                    {titleOf(d.type)} · {d.field}
                   </strong>{" "}
                   <span className="badge bg-secondary-lt">{d.suggested.type}</span>
                   <div className="small text-secondary">
@@ -178,7 +164,7 @@ export function AppPage() {
                       .run(() => api.apps.addField(appId, d.type, d.field))
                       .then((saved) => {
                         if (!saved) return;
-                        toast.success(`${d.type}.${d.field} added (v${saved.version})`);
+                        toast.success(`${d.field} added to ${titleOf(d.type)} (v${saved.version})`);
                         app.reload();
                         drift.reload();
                       })
@@ -194,32 +180,41 @@ export function AppPage() {
       )}
       <div className="row g-3">
         <div className="col-xl-9">
-          <div className="card">
-            <div className="card-header">
-              <ul className="nav nav-tabs card-header-tabs" role="tablist">
-                {data.types.map((t) => (
-                  <li key={t.name} className="nav-item">
-                    <button
-                      type="button"
-                      role="tab"
-                      aria-selected={t.name === shown}
-                      className={`nav-link ${t.name === shown ? "active" : ""}`}
-                      onClick={() => setType(t.name)}
-                    >
-                      {t.name}
-                      <span className="badge bg-secondary-lt ms-2">{t.entities}</span>
-                    </button>
-                  </li>
-                ))}
-              </ul>
+          {/* M77-T3a: a small App keeps no data: its pipelines are all there is. */}
+          {shown === undefined ? (
+            <div className="card">
+              <div className="card-body text-secondary" data-testid="app-no-types">
+                It keeps no data: it is its pipelines. Edit it to give it a type.
+              </div>
             </div>
-            <div className="card-body border-bottom py-2">
-              <Link to={`/a/${appId}/${encodeURIComponent(shown)}`} data-testid="open-list">
-                Open the {shown} list
-              </Link>
+          ) : (
+            <div className="card">
+              <div className="card-header">
+                <ul className="nav nav-tabs card-header-tabs" role="tablist">
+                  {data.types.map((t) => (
+                    <li key={t.name} className="nav-item">
+                      <button
+                        type="button"
+                        role="tab"
+                        aria-selected={t.name === shown}
+                        className={`nav-link ${t.name === shown ? "active" : ""}`}
+                        onClick={() => setType(t.name)}
+                      >
+                        {titleOf(t.name)}
+                        <span className="badge bg-secondary-lt ms-2">{t.entities}</span>
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+              <div className="card-body border-bottom py-2">
+                <Link to={`/a/${appId}/${encodeURIComponent(shown)}`} data-testid="open-list">
+                  Open the {titleOf(shown)} list
+                </Link>
+              </div>
+              <Entities key={shown} appId={appId} type={shown} dataType={data.definition.types[shown]} />
             </div>
-            <Entities key={shown} appId={appId} type={shown} dataType={data.definition.types[shown]} />
-          </div>
+          )}
         </div>
         <div className="col-xl-3 d-flex flex-column gap-3">
           <div className="card">
@@ -229,7 +224,7 @@ export function AppPage() {
             <div className="list-group list-group-flush">
               {data.pipelines.length === 0 && (
                 <div className="list-group-item text-secondary">
-                  None yet: a pipeline joins with <code>app: {data.name}</code>
+                  None yet: a pipeline joins with <code>app: {data.acronym}</code>
                 </div>
               )}
               {data.pipelines.map((p) => (
@@ -250,6 +245,12 @@ export function AppPage() {
           <div className="card">
             <div className="card-header">
               <h3 className="card-title">Versions</h3>
+              <div className="card-actions">
+                <Link to={`/apps/${appId}/restore`} className="btn btn-sm" data-testid="restore-app">
+                  <IconHistory size={16} className="me-1" />
+                  Restore
+                </Link>
+              </div>
             </div>
             <div className="list-group list-group-flush">
               {data.versions.map((v) => (
@@ -277,7 +278,7 @@ function Entities({ appId, type, dataType }: { appId: string; type: string; data
   const [removed, setRemoved] = useState(false);
   const [offset, setOffset] = useState(0);
   const list = useLoad(() => api.apps.entities(appId, type, { removed, offset, limit: PAGE }), [appId, type, removed, offset]);
-  const fields = [...new Set([dataType.key, ...(dataType.title ? [dataType.title] : []), ...Object.keys(dataType.fields)])].slice(
+  const fields = [...new Set([dataType.key, ...(dataType.titleField ? [dataType.titleField] : []), ...Object.keys(dataType.fields)])].slice(
     0,
     COLUMNS,
   );
@@ -305,7 +306,7 @@ function Entities({ appId, type, dataType }: { appId: string; type: string; data
       {!list.data && !list.error && <Loading />}
       {list.data?.entities.length === 0 && (
         <Empty>
-          No {type} yet: a pipeline of this App saves them with data.save {`{ type: ${type} }`}.
+          No {typeTitle(dataType, type)} yet: a pipeline of this App saves them with data.save {`{ type: ${type} }`}.
         </Empty>
       )}
       {list.data && list.data.entities.length > 0 && (

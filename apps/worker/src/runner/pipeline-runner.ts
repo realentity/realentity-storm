@@ -1,8 +1,21 @@
 import { payloadHash } from "@realentity/storm-crypto";
 import { addUsage, type LlmUsage } from "@realentity/storm-llm";
-import { type Prisma, type PrismaClient, type Proposal, type RunStatus, type Step } from "@realentity/storm-db";
+import {
+  ANY_OWNER,
+  assertRuns,
+  outsideRequests,
+  approvedTargets,
+  pipelines,
+  type Prisma,
+  type PrismaClient,
+  type Proposal,
+  type RunStatus,
+  type Step,
+} from "@realentity/storm-db";
 import {
   AUTO_APPROVED,
+  blankSecrets,
+  failureKindOf,
   canonicalJson,
   isSealed,
   maskSealed,
@@ -12,17 +25,18 @@ import {
   type CompiledPolicy,
   type CompiledStep,
   type ProposalStatusName,
+  type ReadFailureCause,
 } from "@realentity/storm-shared";
 import { type EventJob } from "@realentity/storm-queue";
 import { referencesIn, type StepCatalog, type StepDefinition } from "@realentity/storm-steps";
 import { Logger } from "@nestjs/common";
 import { inputError } from "./input-errors";
-import { PolicyGuard, PolicyViolation, type TargetCheck } from "./policy-guard";
+import { PolicyGuard, PolicyViolation, type KnownTargets, type TargetCheck } from "./policy-guard";
 import { RunControls, type ControlledRun } from "./run-controls";
 import { loadBindings, type RunBindings } from "./bindings";
 import { transformsReady } from "../secrets/transforms";
 import { RunValues, sourceOf, type ItemScope } from "./run-values";
-import { NO_ATTENTION, RunStopped, type ExecutorRegistry, type StepContext } from "./step-executor";
+import { NO_ATTENTION, RunStopped, type ExecutorRegistry, type OutsideRequestReport, type StepContext } from "./step-executor";
 import { type TakeoverDesk } from "./takeovers";
 
 /** Where the runner reports progress (the web app's live updates). Must not throw; a lost event only delays a refresh. */
@@ -71,7 +85,10 @@ interface RunState {
   chainDepth: number;
   controlled: ControlledRun;
   definition: CompiledDefinition;
+  /** Its version's, its lists narrowed to the pipeline's current version's (M73-T4). */
   policy: CompiledPolicy;
+  /** What the current version took off its version's lists: a send to one is refused, saying so. */
+  takenOff: string[];
   /** M50: its slots' credentials (by id) and settings, the pipeline's over its App's. */
   bindings: RunBindings;
   rows: Map<string, Step>;
@@ -103,6 +120,11 @@ const ITEM_FAILED = "Its item failed at an earlier step";
 
 /** M54: the runs the user starts themselves; a schedule, an event, a webhook or an email never auto-approves. */
 const STARTED_BY_THE_USER = ["manual", "view", "telegram"];
+
+/** A run held back by another of its pipeline at work tries again after this, and up to as long again (M73-T4). */
+const HELD_BACK_MS = 5_000;
+/** M73-T5: how soon the oldest of the runs that met tries again. */
+const OLDEST_HELD_BACK_MS = 1_000;
 
 const key = (stepKey: string, itemIndex: number | null): string => `${stepKey}#${itemIndex ?? ""}`;
 
@@ -154,8 +176,11 @@ export class PipelineRunner {
   ) {}
 
   async start(pipelineVersionId: string, options: StartOptions): Promise<string> {
-    const version = await this.prisma.pipelineVersion.findUniqueOrThrow({ where: { pipelineVersionId }, include: { pipeline: true } });
+    // Storm starts it by the version's id (a trigger, a schedule, the api's request): whoever's pipeline it is.
+    const version = await pipelines.versions.get(this.prisma, ANY_OWNER, pipelineVersionId, { include: { pipeline: true } });
     const definition = version.definition as unknown as CompiledDefinition;
+    // M72-T7e: however it would start; a dry run does (it changes no data).
+    if (!options.dryRun) await assertRuns(this.prisma, version.pipeline.userId, definition);
     const run = await this.prisma.run.create({
       data: {
         userId: version.pipeline.userId,
@@ -175,8 +200,8 @@ export class PipelineRunner {
   }
 
   /**
-   * Runs as far as possible: until done, failed, stopped, held back by a rate limit (QUEUED, with `resumeAt`), or
-   * waiting for the user. Returns the run's status afterwards.
+   * Runs as far as possible: until done, failed, stopped, held back by a rate limit or by another run of its pipeline
+   * at work (QUEUED, with `resumeAt`), or waiting for the user. Returns the run's status afterwards.
    */
   async advance(runId: string): Promise<RunStatus> {
     // M52-T9: sealedBox's libsodium, loaded once, before a reference is resolved.
@@ -191,8 +216,18 @@ export class PipelineRunner {
       if (claimed.count === 0) return (await this.prisma.run.findUniqueOrThrow({ where: { runId } })).status;
       const owner = await this.prisma.run.findUniqueOrThrow({
         where: { runId },
-        select: { userId: true, pipelineVersion: { select: { pipelineId: true } } },
+        select: { userId: true, dryRun: true, startedAt: true, pipelineVersion: { select: { pipelineId: true } } },
       });
+      const working = owner.dryRun ? "none" : await this.anotherWorking(runId, owner.startedAt, owner.pipelineVersion.pipelineId);
+      if (working !== "none") {
+        // M73-T4: one working run per pipeline: two at once would both take the same new items before either saved them
+        // (a schedule firing while the last run works, Run pressed meanwhile). It goes on a little later. M73-T5: two
+        // claimed at the same moment each see the other at work: the older tries again in a second, the younger after
+        // 5 to 10 s at random, so the older goes on first and they don't keep meeting.
+        const resumeAt = new Date(Date.now() + (working === "younger" ? OLDEST_HELD_BACK_MS : HELD_BACK_MS + Math.random() * HELD_BACK_MS));
+        await this.prisma.run.update({ where: { runId }, data: { status: "QUEUED", resumeAt } });
+        return "QUEUED";
+      }
       const runEvent = (status: RunStatus) =>
         this.emit(owner.userId, { type: "run", runId, pipelineId: owner.pipelineVersion.pipelineId, status });
       await runEvent("RUNNING");
@@ -208,7 +243,7 @@ export class PipelineRunner {
           ...(outcome.summary ? { summary: outcome.summary } : {}),
         },
       });
-      if (outcome.status === "ABORTED") await this.expireOpenProposals(runId);
+      if (outcome.status === "ABORTED" || (outcome.status === "FAILED" && !(await this.canGoOn(runId)))) await this.expireOpenProposals(runId);
       await runEvent(outcome.status);
       if (outcome.status === "DONE" || outcome.status === "FAILED") await this.finished(runId, outcome.status);
       // A decision made during this advance isn't in its state, and the job sent for it found the run claimed.
@@ -249,7 +284,8 @@ export class PipelineRunner {
           ? { status: "FAILED", finishedAt: new Date(), summary: "Interrupted during a side-effect step" }
           : { status: "QUEUED" },
       });
-      if (!failed) resumable.push(run.runId);
+      if (failed) await this.expireOpenProposals(run.runId);
+      else resumable.push(run.runId);
     }
     return resumable;
   }
@@ -291,7 +327,28 @@ export class PipelineRunner {
     return decided > 0;
   }
 
-  /** A stopped run's proposals can no longer be acted on. */
+  /** Another run of the pipeline at work (a dry run, which saves and sends nothing, doesn't count). */
+  /** Another real run of the pipeline at work: none, only younger ones, or an older one (started first, or by id). */
+  private async anotherWorking(runId: string, startedAt: Date, pipelineId: string): Promise<"none" | "younger" | "older"> {
+    const others = await this.prisma.run.findMany({
+      where: { runId: { not: runId }, status: "RUNNING", dryRun: false, pipelineVersion: { pipelineId } },
+      select: { runId: true, startedAt: true },
+    });
+    if (others.length === 0) return "none";
+    const older = others.some((o) => o.startedAt < startedAt || (o.startedAt.getTime() === startedAt.getTime() && o.runId < runId));
+    return older ? "older" : "younger";
+  }
+
+  /** Whether a failed run can be retried: not when a side effect failed, which may have gone out. */
+  private async canGoOn(runId: string): Promise<boolean> {
+    const steps = await this.prisma.step.findMany({ where: { runId, status: { in: ["FAILED", "RUNNING"] } }, select: { status: true, type: true } });
+    return !this.catalog.unsureSideEffect(steps);
+  }
+
+  /**
+   * A stopped run's proposals can no longer be acted on, nor those of a run that failed with no way to go on (M73-T4:
+   * an item's send failed, the others' would wait in the inbox for nothing). A run that can be retried keeps them.
+   */
   private async expireOpenProposals(runId: string): Promise<void> {
     await this.prisma.proposal.updateMany({
       where: { runId, status: { in: ["PENDING_REVIEW", "APPROVED"] } },
@@ -306,6 +363,13 @@ export class PipelineRunner {
     });
     const definition = run.pipelineVersion.definition as unknown as CompiledDefinition;
     const bindings = await loadBindings(this.prisma, run.userId, run.pipelineVersion.pipelineId, definition);
+    const own = run.pipelineVersion.policy as unknown as CompiledPolicy;
+    const { currentVersionId } = run.pipelineVersion.pipeline;
+    const current =
+      currentVersionId && currentVersionId !== run.pipelineVersionId
+        ? await pipelines.versions.tryGet(this.prisma, { userId: run.userId }, currentVersionId, { select: { policy: true } })
+        : null;
+    const policy = narrowedBy(own, current?.policy as unknown as CompiledPolicy | undefined);
     return {
       runId,
       bindings,
@@ -320,7 +384,8 @@ export class PipelineRunner {
         limits: definition.limits,
       },
       definition,
-      policy: run.pipelineVersion.policy as unknown as CompiledPolicy,
+      policy,
+      takenOff: [...own.allowedDomains, ...own.allowedRecipients].filter((t) => !policy.allowedDomains.includes(t) && !policy.allowedRecipients.includes(t)),
       rows: new Map(run.steps.map((s) => [key(s.stepKey, s.itemIndex), s])),
       proposals: run.proposals,
       values: new RunValues(run.triggerData, bindings.settings),
@@ -430,9 +495,8 @@ export class PipelineRunner {
   }
 
   /**
-   * A run with steps skipped by `when` says why, and what it read (catalog `reports`): "Done, nothing to tell:
-   * cheaper.items was empty, so lines and tell were skipped." + "Jacket (M, Black): 343.16 EUR, in stock". "Nothing to
-   * tell" only when no message or side effect ran.
+   * A run with steps skipped by `when` says why: "Done, nothing to tell: cheaper.items was empty, so lines and tell
+   * were skipped." "Nothing to tell" only when no message or side effect ran.
    */
   private quietSummary(state: RunState): string {
     const list = (values: string[]) => (values.length > 1 ? `${values.slice(0, -1).join(", ")} and ${values.at(-1)!}` : values[0]);
@@ -441,16 +505,10 @@ export class PipelineRunner {
     const told = state.definition.steps.some(
       (step) => (step.type.startsWith("notify.") || this.catalog.get(step.type)?.sideEffect) && !state.skippedSteps.has(step.id),
     );
-    const reports = state.definition.steps.flatMap((step) => {
-      const field = this.catalog.get(step.type)?.reports;
-      const value = field && !step.forEach ? state.values.lookup(`${step.id}.${field}`) : undefined;
-      return typeof value === "string" && value.trim() ? [value.trim()] : [];
-    });
     return (
       `${told ? "Done." : "Done, nothing to tell:"} ${list(whens)} ${whens.length > 1 ? "were" : "was"} empty` +
       (skipped.length ? `, so ${list(skipped)} ${skipped.length > 1 ? "were" : "was"} skipped.` : ", so some items were skipped.") +
-      (state.dryRun ? " A dry run saves nothing, so each one starts from scratch." : "") +
-      (reports.length ? `\n${reports.join("\n")}` : "")
+      (state.dryRun ? " A dry run saves nothing, so each one starts from scratch." : "")
     );
   }
 
@@ -525,17 +583,20 @@ export class PipelineRunner {
         lastError = error;
       }
     }
-    await this.fail(state, step, running, scope, `${message(lastError)}${attempts > 1 ? ` (after ${attempts} attempts)` : ""}`, usage);
+    const failed = `${message(lastError)}${attempts > 1 ? ` (after ${attempts} attempts)` : ""}`;
+    await this.fail(state, step, running, scope, failed, usage, failureKindOf(lastError));
     return { kind: "failed" };
   }
 
   /** gate.act: shows the exact payload of its side-effect step as a proposal, and waits for the user's decision. */
-  private async gate(state: RunState, step: CompiledStep, row: Step | undefined, scope: ItemScope | undefined): Promise<StepResult> {
+  private async gate(state: RunState, step: CompiledStep, given: Step | undefined, scope: ItemScope | undefined): Promise<StepResult> {
     const targetId = step.with.for as string;
+    const row = await this.madeBefore(state, given);
     if (row?.status === "WAITING") {
       const proposal = state.proposals.find((p) => p.stepId === row.stepId);
       if (!proposal || proposal.status === "PENDING_REVIEW") return { kind: "waiting" };
-      const approved = proposal.status === "APPROVED";
+      // A dry run's preview goes on as approved, as when it was made.
+      const approved = proposal.status === "APPROVED" || proposal.status === "PREVIEW";
       await this.finish(state, row, { approved });
       if (!approved) this.reject(state, targetId, scope);
       return { kind: "done", output: { approved } };
@@ -554,14 +615,16 @@ export class PipelineRunner {
       payload = targetDefinition.input.parse(
         withoutHandles(targetDefinition, state.values.resolve(target.with, scope) as Record<string, unknown>),
       );
-      targets = PolicyGuard.enforce(state.policy, targetDefinition, target.id, payload, (path) => state.values.lookup(path, scope));
+      // M59-T5: a target from data the App has approved before is known; one it hasn't waits for the user, marked new.
+      const known = await this.knownTargets(state, targetDefinition, target.id, payload, scope);
+      targets = PolicyGuard.atGate(state.policy, targetDefinition, target.id, payload, (path) => state.values.lookup(path, scope), [], known);
     } catch (error) {
       await this.fail(
         state,
         step,
         row,
         scope,
-        error instanceof PolicyViolation ? error.message : `Invalid payload for ${target.id}: ${inputError(error, target.with)}`,
+        error instanceof PolicyViolation ? takenOffSaid(error.message, state.takenOff) : `Invalid payload for ${target.id}: ${inputError(error, target.with)}`,
       );
       return { kind: "failed" };
     }
@@ -612,9 +675,10 @@ export class PipelineRunner {
     state: RunState,
     step: CompiledStep,
     definition: StepDefinition,
-    row: Step | undefined,
+    given: Step | undefined,
     scope: ItemScope | undefined,
   ): Promise<StepResult> {
+    const row = await this.madeBefore(state, given);
     if (row?.status === "WAITING") {
       const proposal = state.proposals.find((p) => p.stepId === row.stepId);
       if (!proposal || proposal.status === "PENDING_REVIEW") return { kind: "waiting" };
@@ -697,15 +761,17 @@ export class PipelineRunner {
     }
 
     let input: Record<string, unknown>;
+    let targets: TargetCheck[];
     try {
       input = definition.input.parse(payload);
-      PolicyGuard.enforce(
+      targets = PolicyGuard.enforce(
         state.policy,
         definition,
         step.id,
         input,
         (path) => state.values.lookup(path, scope),
         proposal.approvedNewTargets,
+        await this.knownTargets(state, definition, step.id, input, scope),
       );
     } catch (error) {
       await this.fail(
@@ -713,7 +779,7 @@ export class PipelineRunner {
         step,
         row,
         scope,
-        error instanceof PolicyViolation ? error.message : `Invalid approved payload: ${inputError(error, payload)}`,
+        error instanceof PolicyViolation ? takenOffSaid(error.message, state.takenOff) : `Invalid approved payload: ${inputError(error, payload)}`,
       );
       await this.setProposalStatus(state, proposal.proposalId, "FAILED");
       return { kind: "failed" };
@@ -725,14 +791,17 @@ export class PipelineRunner {
     const running = await this.markRunning(state, step, row, scope, input);
     await this.setProposalStatus(state, proposal.proposalId, "EXECUTING");
     try {
-      const context = this.context(state, running, undefined, proposal.approvedNewTargets);
+      // A known host from data is reached as one ticked at this gate is (M59-T5).
+      const known = targets.filter((t) => t.basis === "known" && t.kind === "domain").map((t) => t.value);
+      const context = this.context(state, running, undefined, [...proposal.approvedNewTargets, ...known]);
       const output = definition.output.parse(await this.executor(step).execute(input, context));
       await this.finish(state, running, output);
       await this.setProposalStatus(state, proposal.proposalId, "DONE");
+      await this.keepApproved(state, proposal.proposalId, targets);
       return { kind: "done", output };
     } catch (error) {
       // Never retried automatically (docs/design.md §2.6).
-      await this.fail(state, step, running, scope, message(error));
+      await this.fail(state, step, running, scope, message(error), undefined, failureKindOf(error));
       await this.setProposalStatus(state, proposal.proposalId, "FAILED");
       return { kind: "failed" };
     }
@@ -765,14 +834,22 @@ export class PipelineRunner {
       dryRun: state.dryRun,
       ...(state.definition.app ? { app: state.definition.app } : {}),
       ...(state.definition.refs?.appId ? { appId: state.definition.refs.appId } : {}),
-      pipelineIds: state.definition.refs?.pipelines ?? {},
+      // M72-T10: undefined for a version from before M39, which held names.
+      ...(state.definition.refs ? { pipelineIds: state.definition.refs.pipelines } : {}),
+      ...(state.definition.refs?.types ? { typeIds: state.definition.refs.types } : {}),
+      ...(state.definition.refs?.topics ? { topicIds: state.definition.refs.topics } : {}),
+      ...(state.definition.refs?.documents ? { documentIds: state.definition.refs.documents } : {}),
+      ...(state.definition.refs?.recipes ? { recipeIds: state.definition.refs.recipes } : {}),
+      ...(state.definition.refs?.collections ? { collectionIds: state.definition.refs.collections } : {}),
       recordUsage,
+      requested: (report) => this.requested(state, row, report),
       budgetStops: () => this.controls.budgetStops(state.controlled),
       allowedDomains: [...state.policy.allowedDomains, ...approvedDomains],
       credentials: state.bindings.credentials,
       emailAccounts: state.bindings.emailAccounts,
       googleAccounts: state.bindings.googleAccounts,
       privateHosts: state.policy.privateHosts?.includes(row.stepKey) ?? false,
+      ownHost: state.policy.ownHosts?.includes(row.stepKey) ?? false,
       emit: (event, data) => this.emitEvent(state, event, data),
       attention: this.takeovers
         ? this.takeovers.for({
@@ -845,8 +922,10 @@ export class PipelineRunner {
     scope: ItemScope | undefined,
     error: string,
     llmUsage?: LlmUsage,
+    failureKind: ReadFailureCause | null = null,
   ): Promise<void> {
-    const data = { status: "FAILED" as const, error, finishedAt: new Date(), ...usageData(llmUsage) };
+    // M75-T3: what failed by kind, when a read did; never a secret in what is kept (an outside system's own words).
+    const data = { status: "FAILED" as const, error: blankSecrets(error), failureKind, finishedAt: new Date(), ...usageData(llmUsage) };
     const saved = row
       ? await this.prisma.step.update({ where: { stepId: row.stepId }, data })
       : await this.prisma.step.create({
@@ -856,10 +935,67 @@ export class PipelineRunner {
     await this.spent(state, llmUsage);
   }
 
+  /** M75-T4: an outside request a step made, in the log; a log that can't be written never fails the step. */
+  /** M59-T5: the App's approvals of the targets from data a payload has; none without any, or outside an App. */
+  private async knownTargets(
+    state: RunState,
+    definition: StepDefinition,
+    stepId: string,
+    payload: Record<string, unknown>,
+    scope: ItemScope | undefined,
+  ): Promise<KnownTargets> {
+    const appId = state.definition.refs?.appId;
+    const fromData = PolicyGuard.check(state.policy, definition, stepId, payload, (path) => state.values.lookup(path, scope)).filter((t) => t.from);
+    if (!appId || fromData.length === 0) return new Map();
+    return approvedTargets.known(this.prisma, { userId: state.userId }, appId, fromData.map(({ kind, value }) => ({ kind, value })));
+  }
+
+  /**
+   * M59-T5: a side effect done: the targets from data it was approved with become known to the App (a known one, again
+   * now). A failure to keep them is warned, never the step's: it was done.
+   */
+  private async keepApproved(state: RunState, proposalId: string, targets: readonly TargetCheck[]): Promise<void> {
+    const appId = state.definition.refs?.appId;
+    const kept = targets.filter((t) => t.from && (t.basis === "approved" || t.basis === "known"));
+    if (!appId || kept.length === 0) return;
+    try {
+      await approvedTargets.keep(this.prisma, { userId: state.userId }, appId, proposalId, kept.map(({ kind, value }) => ({ kind, value })));
+    } catch (error) {
+      this.logger.warn(`The approved targets of proposal ${proposalId} weren't kept: ${message(error)}`);
+    }
+  }
+
+  private async requested(state: RunState, row: Step, report: OutsideRequestReport): Promise<void> {
+    try {
+      await outsideRequests.add(this.prisma, { userId: state.userId }, {
+        ...report,
+        appId: state.definition.refs?.appId ?? null,
+        pipelineId: state.controlled.pipelineId,
+        runId: state.runId,
+        stepKey: row.stepKey,
+        stepType: row.type,
+        dryRun: state.dryRun,
+      });
+    } catch (error) {
+      this.logger.warn(`The outside request to ${report.connection} wasn't logged: ${message(error)}`);
+    }
+  }
+
   /** Keeps the run's state in step with a saved Step row, and reports it. */
   private async saved(state: RunState, row: Step): Promise<void> {
     state.rows.set(key(row.stepKey, row.itemIndex), row);
     await this.emit(state.userId, { type: "step", runId: state.runId, stepKey: row.stepKey, itemIndex: row.itemIndex, status: row.status });
+  }
+
+  /**
+   * M73-T4: a worker killed once a gate's proposal was made, before its step waited, leaves the step to run again after
+   * the restart: it waits on that proposal instead, and no second one is made or told.
+   */
+  private async madeBefore(state: RunState, row: Step | undefined): Promise<Step | undefined> {
+    if (!row || row.status === "WAITING" || !state.proposals.some((p) => p.stepId === row.stepId)) return row;
+    const waiting = await this.prisma.step.update({ where: { stepId: row.stepId }, data: { status: "WAITING" } });
+    await this.saved(state, waiting);
+    return waiting;
   }
 
   private async proposalCreated(state: RunState, proposal: Proposal): Promise<void> {
@@ -896,6 +1032,26 @@ function interruption(result: StepResult, step: CompiledStep, rows: Map<string, 
     };
   }
   return null;
+}
+
+/**
+ * M73-T4: a run's policy, its lists only what the pipeline's current version keeps of them: a recipient or a domain
+ * taken off since the run started is refused at its send, as one never on them is (unless ticked at the gate); one
+ * added since isn't the older run's. Nothing else of the version changes.
+ */
+function narrowedBy(policy: CompiledPolicy, current: CompiledPolicy | undefined): CompiledPolicy {
+  if (!current) return policy;
+  return {
+    ...policy,
+    allowedDomains: policy.allowedDomains.filter((d) => current.allowedDomains.includes(d)),
+    allowedRecipients: policy.allowedRecipients.filter((r) => current.allowedRecipients.includes(r)),
+  };
+}
+
+/** A refusal naming a target the pipeline took off its lists since the run started says so. */
+function takenOffSaid(refusal: string, takenOff: readonly string[]): string {
+  const named = takenOff.filter((t) => refusal.includes(`"${t}"`));
+  return named.length > 0 ? `${refusal}: taken off the pipeline's policy since this run started` : refusal;
 }
 
 function setOf(map: Map<string, Set<number>>, source: string): Set<number> {

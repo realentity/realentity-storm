@@ -67,10 +67,13 @@ export function toolResult(toolUseId: string, content: string, isError = false):
   return { type: "tool_result", tool_use_id: toolUseId, content, ...(isError ? { is_error: true } : {}) };
 }
 
+/** An answer's output limit: room for a whole App with its pipelines, thought through first (M67-T8). */
+export const CHAT_MAX_TOKENS = 64_000;
+
 /**
  * The Messages API with tools. The system prompt and tools are cached, and so is the conversation so far (automatic
  * caching moves the breakpoint forward each call). No server-side fallback: another model's thinking blocks couldn't
- * be sent back to this one.
+ * be sent back to this one. Streamed, so a long answer doesn't time the request out; only the final message is used.
  */
 export class ClaudeChat implements LlmChat {
   constructor(private readonly client: Pick<Anthropic, "beta">) {}
@@ -81,15 +84,17 @@ export class ClaudeChat implements LlmChat {
 
   async send(request: ChatRequest): Promise<ChatResponse> {
     const { model, effort } = request.choice;
-    const response = await this.client.beta.messages.create({
-      model,
-      max_tokens: request.maxTokens ?? 16_000,
-      system: [{ type: "text", text: request.system }],
-      tools: request.tools.map((tool) => ({ name: tool.name, description: tool.description, input_schema: inputSchema(tool.input) })),
-      messages: request.messages as unknown as Anthropic.Beta.BetaMessageParam[],
-      cache_control: { type: "ephemeral" },
-      output_config: { effort },
-    });
+    const response = await this.client.beta.messages
+      .stream({
+        model,
+        max_tokens: request.maxTokens ?? CHAT_MAX_TOKENS,
+        system: [{ type: "text", text: request.system }],
+        tools: request.tools.map((tool) => ({ name: tool.name, description: tool.description, input_schema: inputSchema(tool.input) })),
+        messages: request.messages as unknown as Anthropic.Beta.BetaMessageParam[],
+        cache_control: { type: "ephemeral" },
+        output_config: { effort },
+      })
+      .finalMessage();
     return {
       content: response.content as unknown as ChatBlock[],
       stopReason: response.stop_reason,

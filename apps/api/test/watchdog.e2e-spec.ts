@@ -1,4 +1,5 @@
 import { createPrismaConnection, type PrismaConnection } from "@realentity/storm-db";
+import { type HealthView } from "@realentity/storm-shared";
 import { STALE_MS, WorkerWatchdog } from "../src/health/worker-watchdog";
 import { createTestApp, type TestApp } from "./support/test-app";
 
@@ -6,10 +7,13 @@ import { createTestApp, type TestApp } from "./support/test-app";
 describe("worker watchdog", () => {
   let api: TestApp;
   let db: PrismaConnection;
+  /** Signed in once: a second sign-in in the same TOTP window is refused. */
+  let agent: Awaited<ReturnType<TestApp["signedIn"]>>;
 
   beforeAll(async () => {
     api = await createTestApp();
     db = createPrismaConnection();
+    agent = await api.signedIn();
   });
 
   afterAll(async () => {
@@ -50,7 +54,7 @@ describe("worker watchdog", () => {
     expect(alerts).toHaveLength(3);
     expect(alerts[2]).toMatch(/worker is down \(last seen \d{4}-\d\d-\d\d \d\d:\d\d UTC\)/);
 
-    const health = await api.signedIn().then((agent) => agent.get("/api/health").expect(200));
+    const health = await agent.get("/api/health").expect(200);
     expect(health.body).toEqual({ status: "ok", worker: "down" });
   });
 
@@ -59,5 +63,16 @@ describe("worker watchdog", () => {
     watchdog.alert = () => Promise.reject(new Error("Telegram could not be reached"));
     await beatAt(new Date());
     await expect(watchdog.check(new Date(Date.now() + 10 * STALE_MS))).resolves.toBe("down");
+  });
+
+  // M73-T5: the Health page said "not known yet" until the watchdog's first check, a minute after a start.
+  it("the Health page says what the heartbeat says now, not as last checked", async () => {
+    const watchdog = api.app.get(WorkerWatchdog);
+    watchdog.alert = () => Promise.resolve();
+    await watchdog.check(new Date(Date.now() + 10 * STALE_MS));
+    expect(watchdog.current).toBe("down");
+    await beatAt(new Date());
+    expect(((await agent.get("/api/health/checks").expect(200)).body as HealthView).worker.state).toBe("up");
+    expect(watchdog.current).toBe("down");
   });
 });

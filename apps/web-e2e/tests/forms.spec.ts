@@ -1,4 +1,4 @@
-import { type RunDetailView } from "@realentity/storm-shared";
+import { type DocumentView, type RunDetailView } from "@realentity/storm-shared";
 import { expect, test } from "@playwright/test";
 import { createPipeline, startRun, unique } from "./support";
 
@@ -11,24 +11,29 @@ test("an application form at its gate: a field edited, a cover letter attached, 
   await page.getByLabel("About you").fill("Ana Petrova · ana@storm.test · Sofia");
   await page.getByRole("button", { name: "Save" }).click();
   await expect(page.getByText("Profile saved")).toBeVisible();
-  for (const [name, file] of [
-    ["cv-main", pdf("Ana Petrova CV")],
-    ["letter-acme", pdf("Cover letter Acme")],
+  // M74-T6b2: a document's title, and its acronym (proposed from the title); the same acronym again, a new file for it.
+  await page.getByLabel("Title", { exact: true }).fill("CV (main)");
+  await expect(page.getByLabel("Acronym")).toHaveAttribute("placeholder", "cv_main");
+  for (const [title, acronym, file] of [
+    ["CV (main)", "cv_main", pdf("Ana Petrova CV")],
+    ["Letter Acme", "letter_acme", pdf("Cover letter Acme")],
   ] as const) {
-    await page.getByLabel("Document name").fill(name);
-    await page.getByLabel("File").setInputFiles(file);
-    await page.getByRole("button", { name: "Upload" }).click();
+    await page.getByLabel("Title", { exact: true }).fill(title);
+    await page.getByLabel("Acronym").fill(acronym);
+    await page.getByLabel("File", { exact: true }).setInputFiles(file);
+    await page.getByRole("button", { name: "Upload", exact: true }).click();
     await expect(page.getByTestId("documents")).toContainText(file.name);
+    await expect(page.getByTestId("documents")).toContainText(acronym);
   }
-  const documents = (await (await page.request.get("/api/documents")).json()) as { documentId: string; name: string; sha256: string }[];
-  const cv = documents.find((d) => d.name === "cv-main")!;
+  const documents = (await (await page.request.get("/api/documents")).json()) as DocumentView[];
+  const cv = documents.find((d) => d.acronym === "cv_main")!.file!;
 
   // A form payload as browser.mapForm would make it (the step itself is covered in the worker's tests).
   const name = unique("Apply e2e");
   const pipeline = await createPipeline(
     page,
     JSON.stringify({
-      name,
+      title: name,
       policy: { allowedDomains: ["ats.example.org"] },
       steps: [
         {
@@ -44,7 +49,7 @@ test("an application form at its gate: a field edited, a cover letter attached, 
               { key: "#letter", label: "Cover letter", type: "file", required: false, value: null, source: "none" },
               { key: '[name="consent"]', label: "I agree to the processing of my data", type: "checkbox", required: true, value: true, source: "profile" },
             ],
-            files: [{ key: "#cv", document: "cv-main", documentId: cv.documentId, sha256: cv.sha256, filename: "Ana Petrova CV.pdf" }],
+            files: [{ key: "#cv", document: "cv_main", documentFileId: cv.documentFileId, sha256: cv.sha256, filename: "Ana Petrova CV.pdf" }],
           },
         },
       ],
@@ -58,11 +63,11 @@ test("an application form at its gate: a field edited, a cover letter attached, 
   await expect(form).toContainText("https://ats.example.org/apply/7");
   await expect(form.getByLabel("Full name")).toHaveValue("Ana Petrova");
   await expect(form.getByTestId("form-field-Full name")).toContainText("from your profile");
-  await expect(form.getByLabel("CV")).toHaveValue(cv.documentId);
+  await expect(form.getByLabel("CV")).toHaveValue(cv.documentFileId);
   await expect(page.getByTestId("targets")).toContainText("ats.example.org");
 
   await form.getByLabel("Phone").fill("+359 88 765 4321");
-  await form.getByLabel("Cover letter").selectOption({ label: "letter-acme: Cover letter Acme.pdf" });
+  await form.getByLabel("Cover letter").selectOption({ label: "Letter Acme: Cover letter Acme.pdf" });
   await form.getByRole("button", { name: "Act with edits" }).click();
   await page.getByTestId("act-confirm").click();
   await expect(page.getByTestId("decision")).toContainText("Approved with edits");
@@ -74,18 +79,19 @@ test("an application form at its gate: a field edited, a cover letter attached, 
   const detail = (await (await page.request.get(`/api/runs/${run.runId}`)).json()) as RunDetailView;
   const input = detail.steps.find((s) => s.stepKey === "apply")!.input as { fields: { key: string; value: unknown }[]; files: { document: string }[] };
   expect(input.fields.find((f) => f.key === "#phone")?.value).toBe("+359 88 765 4321");
-  expect(input.files.map((f) => f.document).sort()).toEqual(["cv-main", "letter-acme"]);
+  expect(input.files.map((f) => f.document).sort()).toEqual(["cv_main", "letter_acme"]);
 });
 
 // M11-T2: what browser.agent did, at browser.submit's gate: every action in order, typed values editable
 test("the agent's actions at the gate: a typed value edited, and Act repeats exactly that", async ({ page }) => {
   await page.goto("/profile");
-  await page.getByLabel("Document name").fill("cv-agent");
-  await page.getByLabel("File").setInputFiles(pdf("Ana Petrova CV agent"));
-  await page.getByRole("button", { name: "Upload" }).click();
+  await page.getByLabel("Title", { exact: true }).fill("CV (agent)");
+  await page.getByLabel("Acronym").fill("cv_agent");
+  await page.getByLabel("File", { exact: true }).setInputFiles(pdf("Ana Petrova CV agent"));
+  await page.getByRole("button", { name: "Upload", exact: true }).click();
   await expect(page.getByTestId("documents")).toContainText("Ana Petrova CV agent.pdf");
-  const documents = (await (await page.request.get("/api/documents")).json()) as { documentId: string; name: string; sha256: string }[];
-  const cv = documents.find((d) => d.name === "cv-agent")!;
+  const documents = (await (await page.request.get("/api/documents")).json()) as DocumentView[];
+  const cv = documents.find((d) => d.acronym === "cv_agent")!.file!;
 
   // A payload as browser.agent would make it (the agent itself is covered in the worker's tests).
   const target = (css: string, role: string, name: string) => ({ css, role, name });
@@ -93,7 +99,7 @@ test("the agent's actions at the gate: a typed value edited, and Act repeats exa
   const pipeline = await createPipeline(
     page,
     JSON.stringify({
-      name,
+      title: name,
       policy: { allowedDomains: ["careers.example.org"] },
       steps: [
         {
@@ -106,10 +112,10 @@ test("the agent's actions at the gate: a typed value edited, and Act repeats exa
               { kind: "type", target: target("#fullName", "textbox", "Full name"), value: "Ana Petrova", source: "profile" },
               { kind: "click", target: target("#city", "combobox", "Where are you based?") },
               { kind: "click", target: target("#cities > li:nth-of-type(1)", "option", "Sofia") },
-              { kind: "attach", target: target("#cvFile", "file", "Upload CV"), document: "cv-agent" },
+              { kind: "attach", target: target("#cvFile", "file", "Upload CV"), document: "cv_agent" },
               { kind: "check", target: target('input[name="consent"]', "checkbox", "I agree"), value: true },
             ],
-            files: [{ key: "#cvFile", document: "cv-agent", documentId: cv.documentId, sha256: cv.sha256, filename: "Ana Petrova CV agent.pdf" }],
+            files: [{ key: "#cvFile", document: "cv_agent", documentFileId: cv.documentFileId, sha256: cv.sha256, filename: "Ana Petrova CV agent.pdf" }],
             submit: target("#send", "button", "Submit application"),
           },
         },

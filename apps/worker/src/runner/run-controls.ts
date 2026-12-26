@@ -1,4 +1,4 @@
-import { llmSpendSince, type PrismaClient, type UserSetting } from "@realentity/storm-db";
+import { runs, type PrismaClient, type UserSetting } from "@realentity/storm-db";
 import { Logger } from "@nestjs/common";
 import { LIMIT, type TelegramMessage } from "@realentity/storm-shared";
 
@@ -117,7 +117,7 @@ export class RunControls {
 
   /** LLM cost of the user's steps and reflections this calendar month (UTC). */
   async monthlySpendUsd(userId: string, now = new Date()): Promise<number> {
-    return llmSpendSince(this.prisma, userId, new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1)));
+    return runs.spentSince(this.prisma, { userId }, new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1)));
   }
 
   /** The monthly budget is reached (the nightly reflection is non-essential too). */

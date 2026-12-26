@@ -1,5 +1,18 @@
 import { type LlmUsage } from "@realentity/storm-llm";
-import { type TriggerEventName } from "@realentity/storm-shared";
+import { type HeldTypeIds, type ReadFailureCause, type TriggerEventName } from "@realentity/storm-shared";
+
+/** M75-T4: one outside request as a step reports it. Never a secret: an origin and a path, without the query. */
+export interface OutsideRequestReport {
+  /** What it reached: https://api.example.com, postgres://db.example.com:5432/app, imap://mail.example.com:993. */
+  connection: string;
+  method: string;
+  path: string;
+  status: number | null;
+  failureKind: ReadFailureCause | null;
+  durationMs: number;
+  /** What it was reached with, by id: credential:<id>, email:<id>, google:<id>. */
+  using: string[];
+}
 
 /** What a step implementation knows about where it runs. */
 export interface StepContext {
@@ -14,8 +27,29 @@ export interface StepContext {
   app?: string;
   /** M39-T3: its id, as resolved when the version was saved: what the App is found by (a rename breaks nothing). */
   appId?: string;
-  /** M39-T3: the pipelines the version names (flow.later's), by name → id, as resolved when it was saved. */
+  /**
+   * M39-T3: the pipelines the version names (flow.later's), by name → id, as resolved when it was saved. Undefined for a
+   * version from before M39, which names them by name (M72-T10: otherwise, one not in it is bound to none).
+   */
   pipelineIds?: Readonly<Record<string, string>>;
+  /**
+   * M74-T5c: the App's types the version names, with their fields' and states' ids, as they were when it was saved: a
+   * step stops at one removed and made again since. Undefined for a version from before M74-T5c.
+   */
+  typeIds?: Readonly<Record<string, HeldTypeIds>>;
+  /** M74-T6a2: the topics the version names, acronym → id, as they were when it was saved. */
+  topicIds?: Readonly<Record<string, string>>;
+  /** M74-T6b2: the stored documents the version names, acronym → id, as they were when it was saved. */
+  documentIds?: Readonly<Record<string, string>>;
+  /** M74-T6c2: the site recipes the version names, acronym → id, as they were when it was saved. */
+  recipeIds?: Readonly<Record<string, string>>;
+  /** M74-T6d2: the collections the version names that were there when it was saved, acronym → id. */
+  collectionIds?: Readonly<Record<string, string>>;
+  /**
+   * M75-T4: a step reports each outside request it made (an API, a database, a mail server, Google, Telegram): the
+   * runner keeps it in the outside requests' log, with the run, step, pipeline and App. Never fails the step.
+   */
+  requested?(report: OutsideRequestReport): Promise<void>;
   /** LLM steps report each call's usage; it is saved on the step (Step.llmUsage), also when the step fails. */
   recordUsage(usage: LlmUsage): void;
   /**
@@ -44,6 +78,11 @@ export interface StepContext {
    * or Tailscale address. Never a link-local or cloud metadata one.
    */
   privateHosts?: boolean;
+  /**
+   * M59-T6: this read's `url` is a field of mine (the compiler said so, policy.ownHosts): its host may be read though not
+   * in allowedDomains, at a public address only.
+   */
+  ownHost?: boolean;
   /**
    * Something happened that may start other pipelines (M12-T1): a recipe broke, an application moved, an email was
    * labelled. Never throws; does nothing in a dry run.

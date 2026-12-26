@@ -15,12 +15,16 @@ test("a topic made, given directions of each kind, edited and archived", async (
   await page.getByTestId("topic-add").click();
   const form = page.getByTestId("topic-form");
   await form.getByLabel("Name").fill(name);
+  // M74-T6a2: its acronym made from its name unless chosen; what a pipeline names it by.
+  const acronym = name.toLowerCase().replace(/[^a-z0-9]+/g, "_");
+  await expect(form.getByLabel("Acronym")).toHaveAttribute("placeholder", acronym);
   await form.getByLabel("What it is").fill("The customer portal rebuild for Client Ltd");
   await form.getByRole("button", { name: "Save" }).click();
 
   // Its own page, on its directions.
   await expect(page).toHaveURL(/\/topics\/[0-9a-f-]{36}\?tab=directions$/);
   const card = page.getByTestId(`topic-${name}`);
+  await expect(card.getByTestId("topic-acronym")).toHaveText(acronym);
   await expect(card).toContainText("The customer portal rebuild for Client Ltd");
   const directions = card.getByTestId("direction-form");
   await directions.getByLabel("Direction").fill("Orion");
@@ -61,6 +65,12 @@ test("a topic made, given directions of each kind, edited and archived", async (
   await card.getByRole("button", { name: "Archive" }).click();
   await expect(card).toContainText("archived");
 
+  // Active again: it matches new email again.
+  await card.getByRole("button", { name: "Reactivate" }).click();
+  await expect(card).not.toContainText("archived");
+  await card.getByRole("button", { name: "Archive" }).click();
+  await expect(card).toContainText("archived");
+
   // The list: a row per topic, linking to its page.
   await card.getByRole("link", { name: "Topics" }).click();
   const row = page.getByTestId(`topic-row-${name}`);
@@ -68,6 +78,65 @@ test("a topic made, given directions of each kind, edited and archived", async (
   await expect(row).toContainText("The portal rebuild, phase 2");
   await row.getByRole("link", { name }).click();
   await expect(page.getByTestId(`topic-${name}`)).toBeVisible();
+});
+
+// M73-T5: a topic merged into another: what they disagree on in dispute, the rest moved, the merged one archived; undone
+test("a topic merged into another, asked first: a fact they disagree on in dispute, the rest moved, it archived; undone, it is back", async ({
+  page,
+}) => {
+  const from = unique("Orion old");
+  const into = unique("Orion");
+  const fromId = await newTopic(page, from);
+  const intoId = await newTopic(page, into);
+  const fact = async (topicId: string, about: string, statement: string) =>
+    expect((await page.request.post(`/api/topics/${topicId}/facts`, { data: { about, statement } })).status()).toBe(201);
+  await fact(fromId, "Database", "MySQL");
+  await fact(fromId, "Launch date", "March");
+  await fact(intoId, "Database", "PostgreSQL");
+  const word = `orion-${Date.now().toString(36)}`;
+  expect((await page.request.post(`/api/topics/${fromId}/directions`, { data: { kind: "WORD", value: word, about: null } })).status()).toBe(
+    201,
+  );
+
+  await open(page, fromId, "facts");
+  const card = page.getByTestId(`topic-${from}`);
+  page.once("dialog", (dialog) => void dialog.dismiss());
+  await card.getByLabel("Merge into").selectOption({ label: into });
+  await expect(card).not.toContainText("archived");
+  page.once("dialog", (dialog) => {
+    expect(dialog.message()).toContain(`Merge ${from} into ${into}? Facts they disagree on are put in dispute; ${from} is archived.`);
+    void dialog.accept();
+  });
+  await card.getByLabel("Merge into").selectOption({ label: into });
+  await expect(page.getByText(`${from} merged into ${into}: 1 in dispute`)).toBeVisible();
+  await expect(card).toContainText("archived");
+
+  // Into the other: both databases in dispute (two facts, one disagreement), each to be settled; the launch date and
+  // the direction moved.
+  await open(page, intoId, "facts");
+  const facts = page.getByTestId(`topic-${into}`).getByTestId("topic-facts");
+  await expect(facts.getByTestId("fact-Database")).toHaveCount(2);
+  for (const database of await facts.getByTestId("fact-Database").all()) {
+    await expect(database).toContainText("in dispute");
+    await expect(database.getByRole("button", { name: "Holds" })).toBeVisible();
+  }
+  await expect(facts.getByTestId("fact-Launch date")).toContainText("Launch date: March");
+  await expect(page.getByTestId(`topic-${into}`).getByTestId("topic-summary")).toContainText("2 in dispute");
+  await open(page, intoId, "directions");
+  await expect(page.getByTestId(`topic-${into}`).getByTestId("directions")).toContainText(word);
+
+  // Undone from its history: all of it goes back.
+  await open(page, intoId, "facts");
+  await facts.getByTestId("facts-history").click();
+  const history = facts.getByTestId("topic-history");
+  await expect(history).toContainText(`Merged ${from} into ${into}: 1 fact in dispute`);
+  await history.getByRole("button", { name: "Undo" }).first().click();
+  await expect(facts.getByTestId("fact-Database")).toHaveCount(1);
+  await expect(facts.getByTestId("fact-Database")).not.toContainText("in dispute");
+  await expect(facts.getByTestId("fact-Launch date")).toHaveCount(0);
+  await open(page, fromId, "facts");
+  await expect(page.getByTestId(`topic-${from}`)).not.toContainText("archived");
+  await expect(page.getByTestId(`topic-${from}`).getByTestId("fact-Launch date")).toContainText("March");
 });
 
 // The list stays short however much the topics know: counts, not their facts

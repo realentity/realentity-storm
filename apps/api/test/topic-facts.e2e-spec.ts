@@ -163,4 +163,32 @@ describe("topic facts", () => {
     await undoLatest(topicId);
     expect((await facts(topicId)).map((f) => f.status)).toEqual(["DISPUTED", "DISPUTED"]);
   });
+
+  // M74-T9e
+  it("a topic's facts and its counts are the user's own, in their order: another user's in the topic aren't there", async () => {
+    const { topicId } = await topic("Orion");
+    const other = await db.client.user.create({ data: { email: `other-${Date.now()}@storm.test` } });
+    try {
+      const add = (about: string, statement: string, status: "CURRENT" | "DISPUTED" | "SUPERSEDED", day: number, owner = userId) =>
+        db.client.topicFact.create({
+          data: { userId: owner, topicId, about, statement, source: "EMAIL", sourceLabel: "Maria", sourceDate: new Date(Date.UTC(2026, 0, day)), status },
+        });
+      await add("Launch", "February", "CURRENT", 1);
+      await add("Launch", "March", "CURRENT", 5);
+      await add("Budget", "10k", "DISPUTED", 2);
+      await add("Scope", "small", "SUPERSEDED", 3);
+      await add("Audit", "theirs", "CURRENT", 9, other.userId);
+      await add("Audit", "theirs too", "DISPUTED", 9, other.userId);
+      expect(await shown(topicId)).toEqual([
+        ["Budget", "10k", "DISPUTED"],
+        ["Launch", "March", "CURRENT"],
+        ["Launch", "February", "CURRENT"],
+        ["Scope", "small", "SUPERSEDED"],
+      ]);
+      const listed = ((await agent.get("/api/topics").expect(200)).body as TopicView[]).find((t) => t.topicId === topicId);
+      expect(listed?.counts).toMatchObject({ facts: 2, disputed: 1 });
+    } finally {
+      await db.client.user.delete({ where: { userId: other.userId } });
+    }
+  });
 });

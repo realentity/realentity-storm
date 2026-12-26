@@ -36,4 +36,16 @@ describe("data.map", () => {
     await expect(map({}, "($f := function($n) { $f($n + 1) }; $f(0))")).rejects.toThrow(/^data\.map: .*(timeout|stack)/i);
     await expect(map(FORECAST, '$number("x")')).rejects.toThrow(/^data\.map: /);
   });
+
+  // M73-T4
+  it("$today is the date in Storm's zone, not UTC's: just after midnight there it is already the next day", async () => {
+    // 23:30 UTC on 21 December is 08:30 on the 22nd in Tokyo, 01:30 on the 22nd in Sofia, 18:30 on the 21st in New York.
+    const at = new Date("2026-12-21T23:30:00Z");
+    const today = (zone: string) =>
+      new MapStep(() => zone, () => at).execute(defaultCatalog().get("data.map")!.input.parse({ from: {}, expression: "$today" })) as Promise<{ value: unknown }>;
+    expect((await today("Asia/Tokyo")).value).toBe("2026-12-22");
+    expect((await today("Europe/Sofia")).value).toBe("2026-12-22");
+    expect((await today("America/New_York")).value).toBe("2026-12-21");
+    expect((await today("UTC")).value).toBe("2026-12-21");
+  });
 });

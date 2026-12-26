@@ -1,4 +1,6 @@
+import { credSlotOf, ReadFailure, type ReadFailureCause } from "@realentity/storm-shared";
 import { Client, TypeOverrides, type FieldDef, type QueryConfig } from "pg";
+import { reported, usingSlots } from "../runner/outside-requests";
 import { type StepContext, type StepExecutor } from "../runner/step-executor";
 import { type CredentialVault } from "../secrets/credential-vault";
 
@@ -48,18 +50,29 @@ export class DbQueryStep implements StepExecutor {
 
   async execute(input: Record<string, unknown>, context: StepContext): Promise<unknown> {
     const { connection, sql, params, maxRows, timeoutSeconds } = input as unknown as QueryInput;
-    const slot = /\{\{\s*cred:([a-z0-9][a-z0-9_-]{0,39})\s*\}\}/.exec(connection)?.[1];
+    const slot = credSlotOf(connection);
     if (!slot) throw new Error("db.query: `connection` is a database credential, {{cred:slot}}");
     if (!this.vault) throw new Error(`db.query can't use credentials here ("${slot}")`);
     const { secret } = await this.vault.revealConnection(context, slot);
-    const mask = (text: string) => text.split(secret).join("•••");
+    // The connection string, and its password on its own (a server may say either).
+    const password = passwordOf(secret);
+    const mask = (text: string) => [secret, ...(password.length >= 4 ? [password] : [])].reduce((m, s) => m.split(s).join("•••"), text);
 
+    // M75-T4: one outside request in the log: the server and the database, never who or with what password.
+    const to = { connection: databaseOf(secret), method: "QUERY", path: "", using: usingSlots(context, [slot]) };
+    return reported(context, to, () => this.query(secret, mask, slot, { sql, params, maxRows, timeoutSeconds }));
+  }
+
+  private async query(secret: string, mask: (text: string) => string, slot: string, { sql, params, maxRows, timeoutSeconds }: Omit<QueryInput, "connection">): Promise<unknown> {
     const timeout = timeoutSeconds * 1000;
     const client = this.open(secret, timeout);
     // A server that goes away mid-query emits an error on the client; the query's own rejection reports it.
     client.on("error", () => undefined);
+    // M75-T3: what fails before the query runs is the connection's (the credential's when the server refuses it).
+    let connected = false;
     try {
       await client.connect();
+      connected = true;
       await client.query("BEGIN READ ONLY");
       await client.query(`SET LOCAL statement_timeout = ${timeout}`);
       const body = sql.trim().replace(/;+\s*$/, "");
@@ -74,11 +87,41 @@ export class DbQueryStep implements StepExecutor {
       const rows = result.rows.slice(0, maxRows).map(plain);
       return { items: rows, rows: rows.length, truncated: result.rows.length > maxRows, columns: result.fields.map((f: FieldDef) => f.name) };
     } catch (error) {
-      throw new Error(`db.query (${slot}): ${mask(error instanceof Error ? error.message : String(error))}`);
+      throw new ReadFailure(kindOf(error, connected), `db.query (${slot}): ${mask(error instanceof Error ? error.message : String(error))}`);
     } finally {
       await client.query("ROLLBACK").catch(() => undefined);
       await client.end().catch(() => undefined);
     }
+  }
+}
+
+/**
+ * M75-T3: a failed query by kind. The server refusing who connects (28P01 a wrong password, 28000 no such role or no
+ * way in for it) is the credential's; anything else before the query ran (a host or a database that isn't there, a
+ * refused connection, a timeout, TLS) the connection's; after it, the query's (an SQL error, its statement timeout).
+ */
+function kindOf(error: unknown, connected: boolean): ReadFailureCause {
+  const code = (error as { code?: unknown }).code;
+  if (typeof code === "string" && code.startsWith("28")) return "auth";
+  return connected ? "answer" : "connection";
+}
+
+/** M75-T4: a connection string as the log names it: `postgres://host:port/database`, without who or a password. */
+export function databaseOf(connectionString: string): string {
+  try {
+    const url = new URL(connectionString);
+    return `postgres://${url.hostname.toLowerCase()}:${url.port || "5432"}${url.pathname === "/" ? "" : url.pathname}`;
+  } catch {
+    return "postgres://unknown";
+  }
+}
+
+/** A connection string's password, as written in it (decoded); "" without one. */
+function passwordOf(connectionString: string): string {
+  try {
+    return decodeURIComponent(new URL(connectionString).password);
+  } catch {
+    return "";
   }
 }
 

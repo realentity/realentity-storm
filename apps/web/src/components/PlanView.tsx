@@ -17,7 +17,7 @@ export function PlanView({ definition, policy, catalog }: PlanProps) {
   return (
     <div className="d-flex flex-column gap-3">
       <div>
-        <div className="fw-bold">{definition.name}</div>
+        <div className="fw-bold">{definition.title}</div>
         {definition.description && <div className="text-secondary">{definition.description}</div>}
         <div className="text-secondary small">{describeTrigger(definition.trigger)}</div>
       </div>

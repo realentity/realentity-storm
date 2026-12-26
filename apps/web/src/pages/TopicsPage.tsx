@@ -1,4 +1,4 @@
-import { type TopicLinkView, type TopicView } from "@realentity/storm-shared";
+import { acronymFromTitle, type TopicLinkView, type TopicView } from "@realentity/storm-shared";
 import { IconCheck, IconPlus } from "@tabler/icons-react";
 import { useState, type FormEvent } from "react";
 import { Link, useNavigate } from "react-router-dom";
@@ -142,15 +142,18 @@ function TopicRow({ topic }: { topic: TopicView }) {
   );
 }
 
-/** A topic's name and description, new or edited. */
+/** A topic's name and description, new or edited; M74-T6a2: a new one's acronym, made from its name unless chosen. */
 export function TopicForm({ topic, onDone }: { topic: TopicView | null; onDone: (saved: TopicView | null) => void }) {
   const [name, setName] = useState(topic?.name ?? "");
+  const [acronym, setAcronym] = useState("");
   const [description, setDescription] = useState(topic?.description ?? "");
   const action = useAction();
   const submit = async (event: FormEvent) => {
     event.preventDefault();
     const saved = await action.run(() =>
-      topic ? api.topics.update(topic.topicId, { name, description }) : api.topics.create({ name, description }),
+      topic
+        ? api.topics.update(topic.topicId, { name, description })
+        : api.topics.create({ name, description, ...(acronym.trim() ? { acronym: acronym.trim() } : {}) }),
     );
     if (!saved) return;
     toast.success(`${saved.name} saved`);
@@ -172,6 +175,25 @@ export function TopicForm({ topic, onDone }: { topic: TopicView | null; onDone: 
             onChange={(e) => setName(e.target.value)}
             required
           />
+        </div>
+        <div className="mb-2">
+          <label className="form-label" htmlFor="topic-acronym">
+            Acronym
+          </label>
+          {topic ? (
+            <div>
+              <code data-testid="topic-acronym">{topic.acronym}</code>
+            </div>
+          ) : (
+            <input
+              id="topic-acronym"
+              className="form-control"
+              placeholder={acronymFromTitle(name) ?? "orion"}
+              value={acronym}
+              onChange={(e) => setAcronym(e.target.value)}
+            />
+          )}
+          <div className="form-hint">What a pipeline names it by (topics: [{topic?.acronym ?? (acronym.trim() || acronymFromTitle(name) || "orion")}]). It never changes.</div>
         </div>
         <div className="mb-2">
           <label className="form-label" htmlFor="topic-description">

@@ -4,6 +4,8 @@ import {
   moveListPage,
   removePage,
   setPageProperty,
+  throughFields,
+  typeTitle,
   viewPageOf,
   VIEW_ICONS,
   type AppDefinition,
@@ -147,10 +149,16 @@ function TypePages({
   move: { up?: () => void; down?: () => void };
 }>) {
   const def = definition.types[type];
+  // M74-T4b2: the type as people read it.
+  const title = typeTitle(def, type);
   const fields = Object.entries(def.fields);
   const option = (name: string): Option => ({ name, label: fieldLabel(def, name) });
   const all = fields.map(([name]) => option(name));
   const seen = [option("@firstSeen"), option("@lastSeen")];
+  // M68-T4: a ref opens what it points at: its fields as columns, the sort and groups, one step ("Account › Bank").
+  const reached = throughFields(definition, type);
+  const through = reached.map(({ field, label }) => ({ name: field, label }));
+  const kindOf = (name: string): string => def.fields[name]?.type ?? reached.find((r) => r.field === name)?.kind ?? "";
   const of = (...kinds: string[]) => fields.filter(([, f]) => kinds.includes(f.type)).map(([name]) => option(name));
   const written = (kind: PageKind) => {
     const index = app.pages.findIndex((p) => p[kind] === type);
@@ -190,6 +198,10 @@ function TypePages({
   };
   // The columns as they are written, else as the default gives them: a due badge is set on one of them.
   const rawColumns: unknown[] = Array.isArray(rawList.columns) ? rawList.columns : list.columns.map((c) => c.field);
+  // M76: a filter as written: a field's name, or { "@firstSeen": calendar }; kept as it is while it stays picked.
+  const rawFilters: unknown[] = Array.isArray(rawList.filters) ? rawList.filters : [];
+  const filterName = (entry: unknown) => (typeof entry === "string" ? entry : Object.keys(asObject(entry))[0]);
+  const withFilters = (names: string[]) => names.map((name) => rawFilters.find((entry) => filterName(entry) === name) ?? name);
   const dates = list.columns.filter((c) => dateKinds.has(def.fields[c.field]?.type ?? "")).map((c) => option(c.field));
   // What a badge or a total may be "only when": a value of an enum or yes/no field.
   const conditions: Condition[] = fields.flatMap(([name, f]): Condition[] => {
@@ -210,12 +222,12 @@ function TypePages({
       set("list", "columns", keepWritten(rawColumns, names));
     },
     onSort: (field) => {
-      const desc = list.sort.by === field ? !list.sort.desc : !textKinds.has(def.fields[field]?.type ?? "");
+      const desc = list.sort.by === field ? !list.sort.desc : !textKinds.has(kindOf(field));
       set("list", "sort", `${desc ? "-" : ""}${field}`);
     },
     onGroup: (field) => {
       if (!field) set("list", "group", undefined);
-      else setGroup({ by: field, period: dateKinds.has(def.fields[field]?.type ?? "") || field.startsWith("@") ? "month" : undefined });
+      else setGroup({ by: field, period: dateKinds.has(kindOf(field)) || field.startsWith("@") ? "month" : undefined });
     },
   };
   const pageIssues = (page: { index: number } | null) =>
@@ -224,7 +236,7 @@ function TypePages({
   return (
     <div className="border rounded" data-testid="type-pages" data-type={type}>
       <div className="d-flex align-items-center gap-2 px-3 py-2 border-bottom bg-body-tertiary">
-        <h3 className="mb-0">{type}</h3>
+        <h3 className="mb-0">{title}</h3>
         <span className="text-secondary small">{fields.length} fields</span>
         <div className="ms-auto btn-list">
           <button
@@ -233,7 +245,7 @@ function TypePages({
             disabled={!editable || !move.up}
             onClick={move.up}
             title="Earlier in the tabs"
-            aria-label={`${type} earlier in the tabs`}
+            aria-label={`${title} earlier in the tabs`}
           >
             <IconArrowUp size={16} />
           </button>
@@ -243,7 +255,7 @@ function TypePages({
             disabled={!editable || !move.down}
             onClick={move.down}
             title="Later in the tabs"
-            aria-label={`${type} later in the tabs`}
+            aria-label={`${title} later in the tabs`}
           >
             <IconArrowDown size={16} />
           </button>
@@ -277,7 +289,7 @@ function TypePages({
                     className="form-control form-control-sm w-auto"
                     disabled={!editable}
                     onCommit={(label) => set("list", "menu", menuWith({ label }))}
-                    ariaLabel={`${type}'s name on its tab`}
+                    ariaLabel={`${title}'s name on its tab`}
                     testId="page-menu-label"
                   />
                   <select
@@ -285,7 +297,7 @@ function TypePages({
                     value={text(asObject(rawList.menu).icon)}
                     disabled={!editable}
                     onChange={(e) => set("list", "menu", menuWith({ icon: e.target.value }))}
-                    aria-label={`${type}'s icon on its tab`}
+                    aria-label={`${title}'s icon on its tab`}
                   >
                     <option value="">the App&apos;s icon</option>
                     {VIEW_ICONS.map((i) => (
@@ -301,7 +313,7 @@ function TypePages({
           <Row label="Columns" help={HELP.pageColumns}>
             <FieldChips
               value={list.columns.map((c) => c.field)}
-              options={[...all, ...seen]}
+              options={[...all, ...seen, ...through]}
               max={8}
               editable={editable}
               onChange={(names) => set("list", "columns", keepWritten(rawList.columns, names))}
@@ -321,10 +333,11 @@ function TypePages({
           )}
           <Row label="Filters" help={HELP.pageFilters}>
             <Checks
-              options={of("enum", "yesno")}
+              // M65: a list's values and a date's day too; M76: each drawn by its field's control.
+              options={[...of("enum", "yesno", "ref", "list", "date", "datetime"), ...seen]}
               value={list.filters.map((f) => f.field)}
               editable={editable}
-              onChange={(names) => set("list", "filters", names)}
+              onChange={(names) => set("list", "filters", withFilters(names))}
               none="No choice or yes/no fields to filter by."
               testId="page-filters"
             />
@@ -349,7 +362,7 @@ function TypePages({
                 aria-label="Sorted by"
                 data-testid="page-sort"
               >
-                {[...all, ...seen].map((o) => (
+                {[...all, ...seen, ...through].map((o) => (
                   <option key={o.name} value={o.name}>
                     {o.label}
                   </option>
@@ -380,13 +393,13 @@ function TypePages({
                   data-testid="page-group"
                 >
                   <option value="">no groups</option>
-                  {[...all, ...seen].map((o) => (
+                  {[...all, ...seen, ...through].map((o) => (
                     <option key={o.name} value={o.name}>
                       {o.label}
                     </option>
                   ))}
                 </select>
-                {groupBy && (dateKinds.has(def.fields[groupBy]?.type ?? "") || groupBy.startsWith("@")) && (
+                {groupBy && (dateKinds.has(kindOf(groupBy)) || groupBy.startsWith("@")) && (
                   <select
                     className="form-select form-select-sm w-auto"
                     value={text(group.period)}
@@ -565,7 +578,7 @@ function TypePages({
                 className="btn btn-sm"
                 disabled={!editable}
                 onClick={() =>
-                  set("view", "sections", [{ title: type, fields: view.sections[0]?.fields.map((f) => f.field) ?? [all[0].name] }])
+                  set("view", "sections", [{ title, fields: view.sections[0]?.fields.map((f) => f.field) ?? [all[0].name] }])
                 }
                 data-testid="add-section"
               >
@@ -611,7 +624,7 @@ function TypePages({
         </button>
         {previewing && (
           <div className="p-3 pt-0">
-            <PagePreview source={source} appId={appId} type={type} design={design} />
+            <PagePreview source={source} appId={appId} type={type} title={title} design={design} />
           </div>
         )}
       </div>

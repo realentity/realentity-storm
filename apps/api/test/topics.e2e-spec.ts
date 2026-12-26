@@ -28,6 +28,17 @@ describe("topics", () => {
   const create = async (name: string, description = "") =>
     (await agent.post("/api/topics").send({ name, description }).expect(201)).body as TopicView;
 
+  it("a topic's cost is of the last 30 days, in the list and on its own (M74-T9d: runs.topicCostsSince)", async () => {
+    const { userId } = await db.client.user.findUniqueOrThrow({ where: { email: TestEnvironment.ADMIN_EMAIL } });
+    const orion = await create("Orion");
+    const day = (daysAgo: number) => new Date(Date.now() - daysAgo * 86_400_000);
+    await db.client.topicCost.create({ data: { userId, topicId: orion.topicId, day: day(2), source: "topic.match", costUsd: 0.25 } });
+    await db.client.topicCost.create({ data: { userId, topicId: orion.topicId, day: day(40), source: "topic.match", costUsd: 7 } });
+    const listed = (await agent.get("/api/topics").expect(200)).body as TopicView[];
+    expect(listed.find((t) => t.topicId === orion.topicId)?.costUsd30).toBe(0.25);
+    expect(((await agent.get(`/api/topics/${orion.topicId}`).expect(200)).body as TopicView).costUsd30).toBe(0.25);
+  });
+
   it("makes, renames, describes and archives a topic; names are unique in any case", async () => {
     const orion = await create("Orion", "The customer portal rebuild for Client Ltd");
     expect(orion).toMatchObject({

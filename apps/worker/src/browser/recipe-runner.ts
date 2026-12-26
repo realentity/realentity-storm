@@ -1,4 +1,4 @@
-import { fillTemplate, onSite, siteOf, type Recipe } from "@realentity/storm-steps";
+import { fillTemplate, onSite, type Recipe } from "@realentity/storm-steps";
 import { type Page } from "playwright";
 import { blockingState } from "./blocking";
 import { type Attention } from "../runner/step-executor";
@@ -58,13 +58,19 @@ export interface ReadListOptions {
 /** How long a press of "Load more" or a scroll may take to show more items before the list counts as ended. */
 const MORE_WAIT_MS = 10_000;
 
+/** M74-T6c2: which recipe reads: its acronym, and its site (fixed on it: the only one it opens). */
+export interface RecipeOf {
+  acronym: string;
+  site: string;
+}
+
 /**
  * Every page of the list, up to the recipe's maxPages and `maxItems`: page one from `url`, then its next page, or more
  * items on the same page ("Load more", scrolling). Stops at the last page (no next link, no more button, nothing new).
  * Only pages on the recipe's site are opened, and a press that leaves the site fails the read.
  */
-export async function readList(page: Page, name: string, recipe: Recipe, options: ReadListOptions): Promise<{ items: Item[]; pages: number }> {
-  const site = siteOf(name);
+export async function readList(page: Page, of: RecipeOf, recipe: Recipe, options: ReadListOptions): Promise<{ items: Item[]; pages: number }> {
+  const { acronym: name, site } = of;
   const delay = options.delay ?? ((ms) => new Promise<void>((resolve) => setTimeout(resolve, ms)));
   const inPage = recipe.next?.kind === "more" || recipe.next?.kind === "scroll";
   const seen = new Set<string>();

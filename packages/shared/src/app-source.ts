@@ -1,7 +1,6 @@
-import { type RenameView } from "./pipeline-api";
 import { isMap, isScalar, isSeq, LineCounter, parseDocument, type Document } from "yaml";
 import { z } from "zod";
-import { AppDefinitionSchema, type AppDefinition, type AppIssue } from "./app";
+import { AppDefinitionSchema, type AppDefinition, type AppIssue, type AppUsedByView } from "./app";
 
 /**
  * M35: an App's YAML as the designer sees it. The designer changes the document, never a copy of its data, so the
@@ -22,11 +21,31 @@ export function checkAppSource(source: string): { definition: AppDefinition | nu
   if (result.success) return { definition: result.data, errors: [] };
   return {
     definition: null,
-    errors: result.error.issues.map((issue) => {
-      const path = issue.path.map((p) => (typeof p === "symbol" ? String(p) : p));
-      return { path: path.map(String).join("."), message: issue.message, line: lineAt(document, lines, path) };
-    }),
+    errors: plainIssues(result.error.issues).map(({ path, message }) => ({ path: path.map(String).join("."), message, line: lineAt(document, lines, path) })),
   };
+}
+
+/** An issue as a reader can act on it: where, and what. */
+export interface PlainIssue {
+  path: (string | number)[];
+  message: string;
+}
+
+/**
+ * Zod's issues, a union's ("Invalid input", M67: the builder retried a report page blind) said as the option that came
+ * closest says them: the one whose shape fits best (fewest problems at its top: a key it lacks or doesn't know), then
+ * fewest problems in all. A page with a wrong tile is told about the tile, not that it is no page.
+ */
+export function plainIssues(issues: readonly z.core.$ZodIssue[], at: (string | number)[] = []): PlainIssue[] {
+  return issues.flatMap((issue) => {
+    const path = [...at, ...issue.path.map((p) => (typeof p === "symbol" ? String(p) : p))];
+    // M74-T4b2: a key a map refuses ("Bill" for a type), said as its own check says it ("…: snake_case").
+    if (issue.code === "invalid_key" && issue.issues.length > 0) return plainIssues(issue.issues, path);
+    if (issue.code !== "invalid_union" || issue.errors.length === 0) return [{ path, message: issue.message }];
+    const fit = (option: z.core.$ZodIssue[]) => option.filter((i) => i.path.length <= 1).length * 1000 + option.length;
+    const closest = [...issue.errors].sort((a, b) => fit(a) - fit(b))[0];
+    return plainIssues(closest, path);
+  });
 }
 
 /**
@@ -171,6 +190,8 @@ export const AppCheckRequestSchema = z
     source: z.string().max(200_000),
     /** The App it is a draft of: its pipelines are compiled against the draft, and what changes is listed. */
     appId: z.uuid().optional(),
+    /** M72-T10: the pipelines its buttons run, as picked in the designer, by the name in the text (null: none). */
+    bindings: z.object({ pipelines: z.record(z.string().min(1).max(200), z.uuid().nullable()).optional() }).strict().optional(),
   })
   .strict();
 export type AppCheckRequest = z.infer<typeof AppCheckRequestSchema>;
@@ -182,8 +203,14 @@ export interface AppCheckView {
   pipelines: { pipelineId: string; name: string; errors: AppIssue[] }[];
   /** What the draft changes against the current version; empty for a new App. */
   changes: string[];
-  /** M39-T5: the draft renames the App: its pipelines, which follow the new name. */
-  renamed?: RenameView;
+  /** M66-T4: other Apps' uses of its types the draft would no longer fit (a type or field renamed or removed): Save asks first. */
+  usedBy: AppUsedByView[];
+  /** M72-T7e: what the saved data doesn't allow: Save refuses it. */
+  data: AppIssue[];
+  /** M72-T10: the pipeline each of its buttons' `run` names is bound to, by id (one bound to none: absent). */
+  buttons: Record<string, string>;
+  /** M72-T10: what a Save would ask first of the pipelines its buttons run, for a selector each. */
+  asked: string[];
 }
 
 /** A replaced node keeps the comment on its line. */

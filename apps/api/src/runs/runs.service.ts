@@ -1,17 +1,29 @@
-import { Integrations, type Prisma, type Takeover } from "@realentity/storm-db";
+import {
+  AppPausedError,
+  assertRuns,
+  Integrations,
+  PIPELINE_SHOWN,
+  pipelines,
+  type Prisma,
+  type PrismaClient,
+  realEvent,
+  type Takeover,
+} from "@realentity/storm-db";
 import { JobQueue } from "@realentity/storm-queue";
 import {
   type CompiledDefinition,
   type CostsView,
   type FailureCountView,
-  type RunDetailView,
+  isReadFailureKind,
   type RetryView,
+  type RunDetailView,
   type RunFilter,
   type RunSummaryView,
+  shownPipeline,
   type StepUsageView,
   type TakeoverView,
 } from "@realentity/storm-shared";
-import { exampleTriggerData, StepCatalog } from "@realentity/storm-steps";
+import { exampleTriggerData, StepCatalog, tryEventWanted } from "@realentity/storm-steps";
 import { ConflictException, Injectable, NotFoundException } from "@nestjs/common";
 import { ControlsService } from "../controls/controls.service";
 import { PrismaService } from "../database/prisma.service";
@@ -24,7 +36,7 @@ import { runCosts } from "./run-costs";
 const COSTS_LIMIT = 2000;
 
 const RUN_INCLUDE = {
-  pipelineVersion: { select: { pipelineId: true, version: true, pipeline: { select: { name: true } } } },
+  pipelineVersion: { select: { pipelineId: true, version: true, pipeline: { select: PIPELINE_SHOWN } } },
   // M54-T5: a done run's failed items (onError: continue), for "done with failures".
   _count: { select: { steps: { where: { status: "FAILED" } } } },
 } satisfies Prisma.RunInclude;
@@ -49,7 +61,7 @@ export class RunsService {
 
   /** A run of the pipeline's current version. A dry run proposes but never executes a side effect. */
   async start(userId: string, pipelineId: string, dryRun: boolean, trigger: "manual" | "telegram" = "manual"): Promise<RunDetailView> {
-    const pipeline = await this.prisma.client.pipeline.findFirst({ where: { pipelineId, userId } });
+    const pipeline = await pipelines.tryGet(this.prisma.client, { userId }, { kind: "pipeline", id: pipelineId });
     if (!pipeline?.currentVersionId) throw new NotFoundException();
     return this.startVersion(userId, pipeline.currentVersionId, dryRun, trigger);
   }
@@ -68,9 +80,16 @@ export class RunsService {
     stopAfter?: string,
   ): Promise<RunDetailView> {
     await this.controls.assertNotPaused(userId);
-    const version = await this.prisma.client.pipelineVersion.findUniqueOrThrow({ where: { pipelineVersionId } });
+    const version = await pipelines.versions.get(this.prisma.client, { userId }, pipelineVersionId);
     if (!version.savedAt && !dryRun) throw new ConflictException("A draft only gets dry runs; save it first");
+    // M72-T7e: however it would start (a button, Run, Telegram, a recipe); a dry run does, as it changes no data.
+    if (!dryRun) await refusedWhilePaused(this.prisma.client, userId, version.definition);
     const definition = version.definition as unknown as CompiledDefinition;
+    // A pipeline started by an event or a webhook gets one in a dry run, so {{trigger.*}} has values: a real one when
+    // there is one (its last real event, a start scheduled for it, an item of the type it watches), else an example.
+    const tried = dryRun
+      ? exampleTriggerData(definition.trigger, await realEvent(this.prisma.client, userId, version.pipelineId, tryEventWanted(definition)))
+      : null;
 
     const run = await this.prisma.client.run.create({
       data: {
@@ -79,10 +98,7 @@ export class RunsService {
         trigger: dryRun ? "dry-run" : trigger,
         dryRun,
         ...(dryRun && stopAfter ? { stopAfter } : {}),
-        // A pipeline started by an event or a webhook gets an example of one in a dry run, so {{trigger.*}} has values.
-        ...(dryRun && exampleTriggerData(definition.trigger)
-          ? { triggerData: exampleTriggerData(definition.trigger) as Prisma.InputJsonValue }
-          : {}),
+        ...(tried ? { triggerData: tried as Prisma.InputJsonValue } : {}),
         ...(triggerData && !dryRun ? { triggerData: triggerData as Prisma.InputJsonValue } : {}),
         headed: this.catalog.needsHeaded(definition.steps),
         status: "QUEUED",
@@ -119,6 +135,7 @@ export class RunsService {
     });
     const costs = await runCosts(
       this.prisma,
+      userId,
       runs.map((r) => r.runId),
     );
     return runs.map((run) => runSummary(run, costs.get(run.runId) ?? 0));
@@ -126,7 +143,9 @@ export class RunsService {
 
   /** Real runs that ended with something failed after `since`: the number on the menu's History. */
   async failureCount(userId: string, since: string): Promise<FailureCountView> {
-    const count = await this.prisma.client.run.count({ where: { userId, dryRun: false, finishedAt: { gt: new Date(since) }, ...HAS_FAILURES } });
+    const count = await this.prisma.client.run.count({
+      where: { userId, dryRun: false, finishedAt: { gt: new Date(since) }, ...HAS_FAILURES },
+    });
     return { count };
   }
 
@@ -158,7 +177,7 @@ export class RunsService {
         return {
           runId: run.runId,
           pipelineId: run.pipelineVersion.pipelineId,
-          pipelineName: run.pipelineVersion.pipeline.name,
+          pipelineName: shownPipeline(run.pipelineVersion.pipeline),
           version: run.pipelineVersion.version,
           trigger: run.trigger,
           dryRun: run.dryRun,
@@ -182,11 +201,15 @@ export class RunsService {
     if (!run) throw new NotFoundException();
     const check = this.retryCheck(run.status, run.steps);
     if (!check?.possible) throw new ConflictException(check?.reason ?? "Only a failed run can be retried");
+    if (!run.dryRun) {
+      const { definition } = await pipelines.versions.get(this.prisma.client, { userId }, run.pipelineVersionId);
+      await refusedWhilePaused(this.prisma.client, userId, definition);
+    }
     await this.prisma.client.$transaction([
       this.prisma.client.step.deleteMany({ where: { runId, status: "FAILED" } }),
       this.prisma.client.run.update({ where: { runId }, data: { status: "QUEUED", finishedAt: null, summary: null, resumeAt: null } }),
     ]);
-    const version = await this.prisma.client.pipelineVersion.findUniqueOrThrow({ where: { pipelineVersionId: run.pipelineVersionId } });
+    const version = await pipelines.versions.get(this.prisma.client, { userId }, run.pipelineVersionId);
     await this.events.publish(userId, { type: "run", runId, pipelineId: version.pipelineId, status: "QUEUED" });
     await this.queue.enqueueRun(run);
     return this.get(userId, runId);
@@ -196,8 +219,7 @@ export class RunsService {
   private retryCheck(status: string, steps: { status: string; type: string; stepKey: string }[]): RetryView | null {
     if (status !== "FAILED") return null;
     const failed = steps.filter((s) => s.status === "FAILED");
-    // A side effect failed, or left running: it may have gone out.
-    const sideEffect = steps.find((s) => (s.status === "FAILED" || s.status === "RUNNING") && this.catalog.get(s.type)?.sideEffect);
+    const sideEffect = this.catalog.unsureSideEffect(steps);
     if (sideEffect) {
       return {
         possible: false,
@@ -243,6 +265,7 @@ export class RunsService {
         size: a.size,
         dateCreated: a.dateCreated.toISOString(),
       })),
+      leftOut: leftOut(run.steps),
       steps: run.steps.map((s, index) => ({
         stepId: s.stepId,
         stepKey: s.stepKey,
@@ -252,6 +275,7 @@ export class RunsService {
         input: s.input,
         output: s.output,
         error: s.error,
+        failureKind: isReadFailureKind(s.failureKind) ? s.failureKind : null,
         startedAt: s.startedAt?.toISOString() ?? null,
         finishedAt: s.finishedAt?.toISOString() ?? null,
         llmUsage: usage[index] ?? null,
@@ -273,6 +297,16 @@ export function takeoverView(takeover: Takeover, timeoutMinutes: number): Takeov
     requestedAt: takeover.requestedAt.toISOString(),
     expiresAt: new Date(takeover.requestedAt.getTime() + timeoutMinutes * 60_000).toISOString(),
   };
+}
+
+/** M75-T3: the items a run's data.mapTo steps left out, each said in its step's `invalid`. */
+function leftOut(steps: readonly { type: string; status: string; output: Prisma.JsonValue }[]): number {
+  return steps
+    .filter((s) => s.type === "data.mapTo" && s.status === "DONE")
+    .reduce((count, s) => {
+      const invalid = s.output && typeof s.output === "object" && !Array.isArray(s.output) ? s.output.invalid : undefined;
+      return count + (Array.isArray(invalid) ? invalid.length : 0);
+    }, 0);
 }
 
 function dayAfter(day: string): Date {
@@ -300,7 +334,7 @@ function runSummary(run: RunWithPipeline, costUsd: number): RunSummaryView {
     costUsd,
     runId: run.runId,
     pipelineId: run.pipelineVersion.pipelineId,
-    pipelineName: run.pipelineVersion.pipeline.name,
+    pipelineName: shownPipeline(run.pipelineVersion.pipeline),
     version: run.pipelineVersion.version,
     trigger: run.trigger,
     dryRun: run.dryRun,
@@ -311,4 +345,13 @@ function runSummary(run: RunWithPipeline, costUsd: number): RunSummaryView {
     finishedAt: run.finishedAt?.toISOString() ?? null,
     resumeAt: run.resumeAt?.toISOString() ?? null,
   };
+}
+
+/** M72-T7e: a new run of a paused App's pipeline is refused, saying why. */
+async function refusedWhilePaused(prisma: PrismaClient, userId: string, definition: unknown): Promise<void> {
+  try {
+    await assertRuns(prisma, userId, definition);
+  } catch (error) {
+    throw error instanceof AppPausedError ? new ConflictException(error.message) : error;
+  }
 }

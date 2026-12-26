@@ -1,4 +1,4 @@
-import { applyProposal, type Prisma, type TopicSuggestion } from "@realentity/storm-db";
+import { applyProposal, topics as topicResources, type Prisma, type TopicSuggestion } from "@realentity/storm-db";
 import { isFreeMailDomain, looksSecret, matchDirections, normalizeDirection, type TopicSuggestionView } from "@realentity/storm-shared";
 import { TopicProposalSchema } from "@realentity/storm-steps";
 import { ConflictException, Injectable, NotFoundException } from "@nestjs/common";
@@ -72,7 +72,7 @@ export class TopicSuggestionsService {
    */
   async suggestDirections(userId: string): Promise<void> {
     const [topics, decided] = await Promise.all([
-      this.prisma.client.topic.findMany({ where: { userId, status: "ACTIVE" }, include: { directions: true } }),
+      topicResources.list(this.prisma.client, { userId }, { where: { status: "ACTIVE" }, include: { directions: true } }),
       this.prisma.client.topicLink.findMany({
         where: { userId, status: { in: ["CONFIRMED", "REJECTED"] } },
         select: { topicId: true, from: true, messageId: true, status: true },

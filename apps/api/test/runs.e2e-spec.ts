@@ -16,7 +16,9 @@ import { TestEnvironment } from "@realentity/storm-testing";
 import request from "supertest";
 import { z } from "zod";
 import { freeName } from "./support/names";
+import { ControlsService } from "../src/controls/controls.service";
 import { createTestApp, withClaude, type TestApp } from "./support/test-app";
+import { inApp, inItsApp } from "./support/in-app";
 
 /** Stand-ins for later milestones' steps. */
 const TEST_STEPS: StepDefinition[] = [
@@ -33,14 +35,14 @@ const TEST_STEPS: StepDefinition[] = [
     description: "sends a message",
     sideEffect: true,
     saasSafe: true,
-    targets: { to: "recipient" },
-    input: z.object({ to: z.string(), body: z.string() }),
+    targets: { to: "recipient", cc: "recipient" },
+    input: z.object({ to: z.string(), body: z.string(), cc: z.string().optional() }),
     output: z.object({ messageId: z.string() }),
   },
 ];
 
 const REPLY = `
-name: Replies
+title: Replies
 steps:
   - id: search
     type: test.search
@@ -80,8 +82,11 @@ describe("runs, proposals and controls", () => {
   afterEach(async () => {
     await db.client.run.deleteMany();
     await db.client.pipeline.deleteMany();
+    // M77-T3c1: the small Apps its pipelines were saved in.
+    await db.client.app.deleteMany({ where: { kind: "USER" } });
     await db.client.userSetting.deleteMany();
     await db.client.modelSetting.deleteMany();
+    await db.client.user.deleteMany({ where: { email: { startsWith: "other-" } } });
     await db.client.$executeRaw`DELETE FROM pgboss.job`;
   });
 
@@ -94,7 +99,7 @@ describe("runs, proposals and controls", () => {
     db.client.$queryRaw<QueuedJob[]>`SELECT name, data FROM pgboss.job WHERE state = 'created' ORDER BY created_on`;
 
   async function createPipeline(source = REPLY): Promise<PipelineDetailView> {
-    return (await agent.post("/api/pipelines").send({ source: await freeName(db, source) }).expect(201)).body as PipelineDetailView;
+    return (await agent.post("/api/pipelines").send(inApp(await freeName(db, source))).expect(201)).body as PipelineDetailView;
   }
 
   /** What the worker leaves behind at a gate: a waiting run, the gate step, and its proposal. */
@@ -187,9 +192,71 @@ describe("runs, proposals and controls", () => {
       const { proposalId } = await waitingAt("act");
       await agent
         .post(`/api/proposals/${proposalId}/approve`)
-        .send({ payload: { to: "Boss@Other.test", body: "Hi" }, approveNewTargets: ["Boss@Other.test"] })
+        .send({ payload: { to: "boss@Other.test", body: "Hi" }, approveNewTargets: ["boss@Other.test"] })
         .expect(200);
       expect((await db.client.proposal.findUniqueOrThrow({ where: { proposalId } })).approvedNewTargets).toEqual(["boss@other.test"]);
+    });
+
+    it("approve with an edit that adds or takes out a field: the decision names it", async () => {
+      const added = await waitingAt("act");
+      await agent
+        .post(`/api/proposals/${added.proposalId}/approve`)
+        .send({ payload: { to: "ana@acme.test", body: "Thanks for Senior .NET", cc: "team@acme.test" } })
+        .expect(200);
+      expect(await db.client.decision.findUniqueOrThrow({ where: { proposalId: added.proposalId } })).toMatchObject({ kind: "EDITED", diff: { changed: ["cc"] } });
+
+      const taken = await waitingAt("act");
+      await db.client.proposal.update({
+        where: { proposalId: taken.proposalId },
+        data: { originalPayload: { to: "ana@acme.test", body: "Thanks for Senior .NET", cc: "team@acme.test" } },
+      });
+      await agent
+        .post(`/api/proposals/${taken.proposalId}/approve`)
+        .send({ payload: { to: "ana@acme.test", body: "Thanks for Senior .NET" } })
+        .expect(200);
+      expect(await db.client.decision.findUniqueOrThrow({ where: { proposalId: taken.proposalId } })).toMatchObject({ kind: "EDITED", diff: { changed: ["cc"] } });
+    });
+
+    // M59-T5: only what the approved payload still sends to needs a tick.
+    it("a new target from an App's data in a field the edit takes out needs no tick", async () => {
+      const { proposalId } = await waitingAt("act");
+      await db.client.proposal.update({
+        where: { proposalId },
+        data: {
+          originalPayload: { to: "ana@acme.test", body: "Thanks for Senior .NET", cc: "cy@acme.test" },
+          targets: [{ field: "cc", kind: "recipient", value: "cy@acme.test", basis: null, isNew: true, from: "candidate" }],
+        },
+      });
+      const refused = await agent.post(`/api/proposals/${proposalId}/approve`).send({}).expect(400);
+      expect((refused.body as { message: string }).message).toBe(
+        "Not approved before: cy@acme.test (from a candidate, written by a pipeline). Tick it to approve it",
+      );
+      await agent
+        .post(`/api/proposals/${proposalId}/approve`)
+        .send({ payload: { to: "ana@acme.test", body: "Thanks for Senior .NET" } })
+        .expect(200);
+      expect(await db.client.proposal.findUniqueOrThrow({ where: { proposalId } })).toMatchObject({
+        status: "APPROVED",
+        finalPayload: { to: "ana@acme.test", body: "Thanks for Senior .NET" },
+        approvedNewTargets: [],
+      });
+    });
+
+    it("refuses an edit of a step no longer in the catalog: nothing is decided", async () => {
+      const { proposalId, runId } = await waitingAt("act");
+      const { pipelineVersion } = await db.client.run.findUniqueOrThrow({ where: { runId }, include: { pipelineVersion: true } });
+      const definition = pipelineVersion.definition as { steps: { id: string; type: string }[] };
+      await db.client.pipelineVersion.update({
+        where: { pipelineVersionId: pipelineVersion.pipelineVersionId },
+        data: { definition: { ...definition, steps: definition.steps.map((s) => (s.id === "reply" ? { ...s, type: "test.gone" } : s)) } },
+      });
+      const response = await agent
+        .post(`/api/proposals/${proposalId}/approve`)
+        .send({ payload: { to: "ana@acme.test", body: "Hi" } })
+        .expect(409);
+      expect((response.body as { message: string }).message).toBe('Step "reply" is no longer in the catalog');
+      expect((await db.client.proposal.findUniqueOrThrow({ where: { proposalId } })).status).toBe("PENDING_REVIEW");
+      expect(await queued()).toEqual([]);
     });
 
     it("refuses an edited payload that isn't valid input of the step it approves", async () => {
@@ -235,6 +302,31 @@ describe("runs, proposals and controls", () => {
       expect((await queued()).map((job) => job.name).sort()).toEqual([QUEUES.learning, QUEUES.runs]);
     });
 
+    it("decisions at the same moment: one is saved, the others are refused; the run is queued once", async () => {
+      const { proposalId } = await waitingAt("act");
+      const decide = (i: number) => agent.post(`/api/proposals/${proposalId}/${i % 2 === 0 ? "approve" : "reject"}`).send({});
+      const statuses = (await Promise.all([0, 1, 2, 3, 4].map(decide))).map((r) => r.status).sort();
+      expect(statuses).toEqual([200, 409, 409, 409, 409]);
+      expect(await db.client.decision.count({ where: { proposalId } })).toBe(1);
+      expect((await queued()).filter((job) => job.name === QUEUES.runs)).toHaveLength(1);
+    });
+
+    it("another user's proposal: not found to look at, decide or undo, and left as it was", async () => {
+      const { proposalId, runId } = await waitingAt("act");
+      const stranger = await db.client.user.create({ data: { email: `other-${Date.now()}@storm.test` } });
+      await db.client.run.update({ where: { runId }, data: { userId: stranger.userId } });
+      await db.client.proposal.update({ where: { proposalId }, data: { userId: stranger.userId } });
+
+      await agent.get(`/api/proposals/${proposalId}`).expect(404);
+      await agent.post(`/api/proposals/${proposalId}/approve`).send({}).expect(404);
+      await agent.post(`/api/proposals/${proposalId}/reject`).send({}).expect(404);
+      await agent.post(`/api/proposals/${proposalId}/undo-reject`).expect(404);
+      await agent.post("/api/proposals/batch").send({ approve: [proposalId] }).expect(404);
+      expect((await agent.get("/api/proposals").expect(200)).body).toEqual([]);
+      expect((await db.client.proposal.findUniqueOrThrow({ where: { proposalId } })).status).toBe("PENDING_REVIEW");
+      expect(await queued()).toEqual([]);
+    });
+
     /** A rejection as the worker leaves it: the gate done, the item's later steps skipped. */
     async function rejected(): Promise<{ runId: string; proposalId: string }> {
       const waiting = await waitingAt("act");
@@ -269,6 +361,21 @@ describe("runs, proposals and controls", () => {
         data: { runId: went.runId, stepKey: "after", type: "test.search", status: "DONE", startedAt: new Date(), finishedAt: new Date() },
       });
       await agent.post(`/api/proposals/${went.proposalId}/undo-reject`).expect(409);
+
+      // Started before the rejection, finished after it: the run went on too.
+      const finished = await rejected();
+      await db.client.step.create({
+        data: {
+          runId: finished.runId,
+          stepKey: "after",
+          type: "test.search",
+          status: "DONE",
+          startedAt: new Date(Date.now() - 60 * 60_000),
+          finishedAt: new Date(),
+        },
+      });
+      const refused = await agent.post(`/api/proposals/${finished.proposalId}/undo-reject`).expect(409);
+      expect((refused.body as { message: string }).message).toBe("The run went on after the rejection (after), so it can't be undone");
 
       const done = await rejected();
       await db.client.run.update({ where: { runId: done.runId }, data: { status: "DONE", finishedAt: new Date() } });
@@ -311,7 +418,7 @@ describe("runs, proposals and controls", () => {
 
     it("lists runs (newest first, filtered by pipeline) and shows one with its steps and proposals", async () => {
       const { runId } = await waitingAt("act");
-      const other = await createPipeline(REPLY.replace("name: Replies", "name: Other"));
+      const other = await createPipeline(REPLY.replace("title: Replies", "title: Other"));
       await agent.post(`/api/pipelines/${other.pipelineId}/runs`).send({}).expect(202);
 
       const all = (await agent.get("/api/runs").expect(200)).body as RunSummaryView[];
@@ -331,7 +438,7 @@ describe("runs, proposals and controls", () => {
       const replies = await db.client.pipeline.findFirstOrThrow({ where: { name: "Replies" } });
       await agent
         .post(`/api/pipelines/${replies.pipelineId}/versions`)
-        .send({ source: REPLY.replace("dotnet", "golang") })
+        .send(inItsApp(replies, REPLY.replace("dotnet", "golang")))
         .expect(201);
       const v2 = (await agent.post(`/api/pipelines/${replies.pipelineId}/runs`).send({}).expect(202)).body as RunDetailView;
       const old = await db.client.run.create({
@@ -392,6 +499,39 @@ describe("runs, proposals and controls", () => {
         failedItems: 1,
         startedAt: "2026-11-10T03:00:00.000Z",
       });
+
+      // M74-T9d: failed items are only of a run that finished; a failed run's failed step isn't one.
+      const later = await run("FAILED", "2026-11-10T05:00:00Z");
+      await db.client.step.create({ data: { runId: later.runId, stepKey: "reply", itemIndex: 0, type: "test.send", status: "FAILED", error: "refused" } });
+      const relisted = (await agent.get("/api/pipelines").expect(200)).body as PipelineDetailView[];
+      expect(relisted.find((p) => p.pipelineId === pipeline.pipelineId)?.lastRun).toEqual({
+        runId: later.runId,
+        status: "FAILED",
+        failedItems: 0,
+        startedAt: "2026-11-10T05:00:00.000Z",
+      });
+    });
+
+    // M75-T3: a failed read's kind on its step; the items a mapper left out, counted on the run
+    it("shows a failed read's kind on its step, and the items its mappers left out", async () => {
+      const pipeline = await createPipeline();
+      const pipelineVersionId = pipeline.current!.pipelineVersionId;
+      const run = await db.client.run.create({ data: { userId, pipelineVersionId, trigger: "manual", status: "FAILED" } });
+      const invalid = (n: number) => Array.from({ length: n }, (_, index) => ({ index, key: null, problems: ["issuer (issuer.legalName) is missing"] }));
+      await db.client.step.create({ data: { runId: run.runId, stepKey: "a", type: "data.mapTo", status: "DONE", output: { items: [], invalid: invalid(2) } } });
+      await db.client.step.create({ data: { runId: run.runId, stepKey: "b", type: "data.mapTo", status: "DONE", output: { items: [], invalid: invalid(1) } } });
+      // Not a mapper's, or not done: not counted.
+      await db.client.step.create({ data: { runId: run.runId, stepKey: "c", type: "data.map", status: "DONE", output: { items: [], invalid: invalid(5) } } });
+      await db.client.step.create({ data: { runId: run.runId, stepKey: "d", type: "data.mapTo", status: "FAILED", output: { invalid: invalid(5) } } });
+      await db.client.step.create({ data: { runId: run.runId, stepKey: "e", type: "data.mapTo", status: "DONE", output: { items: [] } } });
+      await db.client.step.create({ data: { runId: run.runId, stepKey: "fetch", type: "http.fetch", status: "FAILED", error: "answered 401", failureKind: "auth" } });
+      // A kind that isn't one (an older or a damaged row) is none.
+      await db.client.step.create({ data: { runId: run.runId, stepKey: "other", type: "http.fetch", status: "FAILED", error: "x", failureKind: "toString" } });
+
+      const detail = (await agent.get(`/api/runs/${run.runId}`).expect(200)).body as RunDetailView;
+      expect(detail.leftOut).toBe(3);
+      const kinds = Object.fromEntries(detail.steps.map((s) => [s.stepKey, s.failureKind]));
+      expect(kinds).toEqual({ a: null, b: null, c: null, d: null, e: null, fetch: "auth", other: null });
     });
 
     // M3-T6
@@ -462,7 +602,7 @@ describe("runs, proposals and controls", () => {
     // M2-S5 (api side; the runner stops running runs at the next step boundary)
     it("engaging stops queued and waiting runs, expires their proposals, and refuses new work", async () => {
       const { runId: waiting, proposalId } = await waitingAt("act");
-      const pipeline = await createPipeline(REPLY.replace("name: Replies", "name: Queued"));
+      const pipeline = await createPipeline(REPLY.replace("title: Replies", "title: Queued"));
       const queuedRun = (await agent.post(`/api/pipelines/${pipeline.pipelineId}/runs`).send({}).expect(202)).body as RunDetailView;
       const running = await db.client.run.create({
         data: { userId, pipelineVersionId: pipeline.current!.pipelineVersionId, trigger: "manual", status: "RUNNING" },
@@ -530,18 +670,14 @@ describe("runs, proposals and controls", () => {
       expect(initial.models).toEqual({
         "email.classify": { model: "claude-haiku-5-5", effort: "low", source: "built-in" },
         "email.draftReply": { model: "claude-sonnet-5-5", effort: "medium", source: "built-in" },
-        "email.draftFollowUp": { model: "claude-sonnet-5-5", effort: "medium", source: "built-in" },
-        "bill.read": { model: "claude-sonnet-5-5", effort: "medium", source: "built-in" },
         "llm.classify": { model: "claude-haiku-5-5", effort: "low", source: "built-in" },
         "llm.score": { model: "claude-haiku-5-5", effort: "low", source: "built-in" },
         "llm.generate": { model: "claude-sonnet-5-5", effort: "medium", source: "built-in" },
         "llm.summarize": { model: "claude-sonnet-5-5", effort: "medium", source: "built-in" },
         "llm.extract": { model: "claude-sonnet-5-5", effort: "medium", source: "built-in" },
-        "application.outcome": { model: "claude-haiku-5-5", effort: "low", source: "built-in" },
         reflection: { model: "claude-opus-5-5", effort: "high", source: "built-in" },
         builder: { model: "claude-opus-5-5", effort: "high", source: "built-in" },
         "browser.teach": { model: "claude-sonnet-5-5", effort: "medium", source: "built-in" },
-        "shop.product": { model: "claude-haiku-5-5", effort: "low", source: "built-in" },
         "browser.mapForm": { model: "claude-sonnet-5-5", effort: "medium", source: "built-in" },
         "browser.agent": { model: "claude-sonnet-5-5", effort: "medium", source: "built-in" },
         "browser.agent.escalation": { model: "claude-opus-5-5", effort: "high", source: "built-in" },
@@ -638,6 +774,13 @@ describe("runs, proposals and controls", () => {
       expect((refused.body as { message: string }).message).toContain("may have gone out");
       expect(await db.client.step.count({ where: { runId: sent } })).toBe(2);
 
+      // M73-T4: a send left running (the run failed under it) may have gone out as well.
+      const left = await finished(pipeline, "FAILED", [
+        ["reply", "test.send", "RUNNING", 0],
+        ["summary", "test.note", "FAILED", 0],
+      ]);
+      await agent.post(`/api/runs/${left}/retry`).expect(409);
+
       const done = await finished(pipeline, "DONE", [["search", "test.search", "DONE", 0]]);
       expect(((await agent.get(`/api/runs/${done}`).expect(200)).body as RunDetailView).retry).toBeNull();
     });
@@ -672,6 +815,20 @@ describe("runs, proposals and controls", () => {
       await agent.put("/api/settings").send({ weeklyReview: true, monthlyBudgetUsd: null }).expect(200);
     });
 
+    // M74-T9d: this month's spend is from the 1st, the rows the last 30 days (runs.spentSince, runs.spentBySourceSince).
+    it("Settings: this month from its 1st, the rows of the last 30 days", async () => {
+      const pipeline = await createPipeline();
+      const runId = await finished(pipeline, "DONE", [["search", "test.search", "DONE", 0]]);
+      const at = (iso: string, costUsd: number, itemIndex: number) =>
+        db.client.step.create({ data: { runId, stepKey: "score", itemIndex, type: "llm.score", status: "DONE", startedAt: new Date(iso), llmUsage: usage(costUsd) } });
+      await at("2099-01-05T12:00:00Z", 1, 1);
+      await at("2098-12-25T12:00:00Z", 2, 2);
+      const spending = await api.app.get(ControlsService).spending(userId, new Date("2099-01-10T12:00:00Z"));
+      expect(spending.monthSpentUsd).toBe(1);
+      expect(spending.totalUsd).toBe(3);
+      expect(spending.since).toBe("2098-12-11T12:00:00.000Z");
+    });
+
     // M28-I1
     it("Costs: every run of the window with its LLM steps (items, cache tokens); runs without LLM calls too; older runs left out", async () => {
       const pipeline = await createPipeline();
@@ -701,7 +858,7 @@ describe("runs, proposals and controls", () => {
     });
 
     it("cost: per run in the runs list; per pipeline the last 30 days, per run, and per month on its schedule", async () => {
-      const scheduled = await createPipeline(REPLY.replace("name: Replies", 'name: Daily\ntrigger: { schedule: "0 8 * * *", tz: Europe/Sofia }'));
+      const scheduled = await createPipeline(REPLY.replace("title: Replies", 'title: Daily\ntrigger: { schedule: "0 8 * * *", tz: Europe/Sofia }'));
       const none = (await agent.get(`/api/pipelines/${scheduled.pipelineId}`).expect(200)).body as PipelineDetailView;
       expect(none.cost).toEqual({ days: 30, runs: 0, dryRuns: 0, totalUsd: 0, perRunUsd: null, runsPerMonth: 30, perMonthUsd: null });
 

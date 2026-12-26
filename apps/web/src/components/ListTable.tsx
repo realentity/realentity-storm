@@ -3,6 +3,7 @@ import {
   entityValueAt,
   fieldOf,
   groupValue,
+  titleFromAcronym,
   type EntityGroup,
   type PageColumn,
   type ResolvedListPage,
@@ -93,7 +94,7 @@ export function ListTable({
             const first = group && (i === 0 || groupOf(groups!, rows[i - 1], page.group!.by.field, page.group!.period) !== group);
             const link = rowLink(row);
             return (
-              <Fragment key={row.key}>
+              <Fragment key={row.group === undefined ? row.key : `${row.key}\n${row.group ?? ""}`}>
                 {first && (
                   <tr className="bg-secondary-lt" data-testid="entity-group">
                     <td colSpan={page.columns.length + 1}>
@@ -128,7 +129,7 @@ export function ListTable({
                           <Fragment key={to}>{moves(row, to)}</Fragment>
                         ) : (
                           <span key={to} className="btn btn-sm me-1 disabled">
-                            {to}
+                            {page.moves?.titles[to] ?? titleFromAcronym(to)}
                           </span>
                         ),
                       )}
@@ -178,7 +179,8 @@ function DesignHeading({ column, page, design }: Readonly<{ column: PageColumn; 
 }
 
 function groupOf(groups: EntityGroup[], row: ViewRow, field: string, period: "month" | "year" | null): EntityGroup | null {
-  const value = groupValue(fieldOf(row, field), period);
+  // M65-T8: a row under one of its list's values says which.
+  const value = row.group !== undefined ? row.group : groupValue(fieldOf(row, field), period);
   return groups.find((g) => g.value === value) ?? null;
 }
 

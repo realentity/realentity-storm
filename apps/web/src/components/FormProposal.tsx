@@ -20,8 +20,9 @@ interface Field {
 }
 interface AttachedFile {
   key: string;
+  /** The document's acronym; M74-T6b2: the exact file approved by its id. */
   document: string;
-  documentId: string;
+  documentFileId: string;
   sha256: string;
   filename: string;
 }
@@ -65,8 +66,8 @@ export function FormProposal({ proposal, pending, onDecided, onReject }: { propo
       ...p,
       files: [
         ...p.files.filter((f) => f.key !== key),
-        ...(document
-          ? [{ key, document: document.name, documentId: document.documentId, sha256: document.sha256, filename: document.filename }]
+        ...(document?.file
+          ? [{ key, document: document.acronym, documentFileId: document.file.documentFileId, sha256: document.file.sha256, filename: document.file.filename }]
           : []),
       ],
     }));
@@ -213,26 +214,30 @@ function FileField({
   onChange: (document: DocumentView | null) => void;
 }) {
   // The attached version may have been replaced since: it stays selectable as it is.
-  const current = attached && !documents.some((d) => d.documentId === attached.documentId) ? attached : null;
+  const current = attached && !documents.some((d) => d.file?.documentFileId === attached.documentFileId) ? attached : null;
   return (
     <div className="d-flex gap-2 align-items-center">
       <select
         id={id}
         className="form-select"
-        value={attached?.documentId ?? ""}
+        value={attached?.documentFileId ?? ""}
         disabled={disabled}
-        onChange={(e) => onChange(documents.find((d) => d.documentId === e.target.value) ?? null)}
+        onChange={(e) => onChange(documents.find((d) => d.file?.documentFileId === e.target.value) ?? null)}
       >
         <option value="">(no file)</option>
-        {current && <option value={current.documentId}>{current.document}: {current.filename} (older version)</option>}
-        {documents.map((d) => (
-          <option key={d.documentId} value={d.documentId}>
-            {d.name}: {d.filename}
-          </option>
-        ))}
+        {current && <option value={current.documentFileId}>{current.document}: {current.filename} (older version)</option>}
+        {documents.flatMap((d) =>
+          d.file
+            ? [
+                <option key={d.documentId} value={d.file.documentFileId}>
+                  {d.title}: {d.file.filename}
+                </option>,
+              ]
+            : [],
+        )}
       </select>
       {attached && (
-        <a className="btn btn-icon" href={api.documents.fileUrl(attached.documentId)} title={`Download ${attached.filename}`}>
+        <a className="btn btn-icon" href={api.documents.fileUrl(attached.documentFileId)} title={`Download ${attached.filename}`}>
           <IconDownload size={16} />
         </a>
       )}

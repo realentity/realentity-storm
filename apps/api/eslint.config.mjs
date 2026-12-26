@@ -16,6 +16,11 @@ export default [
               importNames: ["KeyRing", "open", "rewrap", "rewrapSymmetric", "sealSymmetric", "openField", "rewrapField", "rewrapIntegration"],
               message: "The api seals with SealKeys and opens only integrations (openIntegration); the root keys, opening and rotating are the worker's (docs/design.md §7).",
             },
+            {
+              name: "@realentity/storm-db",
+              importNames: ["ANY_OWNER"],
+              message: "A request is a user's: the api reads and writes resources as their owner, { userId } (M74, one way in). ANY_OWNER is the worker's, for what Storm itself started.",
+            },
           ],
         },
       ],

@@ -1,4 +1,5 @@
 import { type PrismaClient } from "@realentity/storm-db";
+import { ID_NAME, type OrphanPlace } from "@realentity/storm-files";
 import { createHash, randomUUID } from "node:crypto";
 import { mkdir, readFile, rename, rm, rmdir, stat, writeFile } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
@@ -79,6 +80,20 @@ export class ArtifactStore {
     if (!path.startsWith(this.root)) throw new Error(`The download ${artifactId} is outside the artifacts folder`);
     const content = await readFile(path);
     return { name: artifact.path.split("/").pop() ?? artifactId, mime: artifact.mime ?? "application/octet-stream", sha256: artifact.sha256 ?? "", content };
+  }
+
+  /**
+   * M72-T7e: what a run left under ARTIFACTS_DIR that no row names (a file saved, then the worker stopped before its row),
+   * and downloads left in quarantine: for `sweepOrphans`. Only in run folders, by the run's id.
+   */
+  orphans(prisma: PrismaClient): OrphanPlace {
+    return {
+      dir: "",
+      folders: new RegExp(String.raw`^(\.quarantine|(\.quarantine/)?${ID_NAME})$`),
+      files: new RegExp(String.raw`^(\.quarantine/)?${ID_NAME}/[^/]+$`),
+      known: async (paths) =>
+        new Set((await prisma.artifact.findMany({ where: { path: { in: paths } }, select: { path: true } })).map((a) => a.path)),
+    };
   }
 
   /** Where a run's downloads wait for their checks; never served. */

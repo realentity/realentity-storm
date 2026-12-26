@@ -1,4 +1,5 @@
 import { isMap, isPair, isScalar, isSeq, type Document, type Node, type YAMLMap } from "yaml";
+import { controlOf, controlsFor, type EntityField, type FieldControl } from "./app";
 import { editAppSource } from "./app-source";
 
 /**
@@ -22,8 +23,14 @@ export interface FieldPatch {
   encrypted?: boolean;
   /** M55: a ref's type. */
   to?: string;
+  /** M56: what a list holds, refs (`to`); M65: or text, with `unique` (default true) and `caseSensitive`. */
+  of?: "ref" | "text";
+  unique?: boolean;
+  caseSensitive?: boolean;
   /** M55: a line under its input. */
   help?: string;
+  /** M76-T5: its custom control (null: its kind's default); one its kind hasn't goes. */
+  control?: FieldControl | null;
 }
 
 export function addType(source: string, name: string, key = "name"): string {
@@ -45,6 +52,8 @@ export function renameType(source: string, from: string, to: string): string {
     for (const page of pagesOf(document, from)) {
       for (const kind of ["list", "view", "form"]) if (page.has(kind)) page.set(kind, to);
     }
+    // M76: a field's select of it.
+    for (const { select } of selectsOf(document, from)) if (select.has("from")) select.set("from", to);
   });
 }
 
@@ -52,22 +61,24 @@ export function renameType(source: string, from: string, to: string): string {
 export function removeType(source: string, name: string): string {
   return editAppSource(source, (document) => {
     document.deleteIn(["types", name]);
+    // M76: a field whose select read it has its kind's default control again.
+    for (const { field } of selectsOf(document, name)) field.delete("control");
     const pages = document.get("pages", true);
     if (!isSeq(pages)) return;
     pages.items = pages.items.filter((page) => !(isMap(page) && ["list", "view", "form"].some((kind) => page.get(kind) === name)));
   });
 }
 
-/** key, title, mine or description of a type; undefined (or false for mine) removes it. */
+/** key, title field, title, mine or description of a type; undefined (or false for mine) removes it. */
 export function setTypeProperty(
   source: string,
   type: string,
-  property: "key" | "title" | "mine" | "description",
+  property: "key" | "titleField" | "title" | "mine" | "description",
   value: string | boolean | undefined,
 ): string {
   return editAppSource(source, (document) => {
     if (value === undefined || value === false || value === "") document.deleteIn(["types", type, property]);
-    else setInOrder(document, document.getIn(["types", type], true), property, value, ["description", "mine", "key", "title"]);
+    else setInOrder(document, document.getIn(["types", type], true), property, value, ["title", "description", "mine", "key", "titleField"]);
   });
 }
 
@@ -91,18 +102,25 @@ export function setField(source: string, type: string, name: string, patch: Fiel
     const field = document.getIn(at, true);
     if (!isMap(field)) throw new Error(`${type} has no field ${name}`);
     const next = { ...(field.toJSON() as Record<string, unknown>), ...patch };
-    if (next.type !== "enum") delete next.values;
-    else if (!Array.isArray(next.values) || next.values.length === 0) next.values = ["one", "two"];
+    // M76-T5: an enum's values, or a list of text's (optional: picked, not typed).
+    const textList = next.type === "list" && next.of !== "ref";
+    if (next.type === "enum") {
+      if (!Array.isArray(next.values) || next.values.length === 0) next.values = ["one", "two"];
+    } else if (!textList || !Array.isArray(next.values) || next.values.length === 0) delete next.values;
     if (next.type !== "money") delete next.currency;
     if (next.type !== "text" && next.type !== "longtext") delete next.encrypted;
     // M56: a list of refs keeps its type, as a ref does; `match` goes with it.
-    const pointing = next.type === "ref" || (next.type === "list" && field.get("of") === "ref");
+    const of = next.type === "list" ? next.of : undefined;
+    const pointing = next.type === "ref" || of === "ref";
     if (!pointing) {
       delete next.to;
       field.delete("match");
     }
-    if (next.type !== "list") field.delete("of");
-    for (const property of ["type", "label", "required", "mine", "values", "currency", "encrypted", "to", "help"] as const) {
+    setListOptions(field, of, next);
+    // M76-T5: a control its kind (now) hasn't goes.
+    const kept = next as Pick<EntityField, "type" | "of" | "values" | "encrypted" | "control">;
+    if (next.control === null || (next.control !== undefined && !controlsFor(kept).includes(controlOf(kept)!))) delete next.control;
+    for (const property of ["type", "label", "required", "mine", "values", "currency", "encrypted", "to", "help", "control"] as const) {
       const value = next[property];
       if (value === undefined || value === false || value === "") field.delete(property);
       else if (property === "values") {
@@ -114,18 +132,31 @@ export function setField(source: string, type: string, name: string, patch: Fiel
   });
 }
 
-/** The field renamed in place, and wherever the App uses it: its type's key and title, currencies, its type's pages. */
+/** M65: a list's `of`, and a list of text's options written only when not their defaults (unique, not case-sensitive). */
+function setListOptions(field: YAMLMap, of: unknown, next: Record<string, unknown>): void {
+  if (of === "ref" || of === "text") field.set("of", of);
+  else field.delete("of");
+  const text = of === "text";
+  if (text && next.unique === false) field.set("unique", false);
+  else field.delete("unique");
+  if (text && next.caseSensitive === true) field.set("caseSensitive", true);
+  else field.delete("caseSensitive");
+}
+
+/** The field renamed in place, and wherever the App uses it: its type's key and title field, currencies, its type's pages. */
 export function renameField(source: string, type: string, from: string, to: string): string {
   if (from === to) return source;
   return editAppSource(source, (document) => {
     if (document.hasIn(["types", type, "fields", to])) throw new Error(`${type} already has ${to}`);
     renameKey(document, ["types", type, "fields"], from, to);
-    for (const property of ["key", "title"])
+    for (const property of ["key", "titleField"])
       if (document.getIn(["types", type, property]) === from) document.setIn(["types", type, property], to);
     const fields = document.getIn(["types", type, "fields"], true);
     if (isMap(fields))
       for (const pair of fields.items) if (isMap(pair.value) && pair.value.get("currency") === from) pair.value.set("currency", to);
     for (const page of pagesOf(document, type)) renameOnPage(page, from, to);
+    // M76: the selects reading the type, on any field.
+    for (const { select } of selectsOf(document, type)) renameInSource(select, from, to);
   });
 }
 
@@ -134,6 +165,46 @@ export function removeField(source: string, type: string, name: string): string 
   return editAppSource(source, (document) => {
     document.deleteIn(["types", type, "fields", name]);
     for (const page of pagesOf(document, type)) removeFromPage(page, name);
+    // M76: a select reading the type loses what named it.
+    for (const { select } of selectsOf(document, type)) removeFromSource(select, name);
+  });
+}
+
+function renameInSource(source: YAMLMap, from: string, to: string): void {
+  for (const key of ["value", "display"]) if (source.get(key) === from) source.set(key, to);
+  const sort = source.get("sort");
+  if (sort === from || sort === `-${from}`) source.set("sort", String(sort).replace(from, to));
+  const where = source.get("where", true);
+  if (isSeq(where)) for (const condition of where.items) if (isMap(condition) && condition.get("field") === from) condition.set("field", to);
+}
+
+function removeFromSource(source: YAMLMap, name: string): void {
+  for (const key of ["value", "display"]) if (source.get(key) === name) source.delete(key);
+  const sort = source.get("sort");
+  if (sort === name || sort === `-${name}`) source.delete("sort");
+  const where = source.get("where", true);
+  if (!isSeq(where)) return;
+  where.items = where.items.filter((condition) => !(isMap(condition) && condition.get("field") === name));
+  if (where.items.length === 0) source.delete("where");
+}
+
+/**
+ * M76: the fields' selects that read a type, on any type (`control: { select: { from } }`; a ref's reads its `to`).
+ */
+function selectsOf(document: Document, type: string): { field: YAMLMap; select: YAMLMap }[] {
+  const types = document.get("types", true);
+  if (!isMap(types)) return [];
+  return types.items.flatMap((typePair) => {
+    const fields = isMap(typePair.value) ? typePair.value.get("fields", true) : undefined;
+    if (!isMap(fields)) return [];
+    return fields.items.flatMap((pair) => {
+      const field = pair.value;
+      const control = isMap(field) ? field.get("control", true) : undefined;
+      const select = isMap(control) ? control.get("select", true) : undefined;
+      if (!isMap(field) || !isMap(select)) return [];
+      const from = select.get("from") ?? field.get("to");
+      return from === type ? [{ field, select }] : [];
+    });
   });
 }
 
@@ -213,10 +284,10 @@ function removeFromPage(page: YAMLMap, name: string): void {
 }
 
 /** The App's name, description or icon; an empty description removes it. */
-export function setAppProperty(source: string, property: "name" | "description" | "icon", value: string): string {
+export function setAppProperty(source: string, property: "title" | "acronym" | "description" | "icon", value: string): string {
   return editAppSource(source, (document) => {
     if (value === "" && property === "description") document.delete(property);
-    else setInOrder(document, document.contents, property, value, ["name", "description", "icon"]);
+    else setInOrder(document, document.contents, property, value, ["title", "acronym", "description", "icon"]);
   });
 }
 
@@ -248,7 +319,7 @@ export interface DraftedField {
  * M35-T4: the fields kept from a draft, as a new type (its key one of them) or added to a type that is there (the
  * ones it has left as they are). A money field's currency it no longer has is dropped.
  */
-export function addDraftedFields(source: string, type: string, fields: Record<string, DraftedField>, key?: string, title?: string): string {
+export function addDraftedFields(source: string, type: string, fields: Record<string, DraftedField>, key?: string, titleField?: string): string {
   return editAppSource(source, (document) => {
     const existing = document.getIn(["types", type, "fields"], true);
     const have = isMap(existing) ? existing.items.map((p) => String(isScalar(p.key) ? p.key.value : p.key)) : [];
@@ -270,7 +341,7 @@ export function addDraftedFields(source: string, type: string, fields: Record<st
       if (document.hasIn(["types", type])) throw new Error(`${type} has no fields to add to`);
       if (!key || !(key in fields)) throw new Error("Keep the field that tells them apart, as its key");
       if (!isMap(document.get("types", true))) document.set("types", document.createNode({}));
-      const made = document.createNode({ key, ...(title && title in fields ? { title } : {}), fields: {} }) as YAMLMap;
+      const made = document.createNode({ key, ...(titleField && titleField in fields ? { titleField } : {}), fields: {} }) as YAMLMap;
       const madeFields = made.get("fields", true);
       if (!isMap(madeFields)) return;
       madeFields.flow = false;
@@ -286,4 +357,20 @@ function flowMove(node: unknown): void {
   if (!isMap(node)) return;
   node.flow = true;
   for (const pair of node.items) if (isSeq(pair.value)) pair.value.flow = true;
+}
+
+/**
+ * M72-T10: the pipeline its buttons run, picked in the designer: each button whose `run` names `from` names `to`
+ * instead (the pick binds it by id; the text says its name).
+ */
+export function setButtonRuns(source: string, from: string, to: string): string {
+  return editAppSource(source, (document) => {
+    const pages = document.get("pages");
+    if (!isSeq(pages)) return;
+    for (const page of pages.items) {
+      const actions = isMap(page) ? page.get("actions") : null;
+      if (!isSeq(actions)) continue;
+      for (const action of actions.items) if (isMap(action) && action.get("run") === from) action.set("run", to);
+    }
+  });
 }

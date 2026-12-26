@@ -1,4 +1,13 @@
-import { AppDefinitionSchema, readAppPackage, readAppSource, slotsUsed, type CompileResult } from "@realentity/storm-shared";
+import {
+  AppDefinitionSchema,
+  emptySlots,
+  readAppPackage,
+  readAppSource,
+  settingDefaults,
+  slotsUsed,
+  type BindingView,
+  type CompileResult,
+} from "@realentity/storm-shared";
 import { exampleFiles } from "@realentity/storm-shared/example-files";
 import { defaultCatalog } from "./catalog";
 import { PipelineCompiler } from "./compiler";
@@ -31,7 +40,7 @@ describe("needs (M50)", () => {
   it("takes the slots it declares, and adds those its steps use: a database for db.query, a host when it is written", () => {
     const result = ok(
       compiler.compile({
-        name: "P",
+        title: "P",
         policy: { allowedDomains: ["api.example.org"], allowedRecipients: [] },
         needs: { github: { kind: "credential", type: "api_key", for: "api.github.com", label: "GitHub" } },
         steps: [
@@ -49,7 +58,7 @@ describe("needs (M50)", () => {
     });
     // Without slots, none.
     expect(
-      ok(compiler.compile({ name: "P", steps: [{ id: "t", type: "notify.telegram", with: { text: "hi" } }] })).definition.needs,
+      ok(compiler.compile({ title: "P", steps: [{ id: "t", type: "notify.telegram", with: { text: "hi" } }] })).definition.needs,
     ).toBeUndefined();
   });
 
@@ -62,7 +71,7 @@ describe("needs (M50)", () => {
     };
     const result = ok(
       compiler.compile({
-        name: "P",
+        title: "P",
         policy: { allowedDomains: [], allowedRecipients: ["a@example.org"] },
         steps: [{ id: "fetch", type: "email.fetch", with: { account: "work" } }, reply],
       }),
@@ -71,7 +80,7 @@ describe("needs (M50)", () => {
     expect(
       errorsOf(
         compiler.compile({
-          name: "P",
+          title: "P",
           needs: { work: { kind: "credential" } },
           steps: [{ id: "fetch", type: "email.fetch", with: { account: "work" } }],
         }),
@@ -81,12 +90,12 @@ describe("needs (M50)", () => {
 
   it("M50-T16: email.fetch's account: topics is the topics' mailboxes, not a slot; on other steps refused", () => {
     expect(
-      ok(compiler.compile({ name: "P", steps: [{ id: "fetch", type: "email.fetch", with: { account: "topics" } }] })).definition.needs,
+      ok(compiler.compile({ title: "P", steps: [{ id: "fetch", type: "email.fetch", with: { account: "topics" } }] })).definition.needs,
     ).toBeUndefined();
     expect(
       errorsOf(
         compiler.compile({
-          name: "P",
+          title: "P",
           policy: { allowedDomains: [], allowedRecipients: ["a@example.org"] },
           steps: [{ id: "send", type: "email.send", with: { to: "a@example.org", subject: "Hi", body: "Hi", account: "topics" } }],
         }),
@@ -96,14 +105,14 @@ describe("needs (M50)", () => {
 
   it("M50-T8: a calendar step's account is a google slot for the calendar; one declared for Drive only is refused", () => {
     const find = { id: "free", type: "calendar.find", with: { account: "work", calendar: "{{setting.calendar}}" } };
-    expect(ok(compiler.compile({ name: "P", steps: [find] })).definition.needs).toEqual({
+    expect(ok(compiler.compile({ title: "P", steps: [find] })).definition.needs).toEqual({
       work: { kind: "google", uses: ["calendar"] },
       calendar: { kind: "text" },
     });
-    expect(errorsOf(compiler.compile({ name: "P", needs: { work: { kind: "google", uses: ["drive"] } }, steps: [find] }))).toEqual([
+    expect(errorsOf(compiler.compile({ title: "P", needs: { work: { kind: "google", uses: ["drive"] } }, steps: [find] }))).toEqual([
       'steps[0].with.account: "work" is a Google account for drive: add calendar to its uses',
     ]);
-    expect(errorsOf(compiler.compile({ name: "P", needs: { work: { kind: "email" } }, steps: [find] }))).toEqual([
+    expect(errorsOf(compiler.compile({ title: "P", needs: { work: { kind: "email" } }, steps: [find] }))).toEqual([
       'steps[0].with.account: "work" is an email account, not a Google account',
     ]);
   });
@@ -112,7 +121,7 @@ describe("needs (M50)", () => {
     expect(
       errorsOf(
         compiler.compile({
-          name: "P",
+          title: "P",
           needs: { repository: { kind: "credential" }, github: { kind: "text" }, db: { kind: "credential", type: "api_key" } },
           steps: [ISSUE, { id: "rows", type: "db.query", with: { connection: "{{cred:db}}", sql: "SELECT 1" } }],
         }),
@@ -123,17 +132,17 @@ describe("needs (M50)", () => {
       'steps[1].with.connection: "db" is a api_key credential; db.query\'s connection is a database',
     ]);
     expect(
-      errorsOf(compiler.compile({ name: "P", steps: [{ id: "t", type: "notify.telegram", with: { text: "{{setting.a.b}}" } }] }))[0],
+      errorsOf(compiler.compile({ title: "P", steps: [{ id: "t", type: "notify.telegram", with: { text: "{{setting.a.b}}" } }] }))[0],
     ).toContain("is not a setting: {{setting.<slot>}}");
   });
 
   it("leaves a slot its App declares to the App: each install fills it", () => {
     const app = AppDefinitionSchema.parse({
-      name: "Ops",
-      types: { Incident: { key: "id", fields: { id: { type: "text" } } } },
+      title: "Ops",
+      types: { incident: { key: "id", fields: { id: { type: "text" } } } },
       needs: { github: { kind: "credential", for: "api.github.com" }, repository: { kind: "text", example: "me/infra" } },
     });
-    const result = ok(compiler.compile({ name: "P", app: "Ops", steps: [ISSUE] }, { app }));
+    const result = ok(compiler.compile({ title: "P", app: "ops", steps: [ISSUE] }, { app }));
     expect(result.definition.needs).toBeUndefined();
   });
 });
@@ -183,6 +192,49 @@ describe("slotsUsed", () => {
     const ops = readAppPackage(exampleFiles()["server-ops"]).documents;
     const opsApp = readAppSource(ops[0].source);
     const using = ops.slice(1).filter((d) => slotsUsed(ok(compiler.compileText(d.source, { app: opsApp })).definition.steps).has("database"));
-    expect(using.map((d) => d.key)).toEqual(["database-check"]);
+    expect(using.map((d) => d.key)).toEqual(["database_check"]);
+  });
+});
+
+// M73-T10: a setting with a default is never empty: a run takes the default until one is typed
+describe("a setting's default", () => {
+  const view = (slot: string, need: BindingView["need"], text: string | null): BindingView =>
+    ({ slot, need, owner: "pipeline", credential: null, text, account: null, fits: [] });
+
+  it("isn't an empty slot; one without a default and no text is", () => {
+    const views = [
+      view("calendar", { kind: "text", default: "primary" }, null),
+      view("calendar2", { kind: "text", default: "primary" }, ""),
+      view("repository", { kind: "text" }, null),
+      view("owner", { kind: "text" }, "me"),
+    ];
+    expect(emptySlots(views).map((v) => v.slot)).toEqual(["repository"]);
+  });
+
+  it("the defaults, the App's then the pipeline's over them; only settings", () => {
+    expect(
+      settingDefaults(
+        { calendar: { kind: "text", default: "primary" }, repo: { kind: "text", default: "me/app" }, mail: { kind: "email" } },
+        { calendar: { kind: "text", default: "team@group.calendar.example" }, token: { kind: "credential" } },
+        undefined,
+      ),
+    ).toEqual({ calendar: "team@group.calendar.example", repo: "me/app" });
+  });
+
+  it("the example Apps that use a calendar choose it by a setting, primary by default", () => {
+    const using: string[] = [];
+    for (const [id, text] of Object.entries(exampleFiles())) {
+      const documents = readAppPackage(text).documents;
+      const app = readAppSource(documents[0].source);
+      for (const document of documents.slice(1)) {
+        const { definition } = ok(compiler.compileText(document.source, { app }));
+        const steps = definition.steps.filter((s) => s.type.startsWith("calendar."));
+        if (steps.length === 0) continue;
+        using.push(`${id}.${document.key}`);
+        expect({ id, calendars: steps.map((s) => s.with.calendar) }).toEqual({ id, calendars: steps.map(() => "{{setting.calendar}}") });
+        expect({ id, need: definition.needs?.calendar }).toMatchObject({ id, need: { kind: "text", default: "primary" } });
+      }
+    }
+    expect(using.length).toBeGreaterThanOrEqual(6);
   });
 });

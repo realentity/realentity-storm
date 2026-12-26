@@ -1,7 +1,7 @@
 import { exampleYaml } from "@realentity/storm-shared/example-files";
 import { KeyRing, seal } from "@realentity/storm-crypto";
 import { createPrismaConnection, type Prisma, type PrismaConnection } from "@realentity/storm-db";
-import { readAppSource, sealedAt } from "@realentity/storm-shared";
+import { acronymFromTitle, readAppSource, sealedAt } from "@realentity/storm-shared";
 import { defaultCatalog, PipelineCompiler } from "@realentity/storm-steps";
 import { TestEnvironment } from "@realentity/storm-testing";
 import sodium from "libsodium-wrappers";
@@ -15,6 +15,7 @@ import { ReadStep } from "../src/steps/entity-steps";
 import { HttpFetchStep, HttpRequestStep } from "../src/steps/http-steps";
 import { MapStep } from "../src/steps/map-alert-steps";
 import { createVersion } from "./support/test-steps";
+import { createRow, keepTypes, placeOf, typeIdOf } from "./support/type-ids";
 
 jest.setTimeout(60_000);
 
@@ -111,22 +112,23 @@ describe("Lockbox sync", () => {
   /** Lockbox with its entries, a GitHub owner holding a token credential (allowed on `hosts`), and Sync saved. */
   async function lockbox(hosts = ["api.github.com"], kind = "user") {
     const appSource = exampleYaml("apps/lockbox.yaml");
-    const app = await db.client.app.create({ data: { userId, name: "Lockbox" } });
+    const app = await db.client.app.create({ data: { userId, name: "Lockbox", acronym: acronymFromTitle("Lockbox")! } });
     const version = await db.client.appVersion.create({ data: { appId: app.appId, version: 1, definition: {}, source: appSource } });
     await db.client.app.update({ where: { appId: app.appId }, data: { currentVersionId: version.appVersionId } });
+    await keepTypes(db.client, app.appId);
     const vault = new CredentialVault(db.client, keys);
     const entry = async (key: string, fields: Record<string, unknown>, secret?: string) =>
-      db.client.dataEntity.create({
+      createRow(db.client, {
         data: {
           appId: app.appId,
-          type: "Entry",
+          typeId: await typeIdOf(db.client, app.appId, "entry"),
           key,
           value: {
             id: key,
             project: "Acme",
             ...fields,
             ...(secret
-              ? { secret: vault.sealFor(sealedAt(app.appId, "Entry", key, "secret"), secret) as unknown as Prisma.InputJsonObject }
+              ? { secret: vault.sealFor(sealedAt({ ...(await placeOf(db.client, app.appId, "entry", "secret")), key }), secret) as unknown as Prisma.InputJsonObject }
               : {}),
           },
         },
@@ -144,12 +146,12 @@ describe("Lockbox sync", () => {
     await db.client.credential.create({
       data: { credentialId, userId, name: "acme-github", kind: "API_KEY", allowedHosts: hosts, ...seal(keys, credentialId, TOKEN) },
     });
-    await db.client.dataEntity.create({
-      data: { appId: app.appId, type: "GitHubOwner", key: "acme", value: { name: "acme" }, mine: { kind, token: credentialId } },
+    await createRow(db.client, {
+      data: { appId: app.appId, typeId: await typeIdOf(db.client, app.appId, "github_owner"), key: "acme", value: { name: "acme" }, mine: { kind, token: credentialId } },
     });
 
     // The pipeline as shipped, pointed at the fake; auto-approve on (Sync is the approval).
-    const source = exampleYaml("lockbox-sync.yaml").replaceAll(
+    const source = exampleYaml("lockbox_sync.yaml").replaceAll(
       "https://api.github.com/",
       `http://api.github.com:${github.port}/`,
     );
@@ -177,7 +179,7 @@ describe("Lockbox sync", () => {
     const sync = async (bundle: Record<string, unknown>) => {
       const runId = await runner.start(versionId, {
         trigger: "manual",
-        triggerData: { app: "Lockbox", type: "Bundle", key: bundle.name, item: bundle, action: "Sync" },
+        triggerData: { app: "Lockbox", type: "bundle", key: bundle.name, item: bundle, action: "Sync" },
       });
       const status = await runner.advance(runId);
       return { status, run: await db.client.run.findUniqueOrThrow({ where: { runId } }), runId };

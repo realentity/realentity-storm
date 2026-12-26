@@ -1,6 +1,6 @@
 import { KeyRing, payloadHash, seal } from "@realentity/storm-crypto";
 import { createPrismaConnection, type Prisma, type PrismaConnection, type Proposal } from "@realentity/storm-db";
-import { entityItem, readAppSource } from "@realentity/storm-shared";
+import { acronymFromTitle, entityItem, readAppSource } from "@realentity/storm-shared";
 import { exampleYaml } from "@realentity/storm-shared/example-files";
 import { defaultCatalog, PipelineCompiler } from "@realentity/storm-steps";
 import { TestEnvironment } from "@realentity/storm-testing";
@@ -15,6 +15,7 @@ import { ReadStep } from "../src/steps/entity-steps";
 import { HttpRequestStep } from "../src/steps/http-steps";
 import { MapStep } from "../src/steps/map-alert-steps";
 import { Counting, createVersion } from "./support/test-steps";
+import { itemKey, keepTypes, readItem, saveRow, updateRow } from "./support/type-ids";
 
 jest.setTimeout(60_000);
 
@@ -67,8 +68,8 @@ describe("examples/apps/server-ops.yaml: incident issues", () => {
     await github.start();
   });
 
-  const row = (type: string, key: string, value: Record<string, unknown>, mine?: Record<string, unknown>, stage?: string) =>
-    db.client.dataEntity.create({ data: { appId, type, key, value: value as Prisma.InputJsonObject, ...(mine ? { mine: mine as Prisma.InputJsonObject } : {}), ...(stage ? { stage } : {}) } });
+  const row = async (type: string, key: string, value: Record<string, unknown>, mine?: Record<string, unknown>, stage?: string) =>
+    saveRow(db.client, appId, type, { key, value: value, ...(mine ? { mine: mine } : {}), ...(stage ? { stage } : {}) });
   const token = async (name: string, secret: string) => {
     const credentialId = randomUUID();
     await db.client.credential.create({ data: { credentialId, userId, name, kind: "API_KEY", allowedHosts: ["api.github.com"], ...seal(keys, credentialId, secret) } });
@@ -77,9 +78,10 @@ describe("examples/apps/server-ops.yaml: incident issues", () => {
 
   beforeEach(async () => {
     github.requests = [];
-    const app = await db.client.app.create({ data: { userId, name: "Server ops" } });
+    const app = await db.client.app.create({ data: { userId, name: "Server ops", acronym: acronymFromTitle("Server ops")! } });
     const version = await db.client.appVersion.create({ data: { appId: app.appId, version: 1, definition: {}, source: appSource } });
     await db.client.app.update({ where: { appId: app.appId }, data: { currentVersionId: version.appVersionId } });
+    await keepTypes(db.client, app.appId);
     appId = app.appId;
     const vault = new CredentialVault(db.client, keys);
     const http = {
@@ -94,17 +96,17 @@ describe("examples/apps/server-ops.yaml: incident issues", () => {
       new ExecutorRegistry([new ReadStep(db.client, vault), new SaveStep(db.client), new MapStep(), new HttpRequestStep(http, vault), telegram]),
     );
     // Added on their pages: two GitHub owners, each with its token; a repository of each, mine the default; web's is acme's.
-    await row("GitHubOwner", "acme", { name: "acme" }, { kind: "organization", token: await token("acme-github", ACME_TOKEN) });
-    await row("GitHubOwner", "me", { name: "me" }, { kind: "user", token: await token("my-github", MINE_TOKEN) });
-    await row("Repository", "acme/web-app", { name: "acme/web-app" });
-    await row("Repository", "me/infra", { name: "me/infra" }, { default: true });
-    await row("Monitor", "web", { name: "web" }, { kind: "http", url: "https://web.example", repository: "acme/web-app" });
-    await row("Monitor", "nas", { name: "nas" }, { kind: "ping", host: "nas.example" });
-    await row("Incident", "web-1", { id: "web-1", title: "web is down", source: "monitor", subject: "web", detail: "503" }, undefined, "open");
-    await row("Incident", "nas-1", { id: "nas-1", title: "nas is down", source: "monitor", subject: "nas", detail: "no answer" }, undefined, "open");
-    await row("Incident", "db-1", { id: "db-1", title: "The database is out of reach", source: "database", subject: "connection" }, undefined, "open");
+    await row("github_owner", "acme", { name: "acme" }, { kind: "organization", token: await token("acme-github", ACME_TOKEN) });
+    await row("github_owner", "me", { name: "me" }, { kind: "user", token: await token("my-github", MINE_TOKEN) });
+    await row("repository", "acme/web-app", { name: "acme/web-app" });
+    await row("repository", "me/infra", { name: "me/infra" }, { default: true });
+    await row("monitor", "web", { name: "web" }, { kind: "http", url: "https://web.example", repository: "acme/web-app" });
+    await row("monitor", "nas", { name: "nas" }, { kind: "ping", host: "nas.example" });
+    await row("incident", "web-1", { id: "web-1", title: "web is down", source: "monitor", subject: "web", detail: "503" }, undefined, "open");
+    await row("incident", "nas-1", { id: "nas-1", title: "nas is down", source: "monitor", subject: "nas", detail: "no answer" }, undefined, "open");
+    await row("incident", "db-1", { id: "db-1", title: "The database is out of reach", source: "database", subject: "connection" }, undefined, "open");
 
-    const source = exampleYaml("incident-issue.yaml").replaceAll("https://api.github.com/", `http://api.github.com:${github.port}/`);
+    const source = exampleYaml("incident_issue.yaml").replaceAll("https://api.github.com/", `http://api.github.com:${github.port}/`);
     versionId = await createVersion(db.client, userId, source, compiler, { app: definition });
   });
 
@@ -121,12 +123,12 @@ describe("examples/apps/server-ops.yaml: incident issues", () => {
   });
 
   const incident = async (key: string) => {
-    const found = await db.client.dataEntity.findUniqueOrThrow({ where: { appId_type_key: { appId, type: "Incident", key } } });
+    const found = await readItem(db.client, appId, "incident", key);
     return { item: entityItem(found.value, found.mine), stage: found.stage };
   };
   const press = async (key: string) => {
     const { item } = await incident(key);
-    return runner.start(versionId, { trigger: "event", triggerData: { app: "Server ops", appId, type: "Incident", key, item, action: "Open issue" } });
+    return runner.start(versionId, { trigger: "event", triggerData: { app: "Server ops", appId, type: "incident", key, item, action: "Open issue" } });
   };
   const approve = async (runId: string) => {
     const [gate] = await db.client.proposal.findMany({ where: { runId } });
@@ -159,7 +161,7 @@ describe("examples/apps/server-ops.yaml: incident issues", () => {
     expect(github.requests).toEqual([{ path: "/repos/acme/web-app/issues", authorization: `Bearer ${ACME_TOKEN}`, title: "web is down" }]);
     const after = await incident("web-1");
     expect(after.stage).toBe("acknowledged");
-    expect(after.item).toMatchObject({ issueUrl: "https://github.com/acme/web-app/issues/7" });
+    expect(after.item).toMatchObject({ issue_url: "https://github.com/acme/web-app/issues/7" });
     expect(JSON.stringify(await db.client.step.findMany({ where: { runId } }))).not.toContain("github_pat");
     expect(telegram.calls).toEqual([]);
   });
@@ -176,7 +178,7 @@ describe("examples/apps/server-ops.yaml: incident issues", () => {
   });
 
   it("no default repository: you're told to choose one, nothing is sent", async () => {
-    await db.client.dataEntity.update({ where: { appId_type_key: { appId, type: "Repository", key: "me/infra" } }, data: { mine: { default: false } } });
+    await updateRow(db.client, { where: await itemKey(db.client, appId, "repository", "me/infra"), data: { mine: { default: false } } });
     const runId = await press("db-1");
     await finish(runId);
     expect(github.requests).toEqual([]);
@@ -187,7 +189,7 @@ describe("examples/apps/server-ops.yaml: incident issues", () => {
   });
 
   it("a repository whose owner isn't added: you're told to add it", async () => {
-    await db.client.dataEntity.delete({ where: { appId_type_key: { appId, type: "GitHubOwner", key: "acme" } } });
+    await db.client.dataEntity.delete({ where: await itemKey(db.client, appId, "github_owner", "acme") });
     const runId = await press("web-1");
     await finish(runId);
     expect(github.requests).toEqual([]);

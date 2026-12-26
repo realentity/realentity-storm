@@ -2,11 +2,11 @@
 # its paths (/backend-api, /_backend for values several share); each variable or secret (encrypted, never shown again)
 # is of a path and an environment. A bundle names where they go (a repository, one of its environments, an
 # organisation, Dependabot) and which paths, in order: a later path's value of a name wins, so /_backend's shared
-# values can be overridden by /backend-api's own. Sync (lockbox-sync) adds and updates; it never deletes in
+# values can be overridden by /backend-api's own. Sync (lockbox_sync) adds and updates; it never deletes in
 # GitHub. Each GitHub owner (you, or an organization) has its token, a credential: one fine-grained token reaches
 # only its owner's repositories.
 app:
-  name: Lockbox
+  title: Lockbox
   description: GitHub variables and secrets, kept here and synced when you press Sync
   icon: lock
   summary: >-
@@ -14,17 +14,17 @@ app:
     a bundle sends one environment's paths to a repository, an organisation or Dependabot when you press
     Sync. Never deletes. No LLM.
   setup:
-    - { kind: entities, type: GitHubOwner, label: "A GitHub owner with its token (GitHub owners)" }
-    - { kind: entities, type: Entry, label: "Your variables and secrets (Entries), and a Bundle to send them" }
+    - { kind: entities, type: github_owner, label: "A GitHub owner with its token (GitHub owners)" }
+    - { kind: entities, type: entry, label: "Your variables and secrets (Entries), and a Bundle to send them" }
 types:
-  Project:
+  project:
     mine: true
     key: name
     fields:
       name: { type: text, required: true }
       description: { type: longtext }
   # A user or an organization on GitHub, with the token Sync writes there with: a credential, chosen or added here.
-  GitHubOwner:
+  github_owner:
     mine: true
     key: name
     fields:
@@ -43,40 +43,40 @@ types:
           • Metadata: Read is added by GitHub.
           A permission missing shows as "Resource not accessible by personal access token" on the run.
   # Where in a project its values are: each project has its own.
-  Path:
+  path:
     mine: true
     key: id
-    title: name
+    titleField: name
     fields:
       id: { type: text, auto: true }
-      project: { type: ref, to: Project, required: true }
+      project: { type: ref, to: project, required: true }
       name: { type: text, required: true, help: "e.g. /backend-api; /_backend for values several share" }
   # A variable (its value shown) or a secret (encrypted) of a project's path, for one environment.
-  Entry:
+  entry:
     mine: true
     key: id
-    title: name
+    titleField: name
     fields:
       id: { type: text, auto: true }
       name: { type: text, required: true, help: "As GitHub will have it, e.g. DATABASE_URL" }
       kind: { type: enum, values: [variable, secret], required: true }
-      project: { type: ref, to: Project, required: true }
-      path: { type: ref, to: Path, match: project, required: true }
+      project: { type: ref, to: project, required: true }
+      path: { type: ref, to: path, match: project, required: true }
       environment: { type: enum, values: [production, staging, development], required: true }
       value: { type: longtext, when: { kind: variable } }
       secret: { type: longtext, encrypted: true, required: true, when: { kind: secret }, help: "Encrypted when saved; never shown again" }
   # Where a project's entries of one environment go, and which paths, in order: a later path's value of a name wins.
-  Bundle:
+  bundle:
     mine: true
     key: name
     fields:
       name: { type: text, required: true }
-      project: { type: ref, to: Project, required: true }
+      project: { type: ref, to: project, required: true }
       environment: { type: enum, values: [production, staging, development], required: true }
       paths:
         type: list
         of: ref
-        to: Path
+        to: path
         match: project
         required: true
         help: "In order: a later path's value of a name wins, e.g. /_deploy, /_backend, /backend-api"
@@ -85,13 +85,13 @@ types:
         values: [repository, environment, organization, dependabot]
         required: true
         help: "A repository's secrets and variables, one of its environments', an organization's, or Dependabot's (secrets only)"
-      owner: { type: ref, to: GitHubOwner, required: true, label: GitHub owner, help: "The user or organization the repository is of (an organization bundle: that organization)" }
+      owner: { type: ref, to: github_owner, required: true, label: GitHub owner, help: "The user or organization the repository is of (an organization bundle: that organization)" }
       repository:
         type: text
         required: true
         when: { destination: [repository, environment, dependabot] }
         help: "Its name, as in its address: github.com/acme/backend → backend"
-      githubEnvironment:
+      github_environment:
         type: text
         label: GitHub environment
         required: true
@@ -104,17 +104,17 @@ types:
         when: { destination: organization }
         help: "Which of its repositories may use them: all, or the private and internal ones"
 pages:
-  - list: Project
+  - list: project
     menu: { label: Projects, icon: lock }
     add: true
     columns: [name, description]
   # A project's paths, then its variables and secrets by path, each path with its Add buttons: choose an environment
   # above, and the ones you add are of it.
-  - view: Project
+  - view: project
     fields: [description]
     related:
-      - { type: Path, by: project, label: Paths, columns: [name], add: true }
-      - type: Entry
+      - { type: path, by: project, label: Paths, columns: [name], add: true }
+      - type: entry
         by: project
         label: Variables and secrets
         columns: [name, kind, environment]
@@ -123,41 +123,41 @@ pages:
         add:
           - { label: Add variable, set: { kind: variable } }
           - { label: Add secret, set: { kind: secret } }
-      - { type: Bundle, by: project, label: Bundles, columns: [name, environment, destination], add: true }
-  - list: GitHubOwner
+      - { type: bundle, by: project, label: Bundles, columns: [name, environment, destination], add: true }
+  - list: github_owner
     menu: { label: GitHub owners, icon: lock }
     columns: [name, kind, token]
-  - view: GitHubOwner
+  - view: github_owner
     related:
-      - { type: Bundle, by: owner, label: Bundles, columns: [name, project, environment, destination] }
-  - list: Path
+      - { type: bundle, by: owner, label: Bundles, columns: [name, project, environment, destination] }
+  - list: path
     menu: false
     columns: [name, project]
     filters: [project]
     sort: name
-  - list: Entry
+  - list: entry
     menu: { label: Entries, icon: lock }
     add: true
     columns: [name, kind, project, path, environment]
     filters: [project, kind, environment]
     search: [name, path]
     sort: name
-  - form: Entry
+  - form: entry
     fields: [name, kind, project, path, environment, value, secret]
-  - list: Bundle
+  - list: bundle
     menu: { label: Bundles, icon: lock }
     add: true
     columns: [name, project, environment, destination, owner]
     filters: [project, environment, owner]
-  - view: Bundle
-    fields: [project, environment, paths, destination, owner, repository, githubEnvironment, visibility]
+  - view: bundle
+    fields: [project, environment, paths, destination, owner, repository, github_environment, visibility]
     actions:
-      - { label: Sync, run: lockbox-sync, confirm: "Send this bundle's variables and secrets to GitHub?" }
-  - form: Bundle
-    fields: [project, environment, paths, destination, owner, repository, githubEnvironment, visibility]
+      - { label: Sync, run: lockbox_sync, confirm: "Send this bundle's variables and secrets to GitHub?" }
+  - form: bundle
+    fields: [project, environment, paths, destination, owner, repository, github_environment, visibility]
 
 pipelines:
-  lockbox-sync:
+  lockbox_sync:
     # Lockbox's Sync: a bundle's variables and secrets sent to GitHub with its GitHub owner's
     # token (a credential, sent only to api.github.com), at the address its destination, owner, repository and GitHub
     # environment make. Its entries of the bundle's project
@@ -165,16 +165,16 @@ pipelines:
     # sealed to the scope's public key (sealedBox: only GitHub opens them) and PUT; variables are created or updated. It
     # only adds and updates, never deletes. One that fails doesn't stop the others; run it again to send them.
     # Turn on "Act without asking when I start it" on this pipeline's page: pressing Sync is then the approval.
-    name: Sync
+    title: Sync
     description: A bundle's variables and secrets sent to GitHub; it never deletes.
-    trigger: { on: entity.action, type: Bundle }
+    trigger: { on: entity.action, type: bundle }
     policy: { allowedDomains: [api.github.com] }
     steps:
       # The bundle's GitHub owner, with its token (a handle: opened only as a request sends it to GitHub).
       - id: owners
         type: data.read
         with:
-          type: GitHubOwner
+          type: github_owner
           where: [{ field: name, op: eq, value: "{{trigger.item.owner}}" }]
           limit: 1
       - id: account
@@ -192,13 +192,13 @@ pipelines:
           from: "{{trigger.item}}"
           expression: >-
             destination = "organization" ? "orgs/" & owner & "/actions"
-            : destination = "environment" ? "repos/" & owner & "/" & repository & "/environments/" & githubEnvironment
+            : destination = "environment" ? "repos/" & owner & "/" & repository & "/environments/" & github_environment
             : destination = "dependabot" ? "repos/" & owner & "/" & repository & "/dependabot"
             : "repos/" & owner & "/" & repository & "/actions"
       - id: entries
         type: data.read
         with:
-          type: Entry
+          type: entry
           where:
             - { field: project, op: eq, value: "{{trigger.item.project}}" }
             - { field: environment, op: eq, value: "{{trigger.item.environment}}" }

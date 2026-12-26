@@ -119,3 +119,12 @@ test("the credential form points Gmail and Google to Settings", async ({ page })
   await expect(page.getByRole("dialog")).toHaveCount(0);
   await expect(page.getByTestId("google-accounts")).toBeVisible();
 });
+
+// M73-T5: none stored (the api's answer emptied: other tests' credentials are in the database)
+test("with no credentials stored, the page says so", async ({ page }) => {
+  await page.route("**/api/credentials", (route) => (route.request().method() === "GET" ? route.fulfill({ json: [] }) : route.continue()));
+  await page.goto("/credentials");
+  await expect(page.getByText("No credentials stored.")).toBeVisible();
+  await expect(page.getByTestId("credentials")).toHaveCount(0);
+  await expect(page.getByTestId("add-credential")).toBeVisible();
+});

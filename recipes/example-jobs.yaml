@@ -1,5 +1,5 @@
 # An example list recipe for browser.extract (docs/design.md §2.4): a job board's list per category. Change the address and
-# the selectors to your site's, then import it on the Recipes page as "<site>/<what>" (e.g. "jobs.example.com/search"),
+# the selectors to your site's, then import it on the Recipes page with the acronym "jobs_search" (its site is its address's host),
 # or teach a recipe there in the live browser instead. Check the site's terms and robots.txt first, and keep a
 # person's pace: here one page every 1.5 s, at most 5 pages per search.
 url: https://jobs.example.com/jobs/{category}/

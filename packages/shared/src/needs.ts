@@ -24,27 +24,41 @@ const Help = z.string().trim().min(1).max(1000);
 export const CredentialNeedSchema = z
   .object({
     kind: z.literal("credential"),
-    /** What kind of credential: a database's connection URL, an API key, a password. Any when left out. */
-    type: z.enum(CREDENTIAL_TYPES).optional(),
-    /** The host it is for (api.github.com): only a credential allowed there fits. */
-    for: z.string().trim().toLowerCase().regex(HOST_PATTERN, "a host, e.g. api.github.com").optional(),
-    label: Label.optional(),
-    help: Help.optional(),
+    type: z.enum(CREDENTIAL_TYPES).optional().describe("database: a connection URL (db.query); any when left out"),
+    for: z
+      .string()
+      .trim()
+      .toLowerCase()
+      .regex(HOST_PATTERN, "a host, e.g. api.github.com")
+      .optional()
+      .describe("the host it is for: only a credential allowed there fits"),
+    label: Label.optional().describe("what it is for: GitHub, to open issues"),
+    help: Help.optional().describe("what it takes: a token's scopes, where to make one"),
   })
-  .strict();
+  .strict()
+  .describe("one of the user's credentials, as {{cred:<slot>}}");
 
 export const TextNeedSchema = z
   .object({
     kind: z.literal("text"),
     label: Label.optional(),
     help: Help.optional(),
-    /** Shown in its input: me/infra. */
-    example: z.string().max(200).optional(),
+    example: z.string().max(200).optional().describe("shown in its input: me/infra"),
+    default: z
+      .string()
+      .min(1)
+      .max(2000)
+      .optional()
+      .describe("what it is while the user hasn't typed one: primary"),
   })
-  .strict();
+  .strict()
+  .describe("something the user types (a repository, an account id), as {{setting.<slot>}}");
 
 /** M50-T7: one of the user's email accounts; not filled, the default one. */
-export const EmailNeedSchema = z.object({ kind: z.literal("email"), label: Label.optional(), help: Help.optional() }).strict();
+export const EmailNeedSchema = z
+  .object({ kind: z.literal("email"), label: Label.optional(), help: Help.optional() })
+  .strict()
+  .describe("one of the user's email accounts (work mail), for an email step's account: <slot>; not filled, the default one");
 
 /** What a Google account is used for: its calendar, its Drive (read-only); the user allows each at the sign-in. */
 export const GOOGLE_USES = ["calendar", "drive"] as const;
@@ -58,7 +72,8 @@ export const GoogleNeedSchema = z
     label: Label.optional(),
     help: Help.optional(),
   })
-  .strict();
+  .strict()
+  .describe("one of the user's Google accounts (the family calendar), for a calendar step's account: <slot>; not filled, the default one");
 
 /** The kinds of slot an account fills (not a credential, not text): never empty, the default account until one is chosen. */
 export const ACCOUNT_KINDS = ["email", "google"] as const;
@@ -67,12 +82,14 @@ export const NeedSchema = z.discriminatedUnion("kind", [CredentialNeedSchema, Te
 export type Need = z.infer<typeof NeedSchema>;
 
 export const NeedsSchema = z
-  .record(z.string().regex(SLOT_NAME, "lowercase letters, digits, _ or -, e.g. github"), NeedSchema)
+  .record(z.string().regex(SLOT_NAME, "lowercase letters, digits, _ or -, e.g. github").describe("slot"), NeedSchema)
   .refine((needs) => Object.keys(needs).length <= 20, "at most 20");
 export type Needs = z.infer<typeof NeedsSchema>;
 
 /** {{cred:slot}} anywhere in a text. */
 export const CRED_REFERENCE = /\{\{\s*cred:([a-z0-9][a-z0-9_-]{0,39})\s*\}\}/g;
+/** A value that is exactly {{cred:slot}}: what a step's credential input takes. */
+export const CRED_VALUE = /^\{\{\s*cred:([a-z0-9][a-z0-9_-]{0,39})\s*\}\}$/;
 /** {{setting.slot}} anywhere in a text. */
 export const SETTING_REFERENCE = /\{\{\s*setting\.([a-z0-9][a-z0-9_-]{0,39})\s*\}\}/g;
 
@@ -108,7 +125,7 @@ export function slotsUsed(steps: readonly { type: string; with?: Record<string, 
 /** The slot of a value that is exactly {{cred:slot}}; null otherwise. */
 export function credSlotOf(value: unknown): string | null {
   if (typeof value !== "string") return null;
-  return /^\{\{\s*cred:([a-z0-9][a-z0-9_-]{0,39})\s*\}\}$/.exec(value.trim())?.[1] ?? null;
+  return CRED_VALUE.exec(value.trim())?.[1] ?? null;
 }
 
 /** A binding as the api shows it: the slot, what it needs, and what fills it. */
@@ -127,15 +144,26 @@ export interface BindingView {
   fits: { id: string; name: string }[];
 }
 
-/** M50-T13: the slots not filled: a setting with no text, a credential slot with none. An account slot is never empty: without one chosen, the default account. */
+/**
+ * M50-T13: the slots not filled: a setting with no text, a credential slot with none. An account slot is never empty:
+ * without one chosen, the default account; nor is a setting with a default (M73-T10).
+ */
 export function emptySlots(views: readonly BindingView[]): BindingView[] {
   return views.filter((v) =>
     v.need.kind === "email" || v.need.kind === "google"
       ? false
       : v.need.kind === "credential"
         ? v.credential === null
-        : v.text === null || v.text === "",
+        : !v.need.default && (v.text === null || v.text === ""),
   );
+}
+
+/** M73-T10: the settings a run starts with, before what the user typed: each setting's default. */
+export function settingDefaults(...needs: readonly (Needs | undefined)[]): Record<string, string> {
+  const defaults: Record<string, string> = {};
+  for (const slots of needs)
+    for (const [slot, need] of Object.entries(slots ?? {})) if (need.kind === "text" && need.default) defaults[slot] = need.default;
+  return defaults;
 }
 
 /** M50: setting one slot: a credential by id, or a text (null clears it). */

@@ -2,7 +2,8 @@ import { KeyRing, payloadHash, seal } from "@realentity/storm-crypto";
 import { createPrismaConnection, type Prisma, type PrismaConnection, type Proposal } from "@realentity/storm-db";
 import { emptyUsage, ModelRouter, type LlmClient, type StructuredRequest } from "@realentity/storm-llm";
 import { type LaterJob } from "@realentity/storm-queue";
-import { GOOGLE_TOKEN_URL } from "@realentity/storm-shared";
+import { GOOGLE_TOKEN_URL, ReadFailure } from "@realentity/storm-shared";
+import { type OutsideRequestReport } from "../src/runner/step-executor";
 import { defaultCatalog, PipelineCompiler } from "@realentity/storm-steps";
 import { TestEnvironment } from "@realentity/storm-testing";
 import { type z } from "zod";
@@ -39,6 +40,8 @@ class FakeGoogle {
   events: StoredEvent[] = [];
   inserts: { query: URLSearchParams; body: Record<string, unknown> }[] = [];
   refreshes = 0;
+  /** M50-I2: the refresh token of each refresh, which says whose account it was. */
+  refreshedWith: string[] = [];
   /** The token endpoint's error, e.g. invalid_grant (a revoked refresh token). */
   tokenError: string | null = null;
 
@@ -50,7 +53,9 @@ class FakeGoogle {
       this.refreshes++;
       const form = new URLSearchParams(init?.body);
       if (this.tokenError) return json(400, { error: this.tokenError, error_description: "Token has been expired or revoked." });
-      expect(form.get("refresh_token")).toBe("refresh-1");
+      // M50-I2: the default account's, or the second one's.
+      expect(["refresh-1", "refresh-2"]).toContain(form.get("refresh_token"));
+      this.refreshedWith.push(form.get("refresh_token")!);
       return json(200, { access_token: `access-${this.refreshes}`, expires_in: 3599, token_type: "Bearer" });
     }
     if (!new Headers(init?.headers).get("authorization")?.startsWith("Bearer access-"))
@@ -105,7 +110,7 @@ Hi Ana, thanks for applying. Could we meet on Thursday, 12 November at 10:00 Sof
 We'll call you on https://meet.google.com/abc-defg-hij. Best, Maria (Acme)`;
 
 const EVENT = (extra = "") => `
-name: Interview event
+title: Interview event
 steps:
   - id: invite
     type: llm.extract
@@ -286,8 +291,8 @@ describe("M14: calendar and later starts", () => {
   it("guests are targets: a guest the user wrote gets Google's invitation; one the LLM read out of the email can't be a guest", async () => {
     const withGuest = (to: string) =>
       EVENT(`      attendees: [${to}]\n`).replace(
-        "name: Interview event",
-        `name: Interview with ${to}\npolicy: { allowedRecipients: [maria@acme.test] }`,
+        "title: Interview event",
+        `title: Interview with ${to}\npolicy: { allowedRecipients: [maria@acme.test] }`,
       );
     const runId = await runner.start(await createVersion(db.client, userId, withGuest("maria@acme.test"), compiler), { trigger: "manual" });
     await runner.advance(runId);
@@ -340,6 +345,31 @@ describe("M14: calendar and later starts", () => {
     expect(google.refreshes).toBe(1);
   });
 
+  // M50-I2 (Google): a pipeline uses the account its slot is bound to; unbound, the default one
+  it("a pipeline uses the Google account its slot is bound to, and the default one until it is bound", async () => {
+    const work = "0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d";
+    await db.client.googleAccount.create({
+      data: { googleAccountId: work, userId, isDefault: false, email: "ana@work.test", scopes: ["https://www.googleapis.com/auth/calendar.events"], ...seal(keys, work, "refresh-2") },
+    });
+    const versionId = await createVersion(
+      db.client,
+      userId,
+      'title: Work calendar\nsteps:\n  - id: find\n    type: calendar.find\n    with: { from: "2026-11-12T10:00", durationMinutes: 60, account: work }\n',
+    );
+    const { pipelineId } = await db.client.pipelineVersion.findUniqueOrThrow({ where: { pipelineVersionId: versionId } });
+    const run = async () => {
+      const runId = await runner.start(versionId, { trigger: "manual" });
+      expect(await runner.advance(runId)).toBe("DONE");
+    };
+    // Not bound: the default account.
+    await run();
+    expect(google.refreshedWith).toEqual(["refresh-1"]);
+    // Bound to the work account: that one.
+    await db.client.binding.create({ data: { pipelineId, slot: "work", googleAccountId: work } });
+    await run();
+    expect(google.refreshedWith).toEqual(["refresh-1", "refresh-2"]);
+  });
+
   it("a refused connection: the run waits for the user with a Reconnect button, and goes on once they reconnect", async () => {
     google.tokenError = "invalid_grant";
     const runId = await runner.start(await createVersion(db.client, userId, EVENT(), compiler), { trigger: "manual" });
@@ -371,6 +401,44 @@ describe("M14: calendar and later starts", () => {
     expect(google.inserts).toHaveLength(1);
   });
 
+  // M75-T3: Google's failures by kind
+  it("says a failed call's kind: Google not reached the connection's, access refused the credential's, an error the answer's", async () => {
+    const kindOf = (call: Promise<unknown>) => call.then(() => "worked", (e: unknown) => (e instanceof ReadFailure ? e.kind : "no kind"));
+    const list = () => connection.call({ userId }, "GET", "/calendars/primary/events", { timeMin: "2026-11-12T00:00:00Z", timeMax: "2026-11-13T00:00:00Z" });
+    expect(await kindOf(list())).toBe("worked");
+    expect(await kindOf(connection.call({ userId }, "GET", "/nowhere"))).toBe("answer");
+    // A connection is built with Google's fetch: one that can't reach it.
+    const fetching = google.fetch;
+    google.fetch = () => Promise.reject(new TypeError("fetch failed"));
+    build(new Reader({}));
+    expect(await kindOf(list())).toBe("connection");
+    // The token comes, the call doesn't.
+    google.fetch = (input: string, init) => (input === GOOGLE_TOKEN_URL ? fetching(input, init) : Promise.reject(new TypeError("fetch failed")));
+    build(new Reader({}));
+    expect(await kindOf(list())).toBe("connection");
+    google.fetch = fetching;
+    google.tokenError = "invalid_grant";
+    build(new Reader({}));
+    expect(await kindOf(list())).toBe("auth");
+  });
+
+  // M75-T4: each call to Google one outside request in the log
+  it("reports each call to Google: its origin and path, its status, the account by id", async () => {
+    const reports: OutsideRequestReport[] = [];
+    const requested = (report: OutsideRequestReport) => {
+      reports.push(report);
+      return Promise.resolve();
+    };
+    await connection.call({ userId, requested }, "GET", "/calendars/primary/events", { timeMin: "2026-11-12T00:00:00Z", timeMax: "2026-11-13T00:00:00Z" });
+    await connection.call({ userId, requested }, "GET", "/nowhere").catch(() => undefined);
+    const origin = new URL(API).origin;
+    const path = (p: string) => `${new URL(API).pathname.replace(/\/$/, "")}${p}`;
+    expect(reports).toEqual([
+      { connection: origin, method: "GET", path: path("/calendars/primary/events"), status: 200, failureKind: null, durationMs: expect.any(Number) as unknown, using: [`google:${ACCOUNT}`] },
+      { connection: origin, method: "GET", path: path("/nowhere"), status: 404, failureKind: "answer", durationMs: expect.any(Number) as unknown, using: [`google:${ACCOUNT}`] },
+    ]);
+  });
+
   describe("M14-I2: flow.later", () => {
     let queued: { job: LaterJob; at: Date }[];
     let later: LaterStarts;
@@ -378,19 +446,19 @@ describe("M14: calendar and later starts", () => {
     let reminder: Counting;
 
     const SCHEDULE = (after = "7d") => `
-name: Schedule a follow-up
+title: Schedule a follow-up
 steps:
   - id: later
     type: flow.later
     with:
-      pipeline: Follow-up reminder
+      pipeline: follow_up_reminder
       after: ${after}
       key: follow-up:app-1
       data: { job: { title: ".NET Lead", company: Acme } }
-      cancelOn: { event: application.status, match: { applicationId: app-1 } }
+      cancelOn: { event: email.classified, match: { "message.threadId": "<thread-1@mail.test>" } }
 `;
     const REMINDER = `
-name: Follow-up reminder
+title: Follow-up reminder
 trigger: { on: flow.later }
 steps:
   - id: tell
@@ -398,7 +466,7 @@ steps:
     with: { text: "No answer from {{trigger.data.job.company}}" }
 `;
     const CANCEL = `
-name: Cancel the follow-up
+title: Cancel the follow-up
 steps:
   - id: cancel
     type: flow.cancel
@@ -437,22 +505,30 @@ steps:
       return runId;
     };
 
-    // M39-I2's flow.later part: scheduled by the id its version was saved with, its target renamed since
-    it("starts the pipeline its version named, by id, after it was renamed", async () => {
+    // M39-I2's flow.later part: scheduled by the id its version was saved with (M74-T2c2: bound by its acronym), its
+    // title changed since
+    it("starts the pipeline its version named, by id, after its title changed", async () => {
       const target = await db.client.pipeline.findFirstOrThrow({ where: { userId, enabled: true } });
       const scheduler = await createVersion(db.client, userId, SCHEDULE(), compiler);
       const named = (await db.client.pipelineVersion.findUniqueOrThrow({ where: { pipelineVersionId: scheduler } })).definition as {
-        steps: { with: { pipeline?: string } }[];
+        refs: { pipelines: Record<string, string> };
       };
-      const name = named.steps.find((s) => s.with.pipeline)!.with.pipeline!;
-      await db.client
-        .$executeRaw`UPDATE "PipelineVersions" SET definition = definition || ${JSON.stringify({ refs: { pipelines: { [name]: target.pipelineId } } })}::jsonb WHERE "pipelineVersionId" = ${scheduler}::uuid`;
-      await db.client.pipeline.update({ where: { pipelineId: target.pipelineId }, data: { name: `${name} renamed` } });
+      expect(named.refs.pipelines).toEqual({ follow_up_reminder: target.pipelineId });
+      await db.client.pipeline.update({ where: { pipelineId: target.pipelineId }, data: { name: "Reminder, renamed" } });
       const runId = await runner.start(scheduler, { trigger: "manual" });
       expect(await runner.advance(runId)).toBe("DONE");
       const row = await db.client.scheduledStart.findFirstOrThrow({ orderBy: { dateCreated: "desc" } });
       expect(row.pipelineId).toBe(target.pipelineId);
       expect(await fire(row.scheduledStartId)).toEqual(expect.any(String));
+    });
+
+    // M74-T2c2: never by name: the id its version holds; one that isn't there any more starts none.
+    it("by id only: one that isn't there any more, none", async () => {
+      const at = { userId, fireAt: new Date(Date.now() + 60_000), data: {}, scheduledByRunId: "00000000-0000-4000-8000-000000000001" };
+      await expect(later.schedule({ ...at, pipeline: "gone", pipelineId: "00000000-0000-4000-8000-000000000002" })).rejects.toThrow(
+        `The pipeline "gone" isn't there any more to start later`,
+      );
+      expect(queued).toEqual([]);
     });
 
     it("starts the pipeline once, at its time, with the data", async () => {
@@ -484,8 +560,8 @@ steps:
       const byEvent = await schedule();
       await triggers.fire({
         userId,
-        event: "application.status",
-        data: { applicationId: "app-2", status: "RESPONDED" },
+        event: "email.classified",
+        data: { label: "reply", reason: "an answer", message: { threadId: "<thread-2@mail.test>" } },
         source: { depth: 0 },
       });
       expect(await db.client.scheduledStart.findUniqueOrThrow({ where: { scheduledStartId: byEvent.scheduledStartId } })).toMatchObject({
@@ -493,13 +569,13 @@ steps:
       });
       await triggers.fire({
         userId,
-        event: "application.status",
-        data: { applicationId: "app-1", status: "RESPONDED" },
+        event: "email.classified",
+        data: { label: "reply", reason: "an answer", message: { threadId: "<thread-1@mail.test>" } },
         source: { depth: 0 },
       });
       expect(await db.client.scheduledStart.findUniqueOrThrow({ where: { scheduledStartId: byEvent.scheduledStartId } })).toMatchObject({
         status: "CANCELLED",
-        reason: "cancelled by application.status",
+        reason: "cancelled by email.classified",
       });
 
       const replaced = await schedule();
@@ -518,12 +594,12 @@ steps:
     });
 
     it("refuses a pipeline that isn't started by flow.later, and a dry run schedules nothing", async () => {
-      const wrong = SCHEDULE().replace("pipeline: Follow-up reminder", "pipeline: Cancel the follow-up");
+      const wrong = SCHEDULE().replace("pipeline: follow_up_reminder", "pipeline: cancel_the_follow_up");
       await createVersion(db.client, userId, CANCEL, compiler);
       const runId = await runner.start(await createVersion(db.client, userId, wrong, compiler), { trigger: "manual" });
       expect(await runner.advance(runId)).toBe("FAILED");
       expect((await db.client.step.findFirstOrThrow({ where: { runId, stepKey: "later" } })).error).toBe(
-        '"Cancel the follow-up" can\'t be started by flow.later: its trigger must be { on: flow.later }',
+        '"cancel_the_follow_up" can\'t be started by flow.later: its trigger must be { on: flow.later }',
       );
       const dry = await runner.start(await createVersion(db.client, userId, SCHEDULE().replace("Schedule a follow-up", "Dry"), compiler), {
         trigger: "manual",

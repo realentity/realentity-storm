@@ -3,6 +3,7 @@ import eslint from "@eslint/js";
 import prettier from "eslint-config-prettier";
 import globals from "globals";
 import tseslint from "typescript-eslint";
+import { stormPlugin } from "./one-way-in.mjs";
 
 /**
  * Shared ESLint preset for Node/Nest code.
@@ -11,7 +12,7 @@ import tseslint from "typescript-eslint";
  */
 export function nodeConfig(tsconfigRootDir) {
   return tseslint.config(
-    { ignores: ["dist/**", "coverage/**", "node_modules/**", "src/generated/**", "eslint.config.mjs", "jest.config.*"] },
+    { ignores: ["dist/**", "coverage/**", "node_modules/**", "src/generated/**", "eslint.config.mjs", "jest.config.*", "test/jest-e2e.config.*", "evals/jest-eval.config.*"] },
     eslint.configs.recommended,
     ...tseslint.configs.recommendedTypeChecked,
     prettier,
@@ -36,6 +37,11 @@ export function nodeConfig(tsconfigRootDir) {
         "@typescript-eslint/no-extraneous-class": "off",
         "no-console": ["warn", { allow: ["warn", "error"] }],
       },
+    },
+    {
+      // M74, one way in: Storm's resources only through their resolvers, by signature or lookup (one-way-in.mjs).
+      plugins: { storm: stormPlugin },
+      rules: { "storm/one-way-in": "error" },
     },
   );
 }

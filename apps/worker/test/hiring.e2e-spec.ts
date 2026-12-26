@@ -1,6 +1,6 @@
 import { payloadHash } from "@realentity/storm-crypto";
-import { createPrismaConnection, type Prisma, type PrismaConnection } from "@realentity/storm-db";
-import { entityItem, readAppSource } from "@realentity/storm-shared";
+import { approvedTargets, createPrismaConnection, type Prisma, type PrismaConnection } from "@realentity/storm-db";
+import { acronymFromTitle, entityItem, readAppSource } from "@realentity/storm-shared";
 import { exampleYaml } from "@realentity/storm-shared/example-files";
 import { defaultCatalog, PipelineCompiler } from "@realentity/storm-steps";
 import { TestEnvironment } from "@realentity/storm-testing";
@@ -8,6 +8,7 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { ArtifactStore } from "../src/browser/artifact-store";
+import { writeZip } from "../src/browser/page-secrets";
 import { type MailAttachment, type MailConnector } from "../src/mail/mail-connector";
 import { PipelineRunner } from "../src/runner/pipeline-runner";
 import { ExecutorRegistry } from "../src/runner/step-executor";
@@ -18,6 +19,7 @@ import { FileReadStep } from "../src/steps/file-steps";
 import { MapStep } from "../src/steps/map-alert-steps";
 import { pdfWithText } from "./support/pdf";
 import { Counting, createVersion } from "./support/test-steps";
+import { createRow, keepTypes, readItems, saveRow, typeIdOf, updateRows } from "./support/type-ids";
 
 jest.setTimeout(60_000);
 
@@ -54,6 +56,7 @@ describe("examples/apps/hiring.yaml", () => {
   let inbox: ReturnType<typeof email>[];
   let attachments: Map<number, MailAttachment[]>;
   let extract: Counting;
+  let score: Counting;
   let send: Counting;
   let runner: PipelineRunner;
 
@@ -65,14 +68,15 @@ describe("examples/apps/hiring.yaml", () => {
   });
 
   beforeEach(async () => {
-    const app = await db.client.app.create({ data: { userId, name: "Hiring" } });
+    const app = await db.client.app.create({ data: { userId, name: "Hiring", acronym: acronymFromTitle("Hiring")! } });
     const version = await db.client.appVersion.create({ data: { appId: app.appId, version: 1, definition: {}, source: appSource } });
     await db.client.app.update({ where: { appId: app.appId }, data: { currentVersionId: version.appVersionId } });
+    await keepTypes(db.client, app.appId);
     appId = app.appId;
-    await db.client.dataEntity.create({
-      data: { appId, type: "Role", key: "Backend developer", value: { name: "Backend developer" }, mine: { description: "Node.js services, PostgreSQL.", mustHave: "3 years of Node.js" } },
+    await createRow(db.client, {
+      data: { appId, typeId: await typeIdOf(db.client, appId, "role"), key: "Backend developer", value: { name: "Backend developer" }, mine: { description: "Node.js services, PostgreSQL.", must_have: "3 years of Node.js" } },
     });
-    await db.client.dataEntity.create({ data: { appId, type: "Role", key: "Old role", value: { name: "Old role" }, mine: { description: "Gone.", closed: true } } });
+    await saveRow(db.client, appId, "role", { key: "Old role", value: { name: "Old role" }, mine: { description: "Gone.", closed: true } });
 
     inbox = [
       email(1, "ana@mail.example", "Ana Petrova", "Application: Backend developer", ["ana-cv.pdf"]),
@@ -92,12 +96,17 @@ describe("examples/apps/hiring.yaml", () => {
         results: messages.map((m, index) => ({ index, label: applying(m) ? "application" : "skip", reason: "" })),
       };
     });
-    // Ana's CV fits the role; Bo sent no CV and fits no role.
+    // Ana's CV fits the role; Bo sent no CV and applies for no open role.
     extract = new Counting("llm.extract", (input) => {
       const { cv } = input.content as { cv?: string };
       return cv?.includes("Node.js")
-        ? { values: { name: "Ana Petrova", role: "Backend developer", score: "82", why: "Six years of Node.js.", summary: "Backend, Node.js" }, missing: [], found: true }
-        : { values: { name: "Bo Berg", role: "Designer", score: "15/100", why: "No CV.", summary: "" }, missing: ["summary"], found: false };
+        ? { values: { name: "Ana Petrova", role: "Backend developer", summary: "Backend, Node.js" }, missing: [], found: true }
+        : { values: { name: "Bo Berg", role: "Designer", summary: "" }, missing: ["summary"], found: false };
+    });
+    // M59-T3: llm.score, as ScoreStep answers: the applicant with its score and reason.
+    score = new Counting("llm.score", (input) => {
+      const scored = (input.items as Record<string, unknown>[]).map((item) => ({ ...item, score: 82, scoreReason: "Six years of Node.js." }));
+      return { scored, top: scored };
     });
     send = new Counting("email.send", (input) => ({ messageId: `<sent-${send.calls.length}@mail.example>`, accepted: [input.to], from: "jobs@mail.example" }));
     runner = new PipelineRunner(
@@ -112,6 +121,7 @@ describe("examples/apps/hiring.yaml", () => {
         new Counting("email.fetch", () => ({ messages: inbox })),
         classify,
         extract,
+        score,
         new Counting("llm.generate", () => ({ text: "Thank you for applying: could we talk next week?" })),
         send,
       ]),
@@ -132,7 +142,7 @@ describe("examples/apps/hiring.yaml", () => {
 
   const candidates = async () =>
     Object.fromEntries(
-      (await db.client.dataEntity.findMany({ where: { appId, type: "Candidate" }, orderBy: { key: "asc" } })).map((r) => [r.key, { stage: r.stage, ...entityItem(r.value, r.mine) }]),
+      (await readItems(db.client, appId, "candidate")).map((r) => [r.key, { stage: r.stage, ...entityItem(r.value, r.mine) }]),
     );
   /** Each gate, decided as the inbox does: the shortlist picks `invite`; each email approved unless `hold` says no. */
   const decide = async (runId: string, invite: string[], hold: (to: string) => boolean = () => false) => {
@@ -159,10 +169,16 @@ describe("examples/apps/hiring.yaml", () => {
     expect((extract.calls[0].content as { cv: string }).cv).toContain("Six years of Node.js");
     expect(extract.calls[0].instruction).toContain('Role "Backend developer": Node.js services, PostgreSQL.\nMust have: 3 years of Node.js');
     expect(extract.calls[0].instruction).not.toContain("Old role");
+    // M59-T3: llm.score for Ana, against the open roles, from her email and CV; Bo applies for no open role: not asked.
+    expect(score.calls).toHaveLength(1);
+    expect(score.calls[0].against).toContain('Role "Backend developer": Node.js services, PostgreSQL.');
+    expect(score.calls[0].items).toEqual([
+      { role: "Backend developer", email: "Hello, I'd like to apply. My CV is attached.", cv: expect.stringContaining("Six years of Node.js") as unknown },
+    ]);
 
     const listed = await candidates();
-    expect(listed["<1@mail.example>"]).toMatchObject({ stage: "new", name: "Ana Petrova", role: "Backend developer", score: 82, cv: { name: "ana-cv.pdf" } });
-    expect(listed["<2@mail.example>"]).toMatchObject({ stage: "new", name: "Bo Berg", score: 15 });
+    expect(listed["<1@mail.example>"]).toMatchObject({ stage: "new", name: "Ana Petrova", role: "Backend developer", score: 82, why: "Six years of Node.js.", cv: { name: "ana-cv.pdf" } });
+    expect(listed["<2@mail.example>"]).toMatchObject({ stage: "new", name: "Bo Berg", score: 0, why: "Applies for no open role." });
     expect((listed["<2@mail.example>"] as { role?: string }).role).toBeUndefined();
     const [review] = await db.client.proposal.findMany({ where: { runId, stepKey: "shortlist" } });
     expect((review.originalPayload as { items: { email: string }[] }).items.map((i) => i.email)).toEqual(["ana@mail.example", "bo@mail.example"]);
@@ -178,6 +194,25 @@ describe("examples/apps/hiring.yaml", () => {
     expect(after["<2@mail.example>"]).toMatchObject({ stage: "rejected" });
   });
 
+  // M59-T4: a CV in Word is read too, not only kept.
+  it("a Word CV (.docx) is kept and read for the score", async () => {
+    const xml = `<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>
+<w:p><w:r><w:t>Bo Berg</w:t></w:r></w:p><w:p><w:r><w:t xml:space="preserve">Four years of Node.js </w:t></w:r><w:r><w:t>&amp; PostgreSQL.</w:t></w:r></w:p>
+</w:body></w:document>`;
+    const cv = writeZip([
+      { name: "[Content_Types].xml", data: Buffer.from("<Types/>") },
+      { name: "word/document.xml", data: Buffer.from(xml) },
+    ]);
+    inbox = [{ ...email(2, "bo@mail.example", "Bo Berg", "Job application"), attachments: [{ filename: "bo-cv.docx", contentType: "application/octet-stream", size: cv.length }] }];
+    attachments = new Map([[2, [{ filename: "bo-cv.docx", contentType: "application/octet-stream", content: cv }]]]);
+    const runId = await run();
+    expect(await runner.advance(runId)).toBe("WAITING_FOR_USER");
+    expect((extract.calls[0].content as { cv: string }).cv).toBe("Bo Berg\nFour years of Node.js & PostgreSQL.");
+    expect((await candidates())["<2@mail.example>"]).toMatchObject({
+      cv: { name: "bo-cv.docx", mime: "application/vnd.openxmlformats-officedocument.wordprocessingml.document" },
+    });
+  });
+
   it("a no you untick isn't sent, and its applicant stays new", async () => {
     await decide(await run(), [], (to) => to === "bo@mail.example");
     expect(send.calls.map((c) => c.to)).toEqual(["ana@mail.example"]);
@@ -187,9 +222,42 @@ describe("examples/apps/hiring.yaml", () => {
   });
 
   it("no open role: applications aren't read", async () => {
-    await db.client.dataEntity.updateMany({ where: { appId, type: "Role" }, data: { mine: { description: "x", closed: true } } });
+    await updateRows(db.client, { where: { appId, type: { acronym: "role" } }, data: { mine: { description: "x", closed: true } } });
     await decide(await run(), []);
     expect(extract.calls).toEqual([]);
     expect(await candidates()).toEqual({});
+  });
+
+  // M59-T5c: a new Candidate's Invite button: its address, written by Applications, is new at the gate until ticked
+  // in Storm; then the Hiring App knows it.
+  it("Invite: one candidate invited later, its address ticked the first time, then known to the App", async () => {
+    await decide(await run(), [], () => true);
+    const press = async (key: string) => {
+      const [row] = (await readItems(db.client, appId, "candidate")).filter((r) => r.key === key);
+      const version = await createVersion(db.client, userId, exampleYaml("invite_candidate.yaml"), compiler, { app: definition });
+      return runner.start(version, { trigger: "event", triggerData: { app: "Hiring", appId, type: "candidate", key, item: { ...entityItem(row.value, row.mine), status: row.stage }, action: "Invite" } });
+    };
+    const before = send.calls.length;
+    const runId = await press("<1@mail.example>");
+    expect(await runner.advance(runId)).toBe("WAITING_FOR_USER");
+    const [asked] = await db.client.proposal.findMany({ where: { runId } });
+    expect(asked.originalPayload).toMatchObject({ to: "ana@mail.example", subject: "Your application: an interview", inReplyTo: "<1@mail.example>" });
+    expect(asked.targets).toEqual([{ field: "to", kind: "recipient", value: "ana@mail.example", basis: null, isNew: true, from: "candidate" }]);
+
+    const payload = asked.originalPayload as Prisma.InputJsonValue;
+    await db.client.proposal.update({
+      where: { proposalId: asked.proposalId },
+      data: { status: "APPROVED", finalPayload: payload, payloadHash: payloadHash(payload), approvedNewTargets: ["ana@mail.example"] },
+    });
+    expect(await runner.advance(runId)).toBe("DONE");
+    expect(send.calls.slice(before).map((c) => c.to)).toEqual(["ana@mail.example"]);
+    expect((await candidates())["<1@mail.example>"]).toMatchObject({ stage: "invited", score: 82, cv: { name: "ana-cv.pdf" } });
+    expect((await approvedTargets.list(db.client, { userId }, appId)).map((t) => t.value)).toEqual(["ana@mail.example"]);
+
+    // Known now: Bo's is still new.
+    const next = await press("<2@mail.example>");
+    expect(await runner.advance(next)).toBe("WAITING_FOR_USER");
+    const [bo] = await db.client.proposal.findMany({ where: { runId: next } });
+    expect(bo.targets).toEqual([{ field: "to", kind: "recipient", value: "bo@mail.example", basis: null, isNew: true, from: "candidate" }]);
   });
 });

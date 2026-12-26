@@ -1,12 +1,12 @@
-import { type AppFile, type PrismaClient } from "@realentity/storm-db";
-import { FileProblem, readStored, recordFile, storeFile, sweepFiles, detectFile, safeName, type EntityFile } from "@realentity/storm-files";
+import { appFiles, apps, type AppFileRow, type Prisma, type PrismaClient } from "@realentity/storm-db";
+import { FileProblem, readStored, recordFile, removeFromDisk, storeFile, sweepFiles, detectFile, safeName, type EntityFile } from "@realentity/storm-files";
 import { downloadTelegramFile, FILE_KINDS, fileRefId, telegramReady, type TelegramSource } from "@realentity/storm-shared";
 import { type EmailMessage } from "@realentity/storm-steps";
 import { type ArtifactStore } from "../browser/artifact-store";
 import { mailWho, type MailConnector } from "../mail/mail-connector";
 import { settingOf, type Setting } from "../runner/setting";
 import { type StepContext, type StepExecutor } from "../runner/step-executor";
-import { appType } from "./entity-steps";
+import { appType, changingData } from "./entity-steps";
 
 /** The download limit's default (Settings → Runs & browser). */
 const DEFAULT_MAX_MB = 25;
@@ -21,24 +21,41 @@ export class AppFileStore {
   constructor(readonly root: string) {}
 
   /** An entity's file of the pipeline's App: its row and content. Anything else (another App's, a made-up id) isn't found. */
-  async read(prisma: PrismaClient, context: StepContext, value: unknown): Promise<{ row: AppFile; content: Buffer }> {
+  async read(prisma: PrismaClient, context: StepContext, value: unknown): Promise<{ row: AppFileRow; content: Buffer }> {
     const id = fileRefId(value);
-    if (!id) throw new Error("Not a stored file: give an entity's file field, e.g. {{item.scan}}");
+    if (!id) throw new Error("Not a stored file: give a data item's file field, e.g. {{item.scan}}");
     const appId = await appOf(prisma, context);
-    const row = await prisma.appFile.findFirst({ where: { appFileId: id, appId, key: { not: null } } });
+    const row = await appFiles.tryGetAttached(prisma, { userId: context.userId }, id, appId);
     if (!row) throw new Error(`No file ${id} in this pipeline's App`);
     return { row, content: await readStored(this.root, row.path) };
   }
 }
 
-/** The pipeline's App's id: by the id its version was saved with, else by name (M39-T3). */
+/** The pipeline's App's id: by the id its version was saved with, else by its acronym (M39-T3, M74-T2c1). */
 async function appOf(prisma: PrismaClient, context: StepContext): Promise<string> {
   if (!context.app) throw new Error("Files are an App's: this pipeline has no app:");
-  const app = context.appId
-    ? await prisma.app.findFirst({ where: { appId: context.appId, userId: context.userId } })
-    : await prisma.app.findUnique({ where: { userId_name: { userId: context.userId, name: context.app } } });
-  if (!app) throw new Error(`There is no App named "${context.app}"`);
+  const owner = { userId: context.userId };
+  const app = await apps.tryGet(
+    prisma,
+    owner,
+    context.appId ? { kind: "app", id: context.appId } : { kind: "app", acronym: context.app, scope: owner },
+  );
+  if (!app) throw new Error(`There is no App "${context.app}"`);
   return app.appId;
+}
+
+/** A file field a pipeline may write, as its App is now: the App, and what the field takes. */
+async function fileField(
+  prisma: Prisma.TransactionClient,
+  context: StepContext,
+  typeName: string,
+  fieldName: string,
+): Promise<{ appId: string; kind: "file" | "image"; place: { typeId: string; fieldId: string } }> {
+  const { appId, type, ids } = await appType(prisma, context, typeName);
+  const field = type.fields[fieldName];
+  if (!field || !FILE_KINDS.includes(field.type)) throw new Error(`${typeName}.${fieldName} isn't a file or an image`);
+  if (field.mine) throw new Error(`${typeName}.${fieldName} is mine: a pipeline can't write it`);
+  return { appId, kind: field.type as "file" | "image", place: ids.field(typeName, fieldName) };
 }
 
 interface KeepInput {
@@ -75,11 +92,7 @@ export class FileKeepStep implements StepExecutor {
     const sources = [message, artifact, telegram].filter((s) => s !== undefined);
     if (sources.length !== 1)
       throw new Error("file.keep keeps the files of one email (message), one download (artifact) or one Telegram message (telegram)");
-    const { appId, type } = await appType(this.prisma, context, typeName);
-    const field = type.fields[fieldName];
-    if (!field || !FILE_KINDS.includes(field.type)) throw new Error(`${typeName}.${fieldName} isn't a file or an image`);
-    if (field.mine) throw new Error(`${typeName}.${fieldName} is mine: a pipeline can't write it`);
-    const kind = field.type as "file" | "image";
+    const { appId, kind } = await fileField(this.prisma, context, typeName, fieldName);
     const maxMb = await settingOf(this.limitMb, context.userId);
 
     const candidates: { name: string; content: Buffer }[] = [];
@@ -132,14 +145,25 @@ export class FileKeepStep implements StepExecutor {
       if (context.dryRun) continue;
       try {
         const stored = await storeFile(this.files.root, candidate.content, name, kind);
-        kept.push(await recordFile(this.prisma, appId, typeName, fieldName, stored));
+        // The App as it is now: saved since this began, the field may be gone or take something else (M72-T7).
+        const recorded = changingData(this.prisma, appId, context, async (tx) => {
+          const now = await fileField(tx, context, typeName, fieldName);
+          if (now.appId !== appId || now.kind !== kind) throw new Error(`${typeName}.${fieldName} changed while its files were kept: run it again`);
+          return recordFile(tx, { userId: context.userId }, now.place, stored);
+        });
+        kept.push(
+          await recorded.catch(async (error: unknown) => {
+            await removeFromDisk(this.files.root, [stored]);
+            throw error;
+          }),
+        );
       } catch (error) {
         if (!(error instanceof FileProblem)) throw error;
         found--;
         skipped.push({ name, reason: error.message });
       }
     }
-    if (!context.dryRun) await sweepFiles(this.prisma, this.files.root, appId);
+    if (!context.dryRun) await sweepFiles(this.prisma, { userId: context.userId }, this.files.root, appId);
     return { files: kept, first: kept[0] ?? null, found, skipped };
   }
 }

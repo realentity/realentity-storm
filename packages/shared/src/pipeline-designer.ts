@@ -138,10 +138,10 @@ export function setTrigger(source: string, trigger: unknown): string {
   });
 }
 
-/** The pipeline's name, description or App: an empty description or App removes it. New ones go after the name. */
-export function setPipelineProperty(source: string, property: "name" | "description" | "app", value: string): string {
+/** The pipeline's title, acronym, description or App: an empty description or App removes it. New ones go after the title. */
+export function setPipelineProperty(source: string, property: "title" | "acronym" | "description" | "app", value: string): string {
   return editAppSource(source, (document) => {
-    if (value === "" && property !== "name") {
+    if (value === "" && property !== "title" && property !== "acronym") {
       document.delete(property);
       return;
     }
@@ -151,7 +151,7 @@ export function setPipelineProperty(source: string, property: "name" | "descript
     }
     const root = document.contents;
     if (!isMap(root)) throw new Error("A pipeline is a map");
-    const order = ["name", "app", "description"];
+    const order = ["title", "acronym", "app", "description"];
     const before = order.slice(0, order.indexOf(property));
     const at = root.items.reduce((i, pair, n) => (isScalar(pair.key) && before.includes(String(pair.key.value)) ? n + 1 : i), 0);
     root.items.splice(at, 0, document.createPair(property, value));

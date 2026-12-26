@@ -9,6 +9,7 @@ import { SaveStep } from "../src/steps/data-steps";
 import { HistoryStep } from "../src/steps/history-step";
 import { HttpFetchStep, type HttpFetchOptions } from "../src/steps/http-steps";
 import { Counting, createVersion } from "./support/test-steps";
+import { appWithTypes } from "./support/type-ids";
 
 const entry = (id: number, title: string) =>
   `<entry><id>tag:github.com,2008:Release/${id}</id><title>${title}</title><updated>2026-10-${10 + id}T10:00:00Z</updated>` +
@@ -111,8 +112,8 @@ describe("M13: inputs without a browser and change detection", () => {
   afterEach(async () => {
     await db.client.run.deleteMany();
     await db.client.pipeline.deleteMany();
-    await db.client.dataRecord.deleteMany();
-    await db.client.dataPoint.deleteMany();
+    await db.client.app.deleteMany({ where: { kind: "USER" } });
+    await db.client.collection.deleteMany();
     await db.client.httpCache.deleteMany();
   });
 
@@ -181,7 +182,9 @@ describe("M13: inputs without a browser and change detection", () => {
     });
 
     it("feed → data.save → a message only when something is new (when:)", async () => {
-      const versionId = await createVersion(db.client, userId, RELEASES(feeds.url("/releases.atom")), compilerFor());
+      // M77-T4: saved into the Releases App's type (collections are retired).
+      const app = await appWithTypes(db.client, userId, RELEASES_APP);
+      const versionId = await createVersion(db.client, userId, RELEASES(feeds.url("/releases.atom")), compilerFor(), { app });
       const told = () => telegram.calls.filter((c) => String(c.text).startsWith("New releases"));
       const first = await runner.start(versionId, { trigger: "manual" });
       expect(await runner.advance(first)).toBe("DONE");
@@ -209,9 +212,7 @@ describe("M13: inputs without a browser and change detection", () => {
       expect(told()).toHaveLength(2);
       const save = (await db.client.step.findFirstOrThrow({ where: { runId: third, stepKey: "save" } })).output as { added: { title: string }[]; changed: unknown[] };
       expect(save.added.map((a) => a.title)).toEqual(["v3.0.0"]);
-      expect(save.changed).toEqual([
-        { key: "tag:github.com,2008:Release/1", item: expect.objectContaining({ title: "v1.0.1" }) as unknown, before: { title: "v1.0.0" }, after: { title: "v1.0.1" } },
-      ]);
+      expect(save.changed).toMatchObject([{ key: "tag:github.com,2008:Release/1", before: { title: "v1.0.0" }, after: { title: "v1.0.1" } }]);
     });
   });
 
@@ -237,53 +238,22 @@ describe("M13: inputs without a browser and change detection", () => {
       await expect(refused(fetchStep, feeds.url("/to-elsewhere"), ["feeds.test"])).rejects.toThrow("evil.test isn't in the pipeline's allowedDomains");
       expect(feeds.requests.map((r) => r.path)).toEqual(["/to-metadata", "/to-elsewhere"]);
     });
-  });
 
-  describe("M13-I2: data.save into a collection", () => {
-    const run = (items: object[], extra: object = {}, dryRun = false) =>
-      new SaveStep(db.client).execute(
-        catalogFor().get("data.save")!.input.parse({ items, collection: "prices", key: "url", ...extra }),
-        context(undefined, dryRun),
-      ) as Promise<{ added: unknown[]; changed: unknown[]; removed: unknown[]; created: number; skipped: number }>;
-
-    it("reports added, changed (only the named fields, before and after) and, for a complete list, removed", async () => {
-      const a = { url: "https://shop.test/a", name: "WD Purple 8TB", price: 399, seenAt: "mon" };
-      const b = { url: "https://shop.test/b", name: "Seagate SkyHawk 8TB", price: 379, seenAt: "mon" };
-      const first = await run([a, b, { name: "no url" }], { fields: ["price", "name"], complete: true });
-      expect(first).toMatchObject({ created: 2, skipped: 1, changed: [], removed: [] });
-      expect(first.added).toEqual([a, b]);
-
-      const second = await run([{ ...a, price: 349, seenAt: "tue" }, { url: "https://shop.test/c", name: "Toshiba S300 8TB", price: 359 }], {
-        fields: ["price", "name"],
-        complete: true,
-      });
-      expect(second.added).toEqual([expect.objectContaining({ url: "https://shop.test/c" })]);
-      expect(second.changed).toEqual([{ key: "https://shop.test/a", item: { ...a, price: 349, seenAt: "tue" }, before: { price: 399 }, after: { price: 349 } }]);
-      expect(second.removed).toEqual([b]);
-
-      // b is back: added again. Not complete: nothing is removed.
-      const third = await run([b], { fields: ["price", "name"] });
-      expect(third).toMatchObject({ added: [b], changed: [], removed: [] });
-    });
-
-    it("saves nothing in a dry run, and says so before its counts", async () => {
-      const dry = (await run([{ url: "https://shop.test/a", price: 1 }], {}, true)) as unknown as Record<string, unknown>;
-      expect(await db.client.dataRecord.count()).toBe(0);
-      expect(Object.keys(dry)[0]).toBe("preview");
-      expect(dry).toMatchObject({ preview: "A dry run: nothing was saved. A run would save 1, 1 of them new.", saved: 1, created: 1 });
-      // A real run has no preview.
-      expect(await run([{ url: "https://shop.test/a", price: 1 }])).not.toHaveProperty("preview");
-    });
-
-    it("leaves the user's marks (M27) as they are, through a change, a removal and a return", async () => {
-      const a = { url: "https://shop.test/a", price: 1 };
-      await run([a]);
-      await db.client.dataRecord.updateMany({ data: { marks: { done: "2026-11-02T10:00:00.000Z" } } });
-      await run([{ ...a, price: 2 }]);
-      await run([{ url: "https://shop.test/b", price: 3 }], { complete: true });
-      await run([a]);
-      const saved = await db.client.dataRecord.findFirstOrThrow({ where: { key: a.url } });
-      expect([saved.value, saved.marks, saved.removedAt]).toEqual([a, { done: "2026-11-02T10:00:00.000Z" }, null]);
+    // M59-T6: a url you typed (a Feed's: policy.ownHosts) is read on its own host; still never a private address,
+    // and a redirect elsewhere still needs allowedDomains
+    it("reads a url of mine outside allowedDomains, only on its host and only at a public address", async () => {
+      const own = (step: HttpFetchStep, url: string) => step.execute(fetchInput({ url }), { ...context([]), ownHost: true });
+      const read = (await own(fetchStep, feeds.url("/releases.atom"))) as { items: unknown[] };
+      expect(read.items.length).toBeGreaterThan(0);
+      await expect(own(fetchStep, feeds.url("/to-elsewhere"))).rejects.toThrow("evil.test isn't in the pipeline's allowedDomains");
+      await expect(own(strict(), feeds.url("/page"))).rejects.toThrow("feeds.test resolves to a private or local address (127.0.0.1)");
+      await expect(own(strict(), "http://inner.test/")).rejects.toThrow("resolves to a private or local address (10.0.0.5)");
+      // Not one of mine: refused as before.
+      await expect(refused(fetchStep, feeds.url("/releases.atom"), [])).rejects.toThrow("feeds.test isn't in the pipeline's allowedDomains");
+      // `urls` are written in the pipeline: never widened.
+      await expect(fetchStep.execute(fetchInput({ urls: [feeds.url("/releases.atom")] }), { ...context([]), ownHost: true })).rejects.toThrow(
+        "feeds.test isn't in the pipeline's allowedDomains",
+      );
     });
   });
 
@@ -295,8 +265,9 @@ describe("M13: inputs without a browser and change detection", () => {
       ) as Promise<{ items: { history: Record<string, unknown> | null }[]; recorded: number; unreadable: number }>;
 
     it("keeps the series per key and reports the trend", async () => {
-      expect((await record("399,00 лв.")).items[0].history).toEqual({ value: 399, previous: null, change: null, changePct: null, min: 399, max: 399, count: 1, direction: "new", lowest: false, usualChange: null, vsUsual: null });
-      expect((await record("419,00 лв.")).items[0].history).toMatchObject({ previous: 399, change: 20, direction: "up", lowest: false, max: 419 });
+      expect((await record("399,00 лв.")).items[0].history).toEqual({ value: 399, previous: null, change: null, changePct: null, min: 399, max: 399, count: 1, direction: "new", lowest: false, usualChange: null, vsUsual: null, median: null, vsMedian: null });
+      // One earlier value: no median yet (M71).
+      expect((await record("419,00 лв.")).items[0].history).toMatchObject({ previous: 399, change: 20, direction: "up", lowest: false, max: 419, median: null });
       expect((await record("349,90 лв.")).items[0].history).toEqual({
         value: 349.9,
         previous: 419,
@@ -309,6 +280,9 @@ describe("M13: inputs without a browser and change detection", () => {
         lowest: true,
         usualChange: null,
         vsUsual: null,
+        // The median of 399 and 419, and this value against it.
+        median: 409,
+        vsMedian: 0.86,
       });
       const unreadable = await record("out of stock");
       expect(unreadable).toMatchObject({ recorded: 0, unreadable: 1, items: [{ history: null }] });
@@ -320,8 +294,23 @@ describe("M13: inputs without a browser and change detection", () => {
   });
 });
 
+const RELEASES_APP = `title: Releases
+acronym: releases
+types:
+  release:
+    key: id
+    fields:
+      id: { type: text, required: true }
+      title: { type: text }
+      url: { type: text }
+      published: { type: text }
+      summary: { type: text }
+      source: { type: text }
+`;
+
 const RELEASES = (url: string) => `
-name: Releases
+title: Releases
+app: releases
 policy: { allowedDomains: [feeds.test] }
 steps:
   - id: fetch
@@ -329,7 +318,7 @@ steps:
     with: { url: "${url}" }
   - id: save
     type: data.save
-    with: { items: "{{fetch.items}}", collection: releases, key: id, fields: [title] }
+    with: { items: "{{fetch.items}}", type: release, fields: [title] }
   - id: tell
     type: notify.telegram
     when: "{{save.added}}"

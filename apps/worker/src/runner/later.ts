@@ -1,4 +1,4 @@
-import { type Prisma, type PrismaClient, type ScheduledStart } from "@realentity/storm-db";
+import { pipelines, type Prisma, type PrismaClient, type ScheduledStart } from "@realentity/storm-db";
 import { type EventJob, type JobQueue } from "@realentity/storm-queue";
 import { isEventTrigger, type CompiledDefinition, type TriggerEventName } from "@realentity/storm-shared";
 import { valueAt } from "../steps/data-steps";
@@ -28,8 +28,8 @@ export class LaterStarts {
   async schedule(request: {
     userId: string;
     pipeline: string;
-    /** M39-T3: the pipeline's id, when the version that names it resolved it; else it is found by name. */
-    pipelineId?: string;
+    /** M39-T3: the pipeline's id, as the version that names it resolved it. */
+    pipelineId: string;
     fireAt: Date;
     data: Record<string, unknown>;
     key?: string;
@@ -37,13 +37,10 @@ export class LaterStarts {
     scheduledByRunId: string;
   }): Promise<{ scheduledStartId: string; replaced: number }> {
     if (request.fireAt.getTime() - Date.now() > MAX_DELAY_MS) throw new Error("flow.later waits at most a year");
-    const target = await this.prisma.pipeline.findFirst({
-      where: request.pipelineId ? { userId: request.userId, pipelineId: request.pipelineId } : { userId: request.userId, name: request.pipeline },
-    });
-    if (!target) throw new Error(`There is no pipeline named "${request.pipeline}" to start later`);
-    const version = target.currentVersionId
-      ? await this.prisma.pipelineVersion.findUnique({ where: { pipelineVersionId: target.currentVersionId } })
-      : null;
+    const owner = { userId: request.userId };
+    const target = await pipelines.tryGet(this.prisma, owner, { kind: "pipeline", id: request.pipelineId });
+    if (!target) throw new Error(`The pipeline "${request.pipeline}" isn't there any more to start later`);
+    const version = target.currentVersionId ? await pipelines.versions.tryGet(this.prisma, owner, target.currentVersionId) : null;
     const trigger = (version?.definition as CompiledDefinition | undefined)?.trigger;
     if (!trigger || !isEventTrigger(trigger) || trigger.on !== "flow.later") {
       throw new Error(`"${request.pipeline}" can't be started by flow.later: its trigger must be { on: flow.later }`);

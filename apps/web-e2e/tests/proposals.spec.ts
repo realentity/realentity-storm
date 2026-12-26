@@ -63,7 +63,7 @@ test.describe("proposals", () => {
     const pipeline = await createPipeline(
       page,
       JSON.stringify({
-        name,
+        title: name,
         steps: [
           {
             id: "send",
@@ -74,6 +74,8 @@ test.describe("proposals", () => {
               subject: "Re: Launch plan",
               inReplyTo: "<b@client.example>",
               references: ["<a@client.example>", "<b@client.example>"],
+              // M59-T1: a file of an App, as an entity's file field holds it (never sent: the test rejects it).
+              attachments: [{ id: "00000000-0000-4000-8000-0000000000f1", name: "launch-plan.pdf", mime: "application/pdf", size: 245_760 }],
             },
           },
         ],
@@ -91,6 +93,9 @@ test.describe("proposals", () => {
     const thread = email.getByTestId("email-thread");
     await expect(thread).toContainText("A reply in the same thread (2 earlier messages)");
     await expect(thread).not.toHaveAttribute("open");
+    // Its attachment by name and size, not as JSON; the editor shows it too, not to edit.
+    await expect(email.getByTestId("email-attachments")).toContainText("1 attachment");
+    await expect(email.getByTestId("email-attachment")).toHaveText("launch-plan.pdf (240 KB)");
 
     // Edited: the subject, marked; Act's confirmation shows the email it will send.
     await page.getByTestId("edit-payload").click();
@@ -139,7 +144,7 @@ test("act without asking: turned on with a confirmation, a run started by hand d
   const name = unique("Auto reply");
   const pipeline = await createPipeline(
     page,
-    `name: ${name}\nsteps:\n  - id: reply\n    type: test.send\n    with: { to: ana@acme.test, body: Thanks }\n`,
+    `title: ${name}\nsteps:\n  - id: reply\n    type: test.send\n    with: { to: ana@acme.test, body: Thanks }\n`,
   );
   await page.goto(`/pipelines/${pipeline.pipelineId}`);
   const toggle = page.getByTestId("auto-approve");

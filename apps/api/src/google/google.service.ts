@@ -1,15 +1,16 @@
 import { SealKeys, seal } from "@realentity/storm-crypto";
-import { Integrations } from "@realentity/storm-db";
+import { googleAccounts, Integrations, PIPELINE_SHOWN } from "@realentity/storm-db";
 import {
   CALENDAR_SCOPE,
   DRIVE_SCOPE,
   emailOfIdToken,
   exchangeGoogleCode,
-  googleAuthUrl,
   type GoogleAccountView,
+  googleAuthUrl,
   type GoogleClient,
   type GoogleStatusView,
   type ServerEnv,
+  shownPipeline,
 } from "@realentity/storm-shared";
 import { BadRequestException, Inject, Injectable, Logger, NotFoundException } from "@nestjs/common";
 import { createHash, randomBytes, randomUUID } from "node:crypto";
@@ -49,10 +50,10 @@ export class GoogleService {
   ) {}
 
   async status(userId: string, origin: string): Promise<GoogleStatusView> {
-    const rows = await this.prisma.client.googleAccount.findMany({ where: { userId }, orderBy: [{ isDefault: "desc" }, { email: "asc" }] });
+    const rows = await googleAccounts.list(this.prisma.client, { userId }, { orderBy: [{ isDefault: "desc" }, { email: "asc" }] });
     const bindings = await this.prisma.client.binding.findMany({
       where: { googleAccountId: { in: rows.map((r) => r.googleAccountId) } },
-      include: { pipeline: { select: { name: true } }, app: { select: { name: true } } },
+      include: { pipeline: { select: PIPELINE_SHOWN }, app: { select: { name: true } } },
       orderBy: { slot: "asc" },
     });
     const accounts: GoogleAccountView[] = rows.map((row) => ({
@@ -69,7 +70,7 @@ export class GoogleService {
         .filter((b) => b.googleAccountId === row.googleAccountId)
         .map((b) =>
           b.pipelineId
-            ? { owner: "pipeline" as const, id: b.pipelineId, name: b.pipeline?.name ?? "", slot: b.slot }
+            ? { owner: "pipeline" as const, id: b.pipelineId, name: b.pipeline ? shownPipeline(b.pipeline) : "", slot: b.slot }
             : { owner: "app" as const, id: b.appId ?? "", name: b.app?.name ?? "", slot: b.slot },
         ),
     }));
@@ -92,9 +93,7 @@ export class GoogleService {
     this.forgetOld();
     this.pending.set(state, { userId, verifier, returnTo, expiresAt: Date.now() + PENDING_MS });
     const challenge = createHash("sha256").update(verifier).digest("base64url");
-    const known = account
-      ? await this.prisma.client.googleAccount.findFirst({ where: { googleAccountId: account, userId }, select: { email: true } })
-      : null;
+    const known = account ? await googleAccounts.tryGet(this.prisma.client, { userId }, account, { select: { email: true } }) : null;
     if (account && !known) throw new NotFoundException();
     return { url: googleAuthUrl(client, state, challenge, known?.email) };
   }
@@ -107,7 +106,8 @@ export class GoogleService {
   async callback(origin: string, query: { code?: string; state?: string; error?: string }): Promise<string> {
     const pending = query.state ? this.pending.get(query.state) : undefined;
     if (query.state) this.pending.delete(query.state);
-    if (!pending || pending.expiresAt < Date.now()) return back("/settings/google", "the sign-in expired or wasn't started here: connect again");
+    if (!pending || pending.expiresAt < Date.now())
+      return back("/settings/google", "the sign-in expired or wasn't started here: connect again");
     const { userId } = pending;
     if (query.error)
       return back(pending.returnTo, query.error === "access_denied" ? "you didn't allow access" : `Google said ${query.error}`);
@@ -124,7 +124,7 @@ export class GoogleService {
     }
     const email = ((result.idToken && emailOfIdToken(result.idToken)) || "your Google account").toLowerCase();
     // The same address again: that account, reconnected (a new token, sealed to its id); another: a new account.
-    const existing = await this.prisma.client.googleAccount.findUnique({ where: { userId_email: { userId, email } } });
+    const existing = await googleAccounts.tryByEmail(this.prisma.client, { userId }, email);
     const googleAccountId = existing?.googleAccountId ?? randomUUID();
     const sealed = seal(this.keys, googleAccountId, result.refreshToken);
     const data = {
@@ -135,10 +135,10 @@ export class GoogleService {
       brokenAt: null,
       brokenReason: null,
     };
-    if (existing) await this.prisma.client.googleAccount.update({ where: { googleAccountId }, data });
+    if (existing) await googleAccounts.update(this.prisma.client, { userId }, googleAccountId, data);
     else {
-      const first = (await this.prisma.client.googleAccount.count({ where: { userId } })) === 0;
-      await this.prisma.client.googleAccount.create({ data: { googleAccountId, userId, email, isDefault: first, ...data } });
+      const first = (await googleAccounts.count(this.prisma.client, { userId })) === 0;
+      await googleAccounts.create(this.prisma.client, { userId }, googleAccountId, { email, isDefault: first, ...data });
     }
 
     // The runs that waited for this go on (the worker sees the takeover continued).
@@ -153,9 +153,9 @@ export class GoogleService {
   /** Makes one the default: the one used where no account is chosen. */
   async makeDefault(userId: string, googleAccountId: string): Promise<void> {
     await this.prisma.client.$transaction(async (tx) => {
-      if ((await tx.googleAccount.count({ where: { googleAccountId, userId } })) === 0) throw new NotFoundException();
-      await tx.googleAccount.updateMany({ where: { userId }, data: { isDefault: false } });
-      await tx.googleAccount.update({ where: { googleAccountId }, data: { isDefault: true } });
+      if ((await googleAccounts.count(tx, { userId }, { googleAccountId })) === 0) throw new NotFoundException();
+      await googleAccounts.clearDefault(tx, { userId });
+      await googleAccounts.update(tx, { userId }, googleAccountId, { isDefault: true });
     });
   }
 
@@ -165,15 +165,11 @@ export class GoogleService {
    */
   async disconnect(userId: string, googleAccountId: string): Promise<void> {
     await this.prisma.client.$transaction(async (tx) => {
-      const { count } = await tx.googleAccount.deleteMany({ where: { googleAccountId, userId } });
+      const { count } = await googleAccounts.delete(tx, { userId }, googleAccountId);
       if (count === 0) throw new NotFoundException();
-      if ((await tx.googleAccount.count({ where: { userId, isDefault: true } })) > 0) return;
-      const next = await tx.googleAccount.findFirst({
-        where: { userId },
-        orderBy: { dateCreated: "asc" },
-        select: { googleAccountId: true },
-      });
-      if (next) await tx.googleAccount.update({ where: { googleAccountId: next.googleAccountId }, data: { isDefault: true } });
+      if ((await googleAccounts.count(tx, { userId }, { isDefault: true })) > 0) return;
+      const next = await googleAccounts.first(tx, { userId }, { orderBy: { dateCreated: "asc" }, select: { googleAccountId: true } });
+      if (next) await googleAccounts.update(tx, { userId }, next.googleAccountId, { isDefault: true });
     });
   }
 

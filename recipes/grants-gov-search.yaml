@@ -1,6 +1,6 @@
 # A list recipe for browser.extract (docs/design.md §2.4): US federal grant opportunities on Simpler.Grants.gov, the
 # open and forecasted ones matching a search, newest first. For the Tenders example (examples/apps/tenders.yaml):
-# import it on the Recipes page as "simpler.grants.gov/search". The site's robots.txt allows the search pages; keep a
+# import it on the Recipes page with the acronym "grants_gov_search". The site's robots.txt allows the search pages; keep a
 # person's pace: one page every 2 s, at most 3 pages (25 a page) per search.
 url: https://simpler.grants.gov/search?query={query}&status=forecasted,posted&sortby=postedDateDesc
 params:

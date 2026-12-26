@@ -1,6 +1,6 @@
 {
   "name": "@realentity/storm-api",
-  "version": "0.7.0",
+  "version": "0.8.0",
   "private": true,
   "description": "Storm API: auth, credentials (encrypt only), and later pipelines, proposals and runs",
   "scripts": {
@@ -10,7 +10,7 @@
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "lint": "eslint src test evals",
     "test": "jest --passWithNoTests",
-    "test:e2e": "jest --config ./test/jest-e2e.json --runInBand",
+    "test:e2e": "jest --config ./test/jest-e2e.config.js --runInBand",
     "clean": "rimraf dist",
     "auth:setup": "tsx src/tools/auth-setup.ts",
     "eval:builder": "tsx evals/builder.eval.ts"

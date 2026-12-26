@@ -1,6 +1,6 @@
 import { payloadHash } from "@realentity/storm-crypto";
 import { createPrismaConnection, type Prisma, type PrismaConnection } from "@realentity/storm-db";
-import { entityItem, readAppSource } from "@realentity/storm-shared";
+import { acronymFromTitle, entityItem, readAppSource } from "@realentity/storm-shared";
 import { exampleYaml } from "@realentity/storm-shared/example-files";
 import { defaultCatalog, PipelineCompiler } from "@realentity/storm-steps";
 import { TestEnvironment } from "@realentity/storm-testing";
@@ -10,6 +10,7 @@ import { SaveStep } from "../src/steps/data-steps";
 import { ReadStep } from "../src/steps/entity-steps";
 import { MapStep } from "../src/steps/map-alert-steps";
 import { Counting, createVersion } from "./support/test-steps";
+import { createRow, keepTypes, tryReadItem, typeIdOf } from "./support/type-ids";
 
 jest.setTimeout(60_000);
 
@@ -44,6 +45,7 @@ describe("examples/apps/meetings.yaml", () => {
   let appId: string;
   let inbox: ReturnType<typeof email>[];
   let chosen: string;
+  let asked: string;
   let steps: Record<string, Counting>;
   let runner: PipelineRunner;
 
@@ -53,12 +55,14 @@ describe("examples/apps/meetings.yaml", () => {
   });
 
   beforeEach(async () => {
-    const app = await db.client.app.create({ data: { userId, name: "Meetings" } });
+    const app = await db.client.app.create({ data: { userId, name: "Meetings", acronym: acronymFromTitle("Meetings")! } });
     const version = await db.client.appVersion.create({ data: { appId: app.appId, version: 1, definition: {}, source: appSource } });
     await db.client.app.update({ where: { appId: app.appId }, data: { currentVersionId: version.appVersionId } });
+    await keepTypes(db.client, app.appId);
     appId = app.appId;
     inbox = [];
     chosen = "2026-11-25T10:00:00+01:00";
+    asked = "";
     type Message = ReturnType<typeof email>;
     steps = {
       fetch: new Counting("email.fetch", () => ({ messages: inbox })),
@@ -78,7 +82,11 @@ describe("examples/apps/meetings.yaml", () => {
       })),
       reply: new Counting("email.draftReply", () => ({ subject: "Re: Can we meet?", body: "Tuesday 10:00, Wednesday 10:00 or Thursday 14:00?", language: "en", drewOn: [] })),
       send: new Counting("email.send", (input) => ({ messageId: `<sent-${steps.send.calls.length}@mail.example>`, accepted: [input.to], from: "me@mail.example" })),
-      extract: new Counting("llm.extract", () => ({ values: { start: chosen }, missing: chosen ? [] : ["start"], found: !!chosen })),
+      extract: new Counting("llm.extract", (input) =>
+        Object.hasOwn(input.fields as object, "from")
+          ? { values: { from: asked }, missing: asked ? [] : ["from"], found: !!asked }
+          : { values: { start: chosen }, missing: chosen ? [] : ["start"], found: !!chosen },
+      ),
       create: new Counting("calendar.create", (input) => ({
         created: true,
         eventId: "ev-1",
@@ -88,7 +96,6 @@ describe("examples/apps/meetings.yaml", () => {
       })),
       telegram: new Counting("notify.telegram", () => ({ sent: true })),
       awaiting: new Counting("email.awaiting", () => ({ threads: [] })),
-      nudge: new Counting("email.draftFollowUp", () => ({ subject: "Re: Can we meet?", body: "Did one of the times suit you?", language: "en", drewOn: [] })),
     };
     runner = new PipelineRunner(db.client, defaultCatalog(), new ExecutorRegistry([new ReadStep(db.client), new SaveStep(db.client), new MapStep(), ...Object.values(steps)]));
   });
@@ -104,12 +111,12 @@ describe("examples/apps/meetings.yaml", () => {
   });
 
   const meeting = async () => {
-    const row = await db.client.dataEntity.findUnique({ where: { appId_type_key: { appId, type: "Meeting", key: THREAD } } });
+    const row = await tryReadItem(db.client, appId, "meeting", THREAD);
     return row && { item: entityItem(row.value, row.mine), stage: row.stage };
   };
-  const proposedOne = () =>
-    db.client.dataEntity.create({
-      data: { appId, type: "Meeting", key: THREAD, value: { threadId: THREAD, subject: "Can we meet?", name: "Ana", email: "ana@client.example", proposedAt: "2026-11-18T09:00:00.000Z" }, stage: "proposed" },
+  const proposedOne = async () =>
+    createRow(db.client, {
+      data: { appId, typeId: await typeIdOf(db.client, appId, "meeting"), key: THREAD, value: { thread_id: THREAD, subject: "Can we meet?", name: "Ana", email: "ana@client.example", proposed_at: "2026-11-18T09:00:00.000Z" }, stage: "proposed" },
     });
   const finish = async (runId: string) => {
     const status = await runner.advance(runId);
@@ -146,6 +153,19 @@ describe("examples/apps/meetings.yaml", () => {
     expect(await meeting()).toMatchObject({ stage: "proposed", item: { name: "Ana", email: "ana@client.example", subject: "Can we meet next week?" } });
   });
 
+  it("M73-T10: a request for a later week: the free times from its first day, in the calendar set (primary by default)", async () => {
+    asked = "2027-01-11T00:00";
+    inbox = [email(THREAD, "ana@client.example", "Can we meet in the week of 11 January?", "Could we have a call then?")];
+    const runId = await start("meetings");
+    expect(await runner.advance(runId)).toBe("WAITING_FOR_USER");
+    expect(steps.find.calls).toEqual([expect.objectContaining({ from: asked, calendar: "primary" })]);
+    expect(steps.reply.calls[0]).toMatchObject({
+      context: "My calendar in the 7 days from 2027-01-11T00:00 is busy at: 2026-11-24T10:00:00+01:00 to 2026-11-24T11:00:00+01:00.",
+    });
+    const [gate] = await approveAll(runId);
+    expect(gate.originalPayload).toMatchObject({ to: "ana@client.example", inReplyTo: THREAD });
+  });
+
   it("nothing asking to meet: the calendar isn't read", async () => {
     inbox = [email("<news@shop.example>", "news@shop.example", "Black Friday", "Sale")];
     await finish(await start("meetings"));
@@ -165,7 +185,7 @@ describe("examples/apps/meetings.yaml", () => {
     expect(steps.create.calls).toHaveLength(1);
     expect(await meeting()).toMatchObject({
       stage: "booked",
-      item: { start: "2026-11-25T09:00:00.000Z", link: "https://calendar.example/ev-1", proposedAt: "2026-11-18T09:00:00.000Z", email: "ana@client.example" },
+      item: { start: "2026-11-25T09:00:00.000Z", link: "https://calendar.example/ev-1", proposed_at: "2026-11-18T09:00:00.000Z", email: "ana@client.example" },
     });
   });
 
@@ -187,13 +207,20 @@ describe("examples/apps/meetings.yaml", () => {
     };
     steps.awaiting = new Counting("email.awaiting", () => ({ threads: [thread(THREAD, "ana@client.example"), thread("<other@x.example>", "bo@x.example")] }));
     runner = new PipelineRunner(db.client, defaultCatalog(), new ExecutorRegistry([new ReadStep(db.client), new SaveStep(db.client), new MapStep(), ...Object.values(steps)]));
-    const runId = await start("meeting-nudge");
+    const runId = await start("meeting_nudge");
     expect(await runner.advance(runId)).toBe("WAITING_FOR_USER");
-    expect(steps.awaiting.calls[0]).toMatchObject({ afterDays: 3, maxFollowUps: 1, remember: false });
-    expect(steps.nudge.calls).toHaveLength(1);
+    expect(steps.awaiting.calls[0]).toMatchObject({ afterDays: 3, maxFollowUps: 1 });
+    // The nudge: email.draftReply on my own email, only for the proposed Meeting's thread, asking for a follow-up.
+    expect(steps.reply.calls).toEqual([
+      expect.objectContaining({
+        message: expect.objectContaining({ messageId: "<mine-ana@client.example>" }) as object,
+        context: "No answer for 3 days.",
+        instruction: expect.stringContaining("A follow-up to my email") as string,
+      }),
+    ]);
     await approveAll(runId);
     await finish(runId);
     expect(steps.send.calls.map((c) => c.to)).toEqual(["ana@client.example"]);
-    expect(await meeting()).toMatchObject({ stage: "proposed", item: { proposedAt: "2026-11-18T09:00:00.000Z", nudgedAt: expect.any(String) as string } });
+    expect(await meeting()).toMatchObject({ stage: "proposed", item: { proposed_at: "2026-11-18T09:00:00.000Z", nudged_at: expect.any(String) as string } });
   });
 });

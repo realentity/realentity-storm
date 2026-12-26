@@ -1,4 +1,4 @@
-import { APPLICATION_STATUSES, isEventTrigger, isWebhookTrigger, type Trigger, type TriggerEventName } from "@realentity/storm-shared";
+import { entityItem, isEventTrigger, isWebhookTrigger, readAppSource, type CompiledDefinition, type Trigger, type TriggerEventName } from "@realentity/storm-shared";
 import { z } from "zod";
 import { EmailMessageSchema, TelegramFileSchema } from "./catalog";
 
@@ -11,11 +11,6 @@ export const TRIGGER_DATA: Record<TriggerEventName, z.ZodObject> = {
     summary: z.string().nullable(),
     /** Each step's output by step id (forEach steps: the list of their items' outputs). */
     outputs: z.record(z.string(), z.unknown()),
-  }),
-  "application.status": z.object({
-    applicationId: z.string(),
-    status: z.enum(APPLICATION_STATUSES),
-    job: z.object({ title: z.string(), company: z.string().nullable(), location: z.string().nullable(), url: z.string() }),
   }),
   "recipe.broken": z.object({
     site: z.string(),
@@ -31,14 +26,6 @@ export const TRIGGER_DATA: Record<TriggerEventName, z.ZodObject> = {
     key: z.string().nullable(),
     scheduledAt: z.string(),
     scheduledByRunId: z.string().nullable(),
-  }),
-  "view.action": z.object({
-    collection: z.string(),
-    key: z.string(),
-    /** The row as data.save kept it: read from pages, feeds or emails, so never a target. */
-    item: z.record(z.string(), z.unknown()),
-    /** The button's label. */
-    action: z.string(),
   }),
   "entity.changed": z.object({
     app: z.string(),
@@ -91,31 +78,74 @@ export function triggerDataSchema(trigger: Trigger): z.ZodObject | null {
 
 /**
  * Which {{trigger.*}} values may be a side effect's target (docs/design.md §1.4: targets come from data, never from LLM
- * text): an email's own addresses and a posting's own URL. A webhook body is written by whoever calls it, and a
+ * text): an email's own addresses. A webhook body is written by whoever calls it, and a
  * finished run's outputs may be LLM text, so neither is.
  */
 export function triggerTargetIssue(trigger: Trigger, source: string): string | null {
   if (isEventTrigger(trigger)) {
     if (trigger.on === "email.classified" && source.startsWith("trigger.message.")) return null;
-    if (trigger.on === "application.status" && source === "trigger.job.url") return null;
     if (trigger.on === "flow.later") return `{{${source}}} can't be a target: a flow.later's data is written by a pipeline, maybe from LLM text`;
-    if (trigger.on === "view.action") return `{{${source}}} can't be a target: a row holds what a pipeline read from pages, feeds or emails`;
     if (trigger.on === "telegram.command") return `{{${source}}} can't be a target: a message's text is data, not an address`;
     if (trigger.on === "entity.changed" || trigger.on === "entity.action") {
-      return `{{${source}}} can't be a target: an entity holds what a pipeline read from pages, feeds or emails (only a type of mine can be)`;
+      return `{{${source}}} can't be a target: a data item holds what a pipeline read from pages, feeds or emails (only a field of it, {{trigger.item.<field>}}, approved at the gate in Storm, or a type of mine can be)`;
     }
-    return `{{${source}}} can't be a target: only an email's own addresses (email.classified) or a posting's URL (application.status) can`;
+    return `{{${source}}} can't be a target: only an email's own addresses (email.classified) can`;
   }
   if (isWebhookTrigger(trigger)) return `{{${source}}} can't be a target: a webhook's body is written by whoever calls it`;
   return `{{${source}}} is only available in a pipeline triggered by an event or a webhook`;
 }
 
+/** What is real to try a pipeline with (@realentity/storm-db's realEvent finds it). */
+export interface TryEvent {
+  /** {{trigger}} of its last real run. */
+  last?: Record<string, unknown> | null;
+  /** flow.later: a start scheduled for it. */
+  scheduled?: { data: Record<string, unknown>; key: string | null; fireAt: Date; scheduledByRunId: string | null } | null;
+  /** entity.changed, entity.action: an item of the type, as kept in its App. */
+  entity?: { app: string; appSource: string | null; type: string; key: string; value: unknown; mine: unknown; stage: string | null } | null;
+}
+
 /**
- * {{trigger}} for a dry run of a pipeline started by an event or a webhook: an example of what that event brings,
- * shaped by the trigger's own filters (its first status, label, pipeline, site). Nothing in it is real: example.com
- * addresses and "example" ids. Null for a pipeline without a trigger event (manual, schedule).
+ * {{trigger}} for a dry run of a pipeline started by an event or a webhook. What is real first: the event its last real
+ * run got (while it still has this trigger's shape), a start flow.later scheduled for it, an item of the type it
+ * watches. Else an example of what that event brings, shaped by the trigger's own filters (its first status, label,
+ * pipeline, site): nothing in it is real, example.com addresses and "example" ids. Null for a pipeline without a
+ * trigger event (manual, schedule).
  */
-export function exampleTriggerData(trigger: Trigger): Record<string, unknown> | null {
+export function exampleTriggerData(trigger: Trigger, real: TryEvent = {}): Record<string, unknown> | null {
+  if (isWebhookTrigger(trigger)) return real.last && WEBHOOK_DATA.safeParse(real.last).success ? real.last : madeUpTriggerData(trigger);
+  if (!isEventTrigger(trigger)) return null;
+  if (real.last && TRIGGER_DATA[trigger.on].safeParse(real.last).success) return real.last;
+  if (trigger.on === "flow.later" && real.scheduled) {
+    const { data, key, fireAt, scheduledByRunId } = real.scheduled;
+    return { data, key, scheduledAt: fireAt.toISOString(), scheduledByRunId };
+  }
+  return entityEvent(trigger, real.entity) ?? madeUpTriggerData(trigger);
+}
+
+/** entity.changed or entity.action about a real item of the type it watches; null for another trigger or no item. */
+function entityEvent(trigger: Trigger, entity: TryEvent["entity"]): Record<string, unknown> | null {
+  if (!isEventTrigger(trigger) || (trigger.on !== "entity.changed" && trigger.on !== "entity.action")) return null;
+  if (!entity || entity.type !== (trigger.type ?? entity.type)) return null;
+  const item = itemOf(entity);
+  const base = { app: entity.app, type: entity.type, key: entity.key, item };
+  if (trigger.on === "entity.action") return { ...base, action: "Example" };
+  const stage = trigger.stage ? { from: null, to: trigger.stage } : null;
+  return { ...base, before: null, changed: trigger.field ? [trigger.field] : Object.keys(item), by: "me", stage };
+}
+
+/** An entity as a trigger carries it: what pipelines wrote, its fields of mine over it, its stage in its stage field. */
+function itemOf(entity: NonNullable<TryEvent["entity"]>): Record<string, unknown> {
+  let field: string | undefined;
+  try {
+    field = entity.appSource ? readAppSource(entity.appSource).types[entity.type]?.stages?.field : undefined;
+  } catch {
+    field = undefined;
+  }
+  return entityItem(entity.value, entity.mine, field ? { field, value: entity.stage } : undefined);
+}
+
+function madeUpTriggerData(trigger: Trigger): Record<string, unknown> | null {
   const now = new Date().toISOString();
   if (isWebhookTrigger(trigger)) return { body: { example: true }, event: null, receivedAt: now };
   if (!isEventTrigger(trigger)) return null;
@@ -128,16 +158,10 @@ export function exampleTriggerData(trigger: Trigger): Record<string, unknown> | 
         summary: "An example run (dry run)",
         outputs: {},
       };
-    case "application.status":
-      return {
-        applicationId: "example-application",
-        status: trigger.status?.[0] ?? "SUBMITTED",
-        job: { title: "Example role", company: "Example Ltd", location: "Sofia", url: "https://jobs.example.com/example-role" },
-      };
     case "recipe.broken":
       return {
         site: trigger.site ?? "example.com",
-        recipe: `${trigger.site ?? "example.com"}/search`,
+        recipe: "example_search",
         version: 1,
         reason: "An example: the list wasn't found (dry run)",
         fixProposed: false,
@@ -165,13 +189,6 @@ export function exampleTriggerData(trigger: Trigger): Record<string, unknown> | 
       };
     case "flow.later":
       return { data: {}, key: null, scheduledAt: now, scheduledByRunId: null };
-    case "view.action":
-      return {
-        collection: trigger.collection ?? "example",
-        key: "example",
-        item: { id: "example", title: "An example row (dry run)", url: "https://example.com/example" },
-        action: "Example",
-      };
     case "entity.changed":
       return {
         app: "Example",
@@ -188,4 +205,15 @@ export function exampleTriggerData(trigger: Trigger): Record<string, unknown> | 
     case "telegram.command":
       return { command: trigger.command, text: "An example message (dry run)", file: null, messageId: 1, sentAt: now };
   }
+}
+
+/** What to look up for a dry run of this pipeline (@realentity/storm-db's realEvent): its starts, its App's type. */
+export function tryEventWanted(definition: CompiledDefinition): { later?: boolean; entityType?: string; appId?: string; app?: string } {
+  const trigger = definition.trigger;
+  if (!isEventTrigger(trigger)) return {};
+  if (trigger.on === "flow.later") return { later: true };
+  if ((trigger.on === "entity.changed" || trigger.on === "entity.action") && trigger.type) {
+    return { entityType: trigger.type, ...(definition.refs?.appId ? { appId: definition.refs.appId } : {}), ...(definition.app ? { app: definition.app } : {}) };
+  }
+  return {};
 }

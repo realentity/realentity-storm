@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { createPipeline, unique } from "./support";
+import { acronymOf, createPipeline, unique } from "./support";
 
 // M50-E1: a pipeline's needs filled on its page (a credential that fits, one added in place, a setting); switched on
 // only then; the Credentials page says where each is used, and asks before deleting one in use.
@@ -18,7 +18,7 @@ test("a pipeline's needs: chosen on its page, one credential added in place, swi
   const name = unique("Open issue");
   const pipeline = await createPipeline(
     page,
-    `name: ${name}
+    `title: ${name}
 trigger: { schedule: "0 9 * * 1" }
 needs:
   api: { kind: credential, type: api_key, for: ${host}, label: "The tracker's API" }
@@ -76,6 +76,16 @@ steps:
     .getByTitle("Delete")
     .click();
   await expect(page.getByTestId("delete-used-by")).toContainText(`${name} (api)`);
+  // M73-T5: cancelled, it stays; deleted, the slot it filled is empty again.
+  await page.getByRole("dialog").getByRole("button", { name: "Cancel" }).click();
+  const tokenB = page.getByTestId("credentials").locator("tr", { hasText: `token-b-${id}` });
+  await expect(tokenB).toBeVisible();
+  await tokenB.getByTitle("Delete").click();
+  await page.getByRole("dialog").getByRole("button", { name: "Delete" }).click();
+  await expect(page.getByText(`Deleted token-b-${id}`)).toBeVisible();
+  await expect(tokenB).toHaveCount(0);
+  await page.goto(`/pipelines/${pipeline.pipelineId}`);
+  await expect(page.getByTestId("needs-card").getByTestId("needs-missing")).toHaveText("1 to fill in");
 });
 
 // M50-T12: a pipeline's own slot moved up to its App, filled once there for all its pipelines
@@ -83,13 +93,13 @@ test("a pipeline's own slot moved to its App: shown as the App's, set on the App
   const id = Date.now().toString(36);
   const app = unique("Status board");
   const created = await page.request.post("/api/apps", {
-    data: { source: `name: ${app}\ntypes:\n  Check:\n    key: id\n    fields: { id: { type: text } }\n` },
+    data: { source: `title: ${app}\ntypes:\n  check:\n    key: id\n    fields: { id: { type: text } }\n` },
   });
   expect(created.status(), await created.text()).toBe(201);
   const pipeline = await createPipeline(
     page,
-    `name: ${unique("Status feed")}
-app: ${app}
+    `title: ${unique("Status feed")}
+app: ${acronymOf(app)}
 steps:
   - id: feed
     type: http.fetch
@@ -117,17 +127,17 @@ test("an App's slot only on the pipelines that use it: one that doesn't switches
   const app = unique("Watch");
   const created = await page.request.post("/api/apps", {
     data: {
-      source: `name: ${app}\ntypes:\n  Check:\n    key: id\n    fields: { id: { type: text } }\nneeds:\n  database: { kind: credential, type: database, for: ${host}, label: "The database to check" }\n`,
+      source: `title: ${app}\ntypes:\n  check:\n    key: id\n    fields: { id: { type: text } }\nneeds:\n  database: { kind: credential, type: database, for: ${host}, label: "The database to check" }\n`,
     },
   });
   expect(created.status(), await created.text()).toBe(201);
   const ping = await createPipeline(
     page,
-    `name: ${unique("Ping")}\napp: ${app}\ntrigger: { schedule: "0 9 * * 1" }\nsteps:\n  - id: tell\n    type: notify.telegram\n    with: { text: "Still here" }\n`,
+    `title: ${unique("Ping")}\napp: ${acronymOf(app)}\ntrigger: { schedule: "0 9 * * 1" }\nsteps:\n  - id: tell\n    type: notify.telegram\n    with: { text: "Still here" }\n`,
   );
   const count = await createPipeline(
     page,
-    `name: ${unique("Count")}\napp: ${app}\ntrigger: { schedule: "0 9 * * 1" }\nsteps:\n  - id: rows\n    type: db.query\n    with: { connection: "{{cred:database}}", sql: "SELECT 1 AS n" }\n`,
+    `title: ${unique("Count")}\napp: ${acronymOf(app)}\ntrigger: { schedule: "0 9 * * 1" }\nsteps:\n  - id: rows\n    type: db.query\n    with: { connection: "{{cred:database}}", sql: "SELECT 1 AS n" }\n`,
   );
 
   await page.goto(`/pipelines/${ping.pipelineId}`);
@@ -141,4 +151,40 @@ test("an App's slot only on the pipelines that use it: one that doesn't switches
   await page.getByTestId("enable-pipeline").click();
   await expect(page.getByText(/Fill in "The database to check" first/)).toBeVisible();
   await expect(page.getByTestId("enable-pipeline")).not.toBeChecked();
+});
+
+// M50-T4: a credential chosen on a step's card fills the slot it makes, by id, when the pipeline is saved
+test("a credential chosen on a step's card fills its slot when the pipeline is saved", async ({ page }) => {
+  const id = Date.now().toString(36);
+  const host = `api.cards-${id}.example`;
+  const credential = async (name: string) => {
+    const created = await page.request.post("/api/credentials", { data: { name, kind: "API_KEY", allowedHosts: [host], secret: `made-up-${id}` } });
+    expect(created.status(), await created.text()).toBe(201);
+    return ((await created.json()) as { credentialId: string }).credentialId;
+  };
+  // Two that fit: the one chosen, not the first.
+  await credential(`cards-first-${id}`);
+  const credentialId = await credential(`cards-token-${id}`);
+  const pipeline = await createPipeline(
+    page,
+    `title: ${unique("Cards token")}
+policy: { allowedDomains: [${host}] }
+steps:
+  - id: fetch
+    type: http.fetch
+    with: { url: "https://${host}/items", headers: { Accept: application/json } }
+`,
+  );
+
+  await page.goto(`/pipelines/${pipeline.pipelineId}/edit`);
+  await page.locator('[data-step="fetch"]').getByLabel("A credential for headers").selectOption({ label: `cards-token-${id}` });
+  await expect(page.locator('[data-step="fetch"]').getByTestId("input-headers")).toContainText("{{cred:");
+  await page.getByTestId("save").click();
+  await page.waitForURL(`/pipelines/${pipeline.pipelineId}`);
+
+  const bindings = (await (await page.request.get(`/api/pipelines/${pipeline.pipelineId}/bindings`)).json()) as {
+    owner: string;
+    credential: { credentialId: string } | null;
+  }[];
+  expect(bindings.filter((b) => b.owner === "pipeline").map((b) => b.credential?.credentialId)).toEqual([credentialId]);
 });

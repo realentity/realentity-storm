@@ -30,47 +30,52 @@ const none = { review: [], act: [] };
 describe("M58's example Apps: their gates", () => {
   it("Papers", () => {
     expect(gatesOf("papers")).toEqual({
-      "read-paper": none,
-      "warranty-in-calendar": { review: [], act: ["event"] },
-      "paper-from-telegram": none,
-      "warranty-claim": { review: [], act: ["send"] },
-      "contract-cancel": { review: [], act: ["send"] },
-      "contract-watch": none,
-      "contract-reminder": none,
-      "expense-report": { review: ["pick"], act: ["send"] },
+      "read_paper": none,
+      "warranty_in_calendar": { review: [], act: ["event"] },
+      "paper_from_telegram": none,
+      "warranty_claim": { review: [], act: ["send"] },
+      "contract_cancel": { review: [], act: ["send"] },
+      "contract_watch": none,
+      "contract_reminder": none,
+      "expense_report": { review: ["pick"], act: ["send"] },
     });
   });
 
   it("Server ops", () => {
     expect(gatesOf("server-ops")).toEqual({
-      "check-monitors": none,
-      "monitor-alerts": none,
-      "database-check": none,
-      "database-down": none,
-      "incident-issue": { review: [], act: ["issue"] },
-      "ops-week": none,
-      "fix-offer": { review: [], act: ["fix"] },
+      "check_monitors": none,
+      "monitor_alerts": none,
+      "database_check": none,
+      "database_down": none,
+      "incident_issue": { review: [], act: ["issue"] },
+      "ops_week": none,
+      "fix_offer": { review: [], act: ["fix"] },
       fix: { review: [], act: ["fix"] },
     });
   });
 
   it("Follow-ups, Meetings and Quotes", () => {
-    expect(gatesOf("follow-ups")).toEqual({ "follow-ups": { review: [], act: ["send"] }, snooze: none, wake: none });
-    expect(gatesOf("meetings")).toEqual({ meetings: { review: [], act: ["send", "event"] }, "meeting-nudge": { review: [], act: ["send"] } });
+    expect(gatesOf("follow-ups")).toEqual({ follow_ups: { review: [], act: ["send"] }, snooze: none, wake: none });
+    expect(gatesOf("meetings")).toEqual({ meetings: { review: [], act: ["send", "event"] }, "meeting_nudge": { review: [], act: ["send"] } });
     expect(gatesOf("quotes")).toEqual({
-      "quote-ask": { review: [], act: ["send"] },
-      "quote-read": none,
-      "quote-accept": { review: [], act: ["accept", "decline"] },
+      "quote_ask": { review: [], act: ["send"] },
+      "quote_read": none,
+      "quote_accept": { review: [], act: ["accept", "decline"] },
     });
   });
 
   it("Hiring and Tenders: a shortlist picked first", () => {
-    expect(gatesOf("hiring")).toEqual({ applications: { review: ["shortlist"], act: ["invite", "decline"] } });
-    expect(gatesOf("tenders")).toEqual({ tenders: { review: ["shortlist"], act: ["apply"] } });
+    expect(gatesOf("hiring")).toEqual({
+      applications: { review: ["shortlist"], act: ["invite", "decline"] },
+      // M59-T5c: a new Candidate's Invite button, a new Tender's Apply: one item, its own gate.
+      "invite_candidate": { review: [], act: ["invite"] },
+    });
+    expect(gatesOf("tenders")).toEqual({ tenders: { review: ["shortlist"], act: ["apply"] }, "apply_tender": { review: [], act: ["apply"] } });
   });
 
   it("Announcements and Newsletter", () => {
-    expect(gatesOf("announcements")).toEqual({ announce: { review: [], act: ["post"] } });
-    expect(gatesOf("newsletter")).toEqual({ "collect-links": none, "newsletter-issue": { review: ["pick"], act: ["send"] } });
+    // M59-T8: and its Bluesky post, its own gate.
+    expect(gatesOf("announcements")).toEqual({ announce: { review: [], act: ["post", "skeetPost"] } });
+    expect(gatesOf("newsletter")).toEqual({ "collect_links": none, "newsletter_issue": { review: ["pick"], act: ["send"] } });
   });
 });

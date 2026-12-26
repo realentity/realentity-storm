@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { LIMIT, type TargetKind } from "./pipeline";
+import { type ReadFailureKind } from "./read-failure";
 
 // #region Proposals
 
@@ -61,8 +62,25 @@ export interface TargetView {
   field: string;
   kind: TargetKind;
   value: string;
-  basis: "static" | "provenance" | "approved" | null;
+  /** M59-T5: known, a target from data the App approved before. */
+  basis: "static" | "provenance" | "approved" | "known" | null;
   isNew: boolean;
+  /** M59-T5: a target from data: the App's type whose data item holds it; new until approved once in Storm, ticked. */
+  from?: string;
+  /** M59-T5: a known one: when the App first approved it (ISO). */
+  knownSince?: string;
+}
+
+/** M59-T5: a target from an App's data approved in Storm and sent to: known to the App's later gates, until forgotten. */
+export interface ApprovedTargetView {
+  approvedTargetId: string;
+  kind: TargetKind;
+  /** The address, in lowercase, or the host. */
+  value: string;
+  firstApprovedAt: string;
+  lastApprovedAt: string;
+  /** The run whose gate first approved it; null once it is deleted. */
+  runId: string | null;
 }
 
 export interface ProposalView {
@@ -185,6 +203,8 @@ export interface RunStepView {
   input: unknown;
   output: unknown;
   error: string | null;
+  /** M75-T3: a failed read's kind (connection, auth, answer, shape); null for any other failure. */
+  failureKind: ReadFailureKind | null;
   startedAt: string | null;
   finishedAt: string | null;
   /** LLM calls of this step, retries included. */
@@ -253,6 +273,11 @@ export interface RunDetailView extends RunSummaryView {
   question: QuestionView | null;
   /** A failed run: whether Retry can go on from the failed steps. Null for other runs. */
   retry: RetryView | null;
+  /**
+   * M75-T3: the items its data.mapTo steps left out (a `mapping` problem: a key or a required field missing, a value
+   * not its kind), each said in the step's `invalid`. The run goes on without them.
+   */
+  leftOut: number;
 }
 
 export interface QuestionView {
@@ -369,18 +394,14 @@ export interface KillSwitchView {
 export const LLM_TASKS = [
   "email.classify",
   "email.draftReply",
-  "email.draftFollowUp",
-  "bill.read",
   "llm.classify",
   "llm.score",
   "llm.generate",
   "llm.summarize",
   "llm.extract",
-  "application.outcome",
   "reflection",
   "builder",
   "browser.teach",
-  "shop.product",
   "browser.mapForm",
   "browser.agent",
   "browser.agent.escalation",
@@ -399,7 +420,13 @@ export const CLAUDE_MODELS = [
 
 export const EFFORTS = ["low", "medium", "high", "xhigh", "max"] as const;
 
-/** A builder chat stops answering once its calls used this many tokens (Settings → AI can change it, M62). */
+/**
+ * What a builder message and a builder chat may cost (Settings → AI can change both, M72-T5). The builder stops once
+ * they are reached, so its last call can go a little over.
+ */
+export const BUILDER_MESSAGE_MAX_USD = 1;
+export const BUILDER_CHAT_MAX_USD = 5;
+/** With a model without a price, a builder chat stops once its calls used this many tokens (Settings → AI, M62). */
 export const BUILDER_CHAT_MAX_TOKENS = 2_000_000;
 export type EffortName = (typeof EFFORTS)[number];
 
@@ -438,7 +465,10 @@ export const SettingsSchema = z
     defaultModel: ModelId.nullable().optional(),
     /** M62: embeddings from a model server and its model (OpenAI's text-embedding-3-large, bge-m3 on Ollama); null: off. */
     embeddings: z.object({ integrationId: z.uuid(), model: z.string().min(1).max(200) }).strict().nullable().optional(),
-    /** M62: a builder chat stops at this many tokens; null: 2,000,000. */
+    /** M72-T5: what a builder message and a builder chat may cost; null: the defaults. */
+    builderMessageMaxUsd: z.number().min(0.01).max(1000).nullable().optional(),
+    builderChatMaxUsd: z.number().min(0.01).max(1000).nullable().optional(),
+    /** M62: a builder chat with a model without a price stops at this many tokens; null: 2,000,000. */
     builderChatMaxTokens: z.number().int().min(10_000).max(100_000_000).nullable().optional(),
     /** M63: the public address of the webhooks (https), e.g. https://hooks.example.com/hooks; null: only their paths. */
     hooksPublicUrl: z
@@ -477,7 +507,10 @@ export interface SettingsView {
   servers: { integrationId: string; kind: "CLAUDE" | "OPENAI_COMPATIBLE"; name: string; enabled: boolean; models: { id: string; name: string }[]; error: string | null }[];
   /** M62: the embeddings' server and model; null: off. */
   embeddings: { integrationId: string; model: string } | null;
-  /** M62: a builder chat stops at this many tokens. */
+  /** M72-T5: what a builder message and a builder chat may cost. */
+  builderMessageMaxUsd: number;
+  builderChatMaxUsd: number;
+  /** M62: a builder chat with a model without a price stops at this many tokens. */
   builderChatMaxTokens: number;
   rateLimits: Record<string, string>;
   /** The monthly LLM budget; null: no limit. */

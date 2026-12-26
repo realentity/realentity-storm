@@ -2,9 +2,27 @@ import { z } from "zod";
 import { type CompiledDefinition, type CompiledPolicy, type CompileResult } from "./pipeline";
 import { type LastRunView, type RunDetailView } from "./runs-api";
 
+/**
+ * M72-T10: what the source's references are, by id, as the user chose them in a selector (references by id, never by
+ * name). `app`: the pipeline's App, null for none. `pipelines`: each pipeline it starts or follows (a trigger, a
+ * flow.later, an App's button), by the name in the text; null: none, so it starts nothing. One left out is kept as the
+ * source holds it.
+ */
+export const ReferenceBindingsSchema = z
+  .object({
+    app: z.uuid().nullable().optional(),
+    pipelines: z.record(z.string().min(1).max(200), z.uuid().nullable()).optional(),
+  })
+  .strict();
+export type ReferenceBindings = z.infer<typeof ReferenceBindingsSchema>;
+
 /** Pipeline source as authored: YAML (JSON is valid YAML). */
-export const PipelineSourceSchema = z.object({ source: z.string().min(1).max(200_000) });
+export const PipelineSourceSchema = z.object({ source: z.string().min(1).max(200_000), bindings: ReferenceBindingsSchema.optional() });
 export type PipelineSourceRequest = z.infer<typeof PipelineSourceSchema>;
+
+/** M77-T3a: a new pipeline; `newApp`: in a new App of its own, made with it and titled as it (its text names none). */
+export const CreatePipelineSchema = PipelineSourceSchema.extend({ newApp: z.boolean().optional() });
+export type CreatePipelineRequest = z.infer<typeof CreatePipelineSchema>;
 
 export const CompilePipelineSchema = PipelineSourceSchema.extend({
   /** When set, the response includes the diff against this pipeline's current version. */
@@ -19,8 +37,35 @@ export type CompilePipelineRequest = z.infer<typeof CompilePipelineSchema>;
 export const DryRunPipelineSchema = CompilePipelineSchema.extend({
   /** M37-T3: try up to this step: the run stops after it. */
   stopAfter: z.string().min(1).max(64).optional(),
+  /** M77-T3a: a new pipeline's (no pipelineId): in a new App of its own, made with its draft. */
+  newApp: z.boolean().optional(),
 });
 export type DryRunPipelineRequest = z.infer<typeof DryRunPipelineSchema>;
+
+/** Something a reference can be bound to: what a selector lists, by its name now. */
+export interface ReferenceChoiceView {
+  id: string;
+  name: string;
+}
+
+/**
+ * M72-T10: a reference whose text names something other than what the pipeline holds: the save asks first, as a
+ * selector with `match` chosen (null: nothing has that name), and is sent again with the answer in `bindings`.
+ */
+export interface ReferenceQuestionView {
+  /** The pipeline's App, or a pipeline it names (answered under `bindings.pipelines[text]`). */
+  reference: "app" | "pipeline";
+  /** What the text names; null: nothing. */
+  text: string | null;
+  held: ReferenceChoiceView | null;
+  match: ReferenceChoiceView | null;
+}
+
+/** The 409 of a save that asks first (M72-T10). */
+export interface ReferenceConflictView {
+  message: string;
+  questions: ReferenceQuestionView[];
+}
 
 export interface DryRunPipelineResponse {
   pipeline: PipelineDetailView;
@@ -39,7 +84,7 @@ export type UpdatePipelineRequest = z.infer<typeof UpdatePipelineSchema>;
 
 /** One change between two compiled versions (v3 → v4), computed in @realentity/storm-steps. */
 export type DefinitionChange =
-  | { kind: "pipeline"; field: "name" | "description" | "app" | "trigger" | "view" | "needs"; before: unknown; after: unknown }
+  | { kind: "pipeline"; field: "title" | "acronym" | "description" | "app" | "trigger" | "view" | "needs"; before: unknown; after: unknown }
   | { kind: "limit"; stepType: string; before?: string; after?: string }
   | { kind: "policy"; list: "allowedDomains" | "allowedRecipients"; added: string[]; removed: string[] }
   | { kind: "step-added"; stepId: string; type: string; autoInserted: boolean }
@@ -71,16 +116,6 @@ export interface PipelineCostView {
 export interface CompilePipelineResponse {
   result: CompileResult;
   diff?: DefinitionDiff;
-  /** M39-T5: the draft renames the pipeline: what refers to it, which follows the new name. */
-  renamed?: RenameView;
-}
-
-/** M39-T5: a rename, and what refers to what is renamed (by id, so it follows the new name): said before Save. */
-export interface RenameView {
-  from: string;
-  to: string;
-  /** "Morning digest (its trigger)", "a button of Bills". */
-  followers: string[];
 }
 
 /** A JSON Schema (draft 2020-12) of a step's input or output, as `z.toJSONSchema` gives it. */
@@ -124,8 +159,6 @@ export interface StepTypeView {
   pageFields: string[];
   /** Inputs shown on its card though not required (http.fetch's url). */
   primary: string[];
-  /** M40-T2: the App types it writes (or reads, a type of mine) by its contracts: bill.save writes Bill. */
-  entities: { type: string; mine: boolean }[];
 }
 
 /** M36-T4: what {{trigger}} holds, by event, and for a webhook: for the step builder's data picker. */
@@ -137,6 +170,8 @@ export interface TriggerDataView {
 export interface PipelineSummaryView {
   pipelineId: string;
   name: string;
+  /** M74-T2c2: what a text names it by (`app/acronym` from another App's). */
+  acronym: string;
   enabled: boolean;
   essential: boolean;
   /**
@@ -147,8 +182,8 @@ export interface PipelineSummaryView {
   /** null: never saved (only a draft so far). */
   currentVersion: number | null;
   hasDraft: boolean;
-  /** The App it belongs to (its current version's, else its draft's), under the App's name now; null: none. */
-  app: { appId: string; name: string } | null;
+  /** The App it belongs to, under the App's name now (M77-T3c2: every pipeline is in one). */
+  app: { appId: string; name: string; acronym: string };
   /** In the list of pipelines only; null: it has no real run yet. */
   lastRun?: LastRunView | null;
   dateCreated: string;

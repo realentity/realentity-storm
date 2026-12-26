@@ -1,5 +1,5 @@
 import { type KeyRing, open, openField } from "@realentity/storm-crypto";
-import { type Prisma, type PrismaClient } from "@realentity/storm-db";
+import { ANY_OWNER, credentials, dataItems, emailAccounts, type PrismaClient } from "@realentity/storm-db";
 import { isSealed } from "@realentity/storm-shared";
 
 export interface CredentialCheck {
@@ -10,7 +10,8 @@ export interface CredentialCheck {
 
 /** Opens every credential with the current keys and discards the values (restore drill, after a key change). */
 export async function checkCredentials(prisma: PrismaClient, keys: KeyRing): Promise<CredentialCheck> {
-  const rows = await prisma.credential.findMany({ orderBy: { name: "asc" } });
+  // Every user's (M74-T9a: ANY_OWNER), by name.
+  const rows = await credentials.list(prisma, ANY_OWNER, { orderBy: { name: "asc" } });
   const result: CredentialCheck = { ok: [], failed: [] };
   for (const row of rows) {
     try {
@@ -20,8 +21,8 @@ export async function checkCredentials(prisma: PrismaClient, keys: KeyRing): Pro
       result.failed.push({ name: row.name, keyVersion: row.keyVersion });
     }
   }
-  // M50-T7: email accounts' app passwords, by their address.
-  for (const row of await prisma.emailAccount.findMany({ orderBy: { address: "asc" } })) {
+  // M50-T7: email accounts' app passwords, by their address; every user's (M74-T9b: ANY_OWNER).
+  for (const row of await emailAccounts.list(prisma, ANY_OWNER, { orderBy: { address: "asc" } })) {
     try {
       open(keys, row.emailAccountId, row);
       result.ok.push(`email ${row.address}`);
@@ -31,9 +32,9 @@ export async function checkCredentials(prisma: PrismaClient, keys: KeyRing): Pro
   }
   // M52: App entities' encrypted fields, by where they are (never their values).
   let opened = 0;
-  for (const row of await prisma.dataEntity.findMany({ select: { type: true, key: true, value: true, mine: true } })) {
+  for (const row of await dataItems.inIdOrder(prisma, ANY_OWNER)) {
     for (const json of [row.value, row.mine]) {
-      for (const [field, value] of Object.entries((json ?? {}) as Prisma.JsonObject)) {
+      for (const [field, value] of Object.entries(json)) {
         if (!isSealed(value)) continue;
         try {
           openField(keys, value);

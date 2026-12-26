@@ -1,4 +1,5 @@
-import { addTopicCosts, type PrismaClient, type TopicFact } from "@realentity/storm-db";
+import { namedTopicIds } from "./topic-context";
+import { addTopicCosts, topics as topicResources, type PrismaClient, type TopicFact } from "@realentity/storm-db";
 import { type LlmClient, type ModelRouter } from "@realentity/storm-llm";
 import { factsThatFit, looksSecret, memoryLine } from "@realentity/storm-shared";
 import { type TopicProposal } from "@realentity/storm-steps";
@@ -35,10 +36,11 @@ export class TopicTidyStep extends LlmStep {
   async execute(input: Record<string, unknown>, context: StepContext): Promise<unknown> {
     const { topics: only } = input as { topics?: string[] };
     const { userId } = context;
-    const topics = await this.prisma.topic.findMany({
-      where: { userId, status: "ACTIVE", ...(only?.length ? { name: { in: only } } : {}) },
-      orderBy: { name: "asc" },
-    });
+    const topics = await topicResources.list(
+      this.prisma,
+      { userId },
+      { where: { status: "ACTIVE", ...(only?.length ? { topicId: { in: await namedTopicIds(this.prisma, context, only) } } : {}) }, orderBy: { name: "asc" } },
+    );
     const leftOut = await this.leftOut(context);
     const proposals: TopicProposal[] = [];
     const read: { topic: string; facts: number; fit: number }[] = [];
@@ -46,8 +48,8 @@ export class TopicTidyStep extends LlmStep {
     const today = new Date().toISOString().slice(0, 10);
 
     for (const topic of topics) {
-      const facts = await this.prisma.topicFact.findMany({
-        where: { userId, topicId: topic.topicId, status: "CURRENT" },
+      const facts = await topicResources.facts.list(this.prisma, { userId }, {
+        where: { topicId: topic.topicId, status: "CURRENT" },
         orderBy: [{ about: "asc" }, { sourceDate: "desc" }],
       });
       const fit = factsThatFit(topic.description, facts);

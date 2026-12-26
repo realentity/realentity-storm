@@ -1,4 +1,4 @@
-import { type PrismaClient, type RunStatus } from "@realentity/storm-db";
+import { ANY_OWNER, AppPausedError, outsideRequests, pipelines, type PrismaClient, type RunStatus } from "@realentity/storm-db";
 import { type CompiledDefinition } from "@realentity/storm-shared";
 import {
   isScheduled,
@@ -19,6 +19,7 @@ import {
   type TriggerJob,
   type WebhookJob,
 } from "@realentity/storm-queue";
+import { appFileOrphans, sweepOrphans, type OrphanPlace } from "@realentity/storm-files";
 import { Logger } from "@nestjs/common";
 import { type ArtifactStore } from "../browser/artifact-store";
 import { type Learning } from "../learning/learning";
@@ -31,6 +32,9 @@ import { type TopicBackfills } from "../sources/backfill";
 import { type ProposalNotifier } from "./proposal-notifier";
 import { type MorningBrief } from "./morning-brief";
 import { type WeeklyReview } from "./weekly-review";
+
+/** M75-T4: how long the outside requests' log keeps a request. */
+export const OUTSIDE_REQUEST_DAYS = 30;
 
 export interface ConsumeOptions {
   /** Headless runs advanced at once by this process. Headed runs are always one at a time. */
@@ -55,7 +59,7 @@ export class JobHandlers {
     /** docs/design.md §6: open takeovers lost their page in a restart. */
     private readonly takeovers?: TakeoverDesk,
     /** Run files and how long they are kept (M63: Settings → Runs & browser; 0: forever). */
-    private readonly retention?: { artifacts: ArtifactStore; days: Setting<number> },
+    private readonly retention?: { artifacts: ArtifactStore; days: Setting<number>; documentsDir?: string },
     /** M12: event and webhook triggers; proposals told on the Storm bot. */
     private readonly more: {
       triggers?: Triggers;
@@ -68,7 +72,9 @@ export class JobHandlers {
   ) {}
 
   async consume(options: ConsumeOptions = {}): Promise<void> {
-    const work = { batchSize: 1, pollingIntervalSeconds: options.pollingIntervalSeconds ?? 2 };
+    // M73-T6: fetched again at once while there is work (a fetch came back full); pg-boss 12 otherwise waits the
+    // interval after every job, one job per 2 s per worker however many wait.
+    const work = { batchSize: 1, pollingIntervalSeconds: options.pollingIntervalSeconds ?? 2, burstWhenBatchFull: true };
     const boss = this.queue.boss;
     for (let i = 0; i < (options.concurrency ?? 2); i++) {
       await boss.work<RunJob>(QUEUES.runs, work, async ([job]) => job && this.advance(job.data.runId));
@@ -109,9 +115,16 @@ export class JobHandlers {
     }
   }
 
-  /** Nightly: run files older than the retention go (the run and its steps stay). */
+  /**
+   * Nightly: run files older than the retention go (the run and its steps stay); M75-T4: the outside requests' log
+   * keeps 30 days; M72-T7e: run files and App files no row names go once a day old.
+   */
   async maintain(now = new Date()): Promise<number> {
     if (!this.retention) return 0;
+    const requests = await outsideRequests.prune(this.prisma, new Date(now.getTime() - OUTSIDE_REQUEST_DAYS * 86_400_000));
+    if (requests > 0) this.logger.log(`Deleted ${requests} outside request(s) older than ${OUTSIDE_REQUEST_DAYS} days`);
+    await this.sweepOrphans(this.retention.artifacts.root, this.retention.artifacts.orphans(this.prisma), "run file(s)", now);
+    if (this.retention.documentsDir) await this.sweepOrphans(this.retention.documentsDir, appFileOrphans(this.prisma), "App file(s)", now);
     const days = await settingOf(this.retention.days);
     if (days === 0) return 0;
     const before = new Date(now.getTime() - days * 86_400_000);
@@ -120,8 +133,18 @@ export class JobHandlers {
     return pruned;
   }
 
+  /** M72-T7e: files no row names, gone; one that fails is told and the rest of the night's upkeep goes on. */
+  private async sweepOrphans(root: string, place: OrphanPlace, what: string, now: Date): Promise<void> {
+    try {
+      const swept = await sweepOrphans(root, place, now);
+      if (swept > 0) this.logger.log(`Deleted ${swept} ${what} no row names`);
+    } catch (error) {
+      this.logger.warn(`Couldn't sweep the ${what} no row names: ${error instanceof Error ? error.message : String(error)}`);
+    }
+  }
+
   /**
-   * Advances a run; one held back by a rate limit is sent again for when the limit allows; one waiting for the user says
+   * Advances a run; one held back (a rate limit, another run of its pipeline at work) is sent again for when it may go on; one waiting for the user says
    * so on the Storm bot.
    */
   async advance(runId: string): Promise<RunStatus> {
@@ -134,27 +157,41 @@ export class JobHandlers {
     return status;
   }
 
-  /** A schedule fired: a run on the pipeline's current version, unless it was disabled or the kill switch is on. */
+  /**
+   * A schedule fired: a run on the pipeline's current version, unless it was disabled, the kill switch is on or its App
+   * is paused (M72-T7e).
+   */
   async trigger(pipelineId: string): Promise<string | null> {
-    const pipeline = await this.prisma.pipeline.findUnique({ where: { pipelineId }, include: { user: { include: { settings: true } } } });
+    // The schedule's job carries only the pipeline: Storm scheduled it, for whoever's it is.
+    const pipeline = await pipelines.tryGet(
+      this.prisma,
+      ANY_OWNER,
+      { kind: "pipeline", id: pipelineId },
+      { include: { user: { include: { settings: true } } } },
+    );
     if (!pipeline?.enabled || !pipeline.currentVersionId) return null;
     if (pipeline.user.settings?.paused) {
       this.logger.log(`Kill switch is on: scheduled run of "${pipeline.name}" skipped`);
       return null;
     }
-    const runId = await this.runner.start(pipeline.currentVersionId, { trigger: "schedule" });
+    let runId: string;
+    try {
+      runId = await this.runner.start(pipeline.currentVersionId, { trigger: "schedule" });
+    } catch (error) {
+      if (!(error instanceof AppPausedError)) throw error;
+      this.logger.log(`${error.message}: scheduled run of "${pipeline.name}" skipped`);
+      return null;
+    }
     await this.queue.enqueueRun(await this.prisma.run.findUniqueOrThrow({ where: { runId } }));
     return runId;
   }
 
   /** pg-boss schedules = the enabled pipelines whose current version has a schedule trigger (key: pipelineId). */
   async syncSchedules(): Promise<void> {
-    const pipelines = await this.prisma.pipeline.findMany({ where: { enabled: true, currentVersionId: { not: null } } });
-    const versions = await this.prisma.pipelineVersion.findMany({
-      where: { pipelineVersionId: { in: pipelines.map((p) => p.currentVersionId!) } },
-    });
+    // Every user's: pg-boss holds one list of schedules.
+    const saved = await pipelines.listCurrent(this.prisma, ANY_OWNER, { where: { enabled: true } });
     const wanted = new Map<string, ScheduleTrigger>();
-    for (const version of versions) {
+    for (const { version } of saved) {
       const trigger = (version.definition as unknown as CompiledDefinition).trigger;
       if (isScheduled(trigger)) wanted.set(version.pipelineId, trigger);
     }

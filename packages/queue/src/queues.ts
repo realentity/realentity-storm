@@ -1,5 +1,5 @@
 import { defaultTimeZone, type TriggerEventName } from "@realentity/storm-shared";
-import type PgBoss from "pg-boss";
+import type { Queue } from "pg-boss";
 
 /** Queue names. The api sends to them; the worker consumes them. */
 export const QUEUES = {
@@ -101,16 +101,19 @@ export interface LaterJob {
   scheduledStartId: string;
 }
 
-const RUN_QUEUE: Omit<PgBoss.Queue, "name"> = {
+const RUN_QUEUE: Omit<Queue, "name"> = {
   // Duplicate jobs for one run are harmless: the runner claims a run before advancing it.
   retryLimit: 3,
   retryDelay: 30,
   retryBackoff: true,
   // A headed run can take a while; after this, pg-boss retries the job (the claim makes that safe).
   expireInSeconds: 2 * 60 * 60,
+  // M73-T4: the worker taking a job tells pg-boss it is alive every half of this; a worker that died (a crash, out of
+  // memory) stops, and pg-boss fails its job and frees the queue, instead of runs-headed waiting the two hours above.
+  heartbeatSeconds: 60,
 };
 
-export const QUEUE_DEFINITIONS: PgBoss.Queue[] = [
+export const QUEUE_DEFINITIONS: Queue[] = [
   { name: QUEUES.runs, policy: "standard", ...RUN_QUEUE },
   // singleton: at most one active job in the queue, whichever worker process fetches it.
   { name: QUEUES.runsHeaded, policy: "singleton", ...RUN_QUEUE },
