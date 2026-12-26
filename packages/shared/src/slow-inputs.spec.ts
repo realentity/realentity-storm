@@ -1,4 +1,4 @@
-import { declaredOnly, fieldValue, setAt } from "./app";
+import { declaredOnly, EntityFieldSchema, fieldValue, setAt } from "./app";
 import { joinBundle } from "./bundle";
 import { blankSecrets } from "./read-failure";
 
@@ -13,7 +13,7 @@ function timed(run: () => unknown): number {
 // reaches an object's prototype
 describe("inputs that would be slow, and paths to a prototype", () => {
   it("an email address is checked in linear time, and still read as one", () => {
-    const email = { type: "email" } as const;
+    const email = EntityFieldSchema.parse({ type: "email" });
     expect(timed(() => fieldValue(email, `a@a.${"!.".repeat(50_000)}`))).toBeLessThan(500);
     expect(fieldValue(email, "Ana@Mail.Example.com")).toEqual({ ok: true, value: "ana@mail.example.com" });
     expect(fieldValue(email, "ana@example")).toMatchObject({ ok: false });
