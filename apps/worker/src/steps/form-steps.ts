@@ -371,7 +371,7 @@ async function submitVisible(page: Page): Promise<boolean> {
 
 function submitButton(page: Page, label: string): Locator {
   const all = page.locator('form button[type="submit"], form input[type="submit"], form button:not([type])');
-  return label ? all.filter({ hasText: label }).or(page.locator(`input[type="submit"][value="${label.replace(/"/g, '\\"')}"]`)).last() : all.last();
+  return label ? all.filter({ hasText: label }).or(page.locator(`input[type="submit"][value="${label.replace(/\\/g, "\\\\").replace(/"/g, '\\"')}"]`)).last() : all.last();
 }
 
 const THANKS = /thank you|thanks for|successfully|has been sent|was received|have received|благодарим|успешно|изпратен|получихме/gi;

@@ -1040,6 +1040,14 @@ export function throughRef(
 /** M68-T3: what a list can't show through a ref: what is sealed or kept as a file stays on its own page, a ref of a ref is one step too far. */
 export const NOT_THROUGH_KINDS: readonly FieldKind[] = ["credential", "file", "image", "ref"];
 
+/**
+ * A path's part that would reach an object's prototype. Field names never are one (they start with a letter), so this
+ * only guards the functions that write by path.
+ */
+function unsafeSegment(segment: string): boolean {
+  return segment === "__proto__" || segment === "constructor" || segment === "prototype";
+}
+
 /** M66: only a use's declared fields of an entity, at their paths. */
 export function declaredOnly(item: Record<string, unknown>, fields: readonly string[]): Record<string, unknown> {
   const out: Record<string, unknown> = {};
@@ -1047,6 +1055,7 @@ export function declaredOnly(item: Record<string, unknown>, fields: readonly str
     const value = entityValueAt(item, path);
     if (value === undefined) continue;
     const segments = path.split(".");
+    if (segments.some(unsafeSegment)) continue;
     let current = out;
     for (const segment of segments.slice(0, -1)) {
       if (!current[segment] || typeof current[segment] !== "object") current[segment] = {};
@@ -1490,6 +1499,7 @@ export function entityValueAt(value: Record<string, unknown>, path: string): unk
 /** Sets a field's value by dotted path, with what holds it. */
 export function setAt(value: Record<string, unknown>, path: string, next: unknown): void {
   const segments = path.split(".");
+  if (segments.some(unsafeSegment)) throw new Error(`"${path}" isn't a field's path`);
   let current = value;
   for (const segment of segments.slice(0, -1)) {
     const inner = current[segment];
@@ -1507,7 +1517,7 @@ export function deleteAt(value: Record<string, unknown>, path: string): void {
   else if (parent && typeof parent === "object" && !Array.isArray(parent)) delete (parent as Record<string, unknown>)[segments.at(-1)!];
 }
 
-const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+const EMAIL = /^[^\s@]+@[^\s@.]+(?:\.[^\s@.]+)+$/;
 
 /** A value as the field's kind, or why it isn't one. Text that holds a number or a date is read as one. */
 export function fieldValue(field: EntityField, value: unknown): { ok: true; value: unknown } | { ok: false; problem: string } {

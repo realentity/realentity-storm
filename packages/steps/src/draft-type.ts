@@ -123,7 +123,7 @@ function collect(
 
 const ISO_DATE = /^\d{4}-\d{2}-\d{2}$/;
 const ISO_DATETIME = /^\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}/;
-const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+const EMAIL = /^[^\s@]+@[^\s@.]+(?:\.[^\s@.]+)+$/;
 /** "399", "4 500", "12.5": a number as text. Not "007" (an id), and not a date. */
 const NUMBER_TEXT = /^-?(0|[1-9]\d{0,2}([ ,]?\d{3})*)([.,]\d+)?$/;
 
