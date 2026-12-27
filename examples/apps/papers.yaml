@@ -283,12 +283,11 @@ pipelines:
           from: "{{trigger.item}}"
           expression: |-
             (
-              $t := $toMillis($now());
-              $end := ends_on ? $toMillis(ends_on) + 24 * 60 * 60 * 1000;
+              /* The dates and times in Storm's time zone: ends_on is still running through its day there. */
               $ahead := notice_days ? notice_days + 14 : 30;
-              $day := $end - ($ahead + 1) * 24 * 60 * 60 * 1000;
-              $at := $day + 9 * 60 * 60 * 1000 > $t ? $fromMillis($day, "[Y0001]-[M01]-[D01]") & "T09:00" : $fromMillis($t + 10 * 60 * 1000);
-              kind = "contract" and $end > $t ? { "remindAt": $at }
+              $day := ends_on ? $fromMillis($toMillis(ends_on) - $ahead * 24 * 60 * 60 * 1000, "[Y0001]-[M01]-[D01]");
+              $at := $day & "T09:00" > $today & "T" & $time ? $day & "T09:00" : $fromMillis($toMillis($now()) + 10 * 60 * 1000);
+              kind = "contract" and ends_on >= $today ? { "remindAt": $at }
             )
       - id: later
         type: flow.later
