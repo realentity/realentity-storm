@@ -1,6 +1,17 @@
 import { type KeyRing, open } from "@realentity/storm-crypto";
-import { type PrismaClient } from "@realentity/storm-db";
-import { CALENDAR_SCOPE, DRIVE_SCOPE, GOOGLE_CALENDAR_API, GOOGLE_DRIVE_API, refreshGoogleToken } from "@realentity/storm-shared";
+import { googleAccounts, type PrismaClient } from "@realentity/storm-db";
+import {
+  CALENDAR_SCOPE,
+  DRIVE_SCOPE,
+  GOOGLE_CALENDAR_API,
+  GOOGLE_DRIVE_API,
+  ReadFailure,
+  refreshGoogleToken,
+  statusKind,
+  type ReadFailureCause,
+} from "@realentity/storm-shared";
+import { requestTo } from "../runner/outside-requests";
+import { type StepContext } from "../runner/step-executor";
 
 export interface GoogleOptions {
   /** Fixed (tests); else `client`. */
@@ -31,6 +42,8 @@ const SERVICES: Record<GoogleService, { scope: string; name: string }> = {
 export interface GoogleWho {
   userId: string;
   account?: string | null;
+  /** M75-T4: the step's report of each outside request, for the log. */
+  requested?: StepContext["requested"];
 }
 
 const ACCOUNT_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -40,16 +53,23 @@ const ACCOUNT_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12
  * a slot not filled, or none given, is the default account.
  */
 export function googleWho(
-  context: { userId: string; googleAccounts?: Readonly<Record<string, string>> },
+  context: { userId: string; googleAccounts?: Readonly<Record<string, string>>; requested?: StepContext["requested"] },
   account?: string | null,
 ): GoogleWho {
-  if (!account) return { userId: context.userId };
-  if (ACCOUNT_ID.test(account)) return { userId: context.userId, account };
-  return { userId: context.userId, account: context.googleAccounts?.[account] ?? null };
+  const requested = context.requested ? { requested: context.requested } : {};
+  if (!account) return { userId: context.userId, ...requested };
+  if (ACCOUNT_ID.test(account)) return { userId: context.userId, account, ...requested };
+  return { userId: context.userId, account: context.googleAccounts?.[account] ?? null, ...requested };
 }
 
 /** Google can't be used until the user signs in with Google again (or for the first time): the step waits for them. */
-export class GoogleNeedsMe extends Error {}
+/** M75-T3: Storm's access to the account isn't taken (revoked, expired, a service not allowed): the credential's. */
+export class GoogleNeedsMe extends ReadFailure {
+  constructor(message: string) {
+    super("auth", message);
+    this.name = "GoogleNeedsMe";
+  }
+}
 
 /** A minute less than Google says, so a token never expires mid-call. */
 const EARLY_MS = 60_000;
@@ -93,7 +113,7 @@ export class GoogleConnection {
     });
     const json = (await response.json().catch(() => ({}))) as T & { error?: { message?: string } };
     if (response.status >= 400 && response.status !== 409) {
-      throw new Error(`Google Calendar answered ${response.status}${json.error?.message ? `: ${json.error.message}` : ""}`);
+      throw new ReadFailure("answer", `Google Calendar answered ${response.status}${json.error?.message ? `: ${json.error.message}` : ""}`);
     }
     return { status: response.status, body: json };
   }
@@ -110,22 +130,31 @@ export class GoogleConnection {
       // Connected before this service was asked for, or left unticked: only a reconnect adds it.
       if (!scopes.includes(scope))
         throw new GoogleNeedsMe(`Storm's access to ${email} doesn't include ${name}: reconnect it in Settings and allow it`);
+      // M75-T4: each call one outside request in the log, its status as Google answered.
+      const started = performance.now();
+      const report = (status: number | null, failureKind: ReadFailureCause | null) =>
+        who.requested?.({ ...requestTo(url), method: init.method ?? "GET", status, failureKind, durationMs: performance.now() - started, using: [`google:${accountId}`] });
       const response = await this.send(url, {
         ...init,
         headers: { ...(init.headers as Record<string, string> | undefined), authorization: `Bearer ${token}` },
         signal: AbortSignal.timeout(60_000),
+      }).catch(async (error: unknown) => {
+        await report(null, "connection");
+        // M75-T3: no answer at all (DNS, refused, a timeout) is the connection's.
+        throw new ReadFailure("connection", `Google could not be reached: ${error instanceof Error ? error.message : String(error)}`);
       });
+      await report(response.status, response.status >= 400 ? statusKind(response.status) : null);
       if (response.status === 401) {
         this.tokens.delete(accountId);
         if (attempt === 1) continue;
-        throw await this.broken(accountId, `Google no longer accepts Storm's access to ${email}`);
+        throw await this.broken(who, accountId, `Google no longer accepts Storm's access to ${email}`);
       }
       if (response.status === 403) {
         const text = await response.clone().text();
         if (/insufficient|ACCESS_TOKEN_SCOPE/i.test(text))
           throw new GoogleNeedsMe(`Storm's access to ${email} doesn't include ${name}: reconnect it in Settings and allow it`);
       }
-      if (response.ok) await this.worked(accountId);
+      if (response.ok) await this.worked(who, accountId);
       return response;
     }
   }
@@ -135,11 +164,8 @@ export class GoogleConnection {
     const { clientId, clientSecret } = (await this.options.client?.()) ?? this.options;
     if (!clientId || !clientSecret) throw new Error("Google isn't set up: add its OAuth client in Settings → Google");
     const row = who.account
-      ? await this.prisma.googleAccount.findFirst({ where: { googleAccountId: who.account, userId: who.userId } })
-      : await this.prisma.googleAccount.findFirst({
-          where: { userId: who.userId },
-          orderBy: [{ isDefault: "desc" }, { dateCreated: "asc" }],
-        });
+      ? await googleAccounts.tryGet(this.prisma, { userId: who.userId }, who.account)
+      : await googleAccounts.tryDefault(this.prisma, { userId: who.userId });
     if (!row)
       throw new GoogleNeedsMe(
         who.account ? "That Google account is no longer connected: choose another" : "Google isn't connected: connect it in Settings",
@@ -149,8 +175,10 @@ export class GoogleConnection {
     if (row.status === "NEEDS_RECONNECT") throw new GoogleNeedsMe(row.brokenReason ?? `${row.email} needs reconnecting`);
     const result = await refreshGoogleToken(this.send, { clientId, clientSecret }, open(this.keys, row.googleAccountId, row));
     if (!result.ok) {
-      if (result.reconnect) throw await this.broken(row.googleAccountId, `${row.email}: ${result.error}: it was revoked or has expired`);
-      throw new Error(result.error);
+      if (result.reconnect)
+        throw await this.broken(who, row.googleAccountId, `${row.email}: ${result.error}: it was revoked or has expired`);
+      // M75-T3: Google not reached is the connection's; a token it refuses otherwise (the OAuth client's) the credential's.
+      throw new ReadFailure(result.unreachable ? "connection" : "auth", result.error);
     }
     // What the refresh grants (Google says it); the sign-in's scopes when it doesn't.
     const fresh = {
@@ -162,16 +190,14 @@ export class GoogleConnection {
     return { ...fresh, accountId: row.googleAccountId, email: row.email };
   }
 
-  private async broken(googleAccountId: string, reason: string): Promise<GoogleNeedsMe> {
+  /** M74-T9c: the user's account (whose it is was checked when it was read), by its id. */
+  private async broken(who: GoogleWho, googleAccountId: string, reason: string): Promise<GoogleNeedsMe> {
     this.tokens.delete(googleAccountId);
-    await this.prisma.googleAccount.updateMany({
-      where: { googleAccountId, status: "CONNECTED" },
-      data: { status: "NEEDS_RECONNECT", brokenAt: new Date(), brokenReason: reason },
-    });
+    await googleAccounts.markBroken(this.prisma, { userId: who.userId }, googleAccountId, reason);
     return new GoogleNeedsMe(reason);
   }
 
-  private async worked(googleAccountId: string): Promise<void> {
-    await this.prisma.googleAccount.updateMany({ where: { googleAccountId }, data: { lastWorkedAt: new Date() } });
+  private async worked(who: GoogleWho, googleAccountId: string): Promise<void> {
+    await googleAccounts.markWorked(this.prisma, { userId: who.userId }, googleAccountId);
   }
 }

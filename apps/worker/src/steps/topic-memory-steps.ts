@@ -1,4 +1,13 @@
-import { addTopicCosts, applyProposal, sameAbout, share, type PrismaClient, type TopicFact } from "@realentity/storm-db";
+import { namedTopicIds } from "./topic-context";
+import {
+  addTopicCosts,
+  applyProposal,
+  sameAbout,
+  share,
+  topics as topicResources,
+  type PrismaClient,
+  type TopicFact,
+} from "@realentity/storm-db";
 import { type LlmClient, type ModelRouter } from "@realentity/storm-llm";
 import { canonicalJson, looksSecret } from "@realentity/storm-shared";
 import { type EmailMessage, type TopicProposal } from "@realentity/storm-steps";
@@ -59,14 +68,14 @@ export class TopicExtractStep extends LlmStep {
     };
     const { userId } = context;
     const emails = messages.filter((m) => m.messageId);
-    const active = { status: "ACTIVE" as const, ...(only?.length ? { name: { in: only } } : {}) };
+    const active = { status: "ACTIVE" as const, ...(only?.length ? { topicId: { in: await namedTopicIds(this.prisma, context, only) } } : {}) };
     // Linked by a direction or the thread, or confirmed: a suggested link waits for the user, and so does memory from it.
     const [links, topics] = await Promise.all([
       this.prisma.topicLink.findMany({
         where: { userId, messageId: { in: emails.map((m) => m.messageId) }, status: { in: ["LINKED", "CONFIRMED"] }, topic: active },
         include: { topic: true },
       }),
-      this.prisma.topic.findMany({ where: { userId, ...active } }),
+      topicResources.list(this.prisma, { userId }, { where: active }),
     ]);
     // topic.match's results say the same of this run's emails, also in a dry run, where it stores no link.
     const matched = (messageId: string) =>
@@ -135,12 +144,12 @@ export async function topicCards(
   const cards = new Map<string, TopicCard>();
   for (const topic of topics) {
     const [facts, wrong] = await Promise.all([
-      prisma.topicFact.findMany({
-        where: { userId, topicId: topic.topicId, status: { in: ["CURRENT", "DISPUTED"] } },
+      topicResources.facts.list(prisma, { userId }, {
+        where: { topicId: topic.topicId, status: { in: ["CURRENT", "DISPUTED"] } },
         orderBy: [{ about: "asc" }, { sourceDate: "desc" }],
         take: FACTS,
       }),
-      prisma.topicFact.findMany({ where: { userId, topicId: topic.topicId, status: "WRONG" }, orderBy: { dateUpdated: "desc" }, take: WRONG }),
+      topicResources.facts.list(prisma, { userId }, { where: { topicId: topic.topicId, status: "WRONG" }, orderBy: { dateUpdated: "desc" }, take: WRONG }),
     ]);
     cards.set(topic.topicId, { ...topic, facts, wrong });
   }

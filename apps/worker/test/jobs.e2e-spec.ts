@@ -1,11 +1,11 @@
 import { payloadHash } from "@realentity/storm-crypto";
-import { createPrismaConnection, type Prisma, type PrismaConnection, type RunStatus } from "@realentity/storm-db";
+import { createPrismaConnection, outsideRequests, type Prisma, type PrismaConnection, type RunStatus } from "@realentity/storm-db";
 import { JobQueue, QUEUES } from "@realentity/storm-queue";
 import { PipelineCompiler } from "@realentity/storm-steps";
 import { TestEnvironment } from "@realentity/storm-testing";
 import { z } from "zod";
 import { existsSync } from "node:fs";
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, utimes, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { ArtifactStore } from "../src/browser/artifact-store";
@@ -15,7 +15,7 @@ import { ExecutorRegistry } from "../src/runner/step-executor";
 import { catalog, Counting, createVersion, JOBS } from "./support/test-steps";
 
 const DIGEST = `
-name: Digest
+title: Digest
 trigger: { schedule: "0 8 * * 1-5" }
 steps:
   - id: search
@@ -27,7 +27,7 @@ steps:
 `;
 
 const REPLY = `
-name: Replies
+title: Replies
 steps:
   - id: search
     type: test.search
@@ -117,6 +117,21 @@ describe("Queue jobs", () => {
     expect(telegram.calls).toHaveLength(1);
   });
 
+  // M73-T6: pg-boss 12 waits its polling interval after every fetch unless told to fetch again while there is work:
+  // one job per 2 s per worker, so a burst (a save's entity.changed events, many runs) backed up for minutes.
+  it("works through a backlog without waiting the polling interval between jobs", async () => {
+    await handlers.consume({ concurrency: 1, pollingIntervalSeconds: 2 });
+    const runIds: string[] = [];
+    for (let i = 0; i < 6; i++) runIds.push(await runner.start(await version(DIGEST), { trigger: "manual" }));
+    const started = Date.now();
+    for (const runId of runIds) await queue.enqueueRun({ runId, headed: false });
+
+    for (const runId of runIds) await until(runId, "DONE");
+    expect(telegram.calls).toHaveLength(6);
+    // One fetch per interval would take at least 10 s for six.
+    expect(Date.now() - started).toBeLessThan(6_000);
+  });
+
   // M2-T10: approve → resume job → the approved side effect executes
   it("resumes a waiting run when a decision's job arrives", async () => {
     await handlers.consume({ concurrency: 1, pollingIntervalSeconds: 0.5 });
@@ -160,7 +175,7 @@ describe("Queue jobs", () => {
   it("routes runs that need the headed browser to the serialized queue", async () => {
     const runId = await runner.start(
       await version(`
-name: Watch
+title: Watch
 steps:
   - id: watch
     type: test.watch
@@ -180,12 +195,12 @@ steps:
     const dir = await mkdtemp(join(tmpdir(), "storm-retention-"));
     try {
       const runId = await runner.start(await version(DIGEST), { trigger: "manual" });
-      const file = async (name: string, daysOld: number) => {
+      const fileAt = async (name: string, dateCreated: Date) => {
         await mkdir(join(dir, runId), { recursive: true });
         await writeFile(join(dir, runId, name), "png");
-        const dateCreated = new Date(Date.now() - daysOld * 86_400_000);
         return db.client.artifact.create({ data: { userId, runId, kind: "screenshot", path: `${runId}/${name}`, dateCreated } });
       };
+      const file = (name: string, daysOld: number) => fileAt(name, new Date(Date.now() - daysOld * 86_400_000));
       const old = await file("old.png", 91);
       const recent = await file("recent.png", 10);
       const retained = new JobHandlers(db.client, runner, queue, undefined, undefined, undefined, { artifacts: new ArtifactStore(dir), days: 90 });
@@ -197,6 +212,16 @@ steps:
       expect(existsSync(join(dir, runId, "recent.png"))).toBe(true);
       expect(await db.client.run.findUnique({ where: { runId } })).not.toBeNull();
 
+      // M73-T4: at the edge, exactly 90 days old is kept; a second older goes.
+      const now = new Date();
+      const exactly = await fileAt("exactly.png", new Date(now.getTime() - 90 * 86_400_000));
+      const past = await fileAt("past.png", new Date(now.getTime() - 90 * 86_400_000 - 1000));
+      expect(await retained.maintain(now)).toBe(1);
+      expect(await db.client.artifact.findUnique({ where: { artifactId: past.artifactId } })).toBeNull();
+      expect(await db.client.artifact.findUnique({ where: { artifactId: exactly.artifactId } })).not.toBeNull();
+      // Gone, so it isn't past 90 days in a later test (the runs' deletion leaves their files' rows).
+      await db.client.artifact.delete({ where: { artifactId: exactly.artifactId } });
+
       // 0 keeps everything.
       const forever = new JobHandlers(db.client, runner, queue, undefined, undefined, undefined, { artifacts: new ArtifactStore(dir), days: 0 });
       expect(await forever.maintain(new Date(Date.now() + 1000 * 86_400_000))).toBe(0);
@@ -205,12 +230,77 @@ steps:
     }
   });
 
+  // M75-T4: the outside requests' log keeps 30 days, whatever the run files' retention
+  it("nightly maintenance deletes outside requests older than 30 days", async () => {
+    const at = (daysOld: number) => new Date(Date.now() - daysOld * 86_400_000);
+    const entry = { stepType: "http.fetch", dryRun: false, connection: "https://api.example.com", method: "GET", path: "/x", durationMs: 5, using: [] };
+    for (const days of [31, 29]) {
+      await outsideRequests.add(db.client, { userId }, entry);
+      await db.client.outsideRequest.updateMany({ where: { at: { gt: at(1) } }, data: { at: at(days) } });
+    }
+    // Its own folder: the night's upkeep sweeps it (M72-T7e).
+    const dir = await mkdtemp(join(tmpdir(), "storm-requests-"));
+    const forever = new JobHandlers(db.client, runner, queue, undefined, undefined, undefined, { artifacts: new ArtifactStore(dir), days: 0 });
+    await forever.maintain();
+    expect((await db.client.outsideRequest.findMany()).map((r) => Math.round((Date.now() - r.at.getTime()) / 86_400_000))).toEqual([29]);
+    await db.client.outsideRequest.deleteMany();
+    await rm(dir, { recursive: true, force: true });
+  });
+
+  // M72-T7e: what the worker left when it stopped between a file and its row goes, whatever the retention.
+  it("nightly maintenance deletes run files and App files no row names once a day old, and keeps the rest", async () => {
+    const artifactsDir = await mkdtemp(join(tmpdir(), "storm-orphans-artifacts-"));
+    const documentsDir = await mkdtemp(join(tmpdir(), "storm-orphans-documents-"));
+    try {
+      const runId = await runner.start(await version(DIGEST), { trigger: "manual" });
+      const at = (root: string, path: string, daysOld = 2) => ({ root, path, daysOld });
+      const placed = [
+        at(artifactsDir, `${runId}/named.png`),
+        at(artifactsDir, `${runId}/orphan.png`),
+        at(artifactsDir, `${runId}/young.png`, 0),
+        at(artifactsDir, `.quarantine/${runId}/download.pdf`),
+        at(artifactsDir, "notes.txt"),
+        at(documentsDir, "app-files/0b31c9ce-1f2a-4b3c-8d4e-5f6a7b8c9d0e.pdf"),
+        at(documentsDir, "app-files/0b31c9ce-1f2a-4b3c-8d4e-5f6a7b8c9d0e.thumb.webp", 0),
+      ];
+      for (const { root, path, daysOld } of placed) {
+        await mkdir(join(root, path, ".."), { recursive: true });
+        await writeFile(join(root, path), "x");
+        const when = new Date(Date.now() - daysOld * 86_400_000);
+        await utimes(join(root, path), when, when);
+      }
+      await db.client.artifact.create({ data: { userId, runId, kind: "screenshot", path: `${runId}/named.png` } });
+      const handlers = new JobHandlers(db.client, runner, queue, undefined, undefined, undefined, {
+        artifacts: new ArtifactStore(artifactsDir),
+        days: 0,
+        documentsDir,
+      });
+
+      await handlers.maintain();
+      const left = placed.filter(({ root, path }) => existsSync(join(root, path))).map(({ path }) => path);
+      expect(left).toEqual([`${runId}/named.png`, `${runId}/young.png`, "notes.txt", "app-files/0b31c9ce-1f2a-4b3c-8d4e-5f6a7b8c9d0e.thumb.webp"]);
+      expect(existsSync(join(artifactsDir, ".quarantine", runId))).toBe(false);
+
+      // A sweep that fails is told; the night's retention still goes.
+      const old = await db.client.artifact.create({ data: { userId, runId, kind: "screenshot", path: `${runId}/named.png`, dateCreated: new Date(Date.now() - 100 * 86_400_000) } });
+      const failing = new ArtifactStore(artifactsDir);
+      failing.orphans = () => ({ dir: "", files: /./, folders: /./, known: () => Promise.reject(new Error("The database went away")) });
+      const retained = new JobHandlers(db.client, runner, queue, undefined, undefined, undefined, { artifacts: failing, days: 90, documentsDir });
+      expect(await retained.maintain()).toBe(1);
+      expect(await db.client.artifact.findUnique({ where: { artifactId: old.artifactId } })).toBeNull();
+    } finally {
+      await db.client.artifact.deleteMany();
+      await rm(artifactsDir, { recursive: true, force: true });
+      await rm(documentsDir, { recursive: true, force: true });
+    }
+  });
+
   describe("schedules", () => {
     // M2-I8 (pg-boss side; the local-time computation is tested in @realentity/storm-queue)
     it("keeps pg-boss schedules in line with the enabled pipelines, in the pipeline's time zone", async () => {
       const scheduled = await pipelineOf(await version(DIGEST));
       const other = await pipelineOf(
-        await version(DIGEST.replace("name: Digest", "name: Night").replace('"0 8 * * 1-5"', '"30 3 * * *", tz: UTC')),
+        await version(DIGEST.replace("title: Digest", "title: Night").replace('"0 8 * * 1-5"', '"30 3 * * *", tz: UTC')),
       );
       const manual = await pipelineOf(await version(REPLY));
       await db.client.pipeline.updateMany({ data: { enabled: true } });
@@ -263,7 +353,7 @@ steps:
   it("at startup, re-queues interrupted and queued runs", async () => {
     const interrupted = await runner.start(await version(DIGEST), { trigger: "manual" });
     await db.client.run.update({ where: { runId: interrupted }, data: { status: "RUNNING" } });
-    const queued = await runner.start(await version(DIGEST.replace("name: Digest", "name: Later")), { trigger: "manual" });
+    const queued = await runner.start(await version(DIGEST.replace("title: Digest", "title: Later")), { trigger: "manual" });
 
     await handlers.recover();
     expect((await jobsFor(interrupted)).map((j) => j.name)).toEqual([QUEUES.runs]);
@@ -272,5 +362,17 @@ steps:
     await handlers.consume({ concurrency: 1, pollingIntervalSeconds: 0.5 });
     await until(interrupted, "DONE");
     await until(queued, "DONE");
+  });
+
+  // M73-T4: pg-boss makes a queue only when it is missing; an installation's queues get the options of this version.
+  it("a queue made before gets this version's options at start: the run queues' heartbeat among them", async () => {
+    await queue.boss.updateQueue(QUEUES.runsHeaded, { retryDelay: 5, heartbeatSeconds: 600 });
+    const again = await JobQueue.start({ connectionString: process.env.DATABASE_URL!, role: "api" });
+    try {
+      const headed = await again.boss.getQueue(QUEUES.runsHeaded);
+      expect(headed).toMatchObject({ policy: "singleton", retryDelay: 30, heartbeatSeconds: 60, expireInSeconds: 7200 });
+    } finally {
+      await again.stop();
+    }
   });
 });

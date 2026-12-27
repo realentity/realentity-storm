@@ -1,14 +1,15 @@
+import { AcronymSchema } from "@realentity/storm-shared";
 import { z } from "zod";
 
 /**
  * A site recipe (docs/design.md §2.4): how to read a list from a site, as saved selectors, so `browser.extract` runs the same
- * way every time without an LLM. Versioned per name (`SiteRecipe`); runs use the latest version. Recipes only read:
- * they open pages on their own site and follow its "next page", nothing else.
+ * way every time without an LLM. A `Recipe` row (M74-T6c2: an acronym, a title and the site it reads, fixed when it is
+ * made) with its versions (`RecipeVersion`); runs use the latest version. Recipes only read: they open pages on their
+ * own site and follow its "next page", nothing else.
  */
 
-/** "<site>/<what>", e.g. "jobs.example.com/search": the site is the host the recipe may open. */
-export const RECIPE_NAME = /^([a-z0-9]([a-z0-9-]*[a-z0-9])?\.)+[a-z]{2,}\/[a-z0-9][a-z0-9-]{0,39}$/;
-export const RecipeNameSchema = z.string().regex(RECIPE_NAME, 'a recipe name, e.g. "jobs.example.com/search"');
+/** M74-T6c2: a recipe as a pipeline names it: by its acronym, e.g. "jobs_search"; a saved version holds its id. */
+export const RecipeAcronymSchema = AcronymSchema.describe('a saved recipe\'s acronym, e.g. "jobs_search"');
 
 const Name = z.string().regex(/^[a-z][a-zA-Z0-9]{0,39}$/, "a camelCase name");
 const Selector = z.string().min(1).max(500);
@@ -72,8 +73,21 @@ export const RecipeSchema = z
   .strict();
 export type Recipe = z.infer<typeof RecipeSchema>;
 
-export function siteOf(name: string): string {
-  return name.split("/")[0];
+/**
+ * M74-T6c2: the site a recipe reading this address gets, fixed when it is made: its host, lowercase, without "www."
+ * (onSite lets the www. host in). Null when it isn't an http(s) address, or its host has a {placeholder}.
+ */
+export function siteOfUrl(url: string): string | null {
+  const host = /^https?:\/\/([^/?#]*)/i.exec(url.trim())?.[1];
+  if (!host || host.includes("{") || host.includes("}")) return null;
+  try {
+    const parsed = new URL(url.trim().replace(/\{([a-zA-Z][a-zA-Z0-9]*)\}/g, "x"));
+    const hostname = parsed.hostname.toLowerCase();
+    if (!hostname || hostname.startsWith("[")) return null;
+    return hostname.startsWith("www.") && hostname.length > 4 ? hostname.slice(4) : hostname;
+  } catch {
+    return null;
+  }
 }
 
 /** The site itself or its www. host: a recipe never leaves it. */
@@ -101,10 +115,12 @@ export function fillTemplate(template: string, values: Record<string, string>, p
   });
 }
 
-/** What is wrong with a recipe beyond its shape (the schema checks that), as messages; empty: fine. */
-export function recipeProblems(name: string, recipe: Recipe): string[] {
+/**
+ * What is wrong with a recipe beyond its shape (the schema checks that), as messages; empty: fine. `site`: the recipe's
+ * (M74-T6c2: fixed on it), which every address it opens is on.
+ */
+export function recipeProblems(site: string, recipe: Recipe): string[] {
   const problems: string[] = [];
-  const site = siteOf(name);
   if (!(recipe.key in recipe.fields)) problems.push(`key "${recipe.key}" is not one of the fields`);
   const declared = new Set(Object.keys(recipe.params));
   const templates = [recipe.url, ...(recipe.next?.kind === "page" ? [recipe.next.url] : [])];
@@ -121,7 +137,7 @@ export function recipeProblems(name: string, recipe: Recipe): string[] {
     if (!(recipe.detail.link in recipe.fields)) problems.push(`detail.link "${recipe.detail.link}" is not one of the fields`);
     for (const field of Object.keys(recipe.detail.fields)) {
       if (field in recipe.fields) problems.push(`detail field "${field}" is already a field of the list`);
-      if (field === "source") problems.push('"source" is the recipe\'s name in each item: name the detail field otherwise');
+      if (field === "source") problems.push('"source" is the recipe\'s acronym in each item: name the detail field otherwise');
     }
   }
   return problems;

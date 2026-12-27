@@ -4,6 +4,7 @@ import { Fragment, type ReactNode } from "react";
 import { Link } from "react-router-dom";
 import { appPageUrl, useLayout } from "../lib/app-menu";
 import { VIEW_ICON } from "../lib/view";
+import { PausedBanner } from "./AppPause";
 
 /** A step of the breadcrumb after the App; the last one is where the user is. */
 export interface Crumb {
@@ -21,6 +22,7 @@ export function AppHeader({
   current,
   trail,
   actions,
+  paused,
 }: {
   appId: string;
   /** The App's name as the page loaded it: shown until the launcher's list is there. */
@@ -28,6 +30,8 @@ export function AppHeader({
   current?: Pick<AppMenuPage, "kind" | "type">;
   trail: Crumb[];
   actions?: ReactNode;
+  /** M72-T7e: since when the App is paused, as the page loaded it. */
+  paused?: string | null;
 }) {
   const { apps } = useLayout();
   const app = apps.data?.find((a) => a.appId === appId);
@@ -73,6 +77,7 @@ export function AppHeader({
           </Link>
         </div>
       </div>
+      {paused && <PausedBanner app={app?.name ?? appName} since={paused} />}
       {(app?.pages.length ?? 0) > 0 && (
         <ul className="nav nav-tabs mt-3" data-testid="app-tabs">
           {app?.pages.map((page) => {

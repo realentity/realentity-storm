@@ -9,6 +9,8 @@ export class ApiError extends Error {
     readonly status: number,
     message: string,
     readonly errors: FieldError[] = [],
+    /** The answer's whole body, for what a refusal says besides its message (M72-T2: a draft's changedSince). */
+    readonly body: unknown = null,
   ) {
     super(message);
   }
@@ -44,6 +46,7 @@ export async function request<T>(method: string, path: string, body?: unknown): 
       response.status,
       typeof problem.message === "string" ? problem.message : response.statusText || `HTTP ${response.status}`,
       Array.isArray(problem.errors) ? (problem.errors as FieldError[]) : [],
+      data,
     );
   }
   return data as T;
@@ -57,6 +60,17 @@ export function query(params: Record<string, string | number | boolean | undefin
   }
   const text = search.toString();
   return text ? `?${text}` : "";
+}
+
+/** M68-T4: an answer as text (a list's CSV), refused as `request` refuses one. */
+export async function requestText(path: string): Promise<string> {
+  const response = await fetch(`/api${path}`, { credentials: "same-origin" });
+  if (!response.ok) {
+    if (response.status === 401) unauthorizedListeners.forEach((listener) => listener());
+    throw new ApiError(response.status, response.statusText || `HTTP ${response.status}`, [], null);
+  }
+  // A byte order mark is dropped as the text is read.
+  return response.text();
 }
 
 /** A readable message for any error a request can throw. */

@@ -2,10 +2,11 @@ import { batchHash, payloadHash } from "@realentity/storm-crypto";
 import { emailSenders, stepTypeIn, type PrismaClient } from "@realentity/storm-db";
 import {
   batchMessage,
-  proposalMessage,
-  sendTelegramMessage,
   type CompiledDefinition,
   type ProposalForTelegram,
+  proposalMessage,
+  sendTelegramMessage,
+  shownPipeline,
   telegramConfig,
   type TelegramSource,
 } from "@realentity/storm-shared";
@@ -33,7 +34,7 @@ export class ProposalNotifier {
     if (!ready.botToken || !ready.chatId) return;
     const run = await this.prisma.run.findUniqueOrThrow({
       where: { runId },
-      include: { pipelineVersion: { include: { pipeline: true } } },
+      include: { pipelineVersion: { include: { pipeline: { include: { app: { select: { name: true } } } } } } },
     });
     if (run.dryRun) return;
     const fresh = await this.prisma.proposal.findMany({
@@ -47,7 +48,7 @@ export class ProposalNotifier {
       data: { notifiedAt: new Date() },
     });
     if (claimed.count === 0) return;
-    const pipeline = run.pipelineVersion.pipeline.name;
+    const pipeline = shownPipeline(run.pipelineVersion.pipeline);
     // M53-T3: an act step's proposals of this run (a forEach's items) are one message, approved all at once.
     const byStep = new Map<string, typeof fresh>();
     for (const p of fresh) byStep.set(p.stepKey, [...(byStep.get(p.stepKey) ?? []), p]);

@@ -1,14 +1,16 @@
 import { exampleFiles } from "@realentity/storm-shared/example-files";
 import { createPrismaConnection, type PrismaConnection } from "@realentity/storm-db";
-import { type AppDetailView, type BindingView, type CredentialView, type PipelineDetailView } from "@realentity/storm-shared";
+import { acronymFromTitle, type AppDetailView, type BindingView, type BundleCheckView, type BundleExportView, type CredentialView, type PipelineDetailView } from "@realentity/storm-shared";
 import { readExamples, type ChecklistView } from "@realentity/storm-shared";
 import type request from "supertest";
+import { PipelinesService } from "../src/pipelines/pipelines.service";
 import { createTestApp, type TestApp } from "./support/test-app";
+import { inApp, inItsApp } from "./support/in-app";
 
 const OPS = (name: string) => `
-name: ${name}
+title: ${name}
 types:
-  Incident:
+  incident:
     key: id
     fields: { id: { type: text } }
 needs:
@@ -18,8 +20,8 @@ needs:
 `;
 
 const ISSUE = (app: string) => `
-name: Issue ${app}
-app: ${app}
+title: Issue ${app}
+app: ${acronymFromTitle(app)}
 steps:
   - id: issue
     type: http.request
@@ -80,7 +82,7 @@ describe("bindings", () => {
     expect(slots((await agent.get(`/api/apps/${second.appId}/bindings`).expect(200)).body as BindingView[])).toEqual({ github: "my-token", database: "staging-db", repository: "me/web" });
 
     // A pipeline of the App: its own slot (status), and its App's.
-    const pipeline = (await agent.post("/api/pipelines").send({ source: ISSUE("Ops one") }).expect(201)).body as PipelineDetailView;
+    const pipeline = (await agent.post("/api/pipelines").send(inApp(ISSUE("Ops one"))).expect(201)).body as PipelineDetailView;
     const views = (await agent.get(`/api/pipelines/${pipeline.pipelineId}/bindings`).expect(200)).body as BindingView[];
     expect(views.map((v) => [v.slot, v.owner, v.credential?.name ?? v.text ?? null])).toEqual([
       ["status", "pipeline", null],
@@ -110,12 +112,19 @@ describe("bindings", () => {
   it("moves a pipeline's own slot up to its App, with its credential, as the next version of each", async () => {
     const feed = await credential("status-key", "API_KEY", ["status.example.org"]);
     const app = (await agent.post("/api/apps").send({ source: OPS("Ops four") }).expect(201)).body as AppDetailView;
-    const pipeline = (await agent.post("/api/pipelines").send({ source: ISSUE("Ops four") }).expect(201)).body as PipelineDetailView;
+    const pipeline = (await agent.post("/api/pipelines").send(inApp(ISSUE("Ops four"))).expect(201)).body as PipelineDetailView;
     expect(((await agent.get(`/api/pipelines/${pipeline.pipelineId}/bindings`).expect(200)).body as BindingView[])[0]).toMatchObject({
       slot: "status",
       owner: "pipeline",
       credential: { name: "status-key" },
     });
+
+    // M72-T7: all of it or none.
+    const failing = jest.spyOn(PipelinesService.prototype, "addVersion").mockRejectedValueOnce(new Error("The disk is full"));
+    await agent.post(`/api/pipelines/${pipeline.pipelineId}/needs/status/app`).expect(500);
+    failing.mockRestore();
+    expect(await db.client.appVersion.count({ where: { appId: app.appId } })).toBe(1);
+    expect(await db.client.binding.findFirstOrThrow({ where: { slot: "status" } })).toMatchObject({ pipelineId: pipeline.pipelineId, appId: null });
 
     const moved = (await agent.post(`/api/pipelines/${pipeline.pipelineId}/needs/status/app`).expect(201)).body as PipelineDetailView;
     expect(moved.current?.version).toBe(2);
@@ -138,7 +147,46 @@ describe("bindings", () => {
     await agent.put(`/api/apps/${app.appId}/bindings`).send({ github: { credentialId: "1b671a64-40d5-491e-99b0-da01e8a64ba1" } }).expect(400);
   });
 
+  it("never offers or fills a slot with a site's browser session, Storm's own credential", async () => {
+    // As the worker's session store names it (session.<host>), for the host the slot is for.
+    await credential("session.status.example.org", "STORAGE_STATE", ["status.example.org"]);
+    await agent.post("/api/apps").send({ source: OPS("Ops five") }).expect(201);
+    const pipeline = (await agent.post("/api/pipelines").send(inApp(ISSUE("Ops five"))).expect(201)).body as PipelineDetailView;
+    const views = (await agent.get(`/api/pipelines/${pipeline.pipelineId}/bindings`).expect(200)).body as BindingView[];
+    expect(views.find((v) => v.slot === "status")).toMatchObject({ credential: null, fits: [] });
+  });
+
   // M50-T6, T13, T14, T15
+  // M50-S1: what fills a slot is the user's, by id: an exported App's file carries none of it, and its import fills none
+  it("an exported App carries no binding: the file names its slots only, and a copy imported from it has none filled", async () => {
+    const tokens = [await credential("work-token", "API_KEY", ["api.github.com"], "ghp_work-998"), await credential("home-token", "API_KEY", ["api.github.com"])];
+    const dbs = [
+      await credential("prod-db", "DATABASE", ["db.example.com"], "postgresql://reader:pw@db.example.com:5432/app"),
+      await credential("staging-db", "DATABASE", ["staging.example.com"], "postgresql://reader:pw@staging.example.com:5432/app"),
+    ];
+    const app = (await agent.post("/api/apps").send({ source: OPS("Ops five") }).expect(201)).body as AppDetailView;
+    await agent.post("/api/pipelines").send(inApp(ISSUE("Ops five"))).expect(201);
+    await agent
+      .put(`/api/apps/${app.appId}/bindings`)
+      .send({ github: { credentialId: tokens[0].credentialId }, database: { credentialId: dbs[0].credentialId }, repository: { text: "acme-private/infra-9" } })
+      .expect(200);
+
+    const { text } = (await agent.get(`/api/bundles/apps/${app.appId}`).expect(200)).body as BundleExportView;
+    expect(text).toContain("{{cred:github}}");
+    for (const bound of ["work-token", "ghp_work", "prod-db", tokens[0].credentialId, dbs[0].credentialId, "acme-private/infra-9"]) expect(text).not.toContain(bound);
+
+    const copy = (await agent.post("/api/bundles").send({ text, mode: "copy" }).expect(201)).body as BundleCheckView;
+    const copied = (await agent.get(`/api/apps/${copy.items[0].id}/bindings`).expect(200)).body as BindingView[];
+    // Two credentials fit each: none chosen for the user.
+    expect(slots(copied)).toEqual({ github: null, database: null, repository: null });
+    // The original keeps its own.
+    expect(slots((await agent.get(`/api/apps/${app.appId}/bindings`).expect(200)).body as BindingView[])).toEqual({
+      github: "work-token",
+      database: "prod-db",
+      repository: "acme-private/infra-9",
+    });
+  });
+
   describe("what keeps slots filled", () => {
     const serverOps = readExamples(exampleFiles()).find((e) => e.id === "server-ops")!;
 
@@ -150,18 +198,18 @@ describe("bindings", () => {
       const app = await db.client.app.findFirstOrThrow({ where: { name: "Server ops" } });
       const checklist = async () => (await agent.get(`/api/examples/apps/${app.appId}/checklist`).expect(200)).body as ChecklistView;
       expect((await checklist()).items.filter((i) => i.link === `/apps/${app.appId}#needs`).map((i) => i.label)).toEqual([
-        'Choose the credential for "The database to check (a user that may only read)" (for "Server ops · Database check")',
+        'Choose the credential for "The database to check (a user that may only read)" (for "Database check")',
       ]);
 
       // Only to monitor: Check monitors doesn't read the database, so it neither shows nor waits for it.
-      const monitors = await db.client.pipeline.findFirstOrThrow({ where: { name: "Server ops · Check monitors" } });
+      const monitors = await db.client.pipeline.findFirstOrThrow({ where: { acronym: "check_monitors" } });
       expect((await agent.get(`/api/pipelines/${monitors.pipelineId}/bindings`).expect(200)).body).toEqual([]);
       await agent.patch(`/api/pipelines/${monitors.pipelineId}`).send({ enabled: true }).expect(200);
-      for (const other of await db.client.pipeline.findMany({ where: { name: { startsWith: "Server ops · " }, NOT: { name: "Server ops · Database check" } } })) {
+      for (const other of await db.client.pipeline.findMany({ where: { appId: app.appId, NOT: { acronym: "database_check" } } })) {
         expect({ name: other.name, slots: (await agent.get(`/api/pipelines/${other.pipelineId}/bindings`).expect(200)).body as unknown }).toEqual({ name: other.name, slots: [] });
       }
 
-      const check = await db.client.pipeline.findFirstOrThrow({ where: { name: "Server ops · Database check" } });
+      const check = await db.client.pipeline.findFirstOrThrow({ where: { acronym: "database_check" } });
       expect(slots((await agent.get(`/api/pipelines/${check.pipelineId}/bindings`).expect(200)).body as BindingView[])).toEqual({ database: null });
       const refused = await agent.patch(`/api/pipelines/${check.pipelineId}`).send({ enabled: true }).expect(409);
       expect((refused.body as { message: string }).message).toBe(
@@ -180,7 +228,7 @@ describe("bindings", () => {
     it("an App's pipeline waits only for the App's slots it uses: a credential, a setting deep in a body, or none", async () => {
       const app = (await agent.post("/api/apps").send({ source: OPS("Ops five") }).expect(201)).body as AppDetailView;
       const pipeline = async (name: string, step: object) =>
-        ((await agent.post("/api/pipelines").send({ source: JSON.stringify({ name, app: "Ops five", trigger: { schedule: "0 9 * * *" }, steps: [step] }) }).expect(201)).body as PipelineDetailView)
+        ((await agent.post("/api/pipelines").send(inApp(JSON.stringify({ title: name, app: "ops_five", trigger: { schedule: "0 9 * * *" }, steps: [step] }))).expect(201)).body as PipelineDetailView)
           .pipelineId;
       const issue = await pipeline("Issue", {
         id: "issue",
@@ -211,7 +259,7 @@ describe("bindings", () => {
     it("a slot renamed in a new version keeps its binding when it asks for the same", async () => {
       const token = await credential("gh", "API_KEY", ["api.github.com"]);
       const source = (slot: string) => `
-name: Renamed
+title: Renamed
 needs:
   ${slot}: { kind: credential, type: api_key, for: api.github.com }
 steps:
@@ -219,9 +267,9 @@ steps:
     type: http.request
     with: { method: POST, url: "https://api.github.com/user/repos", headers: { Authorization: "Bearer {{cred:${slot}}}" }, body: {} }
 `;
-      const created = (await agent.post("/api/pipelines").send({ source: source("token") }).expect(201)).body as PipelineDetailView;
+      const created = (await agent.post("/api/pipelines").send(inApp(source("token"))).expect(201)).body as PipelineDetailView;
       expect(slots((await agent.get(`/api/pipelines/${created.pipelineId}/bindings`).expect(200)).body as BindingView[])).toEqual({ token: "gh" });
-      await agent.post(`/api/pipelines/${created.pipelineId}/versions`).send({ source: source("github") }).expect(201);
+      await agent.post(`/api/pipelines/${created.pipelineId}/versions`).send(inItsApp(created, source("github"))).expect(201);
       expect(slots((await agent.get(`/api/pipelines/${created.pipelineId}/bindings`).expect(200)).body as BindingView[])).toEqual({ github: "gh" });
       expect(token.usedBy).toEqual([]);
     });

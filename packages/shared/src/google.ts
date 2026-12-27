@@ -50,8 +50,11 @@ export function googleAuthUrl(client: GoogleClient, state: string, codeChallenge
 
 export type GoogleTokenResult =
   | { ok: true; accessToken: string; expiresIn: number; refreshToken: string | null; idToken: string | null; scopes: string[] }
-  /** `reconnect`: Google refused the grant (revoked, expired): only signing in again helps. */
-  | { ok: false; error: string; reconnect: boolean };
+  /**
+   * `reconnect`: Google refused the grant (revoked, expired): only signing in again helps. M75-T3: `unreachable`:
+   * Google didn't answer at all.
+   */
+  | { ok: false; error: string; reconnect: boolean; unreachable?: boolean };
 
 /** The sign-in's code for tokens (the api, on the callback). */
 export function exchangeGoogleCode(
@@ -94,7 +97,7 @@ async function tokenRequest(send: typeof fetch, form: Record<string, string>): P
       signal: AbortSignal.timeout(20_000),
     });
   } catch (error) {
-    return { ok: false, error: `Google didn't answer: ${error instanceof Error ? error.message : String(error)}`, reconnect: false };
+    return { ok: false, error: `Google didn't answer: ${error instanceof Error ? error.message : String(error)}`, reconnect: false, unreachable: true };
   }
   const body = (await response.json().catch(() => ({}))) as Record<string, unknown>;
   if (!response.ok || typeof body.access_token !== "string") {

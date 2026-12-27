@@ -1,7 +1,7 @@
 import { type TargetView } from "@realentity/storm-shared";
 import { describe, expect, it } from "vitest";
 import { formatDuration, formatUsd, runStatus, statusLabel, statusTone } from "./format";
-import { changedFields, editableText, newTargets, readEdits } from "./payload";
+import { changedFields, editableText, fromText, newTargets, readEdits, toTick } from "./payload";
 
 describe("payload editing", () => {
   const original = { to: "ana@acme.test", body: "Thanks", cc: ["x@acme.test"], meta: { a: 1 } };
@@ -30,6 +30,23 @@ describe("payload editing", () => {
     const edited = { to: "Bob@Other.test", url: "https://jobs.example.org/apply/2", body: "x" };
     expect(newTargets(targets, edited)).toEqual(["bob@other.test"]);
     expect(newTargets(targets, { ...edited, to: "ana@acme.test", url: "https://evil.example/x" })).toEqual(["evil.example"]);
+  });
+
+  // M59-T5
+  it("ticks only the targets from data, not approved before, that the payload still sends to; each once", () => {
+    const targets: TargetView[] = [
+      { field: "to", kind: "recipient", value: "ana@acme.test", basis: null, isNew: true, from: "candidate" },
+      { field: "cc", kind: "recipient", value: "ana@acme.test", basis: null, isNew: true, from: "candidate" },
+      { field: "cc", kind: "recipient", value: "bo@acme.test", basis: "known", isNew: false, from: "candidate", knownSince: "2026-12-01T10:00:00.000Z" },
+      { field: "url", kind: "domain", value: "site.example.com", basis: null, isNew: true, from: "tender" },
+      { field: "reply", kind: "recipient", value: "cy@acme.test", basis: "provenance", isNew: true },
+    ];
+    const payload = { to: "Ana@acme.test", cc: ["ana@acme.test", "bo@acme.test"], url: "https://site.example.com/apply", reply: "cy@acme.test" };
+    expect(toTick(targets, payload).map((t) => t.value)).toEqual(["ana@acme.test", "site.example.com"]);
+    // Edited out, it needn't be ticked.
+    expect(toTick(targets, { ...payload, to: "dee@acme.test", cc: [], url: "https://other.example.com/" }).map((t) => t.value)).toEqual([]);
+    expect(fromText(targets[0])).toBe("from a candidate's data, written by a pipeline: never approved");
+    expect(fromText(targets[2])).toMatch(/^from a candidate's data, approved /);
   });
 });
 

@@ -1,4 +1,4 @@
-import { fieldOf, type AppEntityView } from "@realentity/storm-shared";
+import { fieldOf, titleFromAcronym, type AppEntityView } from "@realentity/storm-shared";
 import { IconTrash } from "@tabler/icons-react";
 import { useState, type ReactNode } from "react";
 import { useNavigate, useParams } from "react-router-dom";
@@ -39,10 +39,12 @@ export function AppEntityPage() {
   const action = useAction();
   const data = shown?.row.key === loaded.data?.row.key && shown ? shown : loaded.data;
   if (!data) return loaded.error ? <ErrorAlert error={loaded.error} /> : <Loading />;
-  const { page, row, history, list, stage } = data;
+  const { page, row, history, list, stage, relatedSources } = data;
   const title = fieldOf(row, page.title);
   const shownTitle = title === undefined || title === null || title === "" ? row.key : asText(title);
   const listUrl = `/a/${appId}/${encodeURIComponent(type)}`;
+  // M74-T4b2: a state as people read it; moves send its acronym.
+  const stateTitle = (state: string) => page.stages?.titles[state] ?? titleFromAcronym(state);
 
   const save = async (values: Record<string, unknown>, done = "Saved") => {
     if (Object.keys(values).length === 0) return void toast.info("Nothing changed");
@@ -72,6 +74,7 @@ export function AppEntityPage() {
       <AppHeader
         appId={appId}
         appName={data.app}
+        paused={data.paused}
         current={{ kind: "list", type }}
         trail={[{ label: list.label, to: listUrl }, { label: shownTitle }]}
       />
@@ -97,13 +100,13 @@ export function AppEntityPage() {
             <div className="card" data-testid="entity-stage">
               <div className="card-body d-flex flex-wrap align-items-center gap-2">
                 <span className="text-secondary">{page.stages.label}</span>
-                <span className="badge bg-blue-lt fs-4" data-testid="stage-value">
-                  {stage.value}
+                <span className="badge bg-blue-lt fs-4" data-testid="stage-value" data-state={stage.value ?? undefined}>
+                  {stage.value === null ? "" : stateTitle(stage.value)}
                 </span>
                 {stage.moves.length > 0 && <span className="text-secondary ms-2">Move to</span>}
                 {stage.moves.map((to) => (
-                  <button key={to} type="button" className="btn btn-sm" disabled={action.busy} onClick={() => void move(to)} data-testid="stage-move">
-                    {to}
+                  <button key={to} type="button" className="btn btn-sm" disabled={action.busy} onClick={() => void move(to)} data-testid="stage-move" data-state={to}>
+                    {stateTitle(to)}
                   </button>
                 ))}
               </div>
@@ -128,11 +131,12 @@ export function AppEntityPage() {
             </div>
           ))}
           {/* M55: what points at it, each with its own list (and Add, with this one set). */}
-          {page.related.map((related) => (
+          {page.related.map((related, i) => (
             <RelatedList
               key={`${related.type}:${related.by}`}
               appId={appId}
               related={related}
+              sources={relatedSources[i]}
               of={row.key}
               changes={added}
               onAdded={() => {
@@ -160,6 +164,7 @@ export function AppEntityPage() {
                   reset={(field) => void save({ [field]: null }, "Reset to what the pipeline wrote")}
                   upload={(field, file) => action.run(() => api.apps.upload(appId, type, field, file))}
                   appId={appId}
+                  type={type}
                   submit={(values) => void save(values)}
                   busy={action.busy}
                   testId="entity-form"
@@ -192,7 +197,7 @@ export function AppEntityPage() {
                   page.stages?.states
                     .filter((s) => stage.dates[s])
                     .map((s) => (
-                      <Field key={s} label={s}>
+                      <Field key={s} label={stateTitle(s)}>
                         {formatDateTime(stage.dates[s])}
                       </Field>
                     ))}
@@ -206,7 +211,7 @@ export function AppEntityPage() {
       </div>
       {deleting && (
         <Modal
-          title={`Delete this ${type}?`}
+          title={`Delete this ${page.typeTitle}?`}
           onClose={() => setDeleting(false)}
           footer={
             <>

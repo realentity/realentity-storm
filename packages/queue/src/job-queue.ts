@@ -1,4 +1,4 @@
-import PgBoss from "pg-boss";
+import { PgBoss } from "pg-boss";
 import {
   QUEUE_DEFINITIONS,
   QUEUES,
@@ -38,7 +38,11 @@ export class JobQueue {
     });
     boss.on("error", options.onError ?? (() => undefined));
     await boss.start();
-    for (const queue of QUEUE_DEFINITIONS) await boss.createQueue(queue.name, queue);
+    for (const { name, policy, ...settings } of QUEUE_DEFINITIONS) {
+      await boss.createQueue(name, { policy, ...settings });
+      // A queue made before keeps its options otherwise (pg-boss makes it only when missing); its policy can't change.
+      await boss.updateQueue(name, settings);
+    }
     return new JobQueue(boss);
   }
 

@@ -1,5 +1,7 @@
+import { recipes as recipeResources } from "@realentity/storm-db";
 import { type LlmClient, type ModelRouter } from "@realentity/storm-llm";
-import { fillTemplate, onSite, recipeProblems, RecipeSchema, siteOf, type Recipe } from "@realentity/storm-steps";
+import { titleFromAcronym } from "@realentity/storm-shared";
+import { fillTemplate, onSite, recipeProblems, RecipeSchema, siteOfUrl, type Recipe } from "@realentity/storm-steps";
 import { type Page } from "playwright";
 import { z } from "zod";
 import { blockingState } from "../browser/blocking";
@@ -17,6 +19,7 @@ const SAMPLE = 10;
 
 interface TeachInput {
   recipe: string;
+  title?: string;
   url: string;
   params: Record<string, string>;
   fields: string[];
@@ -65,7 +68,9 @@ const SYSTEM =
  * (search, filters, cookie banner) and presses Continue. The LLM proposes a recipe from the page's outline; it is checked on the
  * page as it is (items found, the address rebuilt from the params, the next page read in another tab), and what
  * fails goes back to the LLM. The items it reads are outlined on the page; the user's Continue saves the recipe as the next
- * version, Abort discards it. The page never leaves the site, and nothing is typed or submitted.
+ * version, Abort discards it. The page never leaves the site, and nothing is typed or submitted. M74-T6c2: `recipe` is
+ * an acronym: the user's recipe of it gets its next version, on its own site only; else a new recipe is made, titled
+ * `title`, that reads the site of `url` (its host) from then on.
  */
 export class BrowserTeachStep implements StepExecutor {
   readonly type = "browser.teach";
@@ -80,9 +85,12 @@ export class BrowserTeachStep implements StepExecutor {
   }
 
   async execute(input: Record<string, unknown>, context: StepContext): Promise<unknown> {
-    const { recipe: name, url, params, fields, hint } = input as unknown as TeachInput;
-    const site = siteOf(name);
-    if (!onSite(url, site)) throw new Error(`${url} is not on ${site}: a recipe named ${name} reads ${site} only`);
+    const { recipe: name, title, url, params, fields, hint } = input as unknown as TeachInput;
+    const owner = { userId: context.userId };
+    const existing = await recipeResources.byAcronym(this.deps.prisma, owner, name);
+    const site = existing?.site ?? siteOfUrl(url);
+    if (!site) throw new Error(`${url} is not an address a recipe can read`);
+    if (!onSite(url, site)) throw new Error(`${url} is not on ${site}: the recipe ${name} reads ${site} only`);
     const secrets = new PageSecrets();
     const storageState = await this.deps.sessions.load(context.userId, site);
     const lease = await this.deps.pool.lease(true, { storageState, acceptDownloads: false });
@@ -97,10 +105,10 @@ export class BrowserTeachStep implements StepExecutor {
       if (!onSite(page.url(), site)) throw new Error(`The page is now on ${new URL(page.url()).hostname}, not ${site}`);
 
       const outline = secrets.mask(await pageOutline(page));
-      const { recipe, items } = await this.writer.write(context, page, { name, params, fields, hint, outline });
+      const { recipe, items } = await this.writer.write(context, page, { acronym: name, site, params, fields, hint, outline });
 
       await page.addStyleTag({ content: `${recipe.item} { outline: 3px solid #f59f00 !important; outline-offset: 2px !important; }` });
-      const latest = await this.deps.prisma.siteRecipe.findFirst({ where: { userId: context.userId, name }, orderBy: { version: "desc" } });
+      const latest = existing ? await recipeResources.versions.latest(this.deps.prisma, owner, existing.recipeId) : null;
       const version = (latest?.version ?? 0) + 1;
       const first = items[0]?.[recipe.key] ?? "";
       await context.attention.needMe(
@@ -109,10 +117,17 @@ export class BrowserTeachStep implements StepExecutor {
       );
 
       if (context.dryRun) return { recipe: name, version: null, url: page.url(), items: items.slice(0, SAMPLE) };
-      await this.deps.prisma.siteRecipe.create({
-        data: { userId: context.userId, name, site, version, steps: recipe, lastVerifiedAt: new Date(), taughtInRunId: context.runId },
+      const saved = await this.deps.prisma.$transaction(async (tx) => {
+        // The recipe as it is now (made meanwhile, by an import): never on another site.
+        const now = await recipeResources.byAcronym(tx, owner, name);
+        if (now && now.site !== site) throw new Error(`The recipe ${name} reads ${now.site} now, not ${site}: teach it under another acronym`);
+        const target = now ?? (await recipeResources.create(tx, owner, { title: title ?? titleFromAcronym(name), site }, name));
+        const last = await recipeResources.versions.latest(tx, owner, target.recipeId);
+        const next = (last?.version ?? 0) + 1;
+        await recipeResources.versions.create(tx, owner, target.recipeId, { version: next, steps: recipe, lastVerifiedAt: new Date(), taughtInRunId: context.runId });
+        return next;
       });
-      return { recipe: name, version, url: page.url(), items: items.slice(0, SAMPLE) };
+      return { recipe: name, version: saved, url: page.url(), items: items.slice(0, SAMPLE) };
     } catch (error) {
       if (error instanceof RunStopped) throw error;
       throw new Error(secrets.mask(error instanceof Error ? error.message : String(error)));
@@ -140,10 +155,10 @@ export class RecipeWriter extends LlmStep {
   async write(
     context: StepContext,
     page: Page,
-    task: { name: string; params: Record<string, string>; fields: string[]; hint?: string; outline: string },
+    task: { acronym: string; site: string; params: Record<string, string>; fields: string[]; hint?: string; outline: string },
   ): Promise<{ recipe: Recipe; items: Item[] }> {
     const ask =
-      `<task>Recipe ${task.name} for the list on this page. Fields: ${task.fields.join(", ")}. ` +
+      `<task>Recipe ${task.acronym} for the list on this page. Fields: ${task.fields.join(", ")}. ` +
       `Params (value in the address → placeholder): ${JSON.stringify(task.params)}.` +
       `${task.hint ? ` Hint from the user: ${task.hint}` : ""}</task>\n<page url="${page.url()}">\n${task.outline}\n</page>`;
     let feedback = "";
@@ -152,7 +167,7 @@ export class RecipeWriter extends LlmStep {
       const proposal = await this.call(context, SYSTEM, feedback, ProposalSchema, true, ask);
       const recipe = toRecipe(proposal);
       const previous = problems;
-      problems = recipe.success ? await check(page, task.name, recipe.data, task.params) : recipe.problems;
+      problems = recipe.success ? await check(page, task.site, recipe.data, task.params) : recipe.problems;
       if (recipe.success && problems.length === 0) return { recipe: recipe.data, items: (await readItems(page, recipe.data)).items };
       if (problems.join("; ") === previous.join("; ")) throw new Error(`No working recipe: the fix failed the same way (${problems.join("; ")})`);
       feedback =
@@ -191,8 +206,8 @@ function toRecipe(proposal: Proposal): { success: true; data: Recipe } | { succe
 }
 
 /** What doesn't work when the recipe runs on this page: its rules, its address, its items, its next page. */
-async function check(page: Page, name: string, recipe: Recipe, params: Record<string, string>): Promise<string[]> {
-  const problems = recipeProblems(name, recipe);
+async function check(page: Page, site: string, recipe: Recipe, params: Record<string, string>): Promise<string[]> {
+  const problems = recipeProblems(site, recipe);
   if (problems.length > 0) return problems;
   try {
     const rebuilt = fillTemplate(recipe.url, params, recipe.params);
@@ -208,12 +223,12 @@ async function check(page: Page, name: string, recipe: Recipe, params: Record<st
   }
   const keys = new Set(items.map((item) => item[recipe.key]));
   if (items.length > 0 && keys.size < items.length) problems.push(`key "${recipe.key}" repeats across items: it must identify each one`);
-  if (problems.length === 0 && recipe.next) problems.push(...(await checkNextPage(page, name, recipe, params, keys)));
+  if (problems.length === 0 && recipe.next) problems.push(...(await checkNextPage(page, site, recipe, params, keys)));
   return problems;
 }
 
 /** The second page, in another tab so the page the user left stays as it is: items, and other ones. */
-async function checkNextPage(page: Page, name: string, recipe: Recipe, params: Record<string, string>, firstKeys: Set<string>): Promise<string[]> {
+async function checkNextPage(page: Page, site: string, recipe: Recipe, params: Record<string, string>, firstKeys: Set<string>): Promise<string[]> {
   let next: string | null;
   if (recipe.next?.kind === "page") next = fillTemplate(recipe.next.url, { ...params, page: String(recipe.next.start) }, recipe.params);
   else if (recipe.next?.kind === "link") {
@@ -226,7 +241,7 @@ async function checkNextPage(page: Page, name: string, recipe: Recipe, params: R
     next = new URL(href, page.url()).href;
   } else return []; // "Load more" and scrolling aren't taught (the proposal has no such kinds): written by hand, tried on the Recipes page
 
-  if (!onSite(next, siteOf(name))) return [`the next page ${next} is not on ${siteOf(name)}`];
+  if (!onSite(next, site)) return [`the next page ${next} is not on ${site}`];
   const tab = await page.context().newPage();
   try {
     await tab.goto(next, { waitUntil: "domcontentloaded" });

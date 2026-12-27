@@ -1,4 +1,4 @@
-import { fieldOf, type PageRelated, type ViewRow } from "@realentity/storm-shared";
+import { fieldOf, type PageRelated, type SourceView, type ViewRow } from "@realentity/storm-shared";
 import { IconPlus } from "@tabler/icons-react";
 import { useState } from "react";
 import { Link } from "react-router-dom";
@@ -7,6 +7,7 @@ import { api } from "../lib/endpoints";
 import { useAction, useLoad } from "../lib/use-load";
 import { asText } from "../lib/view";
 import { EntityForm } from "./EntityForm";
+import { FilterControl } from "./FilterControls";
 import { ErrorAlert, Loading, Modal } from "./ui";
 import { ViewValue } from "./ViewParts";
 
@@ -21,18 +22,22 @@ type Adding = { label: string; set: Record<string, string> };
 export function RelatedList({
   appId,
   related,
+  sources = {},
   of,
   changes = 0,
   onAdded,
 }: Readonly<{
   appId: string;
   related: PageRelated;
+  /** M76-T4: what its filters' sources return (values in use among the ones pointing here, days, data items). */
+  sources?: Record<string, SourceView>;
   of: string;
   /** M56: bumped when another list on the page adds one (a path: the groups by path load again). */
   changes?: number;
   onAdded?: () => void;
 }>) {
-  const [filter, setFilter] = useState<Record<string, string>>({});
+  // M76-T4: each filter's values picked (several for a list's chips).
+  const [filter, setFilter] = useState<Record<string, string[]>>({});
   const [adding, setAdding] = useState<Adding | null>(null);
   const action = useAction();
   const list = useLoad(
@@ -60,7 +65,7 @@ export function RelatedList({
   const fixedFor = (preset: Adding, groupValue?: string) => {
     const onForm = new Set((related.create ?? []).map((f) => f.field));
     const fixed: Record<string, string> = { ...preset.set };
-    for (const [field, value] of Object.entries(filter)) if (onForm.has(field)) fixed[field] = value;
+    for (const [field, values] of Object.entries(filter)) if (onForm.has(field)) fixed[field] = values.join("\n");
     if (group && groupValue !== undefined && onForm.has(group.field)) fixed[group.field] = groupValue;
     return { ...fixed, [related.by]: of };
   };
@@ -109,21 +114,14 @@ export function RelatedList({
         </h3>
         <div className="card-actions d-flex gap-2">
           {related.filters.map((f) => (
-            <select
+            <FilterControl
               key={f.field}
-              className="form-select form-select-sm"
-              aria-label={f.label}
-              value={filter[f.field] ?? ""}
-              onChange={(e) => setFilter(({ [f.field]: _, ...rest }) => (e.target.value ? { ...rest, [f.field]: e.target.value } : rest))}
-              data-testid={`related-filter-${f.field}`}
-            >
-              <option value="">{f.label}: all</option>
-              {f.values.map((v) => (
-                <option key={v.value} value={v.value}>
-                  {v.label}
-                </option>
-              ))}
-            </select>
+              filter={f}
+              source={f.source ? sources[f.source] : undefined}
+              value={filter[f.field] ?? []}
+              onChange={(values) => setFilter(({ [f.field]: _, ...rest }) => (values.length ? { ...rest, [f.field]: values } : rest))}
+              testId={`related-filter-${f.field}`}
+            />
           ))}
           {!groups && buttons()}
         </div>
@@ -164,6 +162,7 @@ export function RelatedList({
             fields={related.create}
             values={{}}
             appId={appId}
+            type={related.type}
             fixed={adding.set}
             submit={(values) => void add(values)}
             busy={action.busy}

@@ -82,6 +82,9 @@ export function TopicPage() {
         title={
           <>
             {topic.name}
+            <code className="ms-2 fs-5" title="What a pipeline names it by" data-testid="topic-acronym">
+              {topic.acronym}
+            </code>
             {archived && <span className="badge bg-secondary-lt ms-2">archived</span>}
             {topic.costUsd30 > 0 && (
               <span className="badge bg-azure-lt ms-2" title="Its upkeep and history reads, the last 30 days" data-testid="topic-cost">

@@ -12,7 +12,7 @@ test("the examples gallery: the starter first, an example installed twice under 
 
   // Its map, before installing.
   await tables.getByTestId("example-map").click();
-  await expect(tables.getByTestId("app-map")).toContainText("Tables · Growth");
+  await expect(tables.getByTestId("app-map")).toContainText("Growth");
 
   const before = ((await (await page.request.get("/api/apps")).json()) as { name: string }[]).map((a) => a.name);
   const expected = before.includes("Tables") ? /^Tables \d+$/ : /^Tables$/;
@@ -23,7 +23,7 @@ test("the examples gallery: the starter first, an example installed twice under 
   // Install asks first, saying what it adds; Cancel adds nothing.
   await tables.getByTestId("example-install").click();
   const summary = page.getByTestId("example-install-summary");
-  await expect(summary).toContainText("Tables · Growth");
+  await expect(summary).toContainText("Growth");
   await expect(summary).toContainText("Its pipelines start off");
   await page.getByRole("button", { name: "Cancel" }).click();
   await expect(summary).toBeHidden();
@@ -41,10 +41,17 @@ test("the examples gallery: the starter first, an example installed twice under 
   await expect(again.getByTestId("example-install")).toHaveText("Install a copy");
   await again.getByTestId("example-install").click();
   await expect(page.getByTestId("example-install-copy")).toContainText("this installs a second one");
+  // M74-T3: under an acronym of its own: the one proposed, free, or the one written instead.
+  await expect(page.getByTestId("example-install-acronym")).toHaveValue(/^tables_\d+$/);
+  const chosen = `my_tables_${Date.now()}`;
+  await page.getByTestId("example-install-acronym").fill(chosen);
   await page.getByTestId("example-install-confirm").click();
   expect(await installed()).toMatch(/^Tables \d+$/);
+  const copy = (await (await page.request.get(`/api${new URL(page.url()).pathname}`)).json()) as { acronym: string };
+  expect(copy.acronym).toBe(chosen);
   const pipelines = ((await (await page.request.get("/api/pipelines")).json()) as { name: string }[]).map((p) => p.name);
-  expect(pipelines.filter((n) => n.includes("· Growth")).length).toBeGreaterThanOrEqual(2);
+  // M74-T2c3: the copy's pipeline keeps its title: titles may repeat.
+  expect(pipelines.filter((n) => n === "Growth").length).toBeGreaterThanOrEqual(2);
 });
 
 // M40-E1: the starter installed from the gallery, its pipeline run, its entities on its page, its checklist done
@@ -64,7 +71,7 @@ test("the starter: installed, tried, switched on and run; its releases on its pa
   await page.goto(appUrl);
 
   // Needs nothing: what is left is its pipeline, tried and switched on.
-  const checklist = page.getByTestId("example-checklist");
+  const checklist = page.getByTestId("app-checklist");
   await expect(checklist.getByTestId("checklist-item")).toHaveCount(2);
   await expect(checklist).toContainText("2 of 2 left");
 
@@ -82,29 +89,31 @@ test("the starter: installed, tried, switched on and run; its releases on its pa
   await page.getByTestId("confirm-enable").click();
   await expect(page.getByTestId("enable-pipeline")).toBeChecked();
   await page.goto(appUrl);
-  await expect(page.getByTestId("example-checklist")).toHaveCount(0);
+  await expect(page.getByTestId("app-checklist")).toHaveCount(0);
   await expect(page.getByTestId("pipelines-off")).toHaveCount(0);
   await page.goto("/");
   await expect(tile).toBeVisible();
   await expect(tile.getByTestId("app-nothing-on")).toHaveCount(0);
 
   // Run from its list's button: its releases there, new, to mark read.
-  await page.goto(`/a/${appId}/Release`);
+  await page.goto(`/a/${appId}/release`);
   await expect(page.getByTestId("entity-row")).toHaveCount(0);
   await page.getByRole("button", { name: "Check now" }).click();
   await page.waitForURL(/\/runs\//);
   await expect(page.getByText("DONE").first()).toBeVisible({ timeout: 20_000 });
-  await page.goto(`/a/${appId}/Release`);
+  await page.goto(`/a/${appId}/release`);
   await expect(page.getByTestId("entity-row")).toHaveCount(2);
-  await expect(page.getByTestId("entity-row").first()).toContainText("new");
-  await page.getByTestId("entity-row").first().getByRole("button", { name: "read" }).click();
-  await expect(page.getByTestId("entity-row").first()).toContainText("read");
+  // M74-T4c: its stage by its title, moved by its button.
+  await expect(page.getByTestId("entity-row").first().getByRole("cell", { name: "New", exact: true })).toHaveCount(1);
+  await page.getByTestId("entity-row").first().getByRole("button", { name: "Read", exact: true }).click();
+  await expect(page.getByTestId("entity-row").first().getByRole("cell", { name: "Read", exact: true })).toHaveCount(1);
 
   // The pipelines list by App: found by the App's name, under its heading, which opens it.
   const appName = ((await (await page.request.get(`/api/apps/${appId}`)).json()) as { name: string }).name;
   await page.goto("/pipelines");
   await page.getByTestId("pipelines-search").fill(appName);
   const heading = page.locator(`[data-testid="pipelines-group"]:has(a[href="/apps/${appId}"])`);
+  await expect(heading).toBeVisible();
   await expect(heading).toContainText("1");
   await expect(page.getByTestId("pipeline-row").first()).toBeVisible();
   await page.getByTestId("pipelines-search").fill("no pipeline is called like this");
@@ -134,35 +143,43 @@ test("Tasks, Memos and Papers: installed from the gallery, one of each added on 
   const tasks = await install("tasks");
   await add(
     tasks,
-    "Task",
+    "task",
     async (form) => {
       await form.getByLabel("Title").fill("Renew the passport");
       await form.getByLabel("Due").fill("2026-12-01");
-      await form.getByLabel("Tag").selectOption("errands");
+      // M76-T3: tags typed as chips, a comma (or Enter) after each.
+      await form.getByLabel("Tag").fill("errands,travel");
     },
     "Renew the passport",
   );
-  await page.getByTestId("stage-move").filter({ hasText: "done" }).click();
-  await expect(page.getByTestId("stage-value")).toHaveText("done");
+  await expect(page.getByTestId("entity-fields")).toContainText(/errands.*travel/);
+  await page.getByTestId("stage-move").filter({ hasText: "Done" }).click();
+  await expect(page.getByTestId("stage-value")).toHaveText("Done");
 
   const memos = await install("memos");
   const png = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==", "base64");
   await add(
     memos,
-    "Memo",
+    "memo",
     async (form) => {
       await form.getByLabel("Title").fill("Wi-Fi at the cottage");
       await form.getByLabel("Text").fill("Network: Cottage, password on the router's back.");
       await form.getByLabel("Photo").setInputFiles({ name: "router.png", mimeType: "image/png", buffer: png });
       await expect(form.getByTestId("file-photo").getByRole("link", { name: "router.png" })).toBeVisible();
+      await form.getByLabel("Tags").fill("cottage");
     },
     "Wi-Fi at the cottage",
   );
+  // M65-T7: its list: the tag as a chip, the tag's chip and the day on the calendar beside it.
+  await page.goto(`/a/${memos}/memo`);
+  await expect(page.getByTestId("entity-row").getByTestId("value-chips")).toHaveText("cottage");
+  await expect(page.getByTestId("filter-tags").locator('[data-value="cottage"]')).toContainText("1");
+  await expect(page.getByTestId("filter-@firstSeen").getByTestId("calendar-month")).toBeVisible();
 
   const papers = await install("papers");
   await add(
     papers,
-    "Paper",
+    "paper",
     async (form) => {
       await form.getByLabel("Title").fill("Washing machine");
       await form.getByLabel("Document").setInputFiles({ name: "receipt.pdf", mimeType: "application/pdf", buffer: Buffer.from("%PDF-1.4\n% a receipt\n%%EOF\n") });

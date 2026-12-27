@@ -1,9 +1,11 @@
 import { type KeyRing, open } from "@realentity/storm-crypto";
-import { type PrismaClient } from "@realentity/storm-db";
-import { LOCAL_MAIL_HOSTS } from "@realentity/storm-shared";
+import { emailAccounts, type PrismaClient } from "@realentity/storm-db";
+import { LOCAL_MAIL_HOSTS, ReadFailure, type ReadFailureCause } from "@realentity/storm-shared";
+import { reported } from "../runner/outside-requests";
 import { type EmailMessage } from "@realentity/storm-steps";
 import { ImapFlow, type FetchMessageObject, type MessageStructureObject } from "imapflow";
 import { simpleParser, type AddressObject } from "mailparser";
+import { bounceOf } from "./bounce";
 import { createTransport } from "nodemailer";
 import {
   boundedText,
@@ -53,7 +55,7 @@ export class ImapSmtpConnector implements MailConnector {
   ) {}
 
   async recent(who: MailWho, request: RecentRequest): Promise<EmailMessage[]> {
-    return this.imap(who, async (client, _user, account) => {
+    return this.imap(who, request.mailbox, async (client, _user, account) => {
       const name = request.mailbox === SENT_MAILBOX ? await sentMailbox(client) : request.mailbox;
       const lock = await client.getMailboxLock(name, { readOnly: true });
       try {
@@ -66,7 +68,7 @@ export class ImapSmtpConnector implements MailConnector {
   }
 
   async attachments(who: MailWho, request: { mailbox: string; uid: number; maxBytes: number }): Promise<MailAttachment[]> {
-    return this.imap(who, async (client) => {
+    return this.imap(who, request.mailbox, async (client) => {
       const lock = await client.getMailboxLock(request.mailbox, { readOnly: true });
       try {
         const fetched = await client.fetchOne(String(request.uid), { source: { maxLength: request.maxBytes } }, { uid: true });
@@ -82,7 +84,7 @@ export class ImapSmtpConnector implements MailConnector {
   async thread(who: MailWho, messageIds: string[]): Promise<ThreadMessage[]> {
     const wanted = new Set(messageIds);
     if (wanted.size === 0) return [];
-    return this.imap(who, async (client, user, account) => {
+    return this.imap(who, "", async (client, user, account) => {
       const boxes = await client.list();
       const all = boxes.find((box) => box.specialUse === ALL_MAILBOX)?.path;
       const sent = sentPath(boxes);
@@ -107,9 +109,14 @@ export class ImapSmtpConnector implements MailConnector {
     });
   }
 
-  /** A read-only IMAP session; errors without the password. */
-  private async imap<T>(who: MailWho, work: (client: ImapFlow, user: string, account: string) => Promise<T>): Promise<T> {
+  /** A read-only IMAP session; errors without the password. M75-T4: one outside request in the log, its mailbox the path. */
+  private async imap<T>(who: MailWho, mailbox: string, work: (client: ImapFlow, user: string, account: string) => Promise<T>): Promise<T> {
     const login = await this.account(who);
+    const to = { connection: `imap://${login.imapHost.toLowerCase()}:${login.imapPort}`, method: "READ", path: mailbox, using: [`email:${login.emailAccountId}`] };
+    return reported(who, to, () => this.session(login, work));
+  }
+
+  private async session<T>(login: Account, work: (client: ImapFlow, user: string, account: string) => Promise<T>): Promise<T> {
     const client = new ImapFlow({
       host: login.imapHost,
       port: login.imapPort,
@@ -120,18 +127,22 @@ export class ImapSmtpConnector implements MailConnector {
       greetingTimeout: TIMEOUT_MS,
       socketTimeout: 5 * TIMEOUT_MS,
     });
+    // M75-T3: a login refused is the credential's; anything else before it worked, the connection's; after, the answer's.
+    let connected = false;
     try {
       await client.connect();
+      connected = true;
       return await work(client, login.user, login.emailAccountId);
     } catch (error) {
-      throw new Error(`IMAP: ${withoutSecret(message(error), login.pass)}`);
+      const kind: ReadFailureCause = (error as { authenticationFailed?: boolean }).authenticationFailed ? "auth" : connected ? "answer" : "connection";
+      throw new ReadFailure(kind, `IMAP: ${withoutSecret(message(error), login.pass)}`);
     } finally {
       await client.logout().catch(() => client.close());
     }
   }
 
   async fetch(who: MailWho, request: FetchRequest): Promise<FetchResult> {
-    return this.imap(who, async (client, _user, account) => {
+    return this.imap(who, request.mailbox, async (client, _user, account) => {
       // "Sent" is the server's Sent folder, whatever it is called there ([Gmail]/Sent Mail, a translated name).
       const name = /^sent$/i.test(request.mailbox) || request.mailbox === SENT_MAILBOX ? await sentMailbox(client) : request.mailbox;
       // Read-only: EXAMINE, so even fetching a body doesn't set \Seen.
@@ -165,6 +176,11 @@ export class ImapSmtpConnector implements MailConnector {
     if (mail.inReplyTo && mail.to.trim().toLowerCase() === login.user.trim().toLowerCase()) {
       throw new Error("Not sent: a reply to your own address (mail you sent yourself)");
     }
+    const to = { connection: `smtp://${login.smtpHost.toLowerCase()}:${login.smtpPort}`, method: "SEND", path: "", using: [`email:${login.emailAccountId}`] };
+    return reported(who, to, () => this.smtp(login, mail));
+  }
+
+  private async smtp(login: Account, mail: OutgoingMail): Promise<SentMail> {
     const transport = createTransport({
       host: login.smtpHost,
       port: login.smtpPort,
@@ -182,11 +198,17 @@ export class ImapSmtpConnector implements MailConnector {
         text: mail.body,
         ...(mail.inReplyTo ? { inReplyTo: mail.inReplyTo } : {}),
         ...(mail.references?.length ? { references: mail.references } : {}),
+        // M59-T1: the content given, never a path or a URL for nodemailer to read.
+        ...(mail.attachments?.length
+          ? { attachments: mail.attachments.map((a) => ({ filename: a.filename, contentType: a.contentType, content: a.content })) }
+          : {}),
+        // M59-T7: a list's email: the recipient's mail app shows its Unsubscribe button.
+        ...(mail.listUnsubscribe ? { headers: { "List-Unsubscribe": `<${mail.listUnsubscribe}>` } } : {}),
       });
       const accepted = (info.accepted as (string | { address: string })[]).map((a) => (typeof a === "string" ? a : a.address));
       return { messageId: String(info.messageId), accepted, from: login.user };
     } catch (error) {
-      throw new Error(`SMTP: ${withoutSecret(message(error), login.pass)}`);
+      throw new ReadFailure(smtpKind(error), `SMTP: ${withoutSecret(message(error), login.pass)}`);
     } finally {
       transport.close();
     }
@@ -194,19 +216,17 @@ export class ImapSmtpConnector implements MailConnector {
 
   /** The account asked for (the user's), else their default one; its password opened for this use only. */
   private async account(who: MailWho): Promise<Account> {
+    const owner = { userId: who.userId };
     const row = who.account
-      ? await this.prisma.emailAccount.findFirst({ where: { emailAccountId: who.account, userId: who.userId } })
-      : await this.prisma.emailAccount.findFirst({
-          where: { userId: who.userId },
-          orderBy: [{ isDefault: "desc" }, { dateCreated: "asc" }],
-        });
+      ? await emailAccounts.tryGet(this.prisma, owner, who.account)
+      : await emailAccounts.tryDefault(this.prisma, owner);
     if (!row) throw new NoEmailAccountError(who.account);
     // The api refuses it too: the app password never travels unencrypted to anything but a local test server.
     if (!row.tls && ![row.imapHost, row.smtpHost].every((host) => LOCAL_MAIL_HOSTS.includes(host))) {
       throw new Error(`${row.address}: TLS is off for a server that isn't local`);
     }
     const pass = open(this.keys, row.emailAccountId, row);
-    await this.prisma.emailAccount.update({ where: { emailAccountId: row.emailAccountId }, data: { lastUsedAt: new Date() } });
+    await emailAccounts.markUsed(this.prisma, owner, row.emailAccountId);
     return { ...row, user: row.address, pass };
   }
 }
@@ -259,6 +279,7 @@ async function toEmailMessage(fetched: FetchMessageObject): Promise<EmailMessage
     date: new Date(parsed.date ?? fetched.internalDate ?? 0).toISOString(),
     text: boundedText(parsed.text ?? ""),
     attachments: fetched.bodyStructure ? attachmentsOf(fetched.bodyStructure) : [],
+    bounce: bounceOf(fetched.source ?? ""),
   };
 }
 
@@ -281,6 +302,14 @@ export function attachmentsOf(node: MessageStructureObject): EmailMessage["attac
   const isText = node.type === "text/plain" || node.type === "text/html";
   if (node.disposition !== "attachment" && (filename === null || isText)) return [];
   return [{ filename, contentType: node.type, size: node.size ?? 0 }];
+}
+
+/** M75-T3: nodemailer's error codes by kind: EAUTH the credential's, reaching the server the connection's. */
+const SMTP_CONNECTION = new Set(["ECONNECTION", "ETIMEDOUT", "ESOCKET", "EDNS", "ETLS", "ECONNREFUSED", "ENOTFOUND", "ECONNRESET"]);
+function smtpKind(error: unknown): ReadFailureCause {
+  const code = (error as { code?: unknown }).code;
+  if (code === "EAUTH" || code === "ENOAUTH") return "auth";
+  return typeof code === "string" && SMTP_CONNECTION.has(code) ? "connection" : "answer";
 }
 
 function message(error: unknown): string {

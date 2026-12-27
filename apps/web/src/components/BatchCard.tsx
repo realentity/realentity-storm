@@ -5,6 +5,7 @@ import { Link } from "react-router-dom";
 import { toast } from "react-toastify";
 import { api } from "../lib/endpoints";
 import { formatDateTime } from "../lib/format";
+import { toTick } from "../lib/payload";
 import { useAction } from "../lib/use-load";
 import { ErrorAlert } from "./ui";
 
@@ -26,8 +27,14 @@ export function BatchCard({ proposals, decided }: Readonly<{ proposals: Proposal
   const action = useAction();
   const approving = proposals.filter((p) => ticked.has(p.proposalId));
   const rejecting = proposals.filter((p) => !ticked.has(p.proposalId));
-  // A new target (a recipient, a site) is approved with the batch, as on a proposal's own page: said on its row.
-  const fresh = [...new Set(approving.flatMap((p) => p.targets.filter((t) => t.isNew).map((t) => t.value)))];
+  // A new target (a recipient, a site) is approved with the batch, as on a proposal's own page: said on its row. M59-T5:
+  // one from the App's data, not approved before, only ticked.
+  const [allowed, setAllowed] = useState<Set<string>>(() => new Set());
+  const fromData = [...new Map(approving.flatMap((p) => toTick(p.targets, p.originalPayload)).map((t) => [t.value, t])).values()];
+  const dataValues = new Set(fromData.map((t) => t.value));
+  const plain = [...new Set(approving.flatMap((p) => p.targets.filter((t) => t.isNew && !t.from).map((t) => t.value)))].filter((v) => !dataValues.has(v));
+  const unticked = fromData.filter((t) => !allowed.has(t.value));
+  const fresh = [...plain, ...fromData.filter((t) => allowed.has(t.value)).map((t) => t.value)];
   const toggle = (proposalId: string) =>
     setTicked((current) => {
       const next = new Set(current);
@@ -82,7 +89,7 @@ export function BatchCard({ proposals, decided }: Readonly<{ proposals: Proposal
               {isNew.length > 0 && (
                 <span className="text-orange small text-nowrap">
                   <IconAlertTriangle size={16} className="me-1" />
-                  new {isNew.map((t) => t.kind).join(", ")}
+                  new {isNew.map((t) => (t.from ? `${t.kind} from a ${t.from}` : t.kind)).join(", ")}
                 </span>
               )}
               <Link
@@ -97,8 +104,34 @@ export function BatchCard({ proposals, decided }: Readonly<{ proposals: Proposal
           );
         })}
       </div>
+      {fromData.length > 0 && (
+        <div className="card-body border-top" data-testid="batch-from-data">
+          <div className="fw-bold mb-1">Not approved before: from the App&apos;s data, which a pipeline wrote</div>
+          {fromData.map((t) => (
+            <label key={t.value} className="form-check">
+              <input
+                type="checkbox"
+                className="form-check-input"
+                checked={allowed.has(t.value)}
+                onChange={() =>
+                  setAllowed((current) => {
+                    const next = new Set(current);
+                    if (next.has(t.value)) next.delete(t.value);
+                    else next.add(t.value);
+                    return next;
+                  })
+                }
+                data-testid="batch-from-data-tick"
+              />
+              <span className="form-check-label">
+                Approve <strong>{t.value}</strong> ({t.kind === "domain" ? "a site" : "an address"} from a {t.from}): its App knows it from now on
+              </span>
+            </label>
+          ))}
+        </div>
+      )}
       <div className="card-footer d-flex flex-wrap align-items-center gap-2">
-        {fresh.length > 0 && <span className="text-orange small">Approving also allows {fresh.join(", ")}.</span>}
+        {plain.length > 0 && <span className="text-orange small">Approving also allows {plain.join(", ")}.</span>}
         <button
           type="button"
           className="btn btn-danger ms-auto"
@@ -112,7 +145,7 @@ export function BatchCard({ proposals, decided }: Readonly<{ proposals: Proposal
         <button
           type="button"
           className="btn btn-success"
-          disabled={action.busy || approving.length === 0}
+          disabled={action.busy || approving.length === 0 || unticked.length > 0}
           onClick={() => void decide(approving, rejecting)}
           data-testid="batch-approve"
         >

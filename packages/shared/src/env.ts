@@ -80,6 +80,13 @@ export const REMOVED_ENV_KEYS = [
 ] as const;
 
 /** The warning for removed keys still set, or null. */
+/**
+ * M72-T7: the signals the api and the worker shut down on, closing what they hold. Never a crash's (SIGSEGV, SIGILL,
+ * SIGABRT, …): caught, the process doesn't die of them, and as a container's first process it hung, out of memory,
+ * instead of being restarted.
+ */
+export const SHUTDOWN_SIGNALS: string[] = ["SIGINT", "SIGTERM"];
+
 export function removedEnvWarning(raw: Record<string, string | undefined>): string | null {
   const set = REMOVED_ENV_KEYS.filter((key) => raw[key]);
   return set.length === 0 ? null : `No longer read from .env (set them up in Settings, then remove them): ${set.join(", ")}`;

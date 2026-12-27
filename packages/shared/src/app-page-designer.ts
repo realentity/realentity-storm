@@ -11,7 +11,7 @@ export type PageKind = "list" | "view" | "form";
 
 /** What is written first on each kind of page, in this order. */
 const ORDER: Record<PageKind, string[]> = {
-  list: ["list", "menu", "columns", "filters", "search", "sort", "group", "removed", "actions", "moves", "chart"],
+  list: ["list", "menu", "add", "columns", "filters", "search", "sort", "group", "removed", "actions", "moves", "chart"],
   view: ["view", "fields", "sections", "history", "actions"],
   form: ["form", "fields"],
 };
@@ -29,6 +29,7 @@ export function setPageProperty(source: string, kind: PageKind, type: string, pr
     // A view has its fields or its sections, not both.
     if (kind === "view" && (property === "fields" || property === "sections")) page.delete(property === "fields" ? "sections" : "fields");
     const node = document.createNode(value) as Node;
+    // Sections a line each.
     flowStyle(node, property === "sections");
     if (page.has(property)) {
       keepComment(page.get(property, true), node);
@@ -41,7 +42,7 @@ export function setPageProperty(source: string, kind: PageKind, type: string, pr
   });
 }
 
-/** A page written out, as its default is: `- list: Bill`, to be changed. */
+/** A page written out, as its default is: `- list: bill`, to be changed. */
 export function addPage(source: string, kind: PageKind, type: string): string {
   return editAppSource(source, (document) => {
     if (pageOf(document, kind, type)) throw new Error(`${type} already has a ${kind} page`);
@@ -104,5 +105,7 @@ function addPageNode(document: Document, kind: PageKind, type: string): YAMLMap 
 function flowStyle(node: Node, block: boolean): void {
   if (block && isSeq(node)) {
     for (const item of node.items) if (isSeq(item) || isMap(item)) item.flow = true;
+  } else if (block && isMap(node)) {
+    for (const pair of node.items) if (isSeq(pair.value) || isMap(pair.value)) pair.value.flow = true;
   } else if (isSeq(node) || isMap(node)) node.flow = true;
 }

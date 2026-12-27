@@ -1,4 +1,4 @@
-import { createPrismaConnection, type PrismaConnection } from "@realentity/storm-db";
+import { createPrismaConnection, database, type PrismaConnection } from "@realentity/storm-db";
 import { type HealthView } from "@realentity/storm-shared";
 import request from "supertest";
 import { HealthChecks } from "../src/health/health-checks";
@@ -81,5 +81,14 @@ describe("watching the server: health reports", () => {
     await report({ name: "backup", ok: "yes" }).expect(400);
     expect(await db.client.healthCheck.count()).toBe(0);
     await request(api.http).get("/api/health/checks").expect(401);
+  });
+
+  it("the container's health check asks the database (M74-T9d: database.ping), and says when it doesn't answer", async () => {
+    const ping = jest.spyOn(database, "ping");
+    await request(api.http).get("/api/health").expect(200);
+    expect(ping).toHaveBeenCalledTimes(1);
+    ping.mockRejectedValueOnce(new Error("the database is down"));
+    await request(api.http).get("/api/health").expect(503);
+    ping.mockRestore();
   });
 });

@@ -1,19 +1,19 @@
 # M48: the Tasks App: what you have to do, added on its list, each open until you mark it done (a Done button on its
-# row); the ones due today or overdue told every morning (tasks-due). A task's key is made by Storm, so its title
+# row); the ones due today or overdue told every morning (tasks_due). A task's key is made by Storm, so its title
 # can change. No LLM.
 app:
-  name: Tasks
+  title: Tasks
   description: What you have to do, by due date, open until done
   icon: list
   summary: >-
-    What you have to do, added on its list or with /task on Telegram, with a due date and a tag, open
+    What you have to do, added on its list or with /task on Telegram, with a due date and tags (#words on Telegram), in groups by tag, open
     until you mark it done; every morning the ones due today or overdue on Telegram. No LLM.
   setup:
     - { kind: telegram, label: "Telegram, for /task and the morning list" }
 types:
-  Task:
+  task:
     key: id
-    title: title
+    titleField: title
     stages:
       field: state
       initial: open
@@ -25,43 +25,48 @@ types:
       id: { type: text, auto: true }
       title: { type: text, required: true }
       notes: { type: longtext }
-      due: { type: date }
-      tag: { type: enum, values: [home, work, errands, health, money] }
+      # M76: filtered on a calendar of the days tasks are due on.
+      due: { type: date, control: calendar }
+      # M65: a task's tags (still "Tag"), as #words on Telegram; a tag from before, one value, reads as a one-item list.
+      # M76: chips everywhere: shown, typed and filtered.
+      tag: { type: list, of: text, control: chips }
 pages:
-  - list: Task
+  - list: task
     menu: { label: Tasks, icon: list }
     add: true
     columns: [title, { field: due, due: { days: 1, unless: { state: done } } }, tag, state]
-    filters: [state, tag]
-    search: [title, notes]
+    # The state, the tags in use with their counts, and a calendar of the days tasks are due on.
+    filters: [state, tag, due]
+    # A task under each of its tags; one without under "No tag".
+    group: { by: tag }
+    search: [title, notes, tag]
     sort: due
     moves: true
-  - view: Task
+  - view: task
     fields: [title, notes, due, tag]
-  - form: Task
+  - form: task
     fields: [title, notes, due, tag]
 
 pipelines:
-  tasks-due:
+  tasks_due:
     # Every morning, the open tasks of the Tasks App due today or overdue, in
     # one Telegram message; nothing when there are none. No LLM.
-    name: Due
+    title: Due
     description: Every morning, the tasks due today or overdue, on Telegram.
     trigger: { schedule: "0 7 * * *" }
     steps:
       - id: open
         type: data.read
         with:
-          type: Task
+          type: task
           where: [{ field: state, op: eq, value: open }]
       - id: due
         type: data.map
         with:
           from: { tasks: "{{open.items}}" }
-          # One message: today's, then the overdue ones with since when.
+          # One message: today's, then the overdue ones with since when ($today: in Storm's time zone).
           expression: |-
             (
-              $today := $substring($now(), 0, 10);
               $due := tasks[due and due <= $today]^(due);
               $count($due) > 0 ? {
                 "count": $count($due),
@@ -73,22 +78,33 @@ pipelines:
         when: "{{due.items}}"
         with: { text: "{{due.value.text}}" }
 
-  task-from-telegram:
+  task_from_telegram:
     # /task Renew the passport on the Storm bot adds a task to the Tasks App,
     # and says so. Switch it on to have /task in the bot's menu. No LLM.
-    name: From Telegram
-    description: /task Buy milk on Telegram adds a task.
-    trigger: { on: telegram.command, command: task, description: "Add a task: /task Buy milk" }
+    title: From Telegram
+    description: /task Buy milk #errands on Telegram adds a task, tagged.
+    trigger: { on: telegram.command, command: task, description: "Add a task: /task Buy milk #errands" }
     steps:
       - id: task
         type: data.map
         with:
           from: { text: "{{trigger.text}}" }
-          # The first line is the task; nothing after /task asks what.
-          expression: '$trim($split(text, "\n")[0]) ? { "title": $substring($trim($split(text, "\n")[0]), 0, 200) }'
+          # The first line is the task, without its #tags (all tags: as written); nothing after /task asks what.
+          # Every #word is a tag.
+          expression: |-
+            (
+              $tag := /#([^\s#.,;:!?()]+)/;
+              $tags := [$match(text, $tag).groups[0]];
+              $line := $trim($split(text, "\n")[0]);
+              $bare := $trim($replace($replace($line, /#[^\s#.,;:!?()]+[.,;:!?]*/, ""), /\s+/, " "));
+              $line ? {
+                "title": $substring($bare ? $bare : $line, 0, 200),
+                "tag": $count($tags) > 0 ? $tags : undefined
+              }
+            )
       - id: save
         type: data.save
-        with: { type: Task, items: "{{task.items}}" }
+        with: { type: task, items: "{{task.items}}" }
       - id: added
         type: notify.telegram
         when: "{{save.added}}"

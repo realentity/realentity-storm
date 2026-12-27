@@ -9,7 +9,7 @@ function errorsOf(result: CompileResult): string[] {
   return result.errors.map((e) => `${e.path}: ${e.message}`);
 }
 
-const pipeline = (command: string, steps: object[]) => ({ name: "P", trigger: { on: "telegram.command", command }, steps });
+const pipeline = (command: string, steps: object[]) => ({ title: "P", trigger: { on: "telegram.command", command }, steps });
 
 // M49-U1: a command's name, and what its message may be
 describe("telegram.command (M49)", () => {

@@ -1,5 +1,5 @@
 import { fieldNeedsRewrap, type KeyRing, needsRewrap, rewrap, rewrapField, rewrapIntegration } from "@realentity/storm-crypto";
-import { type Prisma, type PrismaClient } from "@realentity/storm-db";
+import { ANY_OWNER, credentials, dataItems, emailAccounts, googleAccounts, type Prisma, type PrismaClient } from "@realentity/storm-db";
 import { isSealed } from "@realentity/storm-shared";
 
 export interface RotationResult {
@@ -34,7 +34,8 @@ export class KeyRotation {
 
     for (;;) {
       // Keyset paging on the id, not a Prisma cursor: re-wrapped rows leave the filter, so a cursor + skip would skip rows.
-      const batch = await this.prisma.credential.findMany({
+      // Every user's (M74-T9a: ANY_OWNER).
+      const batch = await credentials.list(this.prisma, ANY_OWNER, {
         where: lastId ? { credentialId: { gt: lastId } } : {},
         select: { credentialId: true, wrappedDek: true, keyVersion: true },
         orderBy: { credentialId: "asc" },
@@ -46,17 +47,15 @@ export class KeyRotation {
         if (!needsRewrap(row, toVersion)) continue;
         fromVersions.add(row.keyVersion);
         const next = rewrap(this.keys, row.credentialId, row, toVersion);
-        const { count } = await this.prisma.credential.updateMany({
-          where: { credentialId: row.credentialId, keyVersion: row.keyVersion, wrappedDek: { equals: row.wrappedDek } },
-          data: next,
-        });
-        if (count === 1) rewrapped++;
+        const done = await credentials.updateIf(this.prisma, ANY_OWNER, row.credentialId, row, next);
+        if (done) rewrapped++;
         else skipped++;
       }
       lastId = batch[batch.length - 1]?.credentialId;
     }
 
-    // Webhook secrets (AAD webhookId) and Google refresh tokens (AAD googleAccountId, M50-T8): a few rows each.
+    // Webhook secrets (AAD webhookId) and Google refresh tokens (AAD googleAccountId, M50-T8; every user's, M74-T9c:
+    // ANY_OWNER): a few rows each.
     for (const row of await this.prisma.webhook.findMany()) {
       if (!needsRewrap(row, toVersion)) continue;
       fromVersions.add(row.keyVersion);
@@ -67,26 +66,32 @@ export class KeyRotation {
       if (count === 1) rewrapped++;
       else skipped++;
     }
-    for (const row of await this.prisma.googleAccount.findMany()) {
+    for (const row of await googleAccounts.list(this.prisma, ANY_OWNER)) {
       if (!needsRewrap(row, toVersion)) continue;
       fromVersions.add(row.keyVersion);
-      const { count } = await this.prisma.googleAccount.updateMany({
-        where: { googleAccountId: row.googleAccountId, keyVersion: row.keyVersion, wrappedDek: { equals: row.wrappedDek } },
-        data: rewrap(this.keys, row.googleAccountId, row, toVersion),
-      });
-      if (count === 1) rewrapped++;
+      const done = await googleAccounts.updateIf(
+        this.prisma,
+        ANY_OWNER,
+        row.googleAccountId,
+        row,
+        rewrap(this.keys, row.googleAccountId, row, toVersion),
+      );
+      if (done) rewrapped++;
       else skipped++;
     }
 
-    // M50-T7: email accounts' app passwords (AAD emailAccountId).
-    for (const row of await this.prisma.emailAccount.findMany()) {
+    // M50-T7: email accounts' app passwords (AAD emailAccountId); every user's (M74-T9b: ANY_OWNER).
+    for (const row of await emailAccounts.list(this.prisma, ANY_OWNER)) {
       if (!needsRewrap(row, toVersion)) continue;
       fromVersions.add(row.keyVersion);
-      const { count } = await this.prisma.emailAccount.updateMany({
-        where: { emailAccountId: row.emailAccountId, keyVersion: row.keyVersion, wrappedDek: { equals: row.wrappedDek } },
-        data: rewrap(this.keys, row.emailAccountId, row, toVersion),
-      });
-      if (count === 1) rewrapped++;
+      const done = await emailAccounts.updateIf(
+        this.prisma,
+        ANY_OWNER,
+        row.emailAccountId,
+        row,
+        rewrap(this.keys, row.emailAccountId, row, toVersion),
+      );
+      if (done) rewrapped++;
       else skipped++;
     }
 
@@ -106,40 +111,28 @@ export class KeyRotation {
     // M52: App entities' encrypted fields (AAD: where each belongs), in what pipelines wrote and in what I set.
     let lastEntity: string | undefined;
     for (;;) {
-      const batch = await this.prisma.dataEntity.findMany({
-        where: lastEntity ? { dataEntityId: { gt: lastEntity } } : {},
-        select: { dataEntityId: true, value: true, mine: true },
-        orderBy: { dataEntityId: "asc" },
-        take: KeyRotation.BATCH,
-      });
+      const batch = await dataItems.inIdOrder(this.prisma, ANY_OWNER, { after: lastEntity, take: KeyRotation.BATCH });
       if (batch.length === 0) break;
       for (const row of batch) {
         const [value, mine] = [this.rewrapFields(row.value, toVersion, fromVersions), this.rewrapFields(row.mine, toVersion, fromVersions)];
         if (value.count + mine.count === 0) continue;
         // Only if nobody changed it meanwhile (a pipeline's save, my edit): else it is retried next run.
-        const { count } = await this.prisma.dataEntity.updateMany({
-          where: {
-            dataEntityId: row.dataEntityId,
-            value: { equals: row.value as Prisma.InputJsonValue },
-            mine: { equals: row.mine as Prisma.InputJsonValue },
-          },
-          data: { value: value.json, mine: mine.json },
-        });
-        if (count === 1) rewrapped += value.count + mine.count;
+        const done = await dataItems.updateIf(this.prisma, ANY_OWNER, row.id, row, { value: value.json, mine: mine.json });
+        if (done) rewrapped += value.count + mine.count;
         else skipped += value.count + mine.count;
       }
-      lastEntity = batch[batch.length - 1]?.dataEntityId;
+      lastEntity = batch[batch.length - 1]?.id;
     }
 
     return { rewrapped, skipped, fromVersions: [...fromVersions].sort((a, b) => a - b), toVersion };
   }
 
   private rewrapFields(
-    json: Prisma.JsonValue,
+    json: Record<string, unknown>,
     toVersion: number,
     fromVersions: Set<number>,
   ): { json: Prisma.InputJsonObject; count: number } {
-    const out: Record<string, unknown> = { ...((json ?? {}) as Prisma.JsonObject) };
+    const out: Record<string, unknown> = { ...json };
     let count = 0;
     for (const [field, value] of Object.entries(out)) {
       if (!isSealed(value) || !fieldNeedsRewrap(value, toVersion)) continue;

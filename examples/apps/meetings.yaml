@@ -3,7 +3,7 @@
 # One who doesn't answer in 3 days gets one nudge, approved with the day's others. Each request is a Meeting:
 # proposed, booked, or dropped by you.
 app:
-  name: Meetings
+  title: Meetings
   description: Meeting requests answered with your free times, booked when they choose
   icon: calendar
   summary: >-
@@ -12,12 +12,14 @@ app:
     for your approval.
   setup:
     - { kind: email, label: "An email account, to read the requests and answer them" }
+    - { kind: llm, label: "The LLM, to read the requests and write the answers" }
     - { kind: google-calendar, label: "Google Calendar, for your free times and the events" }
+    - { kind: telegram, label: "Telegram, for an answer that picked no time" }
 types:
-  # A request to meet, by its email thread: written by meetings (proposed, then booked) and meeting-nudge.
-  Meeting:
-    key: threadId
-    title: subject
+  # A request to meet, by its email thread: written by meetings (proposed, then booked) and meeting_nudge.
+  meeting:
+    key: thread_id
+    titleField: subject
     stages:
       field: status
       initial: proposed
@@ -27,40 +29,47 @@ types:
         - { from: [proposed, booked], to: [dropped], by: [me] }
         - { from: dropped, to: [proposed], by: [me] }
     fields:
-      threadId: { type: text, required: true }
+      thread_id: { type: text, required: true }
       subject: { type: text }
       name: { type: text, label: With }
       email: { type: text, label: Email }
-      proposedAt: { type: datetime, label: Times proposed }
-      nudgedAt: { type: datetime, label: Nudged }
+      proposed_at: { type: datetime, label: Times proposed }
+      nudged_at: { type: datetime, label: Nudged }
       start: { type: datetime, label: When }
       link: { type: url, label: Event }
       notes: { type: longtext, mine: true }
 pages:
-  - list: Meeting
+  - list: meeting
     menu: { label: Meetings, icon: calendar }
-    columns: [subject, name, email, proposedAt, start, status]
+    columns: [subject, name, email, proposed_at, start, status]
     filters: [status]
     search: [subject, name, email]
-    sort: -proposedAt
+    sort: -proposed_at
     group: { by: status }
     moves: true
     actions:
       - { label: Check now, run: meetings }
-  - view: Meeting
-    fields: [name, email, proposedAt, nudgedAt, start, link, notes]
-  - form: Meeting
+  - view: meeting
+    fields: [name, email, proposed_at, nudged_at, start, link, notes]
+  - form: meeting
     fields: [notes]
 
 pipelines:
   meetings:
     # Every 15 minutes, the Meetings App's new emails. One asking to meet: a reply proposing three times your calendar
-    # has free in the next working days, waiting for your approval; sent, it is a proposed Meeting. An answer in a
-    # proposed Meeting's thread: the time they chose becomes an event with them invited (and a Meet link), waiting for
-    # your approval too; created, the Meeting is booked. An answer without a time: you're told on Telegram.
-    name: Meetings
+    # has free in the week they ask for (else the next working days), waiting for your approval; sent, it is a
+    # proposed Meeting. An answer in a proposed Meeting's thread: the time they chose becomes an event with them invited
+    # (and a Meet link), waiting for your approval too; created, the Meeting is booked. An answer without a time: you're
+    # told on Telegram.
+    title: Meetings
     description: Answers meeting requests with your free times, and books the one they choose.
     trigger: { schedule: "*/15 * * * *" }
+    needs:
+      calendar:
+        kind: text
+        label: "The calendar, by its id"
+        help: "Google Calendar, the calendar's settings, Calendar ID; primary is your main calendar"
+        default: primary
     limits:
       email.send: 20/day
       calendar.create: 20/day
@@ -70,7 +79,7 @@ pipelines:
         with: { limit: 50, sinceDays: 2 }
       - id: known
         type: data.read
-        with: { type: Meeting, sort: -proposedAt, limit: 1000 }
+        with: { type: meeting, sort: -proposed_at, limit: 1000 }
       # Answers in a proposed Meeting's thread, and emails of threads it doesn't know yet.
       - id: split
         type: data.map
@@ -78,8 +87,8 @@ pipelines:
           from: { messages: "{{fetch.messages}}", known: "{{known.items}}" }
           expression: |-
             (
-              $proposed := known[status = "proposed"].threadId;
-              $all := known.threadId;
+              $proposed := known[status = "proposed"].thread_id;
+              $all := known.thread_id;
               {
                 "replies": [messages[threadId in $proposed]],
                 "fresh": [messages[$not(threadId in $all)]]
@@ -95,44 +104,65 @@ pipelines:
           instruction: >-
             "meeting": someone writing to me personally to ask for a meeting or a call, or to find a time together.
             "skip": everything else, invitations with a time already set too.
-      - id: asked
+      # The day they ask for (a day, a date, a week), else now: the seven days from it are where the times come from.
+      - id: when
+        type: llm.extract
+        forEach: "{{triage.kept}}"
+        with:
+          content: "{{item}}"
+          instruction: They ask me to meet.
+          fields:
+            from: >-
+              the first day they ask to meet on, when they name one (a day, a date, or a week: its Monday), as an ISO
+              8601 date and time at 00:00 like 2027-01-11T00:00; empty when they name none or it is today or earlier
+      - id: windows
         type: data.map
         with:
-          from: "{{triage.kept}}"
-          expression: '$count($) > 0 ? "yes"'
+          from: { kept: "{{triage.kept}}", when: "{{when}}" }
+          expression: |-
+            [$map(kept, function($m, $i) {(
+              $asked := $string($$.when[$i].values.from);
+              $contains($asked, /^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}/)
+                ? { "message": $m, "from": $asked, "asked": true }
+                : { "message": $m, "from": $now(), "asked": false }
+            )})]
       - id: busy
         type: calendar.find
-        when: "{{asked.value}}"
-        with: { maxResults: 100 }
-      - id: busyText
+        forEach: "{{windows.items}}"
+        with: { from: "{{item.from}}", maxResults: 100, calendar: "{{setting.calendar}}" }
+      - id: asks
         type: data.map
         with:
-          from: "{{busy.events}}"
+          from: { windows: "{{windows.items}}", busy: "{{busy}}" }
           expression: |-
-            (
-              $lines := $.(start & " to " & end);
-              "My calendar in the next 7 days is busy at: " & ($count($lines) > 0 ? $join($lines, "; ") : "no time at all") & "."
-            )
+            [$map(windows, function($w, $i) {(
+              $lines := $$.busy[$i].events.(start & " to " & end);
+              {
+                "message": $w.message,
+                "busy": "My calendar " & ($w.asked ? "in the 7 days from " & $w.from : "in the next 7 days") & " is busy at: " &
+                  ($count($lines) > 0 ? $join($lines, "; ") : "no time at all") & "."
+              }
+            )})]
       - id: draft
         type: email.draftReply
-        forEach: "{{triage.kept}}"
+        forEach: "{{asks.items}}"
         with:
-          message: "{{item}}"
-          context: "{{busyText.value}}"
+          message: "{{item.message}}"
+          context: "{{item.busy}}"
           instruction: >-
-            Say I'd be glad to meet, and propose three times on the next working days, Monday to Friday between 9:00
-            and 17:00 in my calendar's time zone, that don't clash with the busy times, each with its day, date and
-            time. Ask which one suits them. A video call, unless they asked to meet in person.
+            Say I'd be glad to meet, and propose three times in those 7 days, Monday to Friday between 9:00 and 17:00
+            in my calendar's time zone, that don't clash with the busy times, each with its day, date and time. Ask
+            which one suits them. A video call, unless they asked to meet in person.
       - id: send
         type: email.send
-        forEach: "{{triage.kept}}"
+        forEach: "{{asks.items}}"
         with:
-          to: "{{item.from}}"
+          to: "{{item.message.from}}"
           subject: "{{draft.subject}}"
           body: "{{draft.body}}"
-          inReplyTo: "{{item.messageId}}"
-          references: "{{item.references}}"
-          account: "{{item.account}}"
+          inReplyTo: "{{item.message.messageId}}"
+          references: "{{item.message.references}}"
+          account: "{{item.message.account}}"
       - id: proposed
         type: data.map
         with:
@@ -141,12 +171,12 @@ pipelines:
             (
               $at := $now();
               [$filter(kept, function($m, $i) { $exists(sent[$i].messageId) }).{
-                "threadId": threadId, "subject": subject, "name": fromName ? fromName : from, "email": from, "proposedAt": $at
+                "thread_id": threadId, "subject": subject, "name": fromName ? fromName : from, "email": from, "proposed_at": $at
               }]
             )
       - id: listed
         type: data.save
-        with: { items: "{{proposed.items}}", type: Meeting }
+        with: { items: "{{proposed.items}}", type: meeting }
       # Their answers: the time they chose, if they did.
       - id: pick
         type: llm.extract
@@ -155,14 +185,14 @@ pipelines:
           content: "{{item}}"
           instruction: They answer my email that proposed times to meet.
           fields:
-            start: the time they chose or agreed to, date and time; empty when they chose none
+            start: the time they chose or agreed to, as an ISO 8601 date and time like 2027-01-05T10:00; empty when they chose none
       - id: book
         type: data.map
         with:
           from: { replies: "{{split.value.replies}}", picked: "{{pick}}", known: "{{known.items}}" }
           expression: |-
             [$map(replies, function($m, $i) {(
-              $row := known[threadId = $m.threadId][0];
+              $row := known[thread_id = $m.threadId][0];
               picked[$i].values.start ? $merge([$sift($row, function($v, $k) { $not($k in ["status", "notes"]) }), {
                 "start": picked[$i].values.start,
                 "title": ($row.name ? $row.name : $m.from) & ": " & $replace($m.subject, /^((re|aw|fwd?):\s*)+/i, ""),
@@ -173,6 +203,7 @@ pipelines:
         type: calendar.create
         forEach: "{{book.items}}"
         with:
+          calendar: "{{setting.calendar}}"
           title: "{{item.title}}"
           start: "{{item.start}}"
           durationMinutes: 30
@@ -189,7 +220,7 @@ pipelines:
             })]
       - id: save
         type: data.save
-        with: { items: "{{booked.items}}", type: Meeting, stage: booked }
+        with: { items: "{{booked.items}}", type: meeting, stage: booked }
       - id: unclear
         type: data.map
         with:
@@ -200,10 +231,10 @@ pipelines:
         forEach: "{{unclear.items}}"
         with: { text: "{{item.from}} answered about \"{{item.subject}}\" without choosing a time: see your inbox." }
 
-  meeting-nudge:
+  meeting_nudge:
     # On working days at 09:00: a proposed Meeting of the Meetings App whose email got no answer in 3 days gets one
     # nudge in its thread, asking which time suits them; the day's nudges wait at the gate as one batch.
-    name: Meeting nudge
+    title: Meeting nudge
     description: One nudge for a meeting request that got no answer in 3 days.
     trigger: { schedule: "0 9 * * 1-5" }
     limits:
@@ -211,22 +242,24 @@ pipelines:
     steps:
       - id: waiting
         type: email.awaiting
-        with: { afterDays: 3, lookbackDays: 30, maxFollowUps: 1, limit: 20, remember: false }
+        with: { afterDays: 3, lookbackDays: 30, maxFollowUps: 1, limit: 20 }
       - id: open
         type: data.read
-        with: { type: Meeting, where: [{ field: status, op: eq, value: proposed }], limit: 1000 }
+        with: { type: meeting, where: [{ field: status, op: eq, value: proposed }], limit: 1000 }
       - id: due
         type: data.map
         with:
           from: { threads: "{{waiting.threads}}", open: "{{open.items}}" }
-          expression: '[threads[threadId in $$.open.threadId]]'
+          expression: '[threads[threadId in $$.open.thread_id]]'
       - id: draft
-        type: email.draftFollowUp
+        type: email.draftReply
         forEach: "{{due.items}}"
         with:
           message: "{{item.message}}"
-          daysWaiting: "{{item.daysWaiting}}"
-          instruction: Ask kindly whether one of the times I proposed suits them, or which other time would.
+          context: "No answer for {{item.daysWaiting}} days."
+          instruction: >-
+            A follow-up to my email, which got no answer. Ask kindly whether one of the times I proposed suits them,
+            or which other time would.
       - id: send
         type: email.send
         forEach: "{{due.items}}"
@@ -245,10 +278,10 @@ pipelines:
             (
               $at := $now();
               [$map(due, function($t, $i) {(
-                $row := open[threadId = $t.threadId][0];
-                $exists(sent[$i].messageId) ? $merge([$sift($row, function($v, $k) { $not($k in ["status", "notes"]) }), { "nudgedAt": $at }])
+                $row := open[thread_id = $t.threadId][0];
+                $exists(sent[$i].messageId) ? $merge([$sift($row, function($v, $k) { $not($k in ["status", "notes"]) }), { "nudged_at": $at }])
               )})]
             )
       - id: save
         type: data.save
-        with: { items: "{{nudged.items}}", type: Meeting }
+        with: { items: "{{nudged.items}}", type: meeting }

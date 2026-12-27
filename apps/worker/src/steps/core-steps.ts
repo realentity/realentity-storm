@@ -7,7 +7,6 @@ import { type LaterStarts } from "../runner/later";
 import { type StepExecutor } from "../runner/step-executor";
 import { type CredentialVault } from "../secrets/credential-vault";
 import { BrowserAgentStep, BrowserSubmitStep } from "./agent-steps";
-import { ApplicationOutcomeStep } from "./application-steps";
 import { BrowserOpenStep, type BrowserDependencies } from "./browser-steps";
 import { CalendarCreateStep, CalendarFindStep } from "./calendar-steps";
 import { DedupeStep, FilterStep, SaveStep } from "./data-steps";
@@ -20,10 +19,10 @@ import { BrowserDownloadStep, BrowserUploadStep, FileReadStep } from "./file-ste
 import { emailSteps } from "./email-steps";
 import { FillAndSubmitStep, MapFormStep, type FormDependencies } from "./form-steps";
 import { HistoryStep } from "./history-step";
-import { HttpFetchStep, HttpRequestStep, type HttpFetchOptions } from "./http-steps";
+import { HttpFetchStep, HttpRequestStep, HttpSessionStep, type HttpFetchOptions } from "./http-steps";
 import { AlertStep, MapStep } from "./map-alert-steps";
-import { PriceWatchStep } from "./price-steps";
-import { ProductStep } from "./product-step";
+import { MapToStep } from "./map-to-step";
+import { PageDataStep } from "./page-data-step";
 import { FlowCancelStep, FlowLaterStep } from "./flow-steps";
 import { ClassifyStep, ExtractStep, GenerateStep, ScoreStep, SummarizeStep } from "./llm-steps";
 import { BrowserDetailsStep, BrowserExtractStep } from "./recipe-steps";
@@ -64,7 +63,7 @@ export interface CoreStepDependencies {
   appFiles?: AppFileStore;
   /** http.check and net.check (M47); tests narrow the addresses and stand in for ping. */
   checks?: CheckOptions;
-  /** http.fetch's and shop.product's address checks and DNS; tests reach their local server through them. */
+  /** http.fetch's and page.data's address checks and DNS; tests reach their local server through them. */
   http?: HttpFetchOptions;
   /** http.fetch's and http.request's API keys, db.query's connections (M29); without it, steps using {{cred:…}} fail. */
   vault?: CredentialVault;
@@ -79,7 +78,6 @@ export interface CoreStepDependencies {
 /** Implementations of the catalog's steps (gates need none: the runner handles them). */
 export function coreSteps(deps: CoreStepDependencies): StepExecutor[] {
   const telegram = new TelegramStep(deps.telegram, deps.fetch);
-  const product = new ProductStep(deps.llm, deps.router, deps.http, deps.browser?.pool);
   const drive = deps.drive ?? (deps.google ? new DriveClient(deps.google) : undefined);
   return [
     new DedupeStep(deps.prisma),
@@ -88,17 +86,17 @@ export function coreSteps(deps: CoreStepDependencies): StepExecutor[] {
     new ReadStep(deps.prisma, deps.vault),
     new HistoryStep(deps.prisma),
     new MapStep(),
+    new MapToStep(deps.prisma),
     new AlertStep(deps.prisma),
     new HttpFetchStep(deps.prisma, deps.http, deps.vault),
     new HttpRequestStep(deps.http, deps.vault),
+    new HttpSessionStep(deps.http, deps.vault),
     new HttpCheckStep(deps.checks),
     new NetCheckStep(deps.checks),
     new DbQueryStep(deps.vault),
-    product,
-    new PriceWatchStep(deps.prisma, product),
+    new PageDataStep(deps.http, deps.browser?.pool),
     new ClassifyStep(deps.llm, deps.router, deps.learning),
-    new ScoreStep(deps.llm, deps.router, deps.learning, deps.prisma),
-    new ApplicationOutcomeStep(deps.prisma, deps.llm, deps.router, deps.learning),
+    new ScoreStep(deps.llm, deps.router, deps.learning),
     new GenerateStep(deps.llm, deps.router, deps.learning),
     new SummarizeStep(deps.llm, deps.router, deps.learning),
     deps.appFiles ? new ExtractStep(deps.llm, deps.router, deps.learning).withFiles(deps.prisma, deps.appFiles) : new ExtractStep(deps.llm, deps.router, deps.learning),
@@ -126,6 +124,7 @@ export function coreSteps(deps: CoreStepDependencies): StepExecutor[] {
       router: deps.router,
       learning: deps.learning,
       embeddings: deps.embeddings,
+      appFiles: deps.appFiles,
     }),
     ...(deps.browser ? browserSteps(deps, deps.browser) : []),
     ...(deps.browser && "documents" in deps.browser

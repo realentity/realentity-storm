@@ -7,17 +7,17 @@ test("the Start menu opens an App found by typing, and pins it to the sidebar", 
   const label = `Books ${name.split(" ")[1]}`;
   const created = await page.request.post("/api/apps", {
     data: {
-      source: `name: ${name}
+      source: `title: ${name}
 icon: book
 types:
-  Book:
+  book:
     key: id
-    title: title
+    titleField: title
     fields:
       id: { type: text, required: true }
       title: { type: text, required: true }
 pages:
-  - list: Book
+  - list: book
     menu: { label: "${label}" }
 `,
     },
@@ -36,7 +36,7 @@ pages:
     await page.getByTestId("start-search").fill(name);
     await expect(menu.getByTestId("start-app")).toHaveCount(1);
     await page.getByTestId("start-search").press("Enter");
-    await expect(page).toHaveURL(new RegExp(`/a/${appId}/Book$`));
+    await expect(page).toHaveURL(new RegExp(`/a/${appId}/book$`));
     await expect(menu).toHaveCount(0);
 
     // Its pages' names find it too; Escape closes it, and the page stays.
@@ -45,7 +45,7 @@ pages:
     await expect(menu.getByTestId("start-app")).toHaveText(name);
     await page.keyboard.press("Escape");
     await expect(menu).toHaveCount(0);
-    await expect(page).toHaveURL(new RegExp(`/a/${appId}/Book$`));
+    await expect(page).toHaveURL(new RegExp(`/a/${appId}/book$`));
 
     // Pinned: a square in the sidebar, lit while the App is open.
     await page.getByTestId("start-button").click();
@@ -61,7 +61,7 @@ pages:
     await page.goto("/history");
     await expect(square).not.toHaveAttribute("aria-current", "page");
     await square.click();
-    await expect(page).toHaveURL(new RegExp(`/a/${appId}/Book$`));
+    await expect(page).toHaveURL(new RegExp(`/a/${appId}/book$`));
   } finally {
     // Pinned Apps take the sidebar over: the other tests' Apps aren't squares while this one is pinned.
     await page.request.put(`/api/apps/${appId}/pinned`, { data: { pinned: false } });

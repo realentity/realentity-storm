@@ -1,3 +1,4 @@
+import { type StepContext } from "../runner/step-executor";
 import { type EmailMessage } from "@realentity/storm-steps";
 
 /**
@@ -7,6 +8,8 @@ import { type EmailMessage } from "@realentity/storm-steps";
 export interface MailWho {
   userId: string;
   account?: string | null;
+  /** M75-T4: the step's report of each outside request (a session with the mail server), for the log. */
+  requested?: StepContext["requested"];
 }
 
 /** M50-T16: `account: topics` on email.fetch: every mailbox the user's topics read. */
@@ -18,10 +21,14 @@ const ACCOUNT_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12
  * Whose mailbox a step reads or sends from: `account` is an email slot's name (filled on the pipeline or its App) or an
  * account's id (a message's `account`); a slot not filled, or none given, is the default account.
  */
-export function mailWho(context: { userId: string; emailAccounts?: Readonly<Record<string, string>> }, account?: string | null): MailWho {
-  if (!account) return { userId: context.userId };
-  if (ACCOUNT_ID.test(account)) return { userId: context.userId, account };
-  return { userId: context.userId, account: context.emailAccounts?.[account] ?? null };
+export function mailWho(
+  context: { userId: string; emailAccounts?: Readonly<Record<string, string>>; requested?: StepContext["requested"] },
+  account?: string | null,
+): MailWho {
+  const requested = context.requested ? { requested: context.requested } : {};
+  if (!account) return { userId: context.userId, ...requested };
+  if (ACCOUNT_ID.test(account)) return { userId: context.userId, account, ...requested };
+  return { userId: context.userId, account: context.emailAccounts?.[account] ?? null, ...requested };
 }
 
 /** Where a pipeline stopped reading a mailbox (MailCursor). */
@@ -76,6 +83,16 @@ export interface OutgoingMail {
   body: string;
   inReplyTo?: string;
   references?: string[];
+  /** M59-T1: files of an App, as approved. */
+  attachments?: OutgoingAttachment[];
+  /** M59-T7: a list's mailto: address, sent as the List-Unsubscribe header. */
+  listUnsubscribe?: string;
+}
+
+export interface OutgoingAttachment {
+  filename: string;
+  contentType: string;
+  content: Buffer;
 }
 
 export interface SentMail {

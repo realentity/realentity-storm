@@ -30,7 +30,7 @@ test("email accounts: added in Settings, one the default; a pipeline's email slo
   // A pipeline reading "work" mail: its slot offers the accounts, the default until one is chosen.
   const pipeline = await createPipeline(
     page,
-    `name: ${unique("Work mail")}
+    `title: ${unique("Work mail")}
 steps:
   - id: fetch
     type: email.fetch

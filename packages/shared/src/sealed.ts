@@ -33,24 +33,51 @@ export function isSealed(value: unknown): value is SealedValue {
   );
 }
 
-/** Where a field's sealed value belongs: its App, type, entity key and field. */
-export function sealedAt(appId: string, type: string, key: string, field: string): string {
-  return `${appId}/${type}/${encodeURIComponent(key)}/${field}`;
+/** Where an encrypted field's value belongs: a data item (its type's id and its key) and the field (by its id). */
+export interface SealedPlace {
+  typeId: string;
+  key: string;
+  fieldId: string;
+}
+
+/**
+ * Where a field's sealed value belongs, its AAD: it opens only there. M74-T5b3: by the ids of its type and field, so a
+ * type or field removed and made again with the same acronym is another place (what was sealed before doesn't open).
+ */
+export function sealedAt(place: SealedPlace): string {
+  return `${place.typeId}/${encodeURIComponent(place.key)}/${place.fieldId}`;
 }
 
 /**
  * M57: where a credential field's handle belongs: data.read seals the credential's id there (never its secret), and
  * the worker, opening it as a request sends it, reveals that credential for the request's host only.
  */
-export function credentialAt(appId: string, type: string, key: string, field: string): string {
-  return `${CREDENTIAL_AT}${sealedAt(appId, type, key, field)}`;
+export function credentialAt(place: SealedPlace): string {
+  return `${CREDENTIAL_AT}${sealedAt(place)}`;
 }
 
 const CREDENTIAL_AT = "cred:";
 
-/** M57: a handle to a credential (its id sealed), not to a value. An App's id is a UUID, so a field's never starts so. */
+/** M57: a handle to a credential (its id sealed), not to a value. A type's id is a UUID, so a field's never starts so. */
 export function isCredentialHandle(value: SealedValue): boolean {
   return value.$sealed.at.startsWith(CREDENTIAL_AT);
+}
+
+const SESSION_AT = "session:";
+
+/**
+ * M59-T8: where a session's answer belongs (http.session's kept fields): its run and the host that gave it. It opens
+ * only for a request of that run to that host; a field's place is a UUID and a credential's starts with "cred:".
+ */
+export function sessionAt(runId: string, host: string, field: string): string {
+  return `${SESSION_AT}${runId}/${host.toLowerCase()}/${encodeURIComponent(field)}`;
+}
+
+/** M59-T8: the run and host a session's handle is bound to, or null when it isn't one. */
+export function sessionOf(value: SealedValue): { runId: string; host: string } | null {
+  if (!value.$sealed.at.startsWith(SESSION_AT)) return null;
+  const [runId, host] = value.$sealed.at.slice(SESSION_AT.length).split("/");
+  return runId && host ? { runId, host } : null;
 }
 
 /** The value with every sealed value in it as `***`: for anything shown or sent to the LLM. */

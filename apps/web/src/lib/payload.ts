@@ -1,4 +1,5 @@
 import { canonicalJson, type TargetView } from "@realentity/storm-shared";
+import { formatDateTime } from "./format";
 
 /** Top-level fields whose value differs (as the api records it in the Decision). */
 export function changedFields(before: Record<string, unknown>, after: Record<string, unknown>): string[] {
@@ -54,6 +55,27 @@ export function newTargets(targets: readonly TargetView[], edited: Record<string
     }
   }
   return [...out];
+}
+
+/**
+ * M59-T5: the targets from an App's data, not approved before, that this payload still sends to: approved only ticked
+ * (an edit may have taken one out). Each value once.
+ */
+export function toTick(targets: readonly TargetView[], payload: Record<string, unknown>): TargetView[] {
+  const out = new Map<string, TargetView>();
+  for (const t of targets) {
+    if (!t.from || !t.isNew || out.has(t.value)) continue;
+    const raw = payload[t.field];
+    const values = (Array.isArray(raw) ? (raw as unknown[]) : [raw]).map((v) => normalizeTarget(v, t.kind));
+    if (values.includes(t.value)) out.set(t.value, t);
+  }
+  return [...out.values()];
+}
+
+/** M59-T5: where a target from data comes from, as the gate says it. */
+export function fromText(t: Pick<TargetView, "from" | "basis" | "knownSince">): string {
+  if (t.basis === "known" && t.knownSince) return `from a ${t.from}'s data, approved ${formatDateTime(t.knownSince)}`;
+  return `from a ${t.from}'s data, written by a pipeline: never approved`;
 }
 
 function normalizeTarget(value: unknown, kind: TargetView["kind"]): string | null {

@@ -71,7 +71,7 @@ async function main(): Promise<void> {
   const port = (server.address() as AddressInfo).port;
 
   const pool = new BrowserPool({ invisible: true });
-  const cv: FormFile = { key: "", document: "cv-main", documentId: "00000000-0000-4000-8000-000000000001", sha256: sha(CV), filename: "Ana Petrova CV.pdf" };
+  const cv: FormFile = { key: "", document: "cv_main", documentFileId: "00000000-0000-4000-8000-000000000001", sha256: sha(CV), filename: "Ana Petrova CV.pdf" };
   // Only what the two steps touch: the profile, the CV, no stored sessions, screenshots nowhere.
   const deps = {
     prisma: { userSetting: { findUnique: () => Promise.resolve({ profile: PROFILE }) }, jobPosting: { findFirst: () => Promise.resolve(null) } },
@@ -116,7 +116,7 @@ async function main(): Promise<void> {
           url,
           goal: "Find the application form for this job and fill it from the profile, the CV attached; leave sending it to the user.",
           headed: false,
-          documents: ["cv-main"],
+          documents: ["cv_main"],
           job: { title: "Senior .NET Developer", company: "Acme Logistics", location: "Sofia · Hybrid", url },
           maxActions: 25,
           timeoutSeconds: 15,

@@ -81,7 +81,7 @@ export function Modal({
   children: ReactNode;
   footer?: ReactNode;
   onClose: () => void;
-  size?: "sm" | "lg";
+  size?: "sm" | "lg" | "xl";
 }) {
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => event.key === "Escape" && onClose();

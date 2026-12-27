@@ -1,5 +1,5 @@
-import { type SiteRecipe } from "@realentity/storm-db";
-import { fillTemplate, recipeProblems, RecipeSchema, siteOf, type Recipe } from "@realentity/storm-steps";
+import { recipes as recipeResources, type Recipe as RecipeRow, type RecipeVersion } from "@realentity/storm-db";
+import { fillTemplate, recipeProblems, RecipeSchema, type Recipe } from "@realentity/storm-steps";
 import { type Page } from "playwright";
 import { readList } from "../browser/recipe-runner";
 import { NO_ATTENTION, type StepContext } from "../runner/step-executor";
@@ -23,14 +23,17 @@ export class RecipeFallback {
     private readonly writer: RecipeWriter,
   ) {}
 
-  /** A recipe that reads the list again, or an error saying why there is none. */
-  async fix(context: StepContext, row: SiteRecipe, broken: Recipe, values: Record<string, string>, timeout: number): Promise<Recipe> {
+  /**
+   * A recipe that reads the list again, or an error saying why there is none. `identity`: the recipe (M74-T6c2: its site
+   * is the only one the agent and the fix may open), `row`: its broken version.
+   */
+  async fix(context: StepContext, identity: RecipeRow, row: RecipeVersion, broken: Recipe, values: Record<string, string>, timeout: number): Promise<Recipe> {
+    const { acronym, site } = identity;
     const waiting = RecipeSchema.safeParse(row.proposed);
-    if (waiting.success && recipeProblems(row.name, waiting.data).length === 0 && (await this.reads(context, row.name, waiting.data, values, timeout))) {
+    if (waiting.success && recipeProblems(site, waiting.data).length === 0 && (await this.reads(context, identity, waiting.data, values, timeout))) {
       return waiting.data;
     }
 
-    const site = siteOf(row.name);
     const storageState = await this.deps.sessions.load(context.userId, site);
     const lease = await this.deps.pool.lease(false, { storageState, acceptDownloads: false });
     try {
@@ -47,7 +50,7 @@ export class RecipeFallback {
         {
           url: start,
           goal:
-            `Bring the page to the list that the recipe ${row.name} reads (${Object.keys(values).length ? `search: ${JSON.stringify(values)}` : "its first page"}), ` +
+            `Bring the page to the list that the recipe ${acronym} reads (${Object.keys(values).length ? `search: ${JSON.stringify(values)}` : "its first page"}), ` +
             `with its items showing (${fields.join(", ")}), then finish with outcome done. Don't open an item; read only.`,
           headed: false,
           documents: [],
@@ -60,16 +63,18 @@ export class RecipeFallback {
       );
       const page = holder.page!;
       const { recipe } = await this.writer.write(context, page, {
-        name: row.name,
+        acronym,
+        site,
         params: values,
         fields,
         hint: `Version ${row.version} no longer matches the page; it was: ${JSON.stringify(broken)}. Keep its params and fields.`,
         outline: await pageOutline(page),
       });
       if (!context.dryRun) {
-        await this.deps.prisma.siteRecipe.update({
-          where: { siteRecipeId: row.siteRecipeId },
-          data: { proposed: recipe, proposedAt: new Date(), proposedInRunId: context.runId },
+        await recipeResources.versions.update(this.deps.prisma, { userId: context.userId }, row.recipeVersionId, {
+          proposed: recipe,
+          proposedAt: new Date(),
+          proposedInRunId: context.runId,
         });
       }
       return recipe;
@@ -79,12 +84,12 @@ export class RecipeFallback {
   }
 
   /** Whether a recipe reads items from the page now (the first search). */
-  private async reads(context: StepContext, name: string, recipe: Recipe, values: Record<string, string>, timeout: number): Promise<boolean> {
-    const lease = await this.deps.pool.lease(false, { storageState: await this.deps.sessions.load(context.userId, siteOf(name)), acceptDownloads: false });
+  private async reads(context: StepContext, identity: RecipeRow, recipe: Recipe, values: Record<string, string>, timeout: number): Promise<boolean> {
+    const lease = await this.deps.pool.lease(false, { storageState: await this.deps.sessions.load(context.userId, identity.site), acceptDownloads: false });
     try {
       const page = await lease.context.newPage();
       page.setDefaultTimeout(timeout);
-      const { items } = await readList(page, name, { ...recipe, maxPages: 1 }, { values, maxItems: 5, timeout, attention: NO_ATTENTION });
+      const { items } = await readList(page, identity, { ...recipe, maxPages: 1 }, { values, maxItems: 5, timeout, attention: NO_ATTENTION });
       return items.length > 0;
     } catch {
       return false;

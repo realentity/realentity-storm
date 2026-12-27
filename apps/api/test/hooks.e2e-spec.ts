@@ -10,9 +10,10 @@ import { z } from "zod";
 import { TelegramBot } from "../src/telegram/telegram-bot";
 import { TELEGRAM_CHAT_IDLE_MS } from "../src/telegram/telegram-builder";
 import { TELEGRAM_FETCH } from "../src/telegram/telegram-notices";
-import { propose, say, ScriptedChat } from "./support/scripted-chat";
+import { propose, say, ScriptedChat, statePlan } from "./support/scripted-chat";
 import { freeName } from "./support/names";
 import { createTestApp, withTelegram, type TestApp } from "./support/test-app";
+import { inApp, inItsApp } from "./support/in-app";
 
 const TEST_STEPS: StepDefinition[] = [
   {
@@ -27,7 +28,7 @@ const TEST_STEPS: StepDefinition[] = [
 ];
 
 const REPLY = `
-name: Replies
+title: Replies
 steps:
   - id: reply
     type: test.send
@@ -35,7 +36,7 @@ steps:
 `;
 
 const HOOK = (auth: string) => `
-name: Hook ${auth}
+title: Hook ${auth}
 trigger: { webhook: ${auth} }
 steps:
   - id: tell
@@ -95,6 +96,8 @@ describe("M12: the Storm bot and webhooks", () => {
     await db.client.builderChat.deleteMany();
     await db.client.run.deleteMany();
     await db.client.pipeline.deleteMany();
+    // M77-T3c1: the small Apps its pipelines were saved in.
+    await db.client.app.deleteMany({ where: { kind: "USER" } });
     await db.client.userSetting.deleteMany();
     await db.client.$executeRaw`DELETE FROM pgboss.job`;
   });
@@ -135,7 +138,7 @@ describe("M12: the Storm bot and webhooks", () => {
     const pipeline = (
       await agent
         .post("/api/pipelines")
-        .send({ source: await freeName(db, source) })
+        .send(inApp(await freeName(db, source)))
         .expect(201)
     ).body as PipelineDetailView;
     if (enabled) await agent.patch(`/api/pipelines/${pipeline.pipelineId}`).send({ enabled: true }).expect(200);
@@ -206,6 +209,23 @@ describe("M12: the Storm bot and webhooks", () => {
       expect(sent()[1].body.text).toBe('No pipeline "nothing". Pipelines: Replies');
     });
 
+    // M74-T2c2: as a text names it: by its acronym, `app/pipeline` for one in an App
+    it("/run starts a pipeline by its acronym too, and one in an App as app/pipeline", async () => {
+      await agent.post("/api/apps").send({ source: "title: Mail\ntypes:\n  note:\n    key: id\n    fields:\n      id: { type: text }\n" }).expect(201);
+      const pipeline = await createPipeline(REPLY.replace("title: Replies", "title: Answers\nacronym: answer_mail\napp: mail"));
+      expect(pipeline.acronym).toBe("answer_mail");
+      await telegram(message("/run answer_mail")).expect(200);
+      expect(sent()[0].body.text).toBe("Started Mail · Answers.");
+      await telegram(message("/run mail/answer_mail")).expect(200);
+      expect(sent()[1].body.text).toBe("Started Mail · Answers.");
+      expect(await db.client.run.count({ where: { pipelineVersion: { pipelineId: pipeline.pipelineId } } })).toBe(2);
+      await telegram(message("/run other/answer_mail")).expect(200);
+      expect(sent()[2].body.text).toMatch(/^No pipeline "other\/answer_mail"\./);
+      await db.client.run.deleteMany();
+      await db.client.pipeline.deleteMany();
+      await db.client.app.deleteMany();
+    });
+
     it("/inbox shows a proposal; Approve approves it, the run goes on, the message says so", async () => {
       const proposalId = await waiting();
       const data = await approveButton();
@@ -236,7 +256,7 @@ describe("M12: the Storm bot and webhooks", () => {
       ).body as { emailAccountId: string };
       try {
         const pipeline = await createPipeline(
-          "name: Work reply\nsteps:\n  - id: send\n    type: email.send\n    with: { to: ana@acme.test, subject: Hi, body: Hello, account: work }\n",
+          "title: Work reply\nsteps:\n  - id: send\n    type: email.send\n    with: { to: ana@acme.test, subject: Hi, body: Hello, account: work }\n",
         );
         await agent
           .put(`/api/pipelines/${pipeline.pipelineId}/bindings`)
@@ -516,7 +536,7 @@ describe("M12: the Storm bot and webhooks", () => {
 
   describe("M21: the builder on Telegram", () => {
     const MORNING = {
-      name: "Morning hi",
+      title: "Morning hi",
       trigger: { schedule: "0 8 * * *", tz: "Europe/Sofia" },
       steps: [{ id: "tell", type: "notify.telegram", with: { text: "hi" } }],
     };
@@ -530,10 +550,29 @@ describe("M12: the Storm bot and webhooks", () => {
     }
     const button = (call: Call, text: string) => buttonsOf(call).find((b) => b.text === text)?.callback_data;
     const chats = () => db.client.builderChat.findMany({ orderBy: { dateCreated: "asc" }, include: { messages: true } });
+    /** M70-T1: a new idea is said back first (a brief); the answers scripted already come after it. */
+    async function briefed(): Promise<Call> {
+      llm.first(...statePlan());
+      return talk("I have an idea.");
+    }
 
     // M21-I1
     it("a sentence gets the builder's answer and proposal; Save makes v1, Turn on enables it", async () => {
       llm.answer(propose(MORNING, "Says hi every morning"), say("Here it is: a hi at 8 every morning."));
+      // M70-T2: the brief, a card on the Builder page, comes as lines before the question; nothing to save yet.
+      const brief = await briefed();
+      expect(String(brief.body.text).split("\n")).toEqual([
+        "What I'll make: Drafts a reply to each recruiter who writes to me, for me to approve.",
+        "Pipeline Recruiter replies, every 15 minutes: reads new email, keeps recruiters', drafts a reply (waits for you: each reply; sends: the reply, to the sender)",
+        "",
+        // M72-T5: what building it costs, about.
+        "About $0.12 to $0.20 to build its part (a rough estimate).",
+        "",
+        "That's what I'd build: agreed?",
+        "",
+        "(/new starts over)",
+      ]);
+      expect(buttonsOf(brief).map((b) => b.text)).toEqual(["Open in Storm"]);
       const reply = await talk("Say hi to me every morning at 8");
 
       expect(sent("sendChatAction").length).toBeGreaterThan(0);
@@ -565,6 +604,7 @@ describe("M12: the Storm bot and webhooks", () => {
 
     it("Dry run makes the proposal a draft and starts a dry run", async () => {
       llm.answer(propose(MORNING), say("Try it."));
+      await briefed();
       const reply = await talk("Say hi every morning");
       await telegram(press(button(reply, "Dry run")!)).expect(200);
       expect(answer()).toBe("Dry run started");
@@ -603,7 +643,7 @@ describe("M12: the Storm bot and webhooks", () => {
       const last = (await chats()).at(-1)!;
       expect(last).toMatchObject({ pipelineId: pipeline.pipelineId });
       expect(last.messages).toHaveLength(2);
-      expect(JSON.stringify(llm.last.messages)).toContain("name: Replies");
+      expect(JSON.stringify(llm.last.messages)).toContain("title: Replies");
     });
 
     // M21-S1
@@ -615,8 +655,9 @@ describe("M12: the Storm bot and webhooks", () => {
       expect(calls).toEqual([]);
 
       llm.answer(propose(MORNING, "First"), say("One."));
+      await briefed();
       const first = await talk("Say hi every morning");
-      llm.answer(propose({ ...MORNING, name: "Evening hi" }, "Second"), say("Two."));
+      llm.answer(propose({ ...MORNING, title: "Evening hi" }, "Second", "morning_hi"), say("Two."));
       const second = await talk("No, in the evening");
 
       await telegram(press(button(first, "Save")!)).expect(200);
@@ -632,23 +673,25 @@ describe("M12: the Storm bot and webhooks", () => {
     });
 
     it("a pipeline of an App waits only for the App's slots it uses: Turn on for one that uses none, the slot named for one that does", async () => {
-      const source = 'name: Ops tg\ntypes:\n  Incident:\n    key: id\n    fields: { id: { type: text } }\nneeds:\n  database: { kind: credential, type: database, label: "The database to check" }\n';
+      const source = 'title: Ops tg\ntypes:\n  incident:\n    key: id\n    fields: { id: { type: text } }\nneeds:\n  database: { kind: credential, type: database, label: "The database to check" }\n';
       await agent.post("/api/apps").send({ source }).expect(201);
       try {
-        llm.answer(propose({ ...MORNING, app: "Ops tg" }), say("Here it is."));
+        llm.answer(propose({ ...MORNING, app: "ops_tg" }), say("Here it is."));
+        await briefed();
         await telegram(press(button(await talk("Say hi every morning"), "Save")!)).expect(200);
         const hi = sent().at(-1)!;
         expect(hi.body.text).toBe("Saved: Morning hi v1. It is off: Turn on to run it on the schedule 0 8 * * * (Europe/Sofia).");
         expect(buttonsOf(hi).map((b) => b.text)).toContain("Turn on");
 
         const checks = {
-          name: "Checks",
-          app: "Ops tg",
+          title: "Checks",
+          app: "ops_tg",
           trigger: { schedule: "0 * * * *", tz: "Europe/Sofia" },
           steps: [{ id: "rows", type: "db.query", with: { connection: "{{cred:database}}", sql: "SELECT 1" } }],
         };
         await telegram(message("/new")).expect(200);
         llm.answer(propose(checks), say("Here it is."));
+        await briefed();
         await telegram(press(button(await talk("Check my database every hour"), "Save")!)).expect(200);
         const check = sent().at(-1)!;
         expect(check.body.text).toBe('Saved: Checks v1. It needs "The database to check": choose it on its page.');
@@ -671,7 +714,7 @@ describe("M12: the Storm bot and webhooks", () => {
   // M49-U1, I1 (the api's half), S1: a pipeline's command on the bot
   describe("M49: commands of pipelines", () => {
     const THING = (command = "thing", name = "Add a thing") => `
-name: ${name}
+title: ${name}
 trigger: { on: telegram.command, command: ${command}, description: "Add a thing: /${command} milk" }
 steps:
   - id: tell
@@ -780,12 +823,12 @@ steps:
       const third = await createPipeline(THING("third", "Third thing"), true);
       await agent
         .post(`/api/pipelines/${third.pipelineId}/versions`)
-        .send({ source: THING("thing", "Third thing") })
+        .send(inItsApp(third, THING("thing", "Third thing")))
         .expect(409);
 
       const own = await agent
         .post("/api/pipelines")
-        .send({ source: THING("inbox", "Inbox thing") })
+        .send(inApp(THING("inbox", "Inbox thing")))
         .expect(400);
       expect(JSON.stringify(own.body)).toContain("that is one of the Storm bot's own commands");
     });

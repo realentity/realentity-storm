@@ -1,4 +1,4 @@
-import { topicCostsSince, type Topic, type TopicDirection } from "@realentity/storm-db";
+import { runs, topics as topicResources, type Topic, type TopicDirection } from "@realentity/storm-db";
 import { factsThatFit, type TopicCounts, type TopicDirectionView, type TopicView } from "@realentity/storm-shared";
 import { ConflictException, Injectable, NotFoundException } from "@nestjs/common";
 import { PrismaService } from "../database/prisma.service";
@@ -14,13 +14,13 @@ export class TopicsService {
   constructor(private readonly prisma: PrismaService) {}
 
   async list(userId: string): Promise<TopicView[]> {
-    const topics = await this.prisma.client.topic.findMany({
-      where: { userId },
-      include: { directions: { orderBy: { dateCreated: "asc" } } },
-      orderBy: [{ status: "asc" }, { name: "asc" }],
-    });
+    const topics = await topicResources.list(
+      this.prisma.client,
+      { userId },
+      { include: { directions: { orderBy: { dateCreated: "asc" } } }, orderBy: [{ status: "asc" }, { name: "asc" }] },
+    );
     const [costs, counts] = await Promise.all([
-      topicCostsSince(this.prisma.client, userId, new Date(Date.now() - COST_DAYS * DAY_MS)),
+      runs.topicCostsSince(this.prisma.client, { userId }, new Date(Date.now() - COST_DAYS * DAY_MS)),
       topicCounts(this.prisma, userId, topics),
     ]);
     return topics.map((t) => topicView(t, costs.find((c) => c.topicId === t.topicId)?.costUsd ?? 0, counts.get(t.topicId)));
@@ -29,15 +29,16 @@ export class TopicsService {
   async get(userId: string, topicId: string): Promise<TopicView> {
     const topic = await this.own(userId, topicId);
     const [costs, counts] = await Promise.all([
-      topicCostsSince(this.prisma.client, userId, new Date(Date.now() - COST_DAYS * DAY_MS)),
+      runs.topicCostsSince(this.prisma.client, { userId }, new Date(Date.now() - COST_DAYS * DAY_MS)),
       topicCounts(this.prisma, userId, [topic]),
     ]);
     return topicView(topic, costs.find((c) => c.topicId === topicId)?.costUsd ?? 0, counts.get(topicId));
   }
 
-  async create(userId: string, request: { name: string; description: string }): Promise<TopicView> {
+  async create(userId: string, request: { name: string; acronym?: string; description: string }): Promise<TopicView> {
     await this.nameFree(userId, request.name, null);
-    const topic = await this.prisma.client.topic.create({ data: { userId, ...request }, include: { directions: true } });
+    const { acronym, ...data } = request;
+    const topic = await topicResources.create(this.prisma.client, { userId }, data, { include: { directions: true } }, acronym);
     return topicView(topic);
   }
 
@@ -48,13 +49,13 @@ export class TopicsService {
   ): Promise<TopicView> {
     await this.own(userId, topicId);
     if (request.name !== undefined) await this.nameFree(userId, request.name, topicId);
-    await this.prisma.client.topic.update({ where: { topicId }, data: request });
+    await topicResources.update(this.prisma.client, { userId }, topicId, request);
     return this.get(userId, topicId);
   }
 
   async remove(userId: string, topicId: string): Promise<void> {
     await this.own(userId, topicId);
-    await this.prisma.client.topic.delete({ where: { topicId } });
+    await topicResources.delete(this.prisma.client, { userId }, topicId);
   }
 
   async addDirection(userId: string, topicId: string, direction: Direction): Promise<TopicView> {
@@ -72,8 +73,7 @@ export class TopicsService {
   }
 
   private async own(userId: string, topicId: string): Promise<Topic & { directions: TopicDirection[] }> {
-    const topic = await this.prisma.client.topic.findFirst({
-      where: { topicId, userId },
+    const topic = await topicResources.tryGet(this.prisma.client, { userId }, topicId, {
       include: { directions: { orderBy: { dateCreated: "asc" } } },
     });
     if (!topic) throw new NotFoundException();
@@ -82,7 +82,7 @@ export class TopicsService {
 
   /** Names are unique per user, in any case (citext). */
   private async nameFree(userId: string, name: string, topicId: string | null): Promise<void> {
-    const clash = await this.prisma.client.topic.findUnique({ where: { userId_name: { userId, name } } });
+    const clash = await topicResources.named(this.prisma.client, { userId }, name);
     if (clash && clash.topicId !== topicId) throw new ConflictException(`There is a topic "${clash.name}" already`);
   }
 }
@@ -107,12 +107,12 @@ export async function topicCounts(
 ): Promise<Map<string, TopicCounts>> {
   const topicId = { in: topics.map((t) => t.topicId) };
   const [facts, disputed, sources, emails] = await Promise.all([
-    prisma.client.topicFact.findMany({
-      where: { userId, topicId, status: "CURRENT" },
+    topicResources.facts.list(prisma.client, { userId }, {
+      where: { topicId, status: "CURRENT" },
       select: { topicId: true, about: true, statement: true, source: true, sourceLabel: true, sourceDate: true },
     }),
-    prisma.client.topicFact.groupBy({ by: ["topicId"], where: { userId, topicId, status: "DISPUTED" }, _count: { _all: true } }),
-    prisma.client.topicSource.groupBy({ by: ["topicId"], where: { userId, topicId }, _count: { _all: true } }),
+    topicResources.facts.countsByTopic(prisma.client, { userId }, topicId.in, { status: "DISPUTED" }),
+    topicResources.sources.countsByTopic(prisma.client, { userId }, topicId.in),
     prisma.client.topicLink.groupBy({
       by: ["topicId"],
       where: { userId, topicId, status: { in: ["LINKED", "CONFIRMED"] } },
@@ -138,6 +138,7 @@ export async function topicCounts(
 export function topicView(topic: Topic & { directions: TopicDirection[] }, costUsd30 = 0, counts = NO_COUNTS): TopicView {
   return {
     topicId: topic.topicId,
+    acronym: topic.acronym,
     name: topic.name,
     description: topic.description,
     status: topic.status,

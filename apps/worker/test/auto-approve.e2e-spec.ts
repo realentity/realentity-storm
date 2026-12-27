@@ -10,7 +10,7 @@ jest.setTimeout(60_000);
 
 // A recipient written in the pipeline: static, so auto-approve may act on it.
 const WRITTEN = `
-name: Thank Ana
+title: Thank Ana
 steps:
   - id: reply
     type: test.send
@@ -19,7 +19,7 @@ steps:
 
 // Recipients from a step's output: not written in the pipeline, so a gate still asks.
 const FROM_DATA = `
-name: Thank recruiters
+title: Thank recruiters
 steps:
   - id: search
     type: test.search

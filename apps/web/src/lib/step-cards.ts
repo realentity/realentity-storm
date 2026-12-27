@@ -8,7 +8,7 @@ export interface TriggerTypes {
 
 /** A pipeline as the cards read it: loosely, so they show what is there while it has problems. */
 export interface LoosePipeline {
-  name: string;
+  title: string;
   app: string;
   description: string;
   trigger: unknown;
@@ -35,7 +35,8 @@ export function loosePipeline(source: string): LoosePipeline | null {
   const root = parsed as Record<string, unknown>;
   const str = (v: unknown) => (typeof v === "string" ? v : "");
   return {
-    name: str(root.name),
+    // M74-T2c1: `title:` (a `name:` read as it).
+    title: str(root.title ?? root.name),
     app: str(root.app),
     description: str(root.description),
     trigger: root.trigger,

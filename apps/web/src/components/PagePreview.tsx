@@ -15,8 +15,9 @@ export function PagePreview({
   source,
   appId,
   type,
+  title,
   design,
-}: Readonly<{ source: string; appId?: string; type: string; design: TableDesign }>) {
+}: Readonly<{ source: string; appId?: string; type: string; /** M74-T4b2: the type as people read it. */ title: string; design: TableDesign }>) {
   const preview = usePreview(source, type, appId);
   if (!preview.view)
     return preview.error ? <ErrorAlert error={preview.error} /> : <div className="text-secondary p-3">Drawing the preview…</div>;
@@ -25,10 +26,10 @@ export function PagePreview({
     <div className="d-flex flex-column gap-3" data-testid="page-preview">
       <div className="d-flex align-items-center gap-2 small text-secondary">
         {sample ? (
-          <span data-testid="preview-sample">Made-up {type} entities, from its fields: it has none yet.</span>
+          <span data-testid="preview-sample">Made-up {title} entities, from its fields: it has none yet.</span>
         ) : (
           <span>
-            Your {list.total} {type} entities{list.total > list.rows.length ? `, the first ${list.rows.length}` : ""}.
+            Your {list.total} {title} entities{list.total > list.rows.length ? `, the first ${list.rows.length}` : ""}.
           </span>
         )}
         <span>Drag a heading to move its column; click it to sort, its button to group.</span>

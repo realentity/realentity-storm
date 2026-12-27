@@ -1,5 +1,5 @@
 import { exampleApps, examplePipelineFiles, exampleYaml } from "@realentity/storm-shared/example-files";
-import { readAppSource, type CompileResult, type CompiledDefinition } from "@realentity/storm-shared";
+import { appAcronym, readAppSource, systemAppDefinition, systemAppOfAcronym, type CompileResult, type CompiledDefinition } from "@realentity/storm-shared";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { z } from "zod";
@@ -41,6 +41,9 @@ const TEST_STEPS: StepDefinition[] = [
 
 const compiler = new PipelineCompiler(defaultCatalog().with(...TEST_STEPS));
 
+/** M77-T4: the example Job Search App, whose Jobs the docs' job pipelines save into (collections are retired). */
+const JOB_SEARCH = () => readAppSource(exampleYaml("apps/job-search.yaml"));
+
 function ok(result: CompileResult): Extract<CompileResult, { ok: true }> {
   if (!result.ok) throw new Error(`expected success, got:\n${result.errors.map((e) => `${e.path}: ${e.message}`).join("\n")}`);
   return result;
@@ -51,14 +54,14 @@ function errorsOf(result: CompileResult): string[] {
   return result.errors.map((e) => `${e.path}: ${e.message}`);
 }
 
-const pipeline = (steps: object[], extra: object = {}): object => ({ name: "Test", steps, ...extra });
+const pipeline = (steps: object[], extra: object = {}): object => ({ title: "Test", steps, ...extra });
 const ids = (definition: CompiledDefinition): string[] => definition.steps.map((s) => s.id);
 
 describe("PipelineCompiler", () => {
   it("compiles the README job-search pipeline from YAML, inserting no gate where one is authored", () => {
     const result = ok(
       compiler.compileText(`
-name: Daily .NET job search
+title: Daily .NET job search
 trigger: { schedule: "0 8 * * 1-5", tz: Europe/Sofia }
 steps:
   - id: search
@@ -108,35 +111,54 @@ limits:
 
     it("compiles a list read with a recipe, its new items' own pages read for more (docs/capabilities.md, browser.details)", () => {
       ok(
-        compiler.compileText(`
-name: Jobs with descriptions
+        compiler.compileText(
+          `
+title: Jobs with descriptions
+app: job_search
 steps:
   - id: search
     type: browser.extract
-    with: { recipes: [jobs.example.com/search], params: { category: net } }
+    with: { recipes: [jobs_search], params: { category: net } }
   - id: fresh
-    type: data.dedupe
-    with: { from: "{{search.items}}", key: url, against: JobPosting }
+    type: data.save
+    with: { items: "{{search.items}}", type: job }
   - id: more
     type: browser.details
-    with: { recipe: jobs.example.com/search, items: "{{fresh.items}}", maxItems: 30 }
-`),
+    with: { recipe: jobs_search, items: "{{fresh.added}}", maxItems: 30 }
+`,
+          { app: JOB_SEARCH() },
+        ),
       );
-      expect(errorsOf(compiler.compile(pipeline([{ id: "more", type: "browser.details", with: { recipe: "jobs.example.com/search", items: [], maxItems: 500 } }])))).toEqual([
+      expect(errorsOf(compiler.compile(pipeline([{ id: "more", type: "browser.details", with: { recipe: "jobs_search", items: [], maxItems: 500 } }])))).toEqual([
         expect.stringMatching(/^steps\[0\]\.with\.maxItems: /),
       ]);
     });
 
     it("compiles the walkthrough's pipeline (docs/recipes.md)", () => {
       const guide = readFileSync(join(__dirname, "../../../docs/recipes.md"), "utf8");
-      const pipelines = [...guide.matchAll(/```yaml\r?\n(name:[\s\S]*?)```/g)].map((match) => match[1]);
+      const pipelines = [...guide.matchAll(/```yaml\r?\n(title:[\s\S]*?)```/g)].map((match) => match[1]);
       expect(pipelines).toHaveLength(1);
-      ok(compiler.compileText(pipelines[0]));
+      ok(compiler.compileText(pipelines[0], { app: JOB_SEARCH() }));
     });
 
     it("rejects unknown step types", () => {
       expect(errorsOf(compiler.compile(pipeline([{ id: "a", type: "shell.exec", with: { cmd: "rm -rf /" } }])))).toEqual([
         'steps[0].type: unknown step type "shell.exec"',
+      ]);
+    });
+
+    it("refuses a retired step type with what to write instead (email.draftFollowUp: email.draftReply's nudge)", () => {
+      const nudge = { id: "a", type: "email.draftFollowUp", with: { message: "{{trigger.item}}" } };
+      expect(errorsOf(compiler.compile(pipeline([nudge])))).toEqual([
+        "steps[0].type: no longer a step type: a follow-up is email.draftReply with an instruction asking for one (message: " +
+          "{{item.message}}, instruction: A short, friendly nudge in two or three sentences.)",
+      ]);
+    });
+
+    it("refuses shop.product with what to write instead (M78: page.data, the offer chosen in data.map)", () => {
+      expect(errorsOf(compiler.compile(pipeline([{ id: "a", type: "shop.product", with: { url: "https://shop.example/p" } }])))).toEqual([
+        "steps[0].type: no longer a step type: read the page with page.data (types: [Product, ProductGroup]), choose the offer " +
+          "from its data with data.map (the Prices App's offered and chosen steps), and read a page without data with llm.extract on its text",
       ]);
     });
 
@@ -148,6 +170,14 @@ steps:
           "steps[0].with.instruction: is required",
         ]),
       );
+    });
+
+    it("refuses a retired parameter with what to write instead (M77-T4: collections)", () => {
+      expect(errorsOf(compiler.compile(pipeline([{ id: "a", type: "data.dedupe", with: { from: [], key: "id", againstCollection: "seen" } }])))).toEqual([
+        "steps[0].with.againstCollection: no longer a parameter of data.dedupe: collections are retired: dedupe against a type of the pipeline's App (againstType: <its type>)",
+      ]);
+      // data.save saves into a type only: it is required.
+      expect(errorsOf(compiler.compile(pipeline([{ id: "a", type: "data.save", with: { items: [] } }])))).toEqual(["steps[0].with.type: is required"]);
     });
 
     it("validates literal values against the step's schema", () => {
@@ -165,7 +195,7 @@ steps:
     it("rejects unknown top-level keys, bad ids, bad triggers and limits", () => {
       const errors = errorsOf(
         compiler.compile({
-          name: "x",
+          title: "x",
           run: "now",
           trigger: { schedule: "every day", tz: "Mars/Olympus" },
           steps: [{ id: "Bad.Id", type: "llm.generate", with: { instruction: "x" } }],
@@ -358,11 +388,28 @@ steps:
     });
   });
 
+  // M67-I1: found by running the recorded answers: `count: 1` beside a reference compiled, and its first run refused it
+  it("checks a value's literal parts even when another part of it is a reference; only those wait for the run", () => {
+    const fetch = (query: Record<string, unknown>) =>
+      compiler.compile({
+        title: "Geo",
+        trigger: { on: "flow.later" },
+        policy: { allowedDomains: ["geo.example.org"] },
+        steps: [{ id: "geo", type: "http.fetch", with: { url: "https://geo.example.org/search", query } }],
+      });
+    expect(errorsOf(fetch({ name: "{{trigger.data.place}}", count: ["1"] }))).toEqual([expect.stringMatching(/^steps\[0\]\.with\.query\.count: .*string/)]);
+    ok(fetch({ name: "{{trigger.data.place}}", count: "1" }));
+    ok(fetch({ name: "{{trigger.data.place}}", count: 1 }));
+    // A reference where text goes is the runner's to check, once resolved.
+    ok(fetch({ name: "{{trigger.data.place}}", count: "{{trigger.data.count}}" }));
+  });
+
   // M2-U5
   it("classifies every catalog step that takes files as a side effect", () => {
     // M46: an App entity's stored file, read inside Storm (file.read's text) or shown to the model as any content is
-    // (llm.extract's files); neither uploads anything anywhere.
-    const readsStoredFiles = new Set(["file.read", "llm.extract"]);
+    // (llm.extract's files); neither uploads anything anywhere. M71: email.attachments reads an email's, as email.fetch
+    // reads the email.
+    const readsStoredFiles = new Set(["file.read", "llm.extract", "email.attachments"]);
     for (const step of [...CORE_STEPS, ...TEST_STEPS]) {
       if (readsStoredFiles.has(step.type)) continue;
       const takesFiles = Object.keys(step.input.shape).some((field) => /files?|attachments?|uploads?/i.test(field));
@@ -413,7 +460,7 @@ steps:
   // M10: the form's address is the page's, not the LLM's: it may be fillAndSubmit's target; LLM-written fields may not
   it("takes a form's address from browser.mapForm as a target, never its LLM-written text", () => {
     const steps = (url: string) => [
-      { id: "map", type: "browser.mapForm", with: { url: "https://ats.example.org/jobs/7", cv: "cv-main" } },
+      { id: "map", type: "browser.mapForm", with: { url: "https://ats.example.org/jobs/7", cv: "cv_main" } },
       { id: "apply", type: "browser.fillAndSubmit", with: { url, fields: "{{map.fields}}", files: "{{map.files}}" } },
     ];
     const result = ok(compiler.compile(pipeline(steps("{{map.formUrl}}"))));
@@ -425,7 +472,7 @@ steps:
   // M11-T2, M11-S3 (compile time): browser.agent sends nothing itself; browser.submit always gets its gate
   it("puts a gate between browser.agent and browser.submit; the target is the agent's start address, never its text", () => {
     const steps = (url: string) => [
-      { id: "agent", type: "browser.agent", with: { url: "https://careers.example.org/jobs/3", goal: "Apply", documents: ["cv-main"] } },
+      { id: "agent", type: "browser.agent", with: { url: "https://careers.example.org/jobs/3", goal: "Apply", documents: ["cv_main"] } },
       {
         id: "send",
         type: "browser.submit",
@@ -441,7 +488,7 @@ steps:
   // M4-T4, M4-S2 (compile time)
   describe("email", () => {
     const REPLIES = (to: string) => `
-name: Recruiter replies
+title: Recruiter replies
 trigger: { schedule: "*/15 * * * *", tz: Europe/Sofia }
 steps:
   - id: fetch
@@ -477,12 +524,19 @@ steps:
     // M4-T6: the hand-written pipelines in /examples stay valid.
     // M30: a pipeline of an App compiles against the App's definition in its file.
     const apps = exampleApps().map((source) => readAppSource(source));
+    it("has the examples of Storm's own Apps among them (M77-T2: examples/system)", () => {
+      expect(examplePipelineFiles()).toEqual(expect.arrayContaining(["daily-digest.yaml", "topic-replies.yaml", "topic-tidy.yaml", "topic-upkeep.yaml"]));
+    });
+
     it.each(examplePipelineFiles())("the example %s compiles", (file) => {
       const text = exampleYaml(file);
-      const app = apps.find((a) => /^app: (.+)$/m.exec(text)?.[1]?.trim() === a.name);
+      const named = /^app: (.+)$/m.exec(text)?.[1]?.trim() ?? "";
+      // M77-T2: one of Storm's own Apps' compiles against its definition (no types).
+      const system = systemAppOfAcronym(named);
+      const app = system ? systemAppDefinition(system) : apps.find((a) => named === appAcronym(a));
       const result = ok(compiler.compileText(text, app ? { app } : {}));
-      // M44: both reply pipelines sort by topic first, and gate the send.
-      if (file === "recruiter-replies.yaml" || file === "topic-replies.yaml") {
+      // M44: the reply pipeline sorts by topic first, and gates the send.
+      if (file === "topic-replies.yaml") {
         expect(ids(result.definition)).toEqual(["fetch", "triage", "topics", "draft", "sendGate", "send"]);
         expect(result.policy).toEqual({
           allowedDomains: [],
@@ -513,19 +567,44 @@ steps:
         /can't receive credentials/,
       );
     });
+
+    it("a step's credential input takes a reference its slot can hold: no dot, at most 40 characters", () => {
+      const open = (credential: string) =>
+        pipeline([{ id: "o", type: "browser.open", with: { url: "https://jobs.example.com", login: { credential } } }]);
+      const query = (connection: string) => pipeline([{ id: "q", type: "db.query", with: { connection, sql: "SELECT 1" } }]);
+      ok(compiler.compile(open("{{cred:jobs-bg}}")));
+      ok(compiler.compile(query(`{{ cred:${"a".repeat(40)} }}`)));
+      for (const reference of ["{{cred:jobs.bg}}", `{{cred:${"a".repeat(41)}}}`]) {
+        const slot = `${reference} is not a valid credential slot (lowercase letters, digits, _ or -)`;
+        expect(errorsOf(compiler.compile(open(reference)))).toEqual([`steps[0].with.login: ${slot}`]);
+        expect(errorsOf(compiler.compile(query(reference)))).toEqual([`steps[0].with.connection: ${slot}`]);
+      }
+    });
   });
 
   describe("triggers (M12-T1/T2)", () => {
-    const after = { on: "run.finished", pipeline: "Jobs" };
+    const after = { on: "run.finished", pipeline: "jobs" };
     const tell = (text: string) => [{ id: "n", type: "notify.telegram", with: { text } }];
+
+    // M74-T2c2: another pipeline by its acronym (another App's: app/pipeline), never by its title.
+    it("names the pipeline a run.finished or a flow.later starts by its acronym", () => {
+      ok(compiler.compile(pipeline(tell("x"), { trigger: { on: "run.finished", pipeline: "job_search/jobs" } })));
+      const errors = (trigger: unknown) => errorsOf(compiler.compile(pipeline(tell("x"), { trigger }))).join("; ");
+      expect(errors({ on: "run.finished", pipeline: "Jobs daily" })).toMatch(/trigger.*a pipeline's acronym/);
+      const starting = (target: string) => compiler.compile(pipeline([{ id: "l", type: "flow.later", with: { pipeline: target, after: "1d" } }]));
+      const later = (target: string) => errorsOf(starting(target)).join("; ");
+      ok(starting("follow_up"));
+      ok(starting("job_search/follow_up"));
+      expect(later("Follow up")).toMatch(/pipeline: a pipeline's acronym/);
+      expect(later("a/b/c")).toMatch(/pipeline: a pipeline's acronym/);
+    });
 
     it("accepts event and webhook triggers and rejects unknown events and filters", () => {
       ok(compiler.compile(pipeline(tell("x"), { trigger: after })));
-      ok(compiler.compile(pipeline(tell("x"), { trigger: { on: "application.status", status: ["INTERVIEW"] } })));
       ok(compiler.compile(pipeline(tell("x"), { trigger: { on: "email.classified", label: ["recruiter"] } })));
       ok(compiler.compile(pipeline(tell("x"), { trigger: { on: "recipe.broken" } })));
       ok(compiler.compile(pipeline(tell("x"), { trigger: { webhook: "hmac-sha256" } })));
-      for (const trigger of [{ on: "file.changed" }, { on: "application.status", status: ["HIRED"] }, { webhook: "basic" }]) {
+      for (const trigger of [{ on: "file.changed" }, { on: "application.status" }, { on: "view.action" }, { on: "email.classified", label: [] }, { webhook: "basic" }]) {
         expect(errorsOf(compiler.compile(pipeline(tell("x"), { trigger }))).join("\n")).toMatch(/trigger/);
       }
     });
@@ -541,7 +620,7 @@ steps:
       ]);
     });
 
-    it("lets an email's own address or a posting's URL be a target, never a webhook body or a run's outputs", () => {
+    it("lets an email's own address be a target, never a webhook body or a run's outputs", () => {
       const reply = ok(
         compiler.compile(
           pipeline([{ id: "send", type: "test.send", with: { to: "{{trigger.message.from}}", body: "Thanks" } }], {
@@ -550,7 +629,6 @@ steps:
         ),
       );
       expect(reply.policy.provenance).toEqual([{ stepId: "send", field: "to", kind: "recipient", source: "trigger.message.from" }]);
-      ok(compiler.compile(pipeline([{ id: "apply", type: "test.submit", with: { url: "{{trigger.job.url}}" } }], { trigger: { on: "application.status" } })));
       const fromBody = pipeline([{ id: "send", type: "test.send", with: { to: "{{trigger.body.email}}", body: "x" } }], { trigger: { webhook: "token" } });
       expect(errorsOf(compiler.compile(fromBody))).toEqual([
         "steps[0].with.to: {{trigger.body.email}} can't be a target: a webhook's body is written by whoever calls it",
@@ -579,15 +657,15 @@ steps:
       expect(errorsOf(compiler.compile(fetch(["https://github.com/a", "https://evil.test/b"])))).toEqual([
         "steps[0].with.urls[1]: evil.test isn't in policy.allowedDomains: add it there to read from it",
       ]);
-    });
-
-    it("checks shop.product's addresses inside products too", () => {
-      const product = (products: unknown[]) =>
-        pipeline([{ id: "product", type: "shop.product", with: { products } }], { policy: { allowedDomains: ["www.bergfreunde.eu"] } });
-      ok(compiler.compile(product([{ url: "https://www.bergfreunde.eu/jacket/", select: { size: "M", color: "Black" } }])));
-      expect(errorsOf(compiler.compile(product([{ url: "https://www.bergfreunde.eu/a/" }, { url: "https://shop.test/b" }])))).toEqual([
-        "steps[0].with.products[1].url: shop.test isn't in policy.allowedDomains: add it there to read from it",
-      ]);
+      // An address built from a reference is checked as it is read (its host, every redirect), not here.
+      const built = pipeline(
+        [
+          { id: "first", type: "http.fetch", with: { url: "https://github.com/a" } },
+          { id: "then", type: "http.fetch", with: { url: "https://elsewhere.test/{{first.text}}" } },
+        ],
+        { policy: { allowedDomains: ["github.com"] } },
+      );
+      ok(compiler.compile(built));
     });
 
     it("checks when's reference, and gives an inserted gate the same when", () => {
@@ -642,6 +720,22 @@ steps:
       expect(Object.keys((parsed as { headers: object }).headers)).toEqual(["Accept"]);
     });
 
+    it("M73-T3: a query's number or true/false from the data goes as its text; a list, an object or nothing is refused", () => {
+      for (const [type, extra] of [["http.fetch", {}], ["http.request", { method: "POST" }]] as const) {
+        const input = defaultCatalog().get(type)!.input;
+        const call = (query: object) => ({ ...extra, url: "https://api.example.com/forecast", query });
+        expect((input.parse(call({ latitude: 38.72, longitude: -9.14, daily: true, name: "Lisbon" })) as { query: object }).query).toEqual({
+          latitude: "38.72",
+          longitude: "-9.14",
+          daily: "true",
+          name: "Lisbon",
+        });
+        expect(input.safeParse(call({ latitude: [38.72] })).success).toBe(false);
+        expect(input.safeParse(call({ place: { lat: 1 } })).success).toBe(false);
+        expect(input.safeParse(call({ name: undefined })).error?.issues[0].message).toBe("Invalid input: expected string, received undefined");
+      }
+    });
+
     it("M29-T6: http.request waits at an inserted gate; its literal host joins the allowed domains; keys only in headers and query", () => {
       const request = (url: string, extra: object = {}) =>
         pipeline([{ id: "issue", type: "http.request", with: { method: "POST", url, body: { title: "x" }, ...extra } }]);
@@ -651,20 +745,6 @@ steps:
       expect(errorsOf(compiler.compile(request("https://api.github.com/{{cred:github}}/issues")))).toContain(
         "steps[0].with.url: http.request takes credentials ({{cred:…}}) only in headers and query",
       );
-    });
-
-    it("M29-T8: a view's chart is a data.history collection of this pipeline", () => {
-      const source = (chart: string) =>
-        pipeline(
-          [
-            { id: "feeds", type: "http.fetch", with: { url: "https://github.com/acme/app/releases.atom" } },
-            { id: "seen", type: "data.save", with: { items: "{{feeds.items}}", collection: "releases", key: "id" } },
-            { id: "stars", type: "data.history", with: { items: "{{feeds.items}}", collection: "release-stars", key: "id", value: "title" } },
-          ],
-          { policy: { allowedDomains: ["github.com"] }, view: { menu: { label: "Releases" }, collection: "releases", columns: ["title"], chart: { history: chart } } },
-        );
-      expect(ok(compiler.compile(source("release-stars"))).definition.view?.chart).toEqual({ history: "release-stars", stepped: false });
-      expect(errorsOf(compiler.compile(source("releases")))).toEqual(['view.chart.history: no data.history step of this pipeline writes "releases"']);
     });
 
     it("takes either below or above, with clearAt on the normal side", () => {
@@ -679,70 +759,4 @@ steps:
     });
   });
 
-  describe("views (M27)", () => {
-    const steps = [
-      { id: "feeds", type: "http.fetch", with: { url: "https://github.com/acme/app/releases.atom" } },
-      { id: "seen", type: "data.save", with: { items: "{{feeds.items}}", collection: "releases", key: "id" } },
-      { id: "prices", type: "data.history", with: { items: "{{feeds.items}}", collection: "release-counts", key: "id", value: "title" } },
-    ];
-    const policy = { allowedDomains: ["github.com"] };
-    const view = { menu: { label: "Releases", icon: "package" }, collection: "releases", columns: ["title", { field: "published", as: "date" }] };
-
-    it("fills in a view's defaults: columns as fields, newest first, no marks or buttons", () => {
-      const compiled = ok(compiler.compile(pipeline(steps, { policy, view })));
-      expect(compiled.definition.view).toEqual({
-        ...view,
-        columns: [
-          { field: "title", as: "text" },
-          { field: "published", as: "date" },
-        ],
-        sort: { by: "@firstSeen", desc: true },
-        removed: false,
-        detail: {},
-        marks: [],
-        actions: [],
-      });
-      expect(ok(compiler.compile(pipeline(steps, { policy, view: { ...view, sort: "title" } }))).definition.view?.sort).toEqual({ by: "title", desc: false });
-    });
-
-    it("shows only what this pipeline keeps", () => {
-      expect(errorsOf(compiler.compile(pipeline(steps, { policy, view: { ...view, collection: "other", detail: { history: "prices" } } })))).toEqual([
-        'view.collection: no data.save step of this pipeline writes the collection "other"',
-        'view.detail.history: no data.history step of this pipeline writes "prices"',
-      ]);
-      ok(compiler.compile(pipeline(steps, { policy, view: { ...view, detail: { history: "release-counts" } } })));
-    });
-
-    it("checks marks, buttons and fields", () => {
-      const marks = [
-        { id: "done", label: "Done", hides: true },
-        { id: "done", label: "Again" },
-      ];
-      const actions = [
-        { label: "Check now", run: "self" },
-        { label: "Check now", run: "Other" },
-        { label: "Notes", run: "self", row: true },
-      ];
-      expect(errorsOf(compiler.compile(pipeline(steps, { policy, view: { ...view, marks, actions } })))).toEqual([
-        'view.marks[1].id: "done" is used by an earlier mark',
-        'view.actions[1].label: "Check now" is used by an earlier button',
-        "view.actions[2].run: a row's button starts another pipeline, one triggered by { on: view.action }",
-      ]);
-      const triggered = pipeline(steps, { policy, trigger: { on: "flow.later" }, view: { ...view, actions: [actions[0]] } });
-      expect(errorsOf(compiler.compile(triggered))).toEqual(["view.actions[0].run: a pipeline started by an event or a webhook can't be run from a button"]);
-      expect(errorsOf(compiler.compile(pipeline(steps, { policy, view: { ...view, columns: ["<b>x</b>"] } })))[0]).toMatch(/^view\.columns\[0\]/);
-      expect(errorsOf(compiler.compile(pipeline(steps, { policy, view: { ...view, menu: { label: "Releases", icon: "skull" } } })))[0]).toMatch(/^view\.menu\.icon/);
-    });
-
-    it("gives a row's pipeline the row as {{trigger.item}}, never as a target", () => {
-      const notes = (to: string) =>
-        pipeline([{ id: "send", type: "test.send", with: { to, body: "{{trigger.item.title}} ({{trigger.collection}})" } }], {
-          trigger: { on: "view.action", collection: "releases" },
-        });
-      ok(compiler.compile(notes("me@acme.test")));
-      expect(errorsOf(compiler.compile(notes("{{trigger.item.author}}")))).toEqual([
-        "steps[0].with.to: {{trigger.item.author}} can't be a target: a row holds what a pipeline read from pages, feeds or emails",
-      ]);
-    });
-  });
 });

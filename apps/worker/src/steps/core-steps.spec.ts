@@ -1,3 +1,4 @@
+import { ReadFailure } from "@realentity/storm-shared";
 import { emptyUsage, LlmError, ModelRouter, type LlmClient, type LlmUsage, type StructuredRequest } from "@realentity/storm-llm";
 import { defaultCatalog } from "@realentity/storm-steps";
 import { type z } from "zod";
@@ -193,5 +194,35 @@ describe("notify.telegram", () => {
     const error = (await down.execute({ text: "x" }, context()).catch((e: unknown) => e)) as Error;
     expect(error.message).toBe("Telegram could not be reached");
     expect(error.message).not.toContain("secret-token");
+  });
+
+  // M75-T3: its failures by kind: not reached the connection's, a bot token not taken the credential's, else the answer's
+  it("says a failure's kind", async () => {
+    const kindOf = async (status: number | "down") => {
+      const send = () =>
+        status === "down" ? Promise.reject(new TypeError("fetch failed")) : Promise.resolve(new Response(JSON.stringify({ ok: false }), { status }));
+      const error = await new TelegramStep({ botToken: "123:t", chatId: "42" }, send).execute({ text: "x" }, context()).catch((e: unknown) => e);
+      return error instanceof ReadFailure ? error.kind : null;
+    };
+    expect(await kindOf("down")).toBe("connection");
+    expect(await kindOf(401)).toBe("auth");
+    expect(await kindOf(404)).toBe("auth");
+    expect(await kindOf(400)).toBe("answer");
+    expect(await kindOf(500)).toBe("answer");
+  });
+
+  // M75-T4: a message is one outside request in the log, never the bot's token (it is in Telegram's path)
+  it("reports each message to the Bot API, without the token", async () => {
+    const reports: unknown[] = [];
+    const logged = { ...context(), requested: (report: unknown) => (reports.push(report), Promise.resolve()) };
+    await new TelegramStep({ botToken: "123:secret-token", chatId: "42" }, jest.fn(ok)).execute({ text: "x" }, logged);
+    const down = () => Promise.reject(new TypeError("fetch failed"));
+    await new TelegramStep({ botToken: "123:secret-token", chatId: "42" }, down).execute({ text: "x" }, logged).catch(() => undefined);
+    const to = { connection: "https://api.telegram.org", method: "POST", path: "/sendMessage", status: null, using: [] };
+    expect(reports).toEqual([
+      { ...to, failureKind: null, durationMs: expect.any(Number) as unknown },
+      { ...to, failureKind: "connection", durationMs: expect.any(Number) as unknown },
+    ]);
+    expect(JSON.stringify(reports)).not.toContain("secret-token");
   });
 });

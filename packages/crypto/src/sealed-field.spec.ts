@@ -19,7 +19,7 @@ const ring = (current = 1, versions: Record<number, Buffer> = { 1: randomBytes(3
   new KeyRing(new Map(Object.entries(versions).map(([v, k]) => [Number(v), k])), current);
 
 describe("sealed fields (M52-T2)", () => {
-  const at = sealedAt("4f6c2a1e-6c1b-4e0a-9a51-2f3c5d7e8a90", "Secret", "API_TOKEN", "value");
+  const at = sealedAt({ typeId: "4f6c2a1e-6c1b-4e0a-9a51-2f3c5d7e8a90", key: "API_TOKEN", fieldId: "9b2d7e4c-1a3f-4c5e-8d6b-0e7f1a2b3c4d" });
 
   it("seals a value for where it belongs and opens it there only", () => {
     const keys = ring();
@@ -27,9 +27,9 @@ describe("sealed fields (M52-T2)", () => {
     expect(isSealed(sealed)).toBe(true);
     expect(JSON.stringify(sealed)).not.toContain("s3cret");
     expect(openField(keys, sealed)).toBe("s3cret");
-    expect(() => openField(keys, sealed, sealedAt("other", "Secret", "API_TOKEN", "value"))).toThrow("only where it belongs");
+    expect(() => openField(keys, sealed, sealedAt({ typeId: "other", key: "API_TOKEN", fieldId: "9b2d7e4c-1a3f-4c5e-8d6b-0e7f1a2b3c4d" }))).toThrow("only where it belongs");
     // Moved by hand to another entity: the AAD no longer matches
-    expect(() => openField(keys, { $sealed: { ...sealed.$sealed, at: sealedAt("x", "Secret", "OTHER", "value") } })).toThrow();
+    expect(() => openField(keys, { $sealed: { ...sealed.$sealed, at: sealedAt({ typeId: "4f6c2a1e-6c1b-4e0a-9a51-2f3c5d7e8a90", key: "OTHER", fieldId: "9b2d7e4c-1a3f-4c5e-8d6b-0e7f1a2b3c4d" }) } })).toThrow();
   });
 
   it("hashes the same value the same, under a key: a changed value shows without opening it", () => {
@@ -62,7 +62,7 @@ describe("sealed fields (M52-T2)", () => {
 });
 
 describe("handles in text and gate edits (M52-T5, T8)", () => {
-  const at = sealedAt("4f6c2a1e-6c1b-4e0a-9a51-2f3c5d7e8a90", "Secret", "API_TOKEN", "value");
+  const at = sealedAt({ typeId: "4f6c2a1e-6c1b-4e0a-9a51-2f3c5d7e8a90", key: "API_TOKEN", fieldId: "9b2d7e4c-1a3f-4c5e-8d6b-0e7f1a2b3c4d" });
   const keys = ring();
   const sealed = sealField(keys, at, "s3cret");
 
@@ -103,7 +103,7 @@ describe("transforms in references and tokens (M52-T9)", () => {
   });
 
   it("carries a handle's transforms in its token, their arguments as they were", () => {
-    const sealed = sealField(ring(), sealedAt("a", "Secret", "X", "value"), "s3cret");
+    const sealed = sealField(ring(), sealedAt({ typeId: "4f6c2a1e-6c1b-4e0a-9a51-2f3c5d7e8a90", key: "X", fieldId: "9b2d7e4c-1a3f-4c5e-8d6b-0e7f1a2b3c4d" }), "s3cret");
     const token = sealedToken(sealed, [{ name: "sealedBox", argument: "q+/Key==" }, { name: "base64" }]);
     const [, encoded, transforms] = new RegExp(SEALED_TOKEN.source).exec(token)!;
     expect(fromSealedToken(encoded)).toEqual(sealed);

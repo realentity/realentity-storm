@@ -8,6 +8,7 @@ import type request from "supertest";
 import { z } from "zod";
 import { freeName } from "./support/names";
 import { createTestApp, type TestApp } from "./support/test-app";
+import { inApp } from "./support/in-app";
 
 const TEST_STEPS: StepDefinition[] = [
   {
@@ -30,7 +31,7 @@ const TEST_STEPS: StepDefinition[] = [
 ];
 
 const SEND = `
-name: Batch
+title: Batch
 steps:
   - id: search
     type: test.search
@@ -63,6 +64,9 @@ describe("a batch of proposals", () => {
   afterEach(async () => {
     await db.client.run.deleteMany();
     await db.client.pipeline.deleteMany();
+    // M77-T3c1: the small Apps its pipelines were saved in.
+    await db.client.app.deleteMany({ where: { kind: "USER" } });
+    await db.client.user.deleteMany({ where: { email: { startsWith: "other-" } } });
     await db.client.$executeRaw`DELETE FROM pgboss.job`;
   });
 
@@ -72,11 +76,11 @@ describe("a batch of proposals", () => {
   });
 
   /** A run waiting at a forEach's gate: one gate step row and one proposal per item, as the worker leaves them. */
-  async function waiting(): Promise<{ runId: string; ids: string[] }> {
+  async function waiting(fromData = false): Promise<{ runId: string; ids: string[] }> {
     const pipeline = (
       await agent
         .post("/api/pipelines")
-        .send({ source: await freeName(db, SEND) })
+        .send(inApp(await freeName(db, SEND)))
         .expect(201)
     ).body as PipelineDetailView;
     const run = await db.client.run.create({
@@ -96,6 +100,8 @@ describe("a batch of proposals", () => {
           itemIndex: index,
           status: "PENDING_REVIEW",
           target: to,
+          // M59-T5: as the worker marks a target from an App's data the App hasn't approved before.
+          ...(fromData ? { targets: [{ field: "to", kind: "recipient", value: to, basis: null, isNew: true, from: "candidate" }] } : {}),
           originalPayload: { to, body: "Hi" },
         },
       });
@@ -146,5 +152,66 @@ describe("a batch of proposals", () => {
       .send({ approve: [first.ids[0]], reject: [first.ids[0]] })
       .expect(400);
     await agent.post("/api/proposals/batch").send({}).expect(400);
+  });
+
+  it("decides nothing when one of them is another user's", async () => {
+    const { runId, ids } = await waiting();
+    const stranger = await db.client.user.create({ data: { email: `other-${Date.now()}@storm.test` } });
+    await db.client.proposal.update({ where: { proposalId: ids[2] }, data: { userId: stranger.userId } });
+    const refused = await agent.post("/api/proposals/batch").send({ approve: [ids[0], ids[1]], reject: [ids[2]] }).expect(404);
+    expect((refused.body as { message: string }).message).toBe("Some of these proposals aren't there");
+    expect(await db.client.proposal.count({ where: { runId, status: "PENDING_REVIEW" } })).toBe(3);
+    expect(await runJobs(runId)).toHaveLength(0);
+  });
+
+  it("two batches at the same moment: one decides them all, the other nothing; the run goes on once", async () => {
+    const { runId, ids } = await waiting();
+    const responses = await Promise.all([
+      agent.post("/api/proposals/batch").send({ approve: ids }),
+      agent.post("/api/proposals/batch").send({ reject: ids }),
+    ]);
+    expect(responses.map((r) => r.status).sort()).toEqual([200, 409]);
+    const won = responses.find((r) => r.status === 200)!.body as BatchDecisionView;
+    const rows = await db.client.proposal.findMany({ where: { runId }, include: { decision: true } });
+    expect(new Set(rows.map((p) => p.status))).toEqual(new Set([won.approved > 0 ? "APPROVED" : "REJECTED"]));
+    expect(rows.every((p) => p.decision !== null)).toBe(true);
+    expect(await db.client.decision.count({ where: { proposalId: { in: ids } } })).toBe(3);
+    expect(await runJobs(runId)).toHaveLength(1);
+  });
+
+  // M59-T5
+  it("approves a target from an App's data, not approved before, only ticked: one left unticked refuses it all", async () => {
+    const { runId, ids } = await waiting(true);
+    const refused = await agent
+      .post("/api/proposals/batch")
+      .send({ approve: ids, approveNewTargets: ["ana@acme.test", "bob@acme.test"] })
+      .expect(400);
+    expect((refused.body as { message: string }).message).toBe(
+      "Not approved before: cy@acme.test (from a candidate, written by a pipeline). Tick it to approve it",
+    );
+    const alone = await agent.post(`/api/proposals/${ids[0]}/approve`).send({}).expect(400);
+    expect((alone.body as { message: string }).message).toBe(
+      "Not approved before: ana@acme.test (from a candidate, written by a pipeline). Tick it to approve it",
+    );
+    expect(await db.client.proposal.count({ where: { runId, status: "APPROVED" } })).toBe(0);
+
+    // Rejecting needs no tick; the ones approved are ticked.
+    await agent
+      .post("/api/proposals/batch")
+      .send({ approve: [ids[0], ids[1]], reject: [ids[2]], approveNewTargets: ["ANA@acme.test", "bob@acme.test"] })
+      .expect(200);
+    expect((await db.client.proposal.findMany({ where: { runId }, orderBy: { itemIndex: "asc" } })).map((p) => [p.status, p.approvedNewTargets])).toEqual([
+      ["APPROVED", ["ana@acme.test", "bob@acme.test"]],
+      ["APPROVED", ["ana@acme.test", "bob@acme.test"]],
+      ["REJECTED", []],
+    ]);
+
+    // Alone, ticked; or edited to another address, which is an edit's new target, not this one.
+    const other = await waiting(true);
+    await agent.post(`/api/proposals/${other.ids[0]}/approve`).send({ approveNewTargets: ["ana@acme.test"] }).expect(200);
+    await agent
+      .post(`/api/proposals/${other.ids[1]}/approve`)
+      .send({ payload: { to: "dee@acme.test", body: "Hi" }, approveNewTargets: ["dee@acme.test"] })
+      .expect(200);
   });
 });

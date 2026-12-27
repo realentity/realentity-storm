@@ -4,20 +4,26 @@
  */
 export const HELP = {
   // The App.
-  appName: "The App's name. Pipelines belong to it by writing it in `app:`; its pages are its tabs once it is open.",
+  appName:
+    "The App's title: what you read, changed freely. Its acronym (`acronym:`, made from the title when it is first saved, never changed) is how its pipelines belong to it (`app:`).",
   appIcon: "The App's icon: on its tile on Home, at the top of its pages, and on the Apps page.",
   appDescription: "What the App keeps, in a sentence. Shown on the App's page, and read by the builder when it proposes changes to it.",
 
   // Types and fields.
-  typeName: "The type's name: a capital letter, then letters and digits. Pipelines save and read it by this name (data.save, data.read).",
+  typeName: "The type's acronym: snake_case (job_offer). Pipelines save and read it by this name (data.save, data.read).",
+  typeTitle: "The type's title, what people read. By default made from its acronym (job_offer: Job offer). Renaming the type is changing this.",
+  typeNameSaved:
+    "The type's acronym, as pipelines save and read it. Saved, it never changes: rename the type by its title. To key it another way, add a new type and move its entities there.",
   typeMine: "Mine: you add, change and delete its entities on its pages; pipelines only read them.",
   typeKey: "The field that tells one entity from another. A pipeline saving the same key again updates that entity instead of adding one.",
-  typeTitle: "The field that names an entity: the link on its list, the heading of its page. By default its key.",
+  typeTitleField: "The field that names an entity (titleField): the link on its list, the heading of its page. By default its key.",
   typeDescription: "What one of them is, in a sentence. The builder reads it when it drafts pipelines or changes the type.",
-  newType: "A new type's name: a capital letter, then letters and digits (Job, Bill, Product).",
-  fieldName: "The field's name, as pipelines write it. Renaming it renames it on the App's pages too.",
+  newType: "A new type's name, as people read it (Job offer); its acronym is made from it (job_offer).",
+  fieldName: "The field's acronym, as pipelines write it: snake_case (due_date). Until the App is saved with it, renaming it renames it on the App's pages too.",
+  fieldNameSaved:
+    "The field's acronym, as pipelines write it. Saved, it never changes: rename the field by its label. To key it another way, add a new field and copy the values over with the App's data actions, then remove this one.",
   fieldKind: "How its value is read and shown: text, long text, a number, money, a date, a link, an email, yes/no, a choice, a list.",
-  fieldLabel: "Its name on the pages. Left empty, it is made from the field's name (dueDate → Due date).",
+  fieldLabel: "Its title, what people read on the pages. Left empty, it is made from the field's acronym (due_date: Due date). Renaming the field is changing this.",
   fieldRequired: "Required: a pipeline's save without it is refused, so every entity has it.",
   fieldMine: "Mine: you set it on the entity's page; pipelines never write it (your notes, a rating, a choice of yours).",
   fieldRef:
@@ -25,14 +31,26 @@ export const HELP = {
   fieldEncrypted:
     "Encrypted: kept sealed in the database like a credential, never shown again (a token, a password to send elsewhere). Pipelines see ***; only http.request sends it.",
   fieldValues: "The choices it can be, separated by commas. They are also its filter's values.",
+  fieldControl:
+    "How it is read, entered and filtered, on every page: its kind's default, or one of Storm's controls (buttons, a switch, chips, a calendar, a select of another type's data items).",
+  fieldControlFrom: "The type whose data items are its choices.",
+  fieldControlValue: "What it holds of the one chosen: its key, or one of its fields (a category's name).",
+  fieldControlDisplay: "What each choice shows: its title, or one of its fields. Which ones and their order: where and sort, in the YAML.",
+  fieldListValues: "Optional: the values it may hold, separated by commas. Then they are picked, not typed.",
+  fieldListOf:
+    "What the list holds: any values (as pipelines write them), text such as tags (one per line on the form, filtered by each), or entities of a type (picked on the form).",
+  fieldUnique: "Each value once: a value typed again is dropped, the first spelling kept.",
+  fieldCaseSensitive: "Home and home are different values, when saved, filtered and searched. Off: they are the same.",
   fieldCurrency: "The text field that holds its currency (EUR, USD). Totals are summed per currency.",
-  newField: "A new field's name: a letter, then letters, digits, _ or -.",
+  newField: "A new field's name, as people read it (Due date); its acronym is made from it (due_date).",
   newFieldKind: "The new field's kind; it can be changed afterwards.",
 
   // Stages.
   stageField: "The field that holds where each entity is. It is a choice of the states below; pipelines and you move it along the arrows.",
-  stateName: "A state's name. Renaming it renames it in its moves and on the pages.",
-  newState: "A new state's name. Draw a move to it by dragging from another state.",
+  stateName: "A state's acronym: snake_case (in_review). Until the App is saved with it, renaming it renames it in its moves and on the pages.",
+  stateNameSaved: "A state's acronym, as entities hold it. Saved, it never changes: rename the state by its title.",
+  stateTitle: "The state's title, what people read on its pages and buttons. By default made from its acronym (in_review: In review). Renaming the state is changing this.",
+  newState: "A new state's name, as people read it (In review); its acronym is made from it (in_review). Draw a move to it by dragging from another state.",
   moveFrom: "The state the move starts from.",
   moveTo: "The state the move goes to.",
   moveByMe: "You may make this move with a button on the entity's page.",
@@ -42,10 +60,12 @@ export const HELP = {
   pageMenu: "A tab at the top of the App. Off: reached only from the App's page and from links.",
   pageMenuLabel: "Its name on the tab; by default the type's name.",
   pageMenuIcon: "Its icon on the tab; by default the App's.",
-  pageColumns: "The columns of the list, in order: move them with the arrows, add one from the list. At most 8.",
+  pageColumns:
+    "The columns of the list, in order: move them with the arrows, add one from the list. At most 8. A field that points at another data item offers its fields too (Account › Bank): shown beside each row, and the list may be sorted and grouped by them.",
   pageDue: "A date column's badge: overdue, today, or in N days; not shown while the entity is as 'unless' says (paid).",
   pageDueDays: "How many days before the date the badge shows.",
-  pageFilters: "Choice and yes/no fields to filter the list by, above it.",
+  pageFilters:
+    "Fields to filter the list by, each drawn by its field's control: a dropdown by default, or buttons, chips (several picked, any matching) or a date's calendar, as the field says.",
   pageSearch: "The fields the list's search box looks in.",
   pageSort: "The order of the list.",
   pageGroup: "Rows in groups by this field, each with its count and totals; a date by its month or year.",
@@ -60,7 +80,7 @@ export const HELP = {
   pageAdd: "New on the list adds one by hand (its key and its form's fields), and its page deletes it. Pipelines still add and update them.",
 
   // Pipelines and their steps.
-  pipelineName: "The pipeline's name: in the menu, on its runs, and how other pipelines and buttons start it.",
+  pipelineName: "The pipeline's title: in the menu and on its runs. Other pipelines and buttons start it by its acronym, which a new title doesn't change.",
   pipelineApp: "The App whose types its steps save and read. Without one, it keeps nothing of an App.",
   allowedSites:
     "The sites its steps may read from (its policy's allowedDomains). A step reading another site asks to allow it on its card.",

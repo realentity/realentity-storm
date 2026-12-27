@@ -1,7 +1,7 @@
-import { Integrations } from "@realentity/storm-db";
+import { googleAccounts, Integrations } from "@realentity/storm-db";
 import { embeddingsFrom, llmOver, ModelRouter, type LlmBatches, type LlmChat, type LlmClient } from "@realentity/storm-llm";
 import { TopicBackfills } from "../sources/backfill";
-import { JobQueue, publishEvent } from "@realentity/storm-queue";
+import { JobQueue } from "@realentity/storm-queue";
 import { KeyRing } from "@realentity/storm-crypto";
 import { sendTelegramMessage, type ServerEnv, type TelegramMessage } from "@realentity/storm-shared";
 import { defaultCatalog, StepCatalog } from "@realentity/storm-steps";
@@ -13,6 +13,7 @@ import { BrowserPool } from "../browser/browser-pool";
 import { DocumentStore } from "../browser/document-store";
 import { SessionStore } from "../browser/session-store";
 import { PipelineRunner, type EventSink } from "../runner/pipeline-runner";
+import { eventSink } from "./event-sink";
 import { TakeoverDesk } from "../runner/takeovers";
 import { LaterStarts } from "../runner/later";
 import { Asker } from "../learning/asker";
@@ -21,6 +22,7 @@ import { GoogleConnection } from "../google/google-connection";
 import { RunControls } from "../runner/run-controls";
 import { ExecutorRegistry, type StepExecutor } from "../runner/step-executor";
 import { ImapSmtpConnector } from "../mail/imap-smtp-connector";
+import { type MailConnector } from "../mail/mail-connector";
 import { Learning } from "../learning/learning";
 import { Reflector } from "../learning/reflection";
 import { CredentialVault } from "../secrets/credential-vault";
@@ -48,7 +50,7 @@ const limits = (integrations: Integrations) => (userId?: string) => integrations
 function calendarEvents(db: PrismaService, google: GoogleConnection): TodaysEvents {
   return async (userId, from, to) => {
     // M50-T8: the default Google account's primary calendar.
-    if ((await db.client.googleAccount.count({ where: { userId } })) === 0) return null;
+    if ((await googleAccounts.count(db.client, { userId })) === 0) return null;
     const events = await listEvents(google, { userId }, undefined, from, to, undefined, 20);
     return events.map((e) => ({
       title: e.summary ?? "(no title)",
@@ -61,6 +63,12 @@ function calendarEvents(db: PrismaService, google: GoogleConnection): TodaysEven
 
 /** The implementations of the catalog's steps (the browser tests add test steps through ExecutorRegistry). */
 export const STEP_EXECUTORS = Symbol("STEP_EXECUTORS");
+/** M73-T6: the model the steps call (the browser tests' stand-in replaces it); the chat and the batches are separate. */
+export const STEP_LLM = Symbol("STEP_LLM");
+/** M73-T6: the mailbox the email steps read and send through (the browser tests' stand-in replaces it). */
+export const MAIL_CONNECTOR = Symbol("MAIL_CONNECTOR");
+/** M73-T6: how the steps reach Telegram's Bot API, a file sent with a command too (the browser tests' stand-in replaces it). */
+export const TELEGRAM_FETCH = Symbol("TELEGRAM_FETCH");
 const EVENT_SINK = Symbol("EVENT_SINK");
 
 /**
@@ -147,6 +155,9 @@ class JobsLifecycle implements OnApplicationBootstrap, OnModuleDestroy {
       inject: [PrismaService, JobQueue],
       useFactory: (db: PrismaService, queue: JobQueue) => new LaterStarts(db.client, queue),
     },
+    { provide: STEP_LLM, inject: [Integrations], useFactory: (integrations: Integrations): LlmClient => llmOf(integrations).client },
+    { provide: MAIL_CONNECTOR, inject: [PrismaService, KeyRing], useFactory: (db: PrismaService, keys: KeyRing): MailConnector => new ImapSmtpConnector(db.client, keys) },
+    { provide: TELEGRAM_FETCH, useValue: ((input, init) => fetch(input, init)) satisfies typeof fetch },
     {
       provide: STEP_EXECUTORS,
       inject: [
@@ -162,6 +173,9 @@ class JobsLifecycle implements OnApplicationBootstrap, OnModuleDestroy {
         LaterStarts,
         KeyRing,
         Integrations,
+        STEP_LLM,
+        MAIL_CONNECTOR,
+        TELEGRAM_FETCH,
       ],
       useFactory: (
         db: PrismaService,
@@ -176,6 +190,9 @@ class JobsLifecycle implements OnApplicationBootstrap, OnModuleDestroy {
         later: LaterStarts,
         keys: KeyRing,
         integrations: Integrations,
+        llm: LlmClient,
+        mail: MailConnector,
+        telegramFetch: typeof fetch,
       ): StepExecutor[] => {
         return coreSteps({
           google,
@@ -193,13 +210,14 @@ class JobsLifecycle implements OnApplicationBootstrap, OnModuleDestroy {
             notify: notifier(integrations),
             appOrigin: env.APP_ORIGIN,
           },
-          llm: llmOf(integrations).client,
+          llm,
           chat: llmOf(integrations).chat,
           downloadMaxMb: async (userId) => (await limits(integrations)(userId)).downloadMaxMb,
           appFiles: new AppFileStore(env.DOCUMENTS_DIR),
           router,
           telegram: () => integrations.telegram(),
-          mail: new ImapSmtpConnector(db.client, keys),
+          fetch: telegramFetch,
+          mail,
           prisma: db.client,
           learning,
           vault,
@@ -211,13 +229,7 @@ class JobsLifecycle implements OnApplicationBootstrap, OnModuleDestroy {
     {
       provide: EVENT_SINK,
       inject: [PrismaService],
-      useFactory: (db: PrismaService): EventSink => {
-        const logger = new Logger("Events");
-        return (userId, event) =>
-          publishEvent((sql, ...values) => db.client.$executeRaw(sql, ...values), userId, event).catch((error: Error) =>
-            logger.warn(`Event not published: ${error.message}`),
-          );
-      },
+      useFactory: (db: PrismaService) => eventSink(db.client),
     },
     {
       provide: RunControls,
@@ -313,7 +325,7 @@ class JobsLifecycle implements OnApplicationBootstrap, OnModuleDestroy {
           learning,
           reflector,
           takeovers,
-          { artifacts, days: async () => (await limits(integrations)()).artifactsRetentionDays },
+          { artifacts, days: async () => (await limits(integrations)()).artifactsRetentionDays, documentsDir: env.DOCUMENTS_DIR },
           {
             triggers: new Triggers(db.client, runner, queue, keys, later),
             notifier: new ProposalNotifier(db.client, () => integrations.telegram(), env.APP_ORIGIN),

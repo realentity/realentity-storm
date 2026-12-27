@@ -1,6 +1,7 @@
 import {
   CompilePipelineSchema,
   DryRunPipelineSchema,
+  CreatePipelineSchema,
   PipelineSourceSchema,
   UpdatePipelineSchema,
   type CompilePipelineRequest,
@@ -8,6 +9,7 @@ import {
   type DryRunPipelineRequest,
   type DryRunPipelineResponse,
   type PipelineDetailView,
+  type CreatePipelineRequest,
   type PipelineSourceRequest,
   type PipelineSummaryView,
   type PipelineVersionView,
@@ -29,7 +31,7 @@ export class PipelinesController {
     @CurrentUser() user: AuthenticatedUser,
     @Body(new ZodBodyPipe(CompilePipelineSchema)) body: CompilePipelineRequest,
   ): Promise<CompilePipelineResponse> {
-    return this.pipelines.compile(user.userId, body.source, body.pipelineId);
+    return this.pipelines.compile(user.userId, body.source, body.pipelineId, body.bindings);
   }
 
   /** Dry run before saving: the source becomes the draft (of a new pipeline without pipelineId) and a dry run starts. */
@@ -39,7 +41,9 @@ export class PipelinesController {
     @CurrentUser() user: AuthenticatedUser,
     @Body(new ZodBodyPipe(DryRunPipelineSchema)) body: DryRunPipelineRequest,
   ): Promise<DryRunPipelineResponse> {
-    return this.pipelines.dryRun(user.userId, body.source, body.pipelineId, body.stopAfter);
+    // M77-T3a: a new pipeline's first dry run, in a new App of its own.
+    if (body.newApp && !body.pipelineId) return this.pipelines.dryRunInNewApp(user.userId, body.source, body.stopAfter, body.bindings);
+    return this.pipelines.dryRun(user.userId, body.source, body.pipelineId, body.stopAfter, body.bindings);
   }
 
   @Get()
@@ -50,9 +54,10 @@ export class PipelinesController {
   @Post()
   create(
     @CurrentUser() user: AuthenticatedUser,
-    @Body(new ZodBodyPipe(PipelineSourceSchema)) body: PipelineSourceRequest,
+    @Body(new ZodBodyPipe(CreatePipelineSchema)) body: CreatePipelineRequest,
   ): Promise<PipelineDetailView> {
-    return this.pipelines.create(user.userId, body.source);
+    if (body.newApp) return this.pipelines.createInNewApp(user.userId, body.source, { ...body.bindings });
+    return this.pipelines.create(user.userId, body.source, { ...body.bindings });
   }
 
   @Get(":pipelineId")
@@ -99,7 +104,7 @@ export class PipelinesController {
     @Param("pipelineId", ParseUUIDPipe) pipelineId: string,
     @Body(new ZodBodyPipe(PipelineSourceSchema)) body: PipelineSourceRequest,
   ): Promise<PipelineDetailView> {
-    return this.pipelines.addVersion(user.userId, pipelineId, body.source);
+    return this.pipelines.addVersion(user.userId, pipelineId, body.source, { ...body.bindings });
   }
 
   @Get(":pipelineId/versions/:version")

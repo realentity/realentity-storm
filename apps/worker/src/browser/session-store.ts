@@ -1,5 +1,5 @@
 import { seal, type KeyRing } from "@realentity/storm-crypto";
-import { type PrismaClient } from "@realentity/storm-db";
+import { credentials, type PrismaClient } from "@realentity/storm-db";
 import { randomUUID } from "node:crypto";
 import { type BrowserContextOptions } from "playwright";
 import { OwnCredentialMissingError, type CredentialVault } from "../secrets/credential-vault";
@@ -36,7 +36,7 @@ export class SessionStore {
   async save(userId: string, host: string, state: StorageState): Promise<void> {
     const name = sessionName(host);
     const secret = JSON.stringify(state);
-    const existing = await this.prisma.credential.findUnique({ where: { userId_name: { userId, name } } });
+    const existing = await credentials.byName(this.prisma, { userId }, name);
     if (existing && existing.kind !== "STORAGE_STATE") return; // a credential the user named so: leave it alone
     const credentialId = existing?.credentialId ?? randomUUID();
     const sealed = seal(this.keys, credentialId, secret);
@@ -47,11 +47,9 @@ export class SessionStore {
       wrappedDek: sealed.wrappedDek,
       keyVersion: sealed.keyVersion,
     };
-    if (existing) await this.prisma.credential.update({ where: { credentialId }, data });
+    if (existing) await credentials.update(this.prisma, { userId }, credentialId, data);
     else {
-      await this.prisma.credential.create({
-        data: { credentialId, userId, name, kind: "STORAGE_STATE", allowedHosts: [host.toLowerCase()], ...data },
-      });
+      await credentials.create(this.prisma, { userId }, credentialId, { name, kind: "STORAGE_STATE", allowedHosts: [host.toLowerCase()], ...data });
     }
   }
 }

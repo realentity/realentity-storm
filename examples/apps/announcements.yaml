@@ -1,20 +1,21 @@
 # The Announcements App (M58-T8): your own GitHub repositories' releases (their public release feeds), a short post
-# drafted for each new one, and posted to your Mastodon account after you approve it at the gate, where you edit the
-# text. Not the Releases App: that one watches what you use; this one tells others about what you make.
+# drafted for each new one, and posted to your Mastodon account and (M59-T8) your Bluesky account after you approve
+# each at its gate, where you edit the text. Not the Releases App: that one watches what you use; this one tells
+# others about what you make.
 app:
-  name: Announcements
-  description: Your releases announced on Mastodon, each post approved first
+  title: Announcements
+  description: Your releases announced on Mastodon and Bluesky, each post approved first
   icon: rss
   summary: >-
-    Your repositories' new releases, a short post drafted for each and posted to your Mastodon account after
-    you edit and approve it.
+    Your repositories' new releases, a short post drafted for each and posted to your Mastodon and Bluesky
+    accounts after you edit and approve it.
   setup:
     - { kind: llm, label: "The LLM, to draft the posts" }
-    - { kind: entities, type: Project, label: "Your repositories, owner/name (Projects)" }
-    - { kind: entities, type: Account, label: "Your Mastodon account and its token (Accounts)" }
+    - { kind: entities, type: project, label: "Your repositories, owner/name (Projects)" }
+    - { kind: entities, type: account, label: "Your Mastodon account and its token (Accounts), or a Bluesky one" }
 types:
   # A repository of yours whose releases are announced: written by you.
-  Project:
+  project:
     mine: true
     key: repository
     fields:
@@ -22,12 +23,12 @@ types:
       hashtags: { type: text, help: "Added to its posts, e.g. #opensource #typescript" }
       about: { type: longtext, help: "What it is, in a sentence: for posts that need it" }
   # Where the posts go: your Mastodon account. Its address and token are yours (mine): a post goes only there.
-  Account:
+  account:
     mine: true
     key: name
     fields:
       name: { type: text, required: true, help: "e.g. @me@mastodon.example" }
-      postUrl: { type: url, required: true, label: Post to, help: "Your server's address for posts: https://<your server>/api/v1/statuses" }
+      post_url: { type: url, required: true, label: Post to, help: "Your server's address for posts: https://<your server>/api/v1/statuses" }
       token:
         type: text
         encrypted: true
@@ -35,10 +36,24 @@ types:
         label: Access token
         help: |-
           On your Mastodon server: Preferences → Development → New application, with the scope write:statuses only; copy "Your access token". Encrypted when saved, never shown again.
+  # Your Bluesky account: its handle and an app password (yours: a post goes only there). Each run that posts logs in
+  # with it (http.session); the session's token is never shown, and never kept after the run.
+  bluesky:
+    mine: true
+    key: handle
+    fields:
+      handle: { type: text, required: true, help: "e.g. me.bsky.social" }
+      app_password:
+        type: text
+        encrypted: true
+        required: true
+        label: App password
+        help: |-
+          On Bluesky: Settings → Privacy and security → App passwords → Add App Password. Never your own password. Encrypted when saved, never shown again.
   # A release seen, and what came of it: written by announce.
-  Release:
+  release:
     key: url
-    title: title
+    titleField: title
     stages:
       field: status
       initial: drafted
@@ -50,50 +65,58 @@ types:
     fields:
       url: { type: url, required: true }
       title: { type: text, required: true }
-      repository: { type: ref, to: Project }
+      repository: { type: ref, to: project }
       published: { type: datetime }
       post: { type: longtext, label: Post as drafted }
-      postedAt: { type: datetime, label: Posted }
+      bluesky_post: { type: longtext, label: Bluesky post as drafted }
+      posted_at: { type: datetime, label: Posted }
       link: { type: url, label: The post }
+      bluesky_link: { type: url, label: The Bluesky post }
 pages:
-  - list: Release
+  - list: release
     menu: { label: Releases, icon: rss }
-    columns: [title, repository, published, postedAt, status]
+    columns: [title, repository, published, posted_at, status]
     filters: [repository, status]
     sort: -published
     group: { by: status }
     moves: true
     actions:
       - { label: Check now, run: announce }
-  - view: Release
-    fields: [repository, published, url, post, postedAt, link]
-  - list: Project
+  - view: release
+    fields: [repository, published, url, post, bluesky_post, posted_at, link, bluesky_link]
+  - list: project
     menu: { label: Projects, icon: rss }
     add: true
     columns: [repository, hashtags]
-  - list: Account
+  - list: account
     menu: { label: Accounts, icon: rss }
     add: true
-    columns: [name, postUrl]
+    columns: [name, post_url]
+  - list: bluesky
+    menu: { label: Bluesky, icon: rss }
+    add: true
+    columns: [handle]
 
 pipelines:
   announce:
     # Every hour, the Announcements App's Projects' release feeds (github.com/<owner>/<name>/releases.atom): a release
     # published in the last three days and not seen before gets a short post drafted, kept as a Release, and waits at the
     # gate as a request to your Mastodon account (the first Account), where you edit the text; approved, it is posted
-    # and the Release is posted. The server's address is approved at the gate the first time. Without an Account,
-    # nothing is drafted.
-    name: Announce
-    description: A post for each new release of your projects, posted to Mastodon after you approve it.
+    # and the Release is posted. The server's address is approved at the gate the first time. M59-T8: with a Bluesky
+    # account too, a shorter post for it (the release as a link card), its own gate: the run logs in with the app
+    # password (http.session) only when there is something to post, and the post goes with the session's token, shown
+    # as ***. Without an account, nothing is drafted for it.
+    title: Announce
+    description: A post for each new release of your projects, posted to Mastodon and Bluesky after you approve it.
     trigger: { schedule: "0 * * * *" }
     policy:
-      allowedDomains: [github.com]
+      allowedDomains: [github.com, bsky.social]
     limits:
-      http.request: 10/day
+      http.request: 20/day
     steps:
       - id: projects
         type: data.read
-        with: { type: Project, sort: repository, limit: 50 }
+        with: { type: project, sort: repository, limit: 50 }
       - id: feeds
         type: http.fetch
         forEach: "{{projects.items}}"
@@ -115,10 +138,10 @@ pipelines:
             )
       - id: fresh
         type: data.dedupe
-        with: { from: "{{releases.items}}", key: url, againstType: Release }
+        with: { from: "{{releases.items}}", key: url, againstType: release }
       - id: accounts
         type: data.read
-        with: { type: Account, sort: name, limit: 1 }
+        with: { type: account, sort: name, limit: 1 }
       - id: account
         type: data.map
         with:
@@ -127,28 +150,46 @@ pipelines:
       - id: draft
         type: llm.generate
         forEach: "{{fresh.items}}"
-        when: "{{account.value.postUrl}}"
+        when: "{{account.value.post_url}}"
         with:
           instruction: >-
             A short Mastodon post announcing this release, at most 450 characters: the project and version, what's
             new in one or two sentences from the release notes, the link, then the hashtags. Plain and friendly, no
             hype, no emoji unless the notes use them. Only the post's text.
           context: "{{item}}"
+      - id: blueskies
+        type: data.read
+        with: { type: bluesky, sort: handle, limit: 1 }
+      - id: bsky
+        type: data.map
+        with:
+          from: "{{blueskies.items}}"
+          expression: '$[0]'
+      - id: skeet
+        type: llm.generate
+        forEach: "{{fresh.items}}"
+        when: "{{bsky.value.handle}}"
+        with:
+          instruction: >-
+            A short Bluesky post announcing this release, at most 280 characters: the project and version, what's
+            new in one sentence from the release notes, then the hashtags. No link: the release is attached as a card.
+            Plain and friendly, no hype, no emoji unless the notes use them. Only the post's text.
+          context: "{{item}}"
       - id: kept
         type: data.map
         with:
-          from: { fresh: "{{fresh.items}}", drafts: "{{draft}}" }
-          expression: '[$map(fresh, function($r, $i) { { "url": $r.url, "title": $r.title, "repository": $r.repository, "published": $r.published, "post": drafts[$i].text } })]'
+          from: { fresh: "{{fresh.items}}", drafts: "{{draft}}", skeets: "{{skeet}}" }
+          expression: '[$map(fresh, function($r, $i) { { "url": $r.url, "title": $r.title, "repository": $r.repository, "published": $r.published, "post": drafts[$i].text, "bluesky_post": skeets[$i].text } })]'
       - id: save
         type: data.save
-        with: { items: "{{kept.items}}", type: Release }
+        with: { items: "{{kept.items}}", type: release }
       - id: post
         type: http.request
         forEach: "{{fresh.items}}"
         when: "{{draft.text}}"
         with:
           method: POST
-          url: "{{account.value.postUrl}}"
+          url: "{{account.value.post_url}}"
           headers: { Authorization: "Bearer {{account.value.token}}" }
           body: { status: "{{draft.text}}", visibility: public }
       - id: posted
@@ -159,9 +200,69 @@ pipelines:
             (
               $at := $now();
               [$map(kept, function($r, $i) {
-                sent[$i].status >= 200 and sent[$i].status < 300 ? $merge([$r, { "postedAt": $at, "link": sent[$i].json.url }])
+                sent[$i].status >= 200 and sent[$i].status < 300 ? $merge([$r, { "posted_at": $at, "link": sent[$i].json.url }])
               })]
             )
       - id: saved
         type: data.save
-        with: { items: "{{posted.items}}", type: Release, stage: posted }
+        with: { items: "{{posted.items}}", type: release, stage: posted }
+      # Bluesky: each drafted post as its record, the release as a link card; a login only when there is one.
+      - id: records
+        type: data.map
+        with:
+          from: { fresh: "{{fresh.items}}", skeets: "{{skeet}}" }
+          expression: |-
+            (
+              $at := $now();
+              [$map(fresh, function($r, $i) {
+                skeets[$i].text ? {
+                  "url": $r.url,
+                  "record": {
+                    "$type": "app.bsky.feed.post",
+                    "text": skeets[$i].text,
+                    "createdAt": $at,
+                    "embed": {
+                      "$type": "app.bsky.embed.external",
+                      "external": { "uri": $r.url, "title": $r.title, "description": $r.notes ? $substring($r.notes, 0, 300) : "" }
+                    }
+                  }
+                }
+              })]
+            )
+      - id: toPost
+        type: data.map
+        with:
+          from: "{{records.items}}"
+          expression: '$count($) > 0 ? "yes"'
+      - id: session
+        type: http.session
+        when: "{{toPost.value}}"
+        with:
+          url: https://bsky.social/xrpc/com.atproto.server.createSession
+          body: { identifier: "{{bsky.value.handle}}", password: "{{bsky.value.app_password}}" }
+          keep: [accessJwt]
+      - id: skeetPost
+        type: http.request
+        forEach: "{{records.items}}"
+        with:
+          method: POST
+          url: https://bsky.social/xrpc/com.atproto.repo.createRecord
+          headers: { Authorization: "Bearer {{session.accessJwt}}" }
+          body: { repo: "{{bsky.value.handle}}", collection: app.bsky.feed.post, record: "{{item.record}}" }
+      # Each one posted: its link on bsky.app, from the answer's at://<did>/app.bsky.feed.post/<rkey>.
+      - id: skeeted
+        type: data.map
+        with:
+          from: { records: "{{records.items}}", sent: "{{skeetPost}}", kept: "{{kept.items}}", handle: "{{bsky.value.handle}}" }
+          expression: |-
+            (
+              $at := $now();
+              [$map(records, function($r, $i) {(
+                $uri := sent[$i].json.uri;
+                $row := $$.kept[url = $r.url];
+                $uri and $row ? $merge([$row, { "posted_at": $at, "bluesky_link": "https://bsky.app/profile/" & $$.handle & "/post/" & $split($uri, "/")[-1] }])
+              )})]
+            )
+      - id: skeetSaved
+        type: data.save
+        with: { items: "{{skeeted.items}}", type: release, stage: posted }

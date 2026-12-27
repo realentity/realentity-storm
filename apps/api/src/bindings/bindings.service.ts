@@ -1,4 +1,11 @@
-import { type Credential } from "@realentity/storm-db";
+import {
+  apps as appResources,
+  credentials as credentialResources,
+  emailAccounts as emailAccountResources,
+  googleAccounts as googleAccountResources,
+  pipelines as pipelineResources,
+  type Credential,
+} from "@realentity/storm-db";
 import {
   CALENDAR_SCOPE,
   DRIVE_SCOPE,
@@ -90,7 +97,7 @@ export class BindingsService {
         if (value.text !== undefined || value.credentialId !== undefined)
           problems.push({ path: slot, message: "takes one of your Google accounts" });
         else if (value.googleAccountId) {
-          const account = await this.prisma.client.googleAccount.findFirst({ where: { googleAccountId: value.googleAccountId, userId } });
+          const account = await googleAccountResources.tryGet(this.prisma.client, { userId }, value.googleAccountId);
           if (!account) problems.push({ path: slot, message: "no such Google account" });
           else if (!googleFits(need, account.scopes))
             problems.push({ path: slot, message: `${account.email} doesn't allow ${need.uses?.join(" and ")}: reconnect it and tick it` });
@@ -100,14 +107,14 @@ export class BindingsService {
           problems.push({ path: slot, message: "takes one of your email accounts" });
         else if (
           value.emailAccountId &&
-          (await this.prisma.client.emailAccount.count({ where: { emailAccountId: value.emailAccountId, userId } })) === 0
+          (await emailAccountResources.count(this.prisma.client, { userId }, { emailAccountId: value.emailAccountId })) === 0
         ) {
           problems.push({ path: slot, message: "no such email account" });
         }
       } else if (need.kind === "credential") {
         if (value.text !== undefined) problems.push({ path: slot, message: "takes a credential, not text" });
         if (value.credentialId) {
-          const credential = await this.prisma.client.credential.findFirst({ where: { credentialId: value.credentialId, userId } });
+          const credential = await credentialResources.tryGet(this.prisma.client, { userId }, value.credentialId);
           if (!credential) problems.push({ path: slot, message: "no such credential" });
           else if (!fits(need, credential)) problems.push({ path: slot, message: `${credential.name} doesn't fit: ${describe(need)}` });
         }
@@ -145,16 +152,22 @@ export class BindingsService {
         },
       }),
       this.mine(userId),
-      this.prisma.client.emailAccount.findMany({
-        where: { userId },
-        select: { emailAccountId: true, address: true },
-        orderBy: [{ isDefault: "desc" }, { address: "asc" }],
-      }),
-      this.prisma.client.googleAccount.findMany({
-        where: { userId },
-        select: { googleAccountId: true, email: true, scopes: true },
-        orderBy: [{ isDefault: "desc" }, { email: "asc" }],
-      }),
+      emailAccountResources.list(
+        this.prisma.client,
+        { userId },
+        {
+          select: { emailAccountId: true, address: true },
+          orderBy: [{ isDefault: "desc" }, { address: "asc" }],
+        },
+      ),
+      googleAccountResources.list(
+        this.prisma.client,
+        { userId },
+        {
+          select: { googleAccountId: true, email: true, scopes: true },
+          orderBy: [{ isDefault: "desc" }, { email: "asc" }],
+        },
+      ),
     ]);
     return Object.entries(needs).map(([slot, need]) => {
       const binding = bound.find((b) => b.slot === slot);
@@ -178,13 +191,17 @@ export class BindingsService {
     });
   }
 
-  /** The user's credentials a slot may take: not Storm's own (a site's browser session). */
+  /** The user's credentials a slot may take: not Storm's own, a site's browser session (`session.<host>`, the worker's `sessionName`). */
   private mine(userId: string) {
-    return this.prisma.client.credential.findMany({
-      where: { userId, name: { not: { startsWith: "session:" } } },
-      select: { credentialId: true, name: true, kind: true, allowedHosts: true },
-      orderBy: { name: "asc" },
-    });
+    return credentialResources.list(
+      this.prisma.client,
+      { userId },
+      {
+        where: { name: { not: { startsWith: "session." } } },
+        select: { credentialId: true, name: true, kind: true, allowedHosts: true },
+        orderBy: { name: "asc" },
+      },
+    );
   }
 
   /**
@@ -210,16 +227,13 @@ export class BindingsService {
   }
 
   private async pipelineNeeds(userId: string, pipelineId: string): Promise<{ own: Needs; app: { appId: string; needs: Needs } | null }> {
-    const pipeline = await this.prisma.client.pipeline.findFirst({ where: { pipelineId, userId } });
-    if (!pipeline) throw new NotFoundException();
-    const version = pipeline.currentVersionId
-      ? await this.prisma.client.pipelineVersion.findUnique({ where: { pipelineVersionId: pipeline.currentVersionId } })
-      : null;
-    const definition = version?.definition as unknown as CompiledDefinition | undefined;
+    const found = await pipelineResources.tryCurrent(this.prisma.client, { userId }, { kind: "pipeline", id: pipelineId });
+    if (!found) throw new NotFoundException();
+    const definition = found.version?.definition as unknown as CompiledDefinition | undefined;
     const appId =
       definition?.refs?.appId ??
       (definition?.app
-        ? (await this.prisma.client.app.findUnique({ where: { userId_name: { userId, name: definition.app } } }))?.appId
+        ? (await appResources.tryFind(this.prisma.client, { userId }, { kind: "app", title: definition.app, scope: { userId } }))?.appId
         : undefined);
     if (!appId) return { own: definition?.needs ?? {}, app: null };
     // Of its App's slots, only those its steps use: Server ops' Check monitors needs nothing its database check reads.
@@ -229,11 +243,9 @@ export class BindingsService {
   }
 
   private async appNeeds(userId: string, appId: string): Promise<Needs> {
-    const app = await this.prisma.client.app.findFirst({ where: { appId, userId } });
-    if (!app) throw new NotFoundException();
-    const version = app.currentVersionId
-      ? await this.prisma.client.appVersion.findUnique({ where: { appVersionId: app.currentVersionId } })
-      : null;
+    const found = await appResources.tryCurrent(this.prisma.client, { userId }, { kind: "app", id: appId });
+    if (!found) throw new NotFoundException();
+    const { version } = found;
     return version ? (readAppSource(version.source).needs ?? {}) : {};
   }
 }

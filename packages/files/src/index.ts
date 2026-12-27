@@ -1,6 +1,6 @@
-import { type AppFile, type PrismaClient } from "@realentity/storm-db";
+import { ANY_OWNER, appFiles, type AppFileRow, type AppPartIds, type Db, type Owner } from "@realentity/storm-db";
 import { createHash, randomUUID } from "node:crypto";
-import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, readdir, readFile, rm, rmdir, stat, writeFile } from "node:fs/promises";
 import { extname, isAbsolute, relative, resolve } from "node:path";
 import sharp from "sharp";
 
@@ -158,7 +158,12 @@ export function safeName(name: string): string {
   return (base || "file").slice(-120);
 }
 
-/* The database side: an entity's files as rows (AppFile), attached when the entity is saved, removed when it no longer names them. */
+/*
+ * The database side: an entity's files as rows (AppFile), attached when the entity is saved, removed when it no longer
+ * names them. In a transaction the rows go with it and what is on disk after it (M72-T7): rolled back, they are both there.
+ */
+
+const UUID = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 
 /** A stored file as an entity holds it: never its bytes. Same shape as FileRef in @realentity/storm-shared. */
 export interface EntityFile {
@@ -168,24 +173,24 @@ export interface EntityFile {
   size: number;
 }
 
-export function entityFileOf(row: Pick<AppFile, "appFileId" | "filename" | "mime" | "size">): EntityFile {
+export function entityFileOf(row: Pick<AppFileRow, "appFileId" | "filename" | "mime" | "size">): EntityFile {
   return { id: row.appFileId, name: row.filename, mime: row.mime, size: row.size };
 }
 
-/** A stored file recorded for an App's type and field, not yet any entity's. */
-export async function recordFile(prisma: PrismaClient, appId: string, type: string, field: string, stored: StoredFile): Promise<EntityFile> {
-  const row = await prisma.appFile.create({ data: { ...stored, appId, type, field, key: null } });
-  return entityFileOf(row);
+/** A stored file recorded for a field of a type (by their ids, M74-T5b1), not yet any entity's. */
+export async function recordFile(prisma: Db, owner: Owner, place: { typeId: string; fieldId: string }, stored: StoredFile): Promise<EntityFile> {
+  return entityFileOf(await appFiles.record(prisma, owner, { ...place, key: null }, stored));
 }
 
 /**
  * Each file field's value (an id, or { id, … }) swapped for the stored file's reference, once it is known to be this
  * App's, type's and field's, and not yet another entity's; it is then this entity's. `refuse` says the field that
- * names a file it can't take.
+ * names a file it can't take. M74-T5b1: the fields' ids from the App's (`ids`), taken once by the caller.
  */
 export async function attachFiles(
-  prisma: PrismaClient,
-  where: { appId: string; type: string; key: string },
+  prisma: Db,
+  owner: Owner,
+  where: { ids: AppPartIds; type: string; key: string },
   values: Record<string, unknown>,
   fields: readonly string[],
   refuse: (field: string) => never,
@@ -195,16 +200,22 @@ export async function attachFiles(
     const value = values[field];
     const id = typeof value === "string" ? value : value && typeof value === "object" ? (value as { id?: unknown }).id : undefined;
     if (typeof id !== "string") continue;
-    const row = await prisma.appFile.findFirst({ where: { appFileId: id, appId: where.appId, type: where.type, field } }).catch(() => null);
+    // Asked only for what can be one's id: a query that fails would end the transaction it is in.
+    const place = where.ids.tryField(where.type, field);
+    const row = place && UUID.test(id) ? await appFiles.tryGetIn(prisma, owner, id, { fieldId: place.fieldId }) : null;
     if (!row || (row.key !== null && row.key !== where.key)) refuse(field);
-    if (row.key === null) await prisma.appFile.update({ where: { appFileId: id }, data: { key: where.key } });
+    // Only while it is no one's: swept, or taken by another entity, since it was read, it can't be this one's.
+    if (row.key === null && !(await appFiles.claim(prisma, owner, id, where.key))) refuse(field);
     out[field] = entityFileOf(row);
   }
   return out;
 }
 
-/** After a save: the entity's files that none of `held` (what pipelines wrote, what the user set) names any more go. */
-export async function releaseFiles(prisma: PrismaClient, root: string, where: { appId: string; type: string; key: string }, ...held: unknown[]): Promise<void> {
+/**
+ * With a save, its entity locked before it was read: the rows of the entity's files that none of `held` (what pipelines
+ * wrote, what the user set) names any more go. Given back for removeFromDisk, once the save's transaction is done.
+ */
+export async function releaseFiles(prisma: Db, owner: Owner, where: { typeId: string; key: string }, ...held: unknown[]): Promise<AppFileRow[]> {
   const keep = new Set<string>();
   const collect = (value: unknown): void => {
     if (Array.isArray(value)) value.forEach(collect);
@@ -215,18 +226,110 @@ export async function releaseFiles(prisma: PrismaClient, root: string, where: { 
     }
   };
   held.forEach(collect);
-  const rows = await prisma.appFile.findMany({ where });
-  await dropFiles(prisma, root, rows.filter((r) => !keep.has(r.appFileId)));
+  const rows = await appFiles.ofItem(prisma, owner, where);
+  const gone = rows.filter((r) => !keep.has(r.appFileId));
+  await dropRows(prisma, owner, gone);
+  return gone;
 }
 
-/** Rows and their files, gone. */
-export async function dropFiles(prisma: PrismaClient, root: string, rows: AppFile[]): Promise<void> {
-  if (rows.length === 0) return;
-  await prisma.appFile.deleteMany({ where: { appFileId: { in: rows.map((r) => r.appFileId) } } });
+/** Rows gone, their files still on disk. */
+export async function dropRows(prisma: Db, owner: Owner, rows: Pick<AppFileRow, "appFileId">[]): Promise<void> {
+  await appFiles.drop(prisma, owner, rows.map((r) => r.appFileId));
+}
+
+/** The files of rows that are gone for good; one that can't be removed is left. */
+export async function removeFromDisk(root: string, rows: Pick<AppFileRow, "path" | "thumbPath">[]): Promise<void> {
   for (const row of rows) await removeStored(root, [row.path, row.thumbPath]).catch(() => undefined);
 }
 
-/** Files recorded but never attached, older than `ms` (an upload whose form wasn't saved, a run that didn't save). */
-export async function sweepFiles(prisma: PrismaClient, root: string, appId: string, ms = 24 * 3_600_000): Promise<void> {
-  await dropFiles(prisma, root, await prisma.appFile.findMany({ where: { appId, key: null, dateCreated: { lt: new Date(Date.now() - ms) } } }));
+/**
+ * Files recorded but never attached, older than `ms` (an upload whose form wasn't saved, a run that didn't save). Not in
+ * a transaction. Only those still no one's as they go: one a save is attaching is skipped, and isn't waited for.
+ */
+export async function sweepFiles(prisma: Db, owner: Owner, root: string, appId: string, ms = 24 * 3_600_000): Promise<void> {
+  const gone = await appFiles.sweep(prisma, owner, appId, new Date(Date.now() - ms));
+  await removeFromDisk(root, gone);
+}
+
+/** How old a file no row names must be to go: one whose row is still to be written (an upload, a copy) is younger. */
+export const ORPHAN_AGE_MS = 24 * 3_600_000;
+
+/** A file's or folder's name Storm gives: an id. */
+export const ID_NAME = "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}";
+
+/** Where Storm keeps files that rows name, and how it names them: what `sweepOrphans` may look at. */
+export interface OrphanPlace {
+  /** The folder to look in, relative to the root ("" for the root). */
+  dir: string;
+  /** The files Storm names this way, by their path relative to the root ("/" between folders); no other is touched. */
+  files: RegExp;
+  /** The folders within to look in too, by their path relative to the root; none: only `dir`. */
+  folders?: RegExp;
+  /** Which of these paths (relative to the root) a row names. */
+  known: (paths: string[]) => Promise<Set<string>>;
+}
+
+/** Files looked up at a time. */
+const ORPHAN_BATCH = 500;
+
+/**
+ * M72-T7e: the files no row names, left when a process stopped between writing a file and its row, or between deleting
+ * a row and its file: gone once older than `ageMs`. Only files named as `place` says, in its folders; a folder emptied
+ * goes too. How many files went; a folder that isn't there has none.
+ */
+export async function sweepOrphans(root: string, place: OrphanPlace, now = new Date(), ageMs = ORPHAN_AGE_MS): Promise<number> {
+  const base = resolve(root);
+  const before = now.getTime() - ageMs;
+  const sweepFolder = async (dir: string): Promise<number> => {
+    const { files, folders } = await placeEntries(base, dir, place);
+    let removed = 0;
+    for (const folder of folders) removed += await sweepFolder(folder);
+    const gone = await removeUnknown(base, await olderThan(base, files, before), place.known);
+    if (gone > 0 && dir !== place.dir) await rmdir(resolve(base, dir)).catch(() => undefined);
+    return removed + gone;
+  };
+  return sweepFolder(place.dir);
+}
+
+/** A folder's files and folders that `place` names, by their path relative to the root; none when it isn't there. */
+async function placeEntries(base: string, dir: string, place: OrphanPlace): Promise<{ files: string[]; folders: string[] }> {
+  const entries = await readdir(resolve(base, dir), { withFileTypes: true }).catch(() => []);
+  const path = (name: string) => (dir ? `${dir}/${name}` : name);
+  return {
+    files: entries.filter((e) => e.isFile() && place.files.test(path(e.name))).map((e) => path(e.name)),
+    folders: entries.filter((e) => e.isDirectory() && place.folders?.test(path(e.name))).map((e) => path(e.name)),
+  };
+}
+
+/** Those last changed before `before` (ms). */
+async function olderThan(base: string, paths: string[], before: number): Promise<string[]> {
+  const old: string[] = [];
+  for (const path of paths) {
+    const info = await stat(resolve(base, path)).catch(() => null);
+    if (info && info.mtimeMs < before) old.push(path);
+  }
+  return old;
+}
+
+/** Those no row names, removed, a batch at a time; how many. */
+async function removeUnknown(base: string, paths: string[], known: OrphanPlace["known"]): Promise<number> {
+  let gone = 0;
+  for (let i = 0; i < paths.length; i += ORPHAN_BATCH) {
+    const batch = paths.slice(i, i + ORPHAN_BATCH);
+    const named = await known(batch);
+    for (const path of batch.filter((p) => !named.has(p))) {
+      await rm(resolve(base, path), { force: true });
+      gone++;
+    }
+  }
+  return gone;
+}
+
+/** M72-T7e: an App's files and thumbnails (DOCUMENTS_DIR/app-files), checked against every user's rows. */
+export function appFileOrphans(prisma: Db): OrphanPlace {
+  return {
+    dir: "app-files",
+    files: new RegExp(String.raw`^app-files/${ID_NAME}(\.thumb\.webp|\.[a-z0-9]+)$`),
+    known: (paths) => appFiles.known(prisma, ANY_OWNER, paths),
+  };
 }

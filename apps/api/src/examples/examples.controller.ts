@@ -3,7 +3,7 @@ import { Controller, Get, Param, ParseUUIDPipe } from "@nestjs/common";
 import { CurrentUser, type AuthenticatedUser } from "../auth/public.decorator";
 import { ExamplesService } from "./examples.service";
 
-/** M40: what the examples need (the gallery's cards), and an installed one's checklist (its App's page). */
+/** M40: what the examples need (the gallery's cards), and an App's checklist (its page). */
 @Controller("examples")
 export class ExamplesController {
   constructor(private readonly examples: ExamplesService) {}
@@ -14,7 +14,7 @@ export class ExamplesController {
   }
 
   @Get("apps/:appId/checklist")
-  checklist(@CurrentUser() user: AuthenticatedUser, @Param("appId", ParseUUIDPipe) appId: string): Promise<ChecklistView | null> {
+  checklist(@CurrentUser() user: AuthenticatedUser, @Param("appId", ParseUUIDPipe) appId: string): Promise<ChecklistView> {
     return this.examples.checklist(user.userId, appId);
   }
 }

@@ -36,4 +36,27 @@ describe("data.map", () => {
     await expect(map({}, "($f := function($n) { $f($n + 1) }; $f(0))")).rejects.toThrow(/^data\.map: .*(timeout|stack)/i);
     await expect(map(FORECAST, '$number("x")')).rejects.toThrow(/^data\.map: /);
   });
+
+  // M73-T4
+  it("$today is the date in Storm's zone, not UTC's: just after midnight there it is already the next day", async () => {
+    // 23:30 UTC on 21 December is 08:30 on the 22nd in Tokyo, 01:30 on the 22nd in Sofia, 18:30 on the 21st in New York.
+    const at = new Date("2026-12-21T23:30:00Z");
+    const today = (zone: string) =>
+      new MapStep(() => zone, () => at).execute(defaultCatalog().get("data.map")!.input.parse({ from: {}, expression: "$today" })) as Promise<{ value: unknown }>;
+    expect((await today("Asia/Tokyo")).value).toBe("2026-12-22");
+    expect((await today("Europe/Sofia")).value).toBe("2026-12-22");
+    expect((await today("America/New_York")).value).toBe("2026-12-21");
+    expect((await today("UTC")).value).toBe("2026-12-21");
+  });
+
+  it("$time is the time of day in Storm's zone, and $now() the step's moment, with its picture and zone too", async () => {
+    const at = new Date("2026-12-21T23:30:00Z");
+    const value = async (zone: string, expression: string) =>
+      ((await new MapStep(() => zone, () => at).execute(defaultCatalog().get("data.map")!.input.parse({ from: {}, expression }))) as { value: unknown }).value;
+    expect(await value("Europe/Sofia", "$time")).toBe("01:30");
+    expect(await value("America/New_York", "$time")).toBe("18:30");
+    expect(await value("Europe/Sofia", '$today & "T" & $time')).toBe("2026-12-22T01:30");
+    expect(await value("Europe/Sofia", "$now()")).toBe("2026-12-21T23:30:00.000Z");
+    expect(await value("Europe/Sofia", '$now("[H01]:[m01]", "+0900")')).toBe("08:30");
+  });
 });

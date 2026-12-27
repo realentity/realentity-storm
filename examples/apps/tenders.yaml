@@ -1,33 +1,33 @@
 # The Tenders App (M58-T7): open tenders and grant calls from a portal (a recipe, recipes/example-tenders.yaml) and
 # a feed, the new ones scored against your Profile. Every working morning the ones worth a look come to you: pick
 # the ones to apply to. Each application form is filled from your profile and your company document, and waits for
-# you at the gate; the final button is yours (stopBeforeSubmit). Tenders by stage: new, prepared, submitted, won, lost,
-# skipped.
+# you at the gate; the final button is yours (stopBeforeSubmit). A new Tender's Apply button does the same for one
+# call later. Tenders by stage: new, prepared, submitted, won, lost, skipped.
 app:
-  name: Tenders
+  title: Tenders
   description: Tenders and grants scored against your profile, the forms filled for you to submit
   icon: news
   summary: >-
     Open tenders and grant calls from a portal and a feed, the new ones scored against your profile; you pick
     the ones to apply to, their forms are filled from your profile, and you press the final button.
   setup:
-    - { kind: recipe, name: tenders.example/search, label: "The portal's recipe, tenders.example/search (Recipes: import or teach)" }
+    - { kind: recipe, name: tenders_search, label: "The portal's recipe, tenders_search (Recipes: import or teach)" }
     - { kind: llm, label: "The LLM, to score the calls and fill the forms" }
-    - { kind: entities, type: Profile, label: "What you do and what you look for (Profile)" }
+    - { kind: entities, type: profile, label: "What you do and what you look for (Profile)" }
 types:
   # What you do and look for, written by you: what each call is scored against. One is enough.
-  Profile:
+  profile:
     mine: true
     key: name
     fields:
       name: { type: text, required: true, help: "Your company's or your own name" }
       about: { type: longtext, required: true, label: What we do, help: "Services, sectors, team size, references" }
-      lookFor: { type: longtext, label: We look for, help: "Kinds of calls, budgets, regions" }
+      look_for: { type: longtext, label: We look for, help: "Kinds of calls, budgets, regions" }
       avoid: { type: longtext, label: Not for us }
   # An open call: written by tenders, moved by it (prepared) and by you.
-  Tender:
+  tender:
     key: url
-    title: title
+    titleField: title
     stages:
       field: status
       initial: new
@@ -49,7 +49,7 @@ types:
       source: { type: text }
       notes: { type: longtext, mine: true }
 pages:
-  - list: Tender
+  - list: tender
     menu: { label: Tenders, icon: news }
     columns: [title, buyer, { field: deadline, due: { days: 14 } }, budget, score, status]
     filters: [status]
@@ -59,39 +59,41 @@ pages:
     moves: true
     actions:
       - { label: Check now, run: tenders }
-  - view: Tender
+  - view: tender
     sections:
       - { title: Call, fields: [buyer, deadline, budget, url, source] }
       - { title: Score, fields: [score, why] }
       - { title: Summary, fields: [summary, notes] }
-  - form: Tender
+    actions:
+      - { label: Apply, run: apply_tender, when: { status: new }, confirm: "Find and fill this call's form? You see every field before it is typed, and press the final button yourself." }
+  - form: tender
     fields: [notes]
-  - list: Profile
+  - list: profile
     menu: { label: Profile, icon: news }
     add: true
     columns: [name]
 
 pipelines:
   tenders:
-    # Every working day at 07:00, the Tenders App's sources: the portal's open calls (its recipe, as
-    # "tenders.example/search": set the categories here) and a feed of grant calls; only the ones not kept before, each
+    # Every working day at 07:00, the Tenders App's sources: the portal's open calls (its recipe, by the acronym
+    # "tenders_search": set the categories here) and a feed of grant calls; only the ones not kept before, each
     # scored 0 to 100 against your Profile and kept as a Tender. The ones scored 50 or more come to you: pick the ones
-    # to apply to. Each one's form is found and filled from your profile (Settings) and your stored document
-    # "company-profile" (browser.agent, which sends nothing), and waits at the gate; approved, it is filled again in the
-    # live browser and you press the final button yourself. Then the Tender is prepared. A form it couldn't find is
-    # left for you (still new).
-    name: Tenders
+    # to apply to. Each one's form is found and read, its values proposed from your profile (Settings) and your stored
+    # document "company_profile" (browser.mapForm, which sends nothing), and waits at the gate field by field; approved,
+    # it is filled in the live browser and you press the final button yourself. Then the Tender is prepared. A form it
+    # couldn't find is left for you (still new).
+    title: Tenders
     description: New tenders and grants scored against your profile; you pick, their forms are filled for you to submit.
     trigger: { schedule: "0 7 * * 1-5" }
     policy:
       allowedDomains: [tenders.example, grants.example]
     limits:
-      browser.submit: 5/day
+      browser.fillAndSubmit: 5/day
     steps:
       - id: portal
         type: browser.extract
         with:
-          recipes: [tenders.example/search]
+          recipes: [tenders_search]
           params: { category: [software, consulting] }
           maxItems: 200
       - id: feed
@@ -104,10 +106,10 @@ pipelines:
           expression: '[$append(portal, feed.{ "url": url, "title": title, "summary": summary, "source": source })]'
       - id: fresh
         type: data.dedupe
-        with: { from: "{{calls.items}}", key: url, againstType: Tender }
+        with: { from: "{{calls.items}}", key: url, againstType: tender }
       - id: profile
         type: data.read
-        with: { type: Profile, limit: 1 }
+        with: { type: profile, limit: 1 }
       - id: about
         type: data.map
         with:
@@ -115,7 +117,7 @@ pipelines:
           expression: |-
             $count($) > 0 ? $join([
               "We are " & $[0].name & ": " & $[0].about,
-              $[0].lookFor ? "We look for: " & $[0].lookFor,
+              $[0].look_for ? "We look for: " & $[0].look_for,
               $[0].avoid ? "Not for us: " & $[0].avoid
             ], "\n")
       - id: read
@@ -129,12 +131,18 @@ pipelines:
             buyer: who buys or funds it
             deadline: the deadline to apply, a date
             budget: its budget or value, a number only
-            score: how well it fits us, 0 to 100, a number only
-            why: why that score, in one or two sentences
+      # Each call scored 0 to 100 against your Profile, with the reason.
+      - id: rate
+        type: llm.score
+        when: "{{about.value}}"
+        with:
+          items: "{{fresh.items}}"
+          against: "{{about.value}}"
+          instruction: An open tender or grant call; how well it fits us, as we say who we are.
       - id: scored
         type: data.map
         with:
-          from: { fresh: "{{fresh.items}}", read: "{{read}}" }
+          from: { fresh: "{{fresh.items}}", read: "{{read}}", rated: "{{rate.scored}}" }
           expression: |-
             [$map(fresh, function($t, $i) {(
               $v := read[$i].values;
@@ -143,13 +151,13 @@ pipelines:
                 "buyer": $v.buyer ? $v.buyer : $t.buyer,
                 "deadline": $v.deadline ? $v.deadline,
                 "budget": $number1($v.budget),
-                "score": $number1($v.score),
-                "why": $v.why
+                "score": rated[$i].score,
+                "why": rated[$i].scoreReason
               }])
             )})^(>score)]
       - id: save
         type: data.save
-        with: { items: "{{scored.items}}", type: Tender }
+        with: { items: "{{scored.items}}", type: tender }
       - id: worth
         type: data.filter
         with: { items: "{{scored.items}}", where: [{ field: score, op: gte, value: 50 }] }
@@ -157,27 +165,25 @@ pipelines:
         type: gate.review
         when: "{{worth.items}}"
         with: { items: "{{worth.items}}", title: "New tenders worth a look: pick the ones to apply to" }
-      # The form found and filled from your profile by browser.agent (mapForm is Job Search's); it sends nothing.
+      # Each call's form found (behind its Apply link too) and read, every value proposed from your profile and the
+      # company profile attached; it types and sends nothing. A call with no form online fails alone, left for you.
       - id: form
-        type: browser.agent
+        type: browser.mapForm
         forEach: "{{shortlist.selected}}"
+        onError: continue
         with:
           url: "{{item.url}}"
-          goal: >-
-            Find this call's application form (follow its Apply or Submit a proposal link) and fill it from my
-            profile; attach the company profile where a document is asked for.
-          documents: [company-profile]
+          about: { call: "{{item}}", us: "{{about.value}}" }
+          document: company_profile
           message: Why we fit this call and how we would do the work, from our profile only, 3-4 sentences.
-          maxActions: 30
+      # The values you approved (and edited) at the gate, typed in the live browser; you press the final button.
       - id: apply
-        type: browser.submit
+        type: browser.fillAndSubmit
         forEach: "{{shortlist.selected}}"
-        when: "{{form.submit}}"
         with:
-          url: "{{form.url}}"
-          actions: "{{form.actions}}"
+          url: "{{form.formUrl}}"
+          fields: "{{form.fields}}"
           files: "{{form.files}}"
-          submit: "{{form.submit}}"
           stopBeforeSubmit: true
       - id: filled
         type: data.map
@@ -186,4 +192,54 @@ pipelines:
           expression: '[$filter(chosen, function($t, $i) { $exists(done[$i].url) }).$sift($, function($v, $k) { $k != "status" })]'
       - id: prepared
         type: data.save
-        with: { items: "{{filled.items}}", type: Tender, stage: prepared }
+        with: { items: "{{filled.items}}", type: tender, stage: prepared }
+
+  apply_tender:
+    # From a new Tender's Apply button: its form found and read, its values proposed from your Profile and your stored
+    # document "company_profile", as Tenders does for the calls you pick; approved (and edited) at the gate, it is
+    # filled in the live browser and you press the final button yourself. Then the Tender is prepared. Its address was
+    # written by Tenders, from the portal or the feed: it is reached only on the hosts the pipeline names.
+    title: Apply
+    description: One tender's form filled from your profile, from its button, for you to submit.
+    trigger: { on: entity.action, type: tender }
+    policy:
+      allowedDomains: [tenders.example, grants.example]
+    limits:
+      browser.fillAndSubmit: 5/day
+    steps:
+      - id: tender
+        type: data.map
+        with:
+          from: "{{trigger.item}}"
+          # The Tender as a pipeline writes it: without its stage and your notes.
+          expression: '$sift($, function($v, $k) { $not($k in ["status", "notes"]) })'
+      - id: profile
+        type: data.read
+        with: { type: profile, limit: 1 }
+      - id: about
+        type: data.map
+        with:
+          from: "{{profile.items}}"
+          expression: |-
+            $count($) > 0 ? $join([
+              "We are " & $[0].name & ": " & $[0].about,
+              $[0].look_for ? "We look for: " & $[0].look_for,
+              $[0].avoid ? "Not for us: " & $[0].avoid
+            ], "\n")
+      - id: form
+        type: browser.mapForm
+        with:
+          url: "{{trigger.item.url}}"
+          about: { call: "{{tender.items}}", us: "{{about.value}}" }
+          document: company_profile
+          message: Why we fit this call and how we would do the work, from our profile only, 3-4 sentences.
+      - id: apply
+        type: browser.fillAndSubmit
+        with:
+          url: "{{form.formUrl}}"
+          fields: "{{form.fields}}"
+          files: "{{form.files}}"
+          stopBeforeSubmit: true
+      - id: prepared
+        type: data.save
+        with: { items: "{{tender.items}}", type: tender, stage: prepared }

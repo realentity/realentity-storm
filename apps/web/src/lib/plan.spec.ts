@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import { dependencies, describeChange, describeTrigger, policySummary, stepGraph } from "./plan";
 
 const APPLY: CompiledDefinition = {
-  name: "Apply",
+  title: "Apply",
   trigger: { schedule: "0 8 * * 1-5", tz: "Europe/Sofia" },
   limits: { "test.submit": "5/day" },
   policy: { allowedDomains: [], allowedRecipients: [] },
@@ -41,7 +41,6 @@ const step = (type: string, sideEffect = false, headed = false): StepTypeView =>
   credentials: false,
   pageFields: [],
   primary: [],
-  entities: [],
 });
 
 const CATALOG: StepTypeView[] = [step("test.search"), step("llm.generate"), step("gate.act"), step("test.submit", true, true), step("notify.telegram")];

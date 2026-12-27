@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { AcronymSchema } from "./app";
 
 /** Topics (M41, docs/design.md §8.1): subjects Storm keeps a memory of, and the directions that say what belongs to one. */
 
@@ -18,6 +19,8 @@ export interface TopicDirectionView {
 
 export interface TopicView {
   topicId: string;
+  /** M74-T6a2: what a pipeline names it by (`topic:`, `topics:`); never changed. */
+  acronym: string;
   name: string;
   description: string;
   status: TopicStatusName;
@@ -44,6 +47,8 @@ export interface TopicCounts {
 export const TopicSchema = z
   .object({
     name: z.string().trim().min(1).max(80),
+    /** M74-T6a2: as the user chose it; else made from the name, free among theirs. Never changed after. */
+    acronym: AcronymSchema.optional(),
     description: z.string().trim().max(2000).default(""),
   })
   .strict();
@@ -228,7 +233,7 @@ export function looksSecret(text: string): boolean {
 }
 
 /**
- * Topic upkeep (M42): the pipeline that keeps topics' memory up to date from email (examples/pipelines/topic-upkeep.yaml, or any
+ * Topic upkeep (M42): the pipeline that keeps topics' memory up to date from email (examples/system/topics/topic-upkeep.yaml, or any
  * of the user's with topic.extract), and what it still needs, for the card on the Topics page.
  */
 export interface TopicUpkeepView {

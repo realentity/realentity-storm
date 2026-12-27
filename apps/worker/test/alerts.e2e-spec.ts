@@ -1,4 +1,5 @@
-import { exampleYaml } from "@realentity/storm-shared/example-files";
+import { acronymFromTitle } from "@realentity/storm-shared";
+import { testFixture } from "@realentity/storm-shared/example-files";
 import { createPrismaConnection, type PrismaConnection } from "@realentity/storm-db";
 import { defaultCatalog, PipelineCompiler } from "@realentity/storm-steps";
 import { TestEnvironment } from "@realentity/storm-testing";
@@ -9,7 +10,7 @@ import { ExecutorRegistry, NO_ATTENTION, type StepContext } from "../src/runner/
 import { HistoryStep } from "../src/steps/history-step";
 import { HttpFetchStep } from "../src/steps/http-steps";
 import { AlertStep, MapStep } from "../src/steps/map-alert-steps";
-import { Counting, createVersion } from "./support/test-steps";
+import { Counting, createVersion, testsApp } from "./support/test-steps";
 
 /** A stand-in for Open-Meteo. */
 class Sources {
@@ -35,9 +36,9 @@ class Sources {
   }
 }
 
-/** A template from /pipelines, its https address pointed at the local stand-in. */
+/** A test fixture (M77-T5), its https address pointed at the local stand-in. */
 const template = (file: string, host: string, port: number) =>
-  exampleYaml(file).replace(`https://${host}/`, `http://${host}:${port}/`);
+  testFixture(file).replace(`https://${host}/`, `http://${host}:${port}/`);
 
 describe("M29: data.map and data.alert", () => {
   let db: PrismaConnection;
@@ -73,7 +74,7 @@ describe("M29: data.map and data.alert", () => {
   afterEach(async () => {
     await db.client.run.deleteMany();
     await db.client.pipeline.deleteMany();
-    await db.client.dataPoint.deleteMany();
+    await db.client.collection.deleteMany();
     await db.client.httpCache.deleteMany();
   });
 
@@ -85,7 +86,7 @@ describe("M29: data.map and data.alert", () => {
   describe("M29-I1: data.alert", () => {
     let pipelineId: string;
     beforeEach(async () => {
-      pipelineId = (await db.client.pipeline.create({ data: { userId, name: "Alerts" } })).pipelineId;
+      pipelineId = (await db.client.pipeline.create({ data: { userId, name: "Alerts", acronym: acronymFromTitle("Alerts")!, appId: (await testsApp(db.client, userId)).appId } })).pipelineId;
     });
 
     const context = (dryRun = false, stepKey = "cold"): StepContext => ({
@@ -139,7 +140,7 @@ describe("M29: data.map and data.alert", () => {
     });
   });
 
-  it("M29-I2: examples/pipelines/cold-weather.yaml: one email when the next 12 hours go below 10°, one when back over 12°", async () => {
+  it("M29-I2: test-fixtures/cold-weather.yaml: one email when the next 12 hours go below 10°, one when back over 12°", async () => {
     const versionId = await createVersion(db.client, userId, template("cold-weather.yaml", "api.open-meteo.com", sources.port), new PipelineCompiler(defaultCatalog()));
     const run = async () => {
       const runId = await runner.start(versionId, { trigger: "manual" });

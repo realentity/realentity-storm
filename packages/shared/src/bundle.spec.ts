@@ -1,14 +1,14 @@
 import { joinBundle, splitBundle } from "./bundle";
 
 const APP = `# my disks
-name: Disks
+title: Disks
 types:
   Disk:
     key: id
     fields:
       id: { type: text, required: true }
 `;
-const PIPELINE = `name: Disk prices
+const PIPELINE = `title: Disk prices
 app: Disks
 steps:
   - id: save

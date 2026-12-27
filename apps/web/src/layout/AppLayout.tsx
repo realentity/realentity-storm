@@ -4,6 +4,7 @@ import {
   IconChevronDown,
   IconChevronRight,
   IconCoin,
+  IconDatabase,
   IconHeartbeat,
   IconHistory,
   IconHome,
@@ -28,7 +29,7 @@ import { ThemeSwitch } from "../components/ThemeSwitch";
 import { useSession } from "../context/use-session";
 import { api } from "../lib/endpoints";
 import { useConnectionState } from "../lib/events";
-import { type LayoutContext } from "../lib/app-menu";
+import { systemAppAt, type LayoutContext } from "../lib/app-menu";
 import { failuresSeenAt, markFailuresSeen } from "../lib/failures-seen";
 import { useLoad } from "../lib/use-load";
 
@@ -39,6 +40,7 @@ const NAVIGATION = [
   { to: "/history", label: "History", icon: IconHistory },
   { to: "/pipelines", label: "Pipelines", icon: IconRoute },
   { to: "/apps", label: "Apps", icon: IconApps },
+  { to: "/data", label: "Data", icon: IconDatabase },
 ];
 
 /** Storm's own setup, folded under Settings: open while you are on one of them. */
@@ -65,14 +67,13 @@ export function AppLayout() {
   const connection = useConnectionState();
   const { pathname } = useLocation();
   // Pipelines' pages (M27) and the Apps with theirs (M31): saving one changes them, so they are read again on every page change.
-  const views = useLoad(() => api.views.menu(), [pathname]);
   // Their tiles count what waits for a decision: a proposal made or decided changes it.
   const apps = useLoad(
     () => api.apps.menu(),
     [pathname],
     (signal) => signal.type === "proposal",
   );
-  const openAppId = APP_PATH.exec(pathname)?.[1];
+  const openAppId = APP_PATH.exec(pathname)?.[1] ?? systemAppAt(apps.data ?? [], pathname)?.appId;
   // The Start menu: every App over the page that is open; Ctrl+K (⌘K) opens and closes it anywhere.
   const [startOpen, setStartOpen] = useState(false);
   useEffect(() => {
@@ -180,7 +181,7 @@ export function AppLayout() {
       </aside>
 
       {startOpen && (
-        <StartMenu apps={apps.data ?? []} views={views.data ?? []} onPinned={apps.reload} onClose={() => setStartOpen(false)} />
+        <StartMenu apps={apps.data ?? []} onPinned={apps.reload} onClose={() => setStartOpen(false)} />
       )}
       <div className="page-wrapper">
         <header className="navbar navbar-expand-md d-print-none sticky-top">
@@ -213,7 +214,7 @@ export function AppLayout() {
         </header>
         <div className="page-body">
           <div className="container-xl">
-            <Outlet context={{ apps, views, pending: pending.data?.length ?? 0 } satisfies LayoutContext} />
+            <Outlet context={{ apps, pending: pending.data?.length ?? 0 } satisfies LayoutContext} />
           </div>
         </div>
       </div>

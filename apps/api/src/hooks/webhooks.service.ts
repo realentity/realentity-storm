@@ -1,6 +1,6 @@
 import { seal, SealKeys } from "@realentity/storm-crypto";
 import { JobQueue } from "@realentity/storm-queue";
-import { Integrations } from "@realentity/storm-db";
+import { Integrations, pipelines } from "@realentity/storm-db";
 import { isWebhookTrigger, type CompiledDefinition, type WebhookView } from "@realentity/storm-shared";
 import { Injectable, NotFoundException, PayloadTooLargeException, UnauthorizedException, UnsupportedMediaTypeException } from "@nestjs/common";
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
@@ -60,7 +60,7 @@ export class WebhooksService {
     if (!WEBHOOK_ID.test(webhookId)) throw new NotFoundException();
     const hook = await this.prisma.client.webhook.findUnique({ where: { webhookId }, include: { pipeline: true } });
     if (!hook?.pipeline.enabled || !hook.pipeline.currentVersionId) throw new NotFoundException();
-    const version = await this.prisma.client.pipelineVersion.findUniqueOrThrow({ where: { pipelineVersionId: hook.pipeline.currentVersionId } });
+    const version = await pipelines.versions.get(this.prisma.client, { userId: hook.pipeline.userId }, hook.pipeline.currentVersionId);
     const trigger = (version.definition as unknown as CompiledDefinition).trigger;
     if (!isWebhookTrigger(trigger)) throw new NotFoundException();
     if (!body) throw new UnsupportedMediaTypeException("A JSON or form body");
@@ -84,7 +84,7 @@ export class WebhooksService {
   }
 
   private async pipeline(userId: string, pipelineId: string): Promise<void> {
-    const pipeline = await this.prisma.client.pipeline.findFirst({ where: { pipelineId, userId } });
+    const pipeline = await pipelines.tryGet(this.prisma.client, { userId }, { kind: "pipeline", id: pipelineId });
     if (!pipeline) throw new NotFoundException();
   }
 

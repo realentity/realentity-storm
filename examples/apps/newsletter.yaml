@@ -1,32 +1,42 @@
 # The Newsletter App (M58-T9): links collected over the week (emails you forward to yourself with #link in the subject,
 # and a few feeds), the ones you pick on Friday written up as the week's issue, and one email to each of your
-# Subscribers, approved as one batch. Each email says how to stop: a reply with "unsubscribe" keeps that address out
-# of every later issue.
+# Subscribers, approved as one batch. Each email says how to stop: a reply with "unsubscribe", or the mail app's own
+# Unsubscribe button (M59-T7: the List-Unsubscribe header), keeps that address out of every later issue, and so does an
+# address the mail server says doesn't exist (a bounce). Sent at most 100 an hour: a long list goes over a few hours.
 app:
-  name: Newsletter
+  title: Newsletter
   description: The week's links you pick, written up and emailed to your subscribers
   icon: news
   summary: >-
     Links you forward to yourself and a few feeds, collected over the week; on Friday you pick the ones for
     the issue, it's written for you, and one email per subscriber waits for your approval as a batch.
-    A reply with "unsubscribe" stops the next ones.
+    Unsubscribes and addresses that bounce are left out.
   setup:
     - { kind: email, label: "An email account, to read the links you forward and send the issue" }
     - { kind: llm, label: "The LLM, to write the issue" }
-    - { kind: entities, type: Subscriber, label: "Who gets it (Subscribers)" }
+    - { kind: entities, type: subscriber, label: "Who gets it (Subscribers)" }
 types:
   # Who gets the newsletter: written by you. Only these addresses are ever sent to.
-  Subscriber:
+  subscriber:
     mine: true
     key: email
     fields:
       email: { type: email, required: true }
       name: { type: text, required: true, help: "How the email greets them" }
       since: { type: date, label: Subscribed }
-  # A link seen this week, and whether an issue used it: written by collect-links and newsletter-issue.
-  Link:
+  # A feed (RSS or Atom) links are collected from: written by you. Its site needs no allowedDomains: you typed it.
+  feed:
+    mine: true
     key: url
-    title: title
+    titleField: name
+    fields:
+      url: { type: url, required: true, help: "The feed's address, e.g. https://blog.example/feed.xml" }
+      name: { type: text, required: true }
+      paused: { type: yesno, help: "Not read until you untick it" }
+  # A link seen this week, and whether an issue used it: written by collect_links and newsletter_issue.
+  link:
+    key: url
+    titleField: title
     stages:
       field: status
       initial: new
@@ -42,10 +52,10 @@ types:
       summary: { type: longtext }
       issue: { type: text, label: In the issue of }
       note: { type: longtext, mine: true, label: Your note, help: "What you want to say about it: the issue uses it" }
-  # An issue written, and who got it: written by newsletter-issue.
-  Issue:
+  # An issue written, and who got it: written by newsletter_issue.
+  issue:
     key: id
-    title: title
+    titleField: title
     stages:
       field: status
       initial: drafted
@@ -57,17 +67,25 @@ types:
       title: { type: text, required: true }
       links: { type: number }
       recipients: { type: number }
-      sentAt: { type: datetime, label: Sent }
+      sent_at: { type: datetime, label: Sent }
       body: { type: longtext }
-  # An address that replied "unsubscribe": written by collect-links. Left out of every later issue; remove it here (and keep
-  # the Subscriber) when they ask to come back.
-  Unsubscribed:
+  # An address that replied "unsubscribe", or used its mail app's Unsubscribe button: written by collect_links. Left out
+  # of every later issue; remove it here (and keep the Subscriber) when they ask to come back.
+  unsubscribed:
     key: email
     fields:
       email: { type: email, required: true }
       at: { type: datetime, label: Asked }
+  # M59-T7: an address the mail server said doesn't exist (a permanent bounce): written by collect_links. Left out of
+  # every later issue; remove it here when the address works again.
+  bounced:
+    key: email
+    fields:
+      email: { type: email, required: true }
+      at: { type: datetime, label: Bounced }
+      status: { type: text, help: "The mail server's status, e.g. 5.1.1: no such address" }
 pages:
-  - list: Link
+  - list: link
     menu: { label: Links, icon: news }
     columns: [title, source, found, issue, status]
     filters: [status]
@@ -75,53 +93,63 @@ pages:
     group: { by: status }
     moves: true
     actions:
-      - { label: Collect now, run: collect-links }
-      - { label: Write the issue now, run: newsletter-issue }
-  - view: Link
+      - { label: Collect now, run: collect_links }
+      - { label: Write the issue now, run: newsletter_issue }
+  - view: link
     fields: [url, source, found, summary, issue, note]
-  - list: Issue
+  - list: issue
     menu: { label: Issues, icon: news }
-    columns: [title, links, recipients, sentAt, status]
+    columns: [title, links, recipients, sent_at, status]
     sort: -id
-  - view: Issue
-    fields: [sentAt, links, recipients, body]
-  - list: Subscriber
+  - view: issue
+    fields: [sent_at, links, recipients, body]
+  - list: subscriber
     menu: { label: Subscribers, icon: news }
     add: true
     columns: [name, email, since]
     sort: name
-  - list: Unsubscribed
+  - list: unsubscribed
     menu: { label: Unsubscribed, icon: news }
     columns: [email, at]
     sort: -at
+  - list: bounced
+    menu: { label: Bounced, icon: news }
+    columns: [email, at, status]
+    sort: -at
+  - list: feed
+    menu: { label: Feeds, icon: news }
+    add: true
+    columns: [name, url, paused]
+    sort: name
 
 pipelines:
-  collect-links:
+  collect_links:
     # Every three hours, the Newsletter App's new emails and its feeds: an email with #link in its subject (one you
     # forward or send to yourself) gives its first link, a feed its items of the last week; the ones not seen before
-    # are new Links. A reply whose first line says "unsubscribe" keeps its sender out of later issues (Unsubscribed).
-    # Nothing is sent. Your feeds go in `urls`, and their sites in allowedDomains.
-    name: Collect links
+    # are new Links. A reply whose first line says "unsubscribe", or an email whose subject is "unsubscribe" (a mail app's
+    # Unsubscribe button), keeps its sender out of later issues (Unsubscribed); a mail server's report that an address
+    # doesn't exist keeps that address out (Bounced). Nothing is sent. Your feeds are your Feeds (not paused), each read on its own; one that fails doesn't stop the
+    # others.
+    title: Collect links
     description: Links from the emails you forward with #link and from your feeds, kept for Friday's issue.
     trigger: { schedule: "0 */3 * * *" }
-    policy:
-      allowedDomains: [github.blog, blog.rust-lang.org]
     steps:
       - id: fetch
         type: email.fetch
         with: { limit: 100, sinceDays: 7 }
+      - id: feedList
+        type: data.read
+        with: { type: feed, where: [{ field: paused, op: neq, value: true }], sort: name, limit: 25 }
       - id: feeds
         type: http.fetch
-        with:
-          urls:
-            - https://github.blog/feed/
-            - https://blog.rust-lang.org/feed.xml
-          maxItems: 50
+        forEach: "{{feedList.items}}"
+        onError: continue
+        with: { url: "{{item.url}}", maxItems: 50 }
       # The forwarded emails' links and the feeds' items of the last week, as Links.
       - id: candidates
         type: data.map
         with:
-          from: { messages: "{{fetch.messages}}", feeds: "{{feeds.items}}" }
+          from: { messages: "{{fetch.messages}}", feeds: "{{feeds}}" }
           expression: |-
             (
               $since := $toMillis($now()) - 7 * 24 * 60 * 60 * 1000;
@@ -131,46 +159,60 @@ pipelines:
                 $url ? { "url": $url, "title": $title != "" ? $title : $url, "source": "email", "found": date,
                          "summary": $substring($trim(text), 0, 600) }
               );
-              $read := feeds[$exists(url) and $exists(published) and $toMillis(published) > $since].{
+              $read := feeds.items[$exists(url) and $exists(published) and $toMillis(published) > $since].{
                 "url": url, "title": title, "source": source, "found": published, "summary": $substring(summary, 0, 600)
               };
               [$forwarded, $read]
             )
       - id: fresh
         type: data.dedupe
-        with: { from: "{{candidates.items}}", key: url, againstType: Link }
+        with: { from: "{{candidates.items}}", key: url, againstType: link }
       - id: save
         type: data.save
-        with: { items: "{{fresh.items}}", type: Link }
-      # Replies asking to stop: the first line that isn't empty says "unsubscribe".
+        with: { items: "{{fresh.items}}", type: link }
+      # Asking to stop: a reply whose first line that isn't empty says "unsubscribe", or an email whose subject is
+      # "unsubscribe" (what a mail app's Unsubscribe button sends, to the List-Unsubscribe address).
       - id: stops
         type: data.map
         with:
           from: "{{fetch.messages}}"
           expression: |-
-            [$[inReplyTo and $contains($lowercase($trim($split(text, "\n")[$trim($) != ""][0])), "unsubscribe")].{
-              "email": $lowercase(from), "at": date
-            }]
+            [$[
+              (inReplyTo and $contains($lowercase($trim($split(text, "\n")[$trim($) != ""][0])), "unsubscribe"))
+              or $lowercase($trim(subject)) = "unsubscribe"
+            ].{ "email": $lowercase(from), "at": date }]
       - id: unsubscribed
         type: data.save
-        with: { items: "{{stops.items}}", type: Unsubscribed }
+        with: { items: "{{stops.items}}", type: unsubscribed }
+      # M59-T7: the addresses a mail server said don't exist (a permanent bounce); a delay or a full mailbox isn't one.
+      - id: bounces
+        type: data.map
+        with:
+          from: "{{fetch.messages}}"
+          expression: '[$[bounce.permanent].{ "email": bounce.recipient, "at": date, "status": bounce.status }]'
+      - id: bounced
+        type: data.save
+        with: { items: "{{bounces.items}}", type: bounced }
 
-  newsletter-issue:
+  newsletter_issue:
     # On Friday at 9:00, and from the Links list's button: this week's new Links come to you to pick (gate.review);
     # the issue is written from the ones you pick, with your note on each, and kept as an Issue; then one email per
-    # Subscriber (not the Unsubscribed) waits for your approval as one batch, each saying how to stop getting it.
-    # Sent, the Issue is sent and the picked Links used; the others are skipped.
-    name: Write the issue
+    # Subscriber (not the Unsubscribed, not the Bounced) waits for your approval as one batch, each saying how to stop
+    # getting it, its List-Unsubscribe header your list's address (M59-T7: the mail app's Unsubscribe button emails it).
+    # At most 100 go an hour: the rest wait for the next hour, and so on. Sent, the Issue is sent and the picked Links
+    # used; the others are skipped.
+    title: Write the issue
     description: The week's links you pick, written up and emailed to your subscribers after you approve them.
     trigger: { schedule: "0 9 * * 5" }
     needs:
       title: { kind: text, label: "Your newsletter's name", example: Weekly links }
+      list_address: { kind: text, label: "The address the issue is sent from (an Unsubscribe button emails it)", example: news@example.com }
     limits:
-      email.send: 200/day
+      email.send: 100/hour
     steps:
       - id: links
         type: data.read
-        with: { type: Link, where: [{ field: status, op: eq, value: new }], sort: -found, limit: 60 }
+        with: { type: link, where: [{ field: status, op: eq, value: new }], sort: -found, limit: 60 }
       - id: pick
         type: gate.review
         when: "{{links.items}}"
@@ -192,24 +234,27 @@ pipelines:
           from: { title: "{{setting.title}}", links: "{{pick.selected}}", body: "{{write.text}}" }
           expression: |-
             (
-              $day := $substring($now(), 0, 10);
+              $day := $today;
               { "id": $day, "title": title & " · " & $day, "links": $count(links), "body": body }
             )
       - id: draft
         type: data.save
         when: "{{issued.items}}"
-        with: { items: "{{issued.items}}", type: Issue }
+        with: { items: "{{issued.items}}", type: issue }
       - id: gone
         type: data.read
-        with: { type: Unsubscribed, limit: 1000 }
+        with: { type: unsubscribed, limit: 1000 }
+      - id: bouncedList
+        type: data.read
+        with: { type: bounced, limit: 1000 }
       - id: goneEmails
         type: data.map
         with:
-          from: "{{gone.items}}"
-          expression: '[$.email]'
+          from: { gone: "{{gone.items}}", bounced: "{{bouncedList.items}}" }
+          expression: '[gone.email, bounced.email]'
       - id: subscribers
         type: data.read
-        with: { type: Subscriber, where: [{ field: email, op: nin, value: "{{goneEmails.value}}" }], sort: name, limit: 200 }
+        with: { type: subscriber, where: [{ field: email, op: nin, value: "{{goneEmails.value}}" }], sort: name, limit: 1000 }
       - id: send
         type: email.send
         forEach: "{{subscribers.items}}"
@@ -217,6 +262,7 @@ pipelines:
         with:
           to: "{{item.email}}"
           subject: "{{issued.value.title}}"
+          listUnsubscribe: "mailto:{{setting.list_address}}?subject=unsubscribe"
           body: |-
             Hello {{item.name}},
 
@@ -235,17 +281,17 @@ pipelines:
               $urls := picked.url;
               $row := function($l) { $sift($l, function($v, $k) { $k in ["url", "title", "source", "found", "summary"] }) };
               {
-                "issue": $n > 0 ? [$merge([$issue, { "recipients": $n, "sentAt": $now() }])] : [],
+                "issue": $n > 0 ? [$merge([$issue, { "recipients": $n, "sent_at": $now() }])] : [],
                 "used": $n > 0 ? [links[url in $urls].$merge([$row($), { "issue": $issue.id }])] : [],
                 "skipped": $n > 0 or $not($exists($issue)) ? [links[$not(url in $urls)].$row($)] : []
               }
             )
       - id: sent
         type: data.save
-        with: { items: "{{done.value.issue}}", type: Issue, stage: sent }
+        with: { items: "{{done.value.issue}}", type: issue, stage: sent }
       - id: used
         type: data.save
-        with: { items: "{{done.value.used}}", type: Link, stage: used }
+        with: { items: "{{done.value.used}}", type: link, stage: used }
       - id: skipped
         type: data.save
-        with: { items: "{{done.value.skipped}}", type: Link, stage: skipped }
+        with: { items: "{{done.value.skipped}}", type: link, stage: skipped }

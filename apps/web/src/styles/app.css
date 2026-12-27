@@ -156,6 +156,16 @@
   white-space: pre-line;
 }
 
+/* M72-T9: the builder's answer as Markdown: the space between its parts, none after the last. */
+.builder-markdown > :last-child {
+  margin-bottom: 0;
+}
+.builder-markdown p,
+.builder-markdown ul,
+.builder-markdown ol {
+  margin-bottom: 0.5rem;
+}
+
 .cursor-pointer {
   cursor: pointer;
 }

@@ -1,7 +1,7 @@
 import react from "@vitejs/plugin-react";
 import { config as loadDotenv } from "dotenv";
 import { resolve } from "node:path";
-import { defineConfig } from "vite";
+import { defineConfig } from "vitest/config";
 
 /**
  * The dev server proxies /api to the api (API_HOST/API_PORT from the environment, else the root .env), so the session
@@ -28,5 +28,16 @@ export default defineConfig(({ mode }) => {
     // noVNC (the live view) uses a top-level await.
     build: { sourcemap: mode !== "production", target: "es2022" },
     optimizeDeps: { esbuildOptions: { target: "es2022" } },
+    // M73-T2: coverage of the unit tests when STORM_COVERAGE is set, merged with the others by packages/config/coverage-tools/coverage.mjs.
+    test: {
+      coverage: {
+        enabled: Boolean(process.env.STORM_COVERAGE),
+        provider: "v8",
+        reporter: ["json"],
+        reportsDirectory: "coverage/unit",
+        include: ["src/**/*.{ts,tsx}"],
+        exclude: ["src/**/*.spec.{ts,tsx}", "src/**/*.test.{ts,tsx}"],
+      },
+    },
   };
 });

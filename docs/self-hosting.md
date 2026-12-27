@@ -14,6 +14,8 @@ Telegram, webhooks ── (optional) ─► 127.0.0.1:7101  POST /hooks/* only �
 - `api` and `worker` (NestJS) use a PostgreSQL of yours (`DATABASE_URL`); `migrate` runs the migrations and the seed
   before they start. The worker runs the pipelines, with a real Chromium for browser steps.
 - All of them (except the one-off `migrate`): read-only file systems, no Linux capabilities, memory limits, `restart: unless-stopped`.
+  The api and the worker run under tini (`init: true`) and shut down only on a stop (SIGINT, SIGTERM): a crash, out of
+  memory say, ends them and Docker starts them again; as the container's first process, Node hung instead.
 - Nothing is sent without **Act** in the inbox, or a pipeline you saved and switched on.
 
 Everything below goes through [`docker/storm`](../docker/storm), a wrapper around `docker compose` that reads the
@@ -84,7 +86,7 @@ TZ=Europe/London
   Ollama and how the containers reach it: [local-models.md](local-models.md).
 
 **Files.** Run artifacts (screenshots, traces, downloads) and your documents (CVs, letters that forms attach; the files
-and images on your Apps' entities, under `documents/app-files`) live in
+and images on your Apps' data items, under `documents/app-files`) live in
 `STORM_DATA_DIR` (empty: the repository's `data/`). The folders must exist and belong to uid 1000; the containers
 refuse to start without them, so nothing lands elsewhere if a disk isn't mounted:
 
@@ -120,7 +122,9 @@ The app listens on `127.0.0.1:7100` only. Publish it to yourself, not to the Int
 - **Tailscale:** `sudo tailscale serve --bg --https=8100 7100`; `tailscale serve status` must say `(tailnet only)`.
   `APP_ORIGIN=https://<machine>.<tailnet>.ts.net:8100`.
 - **A reverse proxy** (Caddy, nginx, Traefik) on a private network or behind a VPN, with a certificate, forwarding
-  everything (WebSockets included) to `127.0.0.1:7100`.
+  everything (WebSockets included) to `127.0.0.1:7100`. A save of an App with a lot of data may take up to 10 minutes:
+  let a request wait as long (nginx: `proxy_read_timeout 600s;`). If the proxy gives up sooner, the browser shows an
+  error while the save goes on: reload the App to see whether it was saved before you try again.
 
 Open `APP_ORIGIN`, sign in. The dot at the top right turns **green** when the live updates are connected.
 
@@ -154,6 +158,9 @@ Then in **Settings → Telegram** (nothing goes in `.env`; no restart):
 webhook the bot still **sends** (notifications work), but commands and buttons don't. Everything the bot does:
 [telegram.md](telegram.md).
 
+A bot has one webhook: a second Storm (a test one) needs a bot of its own. With the same bot, its buttons go to the
+first one's address, and **Register** on the second takes the first one's commands and buttons away.
+
 **Webhooks:** a pipeline page creates the address (the hooks address + `/<id>`) and a secret, shown once and rotatable.
 
 | If | Fix |
@@ -167,7 +174,7 @@ webhook the bot still **sends** (notifications work), but commands and buttons d
 | Feature | What to do |
 |---|---|
 | **Mail** (`email.*` steps) | **Settings → Email → Add**: the address and its password (for Gmail an [app password](https://myaccount.google.com/apppasswords)), Gmail's servers or your own (IMAP and SMTP over TLS). Several are fine; one is the default. Then `./docker/storm check` says its password opens with this key |
-| **Live browser** (watch and take over browser steps) | `printf 'VNC_PASSWORD=%s\nVNC_VIEW_PASSWORD=%s\n' "$(openssl rand -base64 6)" "$(openssl rand -base64 6)" >> .env`, then `./docker/storm up --force-recreate`. The view goes through the app's `/vnc` (signed in), never a port of its own. [examples/pipelines/live-view-check.yaml](../examples/pipelines/live-view-check.yaml) tests it |
+| **Live browser** (watch and take over browser steps) | `printf 'VNC_PASSWORD=%s\nVNC_VIEW_PASSWORD=%s\n' "$(openssl rand -base64 6)" "$(openssl rand -base64 6)" >> .env`, then `./docker/storm up --force-recreate`. The view goes through the app's `/vnc` (signed in), never a port of its own. A pipeline whose `browser.open` step is headed tests it |
 | **Google Calendar and Drive** (`calendar.*` steps, topics' Drive folders) | [google-setup.md](google-setup.md): an OAuth client, saved in **Settings → Google → OAuth client**, then **Connect Google** (several are fine; one is the default) |
 | **Drafts with examples**, topics by meaning | **Settings → AI → Embeddings**: a model server (OpenAI with its key, or `bge-m3` on Ollama) and its model. It embeds the emails you replied to, so new drafts get your most similar approved replies as examples; and your topics' document passages and facts, so a draft gets the ones closest to the email in meaning, in any language ([topics.md](topics.md)). That text then also goes to that server. Off, examples are left out and topics match by words |
 | **Documents** (forms attach a CV) | **Profile → Documents**; they live in `STORM_DATA_DIR/documents` |
@@ -200,6 +207,14 @@ git pull --ff-only && ./docker/storm up && ./docker/storm check
 - A run in progress continues after the restart: the interrupted step runs again (an interrupted LLM call is paid
   twice). An interrupted **send** is never repeated: it fails and shows on the run.
 - After a `.env` change: `./docker/storm up --force-recreate`.
+- **Once, from 0.7.0 to 0.8.0:** a new database. 0.8.0's migrations are one, made new, so a 0.7.0 database (and a
+  dump of one) isn't brought up to date: `./docker/storm stop`, a dump to keep if you want one, then drop the database
+  and create it again as in [step 1](#1-database), with its two extensions; then `git pull --ff-only`,
+  `./docker/storm up` and set up Settings again. `.env` stays as it is. The old run and App files that no row names
+  are deleted by the nightly maintenance once a day old.
+- **Once, updating to a version with M72:** the api and the worker go together. Don't save an App until both are the
+  new version: the old worker doesn't wait for a save of the App, so it could write by the App as it was before.
+  The same when going back to an older version.
 - **A new encryption key:** add `ENCRYPTION_KEY_V2` (then `_V3`, …) to `.env`, set `ENCRYPTION_KEY_VERSION=2`,
   `./docker/storm up --force-recreate`, then `./docker/storm rotate`: every secret's data key moves to the new version
   without any value being decrypted. Keep the old key as long as backups made before it exist.
@@ -239,7 +254,9 @@ sudo cat /path/to/storm-YYYY-MM-DD.dump | sudo -u postgres pg_restore -d storm -
 ./docker/storm up && ./docker/storm check
 ```
 
-`ENCRYPTION_KEY` must be the one from when the dump was made. The migrations bring an older dump up to date on `up`.
+`ENCRYPTION_KEY` must be the one from when the dump was made. The migrations bring an older dump up to date on `up`;
+not one from before the migrations were made one (`00000000000000_init`, after 0.7.0): such an install starts with a
+new database.
 
 ### Health reports
 

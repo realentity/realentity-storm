@@ -29,29 +29,35 @@ export class DocumentsController {
     return this.documents.list(user.userId);
   }
 
-  /** multipart/form-data: `name` and `file`. */
+  /**
+   * multipart/form-data: `file`, and (M74-T6b2) `title` and `acronym`: a new file for the user's document of that
+   * acronym, else a new document (its title needed).
+   */
   @Post()
   @UseInterceptors(FileInterceptor("file", { limits: { fileSize: MAX_UPLOAD, files: 1 } }))
   upload(
     @CurrentUser() user: AuthenticatedUser,
-    @Body("name") name: unknown,
+    @Body("title") title: unknown,
+    @Body("acronym") acronym: unknown,
     @Uploaded() file: UploadedFile | undefined,
   ): Promise<DocumentView> {
-    return this.documents.upload(user.userId, typeof name === "string" ? name.trim() : "", file);
+    const text = (value: unknown) => (typeof value === "string" ? value.trim() : "");
+    return this.documents.upload(user.userId, { title: text(title), acronym: text(acronym) }, file);
   }
 
-  @Delete(":name")
+  /** M74-T6b2: its current file is no longer offered; the document keeps its acronym. */
+  @Delete(":acronym")
   @HttpCode(204)
-  remove(@CurrentUser() user: AuthenticatedUser, @Param("name") name: string): Promise<void> {
-    return this.documents.remove(user.userId, name);
+  remove(@CurrentUser() user: AuthenticatedUser, @Param("acronym") acronym: string): Promise<void> {
+    return this.documents.remove(user.userId, acronym);
   }
 
-  /** Always a download: a document is not to open in this origin. */
-  @Get(":documentId/file")
+  /** Any file of the user's documents (M74-T6b2), always a download: a document is not to open in this origin. */
+  @Get("files/:documentFileId")
   @Header("Content-Security-Policy", "sandbox")
   @Header("X-Content-Type-Options", "nosniff")
-  async file(@CurrentUser() user: AuthenticatedUser, @Param("documentId", ParseUUIDPipe) documentId: string): Promise<StreamableFile> {
-    const file = await this.documents.file(user.userId, documentId);
+  async file(@CurrentUser() user: AuthenticatedUser, @Param("documentFileId", ParseUUIDPipe) documentFileId: string): Promise<StreamableFile> {
+    const file = await this.documents.file(user.userId, documentFileId);
     return new StreamableFile(file.stream, {
       type: file.mime,
       length: file.size,

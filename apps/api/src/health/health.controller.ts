@@ -1,3 +1,4 @@
+import { database } from "@realentity/storm-db";
 import { type HealthView } from "@realentity/storm-shared";
 import { Controller, Get, ServiceUnavailableException } from "@nestjs/common";
 import { SkipThrottle } from "@nestjs/throttler";
@@ -26,7 +27,7 @@ export class HealthController {
   /** The api and its database (the container health check); the worker's state as last checked, for information. */
   async check(): Promise<{ status: "ok"; worker: WorkerState }> {
     try {
-      await this.prisma.client.$queryRaw`SELECT 1`;
+      await database.ping(this.prisma.client);
     } catch {
       throw new ServiceUnavailableException("database unreachable");
     }

@@ -4,31 +4,31 @@ import { checkAppSource } from "./app-source";
 
 const FILE = `# Books I keep
 app:
-  name: Shelf
+  title: Shelf
   description: What I read
   icon: book
   setup:
     - { kind: telegram, label: "Telegram, for the news" }
   starter: true
 types:
-  Book:
+  book:
     key: isbn           # one per edition
     fields:
       isbn: { type: text, required: true }
 pages:
-  - list: Book
+  - list: book
     actions:
       - { label: Fetch, run: fetch }
-      - { label: Elsewhere, run: Another pipeline }
+      - { label: Elsewhere, run: other_app/another }
 pipelines:
   fetch:
-    name: Books in
+    title: Books in
     steps:
       - id: later
         type: flow.later
-        with: { pipeline: tell, after: 1d }
-  tell:
-    fullName: Tell me
+        with: { pipeline: tell-me, after: 1d }
+  tell-me:
+    title: Tell me
     trigger: { on: run.finished, pipeline: fetch }
     steps:
       - { id: note, type: llm.generate, with: { instruction: "fetch" } }
@@ -42,13 +42,14 @@ describe("an App with its pipelines in one file", () => {
     expect(isAppPackage(`${FILE}---\nname: Other\nsteps: []\n`)).toBe(false);
   });
 
-  it("reads as the App and the pipelines Storm keeps, each key replaced by the pipeline's name", () => {
+  it("reads as the App and the pipelines Storm keeps, each key their acronym", () => {
     const { documents, setup, errors } = readAppPackage(FILE);
     expect(errors).toEqual([]);
     expect(setup).toEqual([{ kind: "telegram", label: "Telegram, for the news" }]);
     expect(documents.map((d) => [d.kind, d.name])).toEqual([
       ["app", "Shelf"],
-      ["pipeline", "Shelf · Books in"],
+      // M74-T2c3: each under its own title.
+      ["pipeline", "Books in"],
       ["pipeline", "Tell me"],
     ]);
 
@@ -57,26 +58,45 @@ describe("an App with its pipelines in one file", () => {
     expect(app.source).toContain("# Books I keep");
     expect(app.source).toContain("# one per edition");
     expect(app.source).not.toContain("setup");
-    expect(app.source).toContain("run: Shelf · Books in");
-    expect(app.source).toContain("run: Another pipeline");
+    // M74-T2c2: what the file names a pipeline by is its key, as an acronym (tell-me: tell_me); another App's as it is.
+    expect(app.source).toContain("run: fetch");
+    expect(app.source).toContain("run: other_app/another");
 
-    expect(parse(fetch.source)).toMatchObject({ name: "Shelf · Books in", app: "Shelf", steps: [{ with: { pipeline: "Tell me" } }] });
-    expect(parse(tell.source)).toMatchObject({ name: "Tell me", app: "Shelf", trigger: { pipeline: "Shelf · Books in" } });
+    // M74-T2c1: the App's acronym written in (made from its title), and its pipelines' `app:`.
+    expect(parse(app.source)).toMatchObject({ title: "Shelf", acronym: "shelf" });
+    expect(parse(fetch.source)).toMatchObject({ title: "Books in", acronym: "fetch", app: "shelf", steps: [{ with: { pipeline: "tell_me" } }] });
+    expect(parse(tell.source)).toMatchObject({ title: "Tell me", acronym: "tell_me", app: "shelf", trigger: { pipeline: "fetch" } });
+    // An acronym written in the file is the pipeline's, and what refers to it by its key follows.
+    const own = readAppPackage(FILE.replace("    title: Tell me\n", "    title: Tell me\n    acronym: tell\n")).documents;
+    expect(parse(own[2].source)).toMatchObject({ acronym: "tell" });
+    expect(parse(own[1].source)).toMatchObject({ steps: [{ with: { pipeline: "tell" } }] });
     // Text that only says the key is left as it is.
     expect(tell.source).toContain('instruction: "fetch"');
   });
 
-  it("names a copy's pipelines after the copy", () => {
+  it("puts a copy's pipelines in the copy, under their own titles", () => {
     const { documents } = readAppPackage(FILE, "Shelf 2");
-    expect(documents.map((d) => d.name)).toEqual(["Shelf 2", "Shelf 2 · Books in", "Tell me"]);
-    expect(documents[0].source).toContain("run: Shelf 2 · Books in");
-    expect(parse(documents[1].source)).toMatchObject({ app: "Shelf 2" });
+    expect(documents.map((d) => d.name)).toEqual(["Shelf 2", "Books in", "Tell me"]);
+    // M74-T2c2: its pipelines are the copy's: what names them by acronym stays as it is.
+    expect(documents[0].source).toContain("run: fetch");
+    expect(parse(documents[0].source)).toMatchObject({ title: "Shelf 2", acronym: "shelf_2" });
+    expect(parse(documents[1].source)).toMatchObject({ app: "shelf_2" });
+    // M74-T2c1: an acronym given for the copy.
+    const copy = readAppPackage(FILE, "Shelf", "my_shelf");
+    // M74-T2d: `name:` is no title: the App and its pipelines say `title:`.
+    expect(readAppPackage(FILE.replace("  title: Shelf\n", "  name: Shelf\n")).errors.length).toBeGreaterThan(0);
+    expect(readAppPackage(FILE.replace("    title: Tell me\n", "    name: Tell me\n")).errors).toEqual([
+      expect.objectContaining({ path: "pipelines.tell-me.title", message: "a pipeline has a title" }),
+    ]);
+    expect(copy.acronym).toBe("my_shelf");
+    expect(parse(copy.documents[0].source)).toMatchObject({ title: "Shelf", acronym: "my_shelf" });
+    expect(parse(copy.documents[2].source)).toMatchObject({ app: "my_shelf" });
   });
 
   it("says what is wrong, on its line", () => {
     const { errors } = readAppPackage(FILE.replace("  fetch:\n", "  Fetch:\n"));
     expect(errors[0]).toMatchObject({ path: "pipelines.Fetch", line: 20 });
-    expect(readAppPackage(FILE.replace("    name: Books in\n", "    name: Books in\n    app: Other\n")).errors[0].message).toContain("leave out its app");
+    expect(readAppPackage(FILE.replace("    title: Books in\n", "    title: Books in\n    app: other\n")).errors[0].message).toContain("leave out its app");
     expect(readAppPackage(FILE.replace("pipelines:\n", "extra: 1\npipelines:\n")).errors[0].path).toBe("");
   });
 
@@ -85,10 +105,12 @@ describe("an App with its pipelines in one file", () => {
     const written = toAppPackage(documents[0].source, documents.slice(1).map((d) => d.source), setup);
     expect(written).toContain("# Books I keep");
     expect(parse(written)).toMatchObject({
-      app: { name: "Shelf", icon: "book", setup: [{ kind: "telegram" }] },
-      pages: [{ actions: [{ run: "booksIn" }, { run: "Another pipeline" }] }],
-      pipelines: { booksIn: { name: "Books in", steps: [{ with: { pipeline: "tellMe" } }] }, tellMe: { fullName: "Tell me", trigger: { pipeline: "booksIn" } } },
+      app: { title: "Shelf", acronym: "shelf", icon: "book", setup: [{ kind: "telegram" }] },
+      // M74-T2c2: keyed by their acronyms, which the keys say.
+      pages: [{ actions: [{ run: "fetch" }, { run: "other_app/another" }] }],
+      pipelines: { fetch: { title: "Books in", steps: [{ with: { pipeline: "tell_me" } }] }, tell_me: { title: "Tell me", trigger: { pipeline: "fetch" } } },
     });
+    expect(written).not.toContain("acronym: fetch");
 
     const again = readAppPackage(written);
     expect(again.errors).toEqual([]);

@@ -1,7 +1,9 @@
-import { Integrations, llmCostSince, llmSpendSince } from "@realentity/storm-db";
+import { Integrations, runs as runReports } from "@realentity/storm-db";
 import { isOpenAiModel, ModelRouter, OpenAiApi, parseServerModel, serverModelId } from "@realentity/storm-llm";
 import {
   BUILDER_CHAT_MAX_TOKENS,
+  BUILDER_CHAT_MAX_USD,
+  BUILDER_MESSAGE_MAX_USD,
   RUN_LIMIT_DEFAULTS,
   CLAUDE_MODELS,
   EFFORTS,
@@ -107,6 +109,8 @@ export class ControlsService {
       defaultModel: settings?.defaultModel ?? null,
       servers: await this.servers(userId),
       embeddings: settings?.embeddingsIntegrationId && settings.embeddingsModel ? { integrationId: settings.embeddingsIntegrationId, model: settings.embeddingsModel } : null,
+      builderMessageMaxUsd: Number(settings?.builderMessageMaxUsd ?? BUILDER_MESSAGE_MAX_USD),
+      builderChatMaxUsd: Number(settings?.builderChatMaxUsd ?? BUILDER_CHAT_MAX_USD),
       builderChatMaxTokens: settings?.builderChatMaxTokens ?? BUILDER_CHAT_MAX_TOKENS,
       rateLimits: (settings?.rateLimits as Record<string, string> | null) ?? {},
       monthlyBudgetUsd: settings?.monthlyBudgetUsd != null ? Number(settings.monthlyBudgetUsd) : null,
@@ -147,8 +151,8 @@ export class ControlsService {
     const since = new Date(now.getTime() - 30 * 86_400_000);
     const [settings, monthSpentUsd, rows] = await Promise.all([
       this.settings(userId),
-      llmSpendSince(this.prisma.client, userId, new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1))),
-      llmCostSince(this.prisma.client, userId, since),
+      runReports.spentSince(this.prisma.client, { userId }, new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1))),
+      runReports.spentBySourceSince(this.prisma.client, { userId }, since),
     ]);
     const totalUsd = Math.round(rows.reduce((sum, row) => sum + row.costUsd, 0) * 1_000_000) / 1_000_000;
     return { monthSpentUsd, monthlyBudgetUsd: settings.monthlyBudgetUsd, since: since.toISOString(), totalUsd, rows };
@@ -174,6 +178,8 @@ export class ControlsService {
       ...(body.embeddings !== undefined
         ? { embeddingsIntegrationId: body.embeddings?.integrationId ?? null, embeddingsModel: body.embeddings?.model ?? null }
         : {}),
+      ...(body.builderMessageMaxUsd !== undefined ? { builderMessageMaxUsd: body.builderMessageMaxUsd } : {}),
+      ...(body.builderChatMaxUsd !== undefined ? { builderChatMaxUsd: body.builderChatMaxUsd } : {}),
       ...(body.builderChatMaxTokens !== undefined ? { builderChatMaxTokens: body.builderChatMaxTokens } : {}),
       ...(body.hooksPublicUrl !== undefined ? { hooksPublicUrl: body.hooksPublicUrl } : {}),
       ...(body.artifactsRetentionDays !== undefined ? { artifactsRetentionDays: body.artifactsRetentionDays } : {}),
