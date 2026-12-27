@@ -73,7 +73,7 @@ catalog:
   # mail: IMAP (imapflow), SMTP (nodemailer), MIME parsing (mailparser); each ships CommonJS and its own types
   imapflow: ^2.10.0
   nodemailer: ^10.3.0
-  mailparser: ^3.14.0
+  mailparser: ^3.15.15
 
   # files: text of downloaded PDFs (file.read); ships CommonJS and its own types
   fast-xml-parser: ^5.12.1
