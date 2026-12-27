@@ -13,6 +13,8 @@ import { JobQueue } from "@realentity/storm-queue";
 import {
   type CompiledDefinition,
   type CostsView,
+  dayStartIn,
+  defaultTimeZone,
   type FailureCountView,
   isReadFailureKind,
   type RetryView,
@@ -115,7 +117,7 @@ export class RunsService {
       .filter((d): d is Date => d !== null)
       .sort((a, b) => a.getTime() - b.getTime())[0];
     const startedAt: Prisma.DateTimeFilter = {
-      ...(filter.from ? { gte: new Date(`${filter.from}T00:00:00.000Z`) } : {}),
+      ...(filter.from ? { gte: dayStartIn(filter.from, defaultTimeZone()) } : {}),
       ...(upper ? { lt: upper } : {}),
     };
     const runs = await this.prisma.client.run.findMany({
@@ -309,8 +311,9 @@ function leftOut(steps: readonly { type: string; status: string; output: Prisma.
     }, 0);
 }
 
+/** The start of the day after `day`, in Storm's time zone: History's days are its days, as the lists' are. */
 function dayAfter(day: string): Date {
-  return new Date(new Date(`${day}T00:00:00.000Z`).getTime() + 24 * 60 * 60 * 1000);
+  return dayStartIn(day, defaultTimeZone(), 1);
 }
 
 /** The part of Step.llmUsage the run page shows (the stored shape is @realentity/storm-llm's LlmUsage). */

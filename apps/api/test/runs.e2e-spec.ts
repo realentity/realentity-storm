@@ -458,6 +458,13 @@ describe("runs, proposals and controls", () => {
       expect(await ids(`pipelineId=${replies.pipelineId}&version=2`)).toEqual([v2.runId]);
       expect(await ids("status=WAITING_FOR_USER")).toEqual([waiting]);
       expect(await ids("from=2026-10-01&to=2026-10-01")).toEqual([old.runId]);
+      // 0.8.0: a day is Storm's (TZ, Europe/Sofia in the tests): 22:30 UTC on 1 October is 01:30 on the 2nd there.
+      const late = await db.client.run.create({
+        data: { userId, pipelineVersionId: old.pipelineVersionId, trigger: "schedule", status: "DONE", startedAt: new Date("2026-10-01T22:30:00Z") },
+      });
+      expect(await ids("from=2026-10-02&to=2026-10-02")).toEqual([late.runId]);
+      expect(await ids("from=2026-10-01&to=2026-10-01")).toEqual([old.runId]);
+      await db.client.run.delete({ where: { runId: late.runId } });
       expect(await ids("target=ANA@acme")).toEqual([waiting]);
       const [first, ...rest] = await ids("limit=1");
       expect(rest).toEqual([]);
