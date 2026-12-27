@@ -67,7 +67,14 @@ function classify(source: string): Pick<BundleDocument, "kind" | "name"> {
 
 /** An App's YAML, then its pipelines', as one file. */
 export function joinBundle(sources: string[]): string {
-  return sources.map((s) => s.replace(/\n+$/, "\n")).join("---\n");
+  return sources.map(oneTrailingNewline).join("---\n");
+}
+
+/** Trailing newlines made one, without a regular expression (a long run of them stays linear). */
+function oneTrailingNewline(text: string): string {
+  let end = text.length;
+  while (end > 0 && text[end - 1] === "\n") end -= 1;
+  return end < text.length ? `${text.slice(0, end)}\n` : text;
 }
 
 /** What is there already by name: `update` gives it its next version, `copy` installs the file under free names. */

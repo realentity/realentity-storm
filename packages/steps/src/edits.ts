@@ -237,7 +237,7 @@ function bracketed(inside: string, at: string): Segment {
 function elementSelector(text: string): Segment {
   const content = text.trim().replace(/^\[(.*)\]$/, "$1").trim();
   if (/^\d+$/.test(content)) return { index: Number(content) };
-  const pair = /^([A-Za-z_][\w-]*)\s*:\s*(.+)$/.exec(content);
+  const pair = /^([A-Za-z_][\w-]*)\s*:(.+)$/.exec(content);
   if (pair) return { by: pair[1], value: pair[2].trim().replace(/^(["'])(.*)\1$/, "$2") };
   return { by: null, value: content.replace(/^(["'])(.*)\1$/, "$2") };
 }

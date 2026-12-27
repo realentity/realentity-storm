@@ -32,7 +32,8 @@ const SECRET_PARAMETER = /([?&;](?:[\w-]*(?:key|token|secret|password|passwd|pwd
  */
 export function blankSecrets(text: string): string {
   return text
-    .replace(/([a-z][a-z0-9+.-]*:\/\/[^\s:/?#@"'<>]+:)[^\s@/"'<>]+@/gi, `$1${BLANK}@`)
+    // A scheme starts where its characters do, so a long run of them is read once.
+    .replace(/(?<![a-z0-9+.-])([a-z][a-z0-9+.-]*:\/\/[^\s:/?#@"'<>]+:)[^\s@/"'<>]+@/gi, `$1${BLANK}@`)
     .replace(SECRET_PARAMETER, `$1${BLANK}`)
     .replace(/(\b(?:proxy-)?authorization["']?\s*[:=]\s*["']?)(?:(bearer|basic|token|digest)\s+)?[^\s"',;}]+/gi, (_m, head: string, scheme?: string) => `${head}${scheme ? `${scheme} ` : ""}${BLANK}`)
     .replace(/\b(bearer)\s+(?!•)[\w.~+/=-]{6,}/gi, `$1 ${BLANK}`)
