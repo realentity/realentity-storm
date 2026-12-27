@@ -33,6 +33,13 @@ export function dateIn(timeZone: string, at: Date = new Date()): string {
   return `${get("year")}-${get("month")}-${get("day")}`;
 }
 
+/** The time of day (HH:MM, 00:00 to 23:59) in `timeZone` at an instant: what a clock there shows. */
+export function timeIn(timeZone: string, at: Date = new Date()): string {
+  const parts = new Intl.DateTimeFormat("en-US", { timeZone, hourCycle: "h23", hour: "2-digit", minute: "2-digit" }).formatToParts(at);
+  const get = (type: string) => parts.find((p) => p.type === type)?.value ?? "";
+  return `${get("hour")}:${get("minute")}`;
+}
+
 /** How far `timeZone`'s clock is ahead of UTC at an instant, in ms. */
 function offsetOf(ms: number, timeZone: string): number {
   const parts = new Intl.DateTimeFormat("en-US", {

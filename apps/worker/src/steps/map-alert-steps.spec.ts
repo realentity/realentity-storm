@@ -48,4 +48,15 @@ describe("data.map", () => {
     expect((await today("America/New_York")).value).toBe("2026-12-21");
     expect((await today("UTC")).value).toBe("2026-12-21");
   });
+
+  it("$time is the time of day in Storm's zone, and $now() the step's moment, with its picture and zone too", async () => {
+    const at = new Date("2026-12-21T23:30:00Z");
+    const value = async (zone: string, expression: string) =>
+      ((await new MapStep(() => zone, () => at).execute(defaultCatalog().get("data.map")!.input.parse({ from: {}, expression }))) as { value: unknown }).value;
+    expect(await value("Europe/Sofia", "$time")).toBe("01:30");
+    expect(await value("America/New_York", "$time")).toBe("18:30");
+    expect(await value("Europe/Sofia", '$today & "T" & $time')).toBe("2026-12-22T01:30");
+    expect(await value("Europe/Sofia", "$now()")).toBe("2026-12-21T23:30:00.000Z");
+    expect(await value("Europe/Sofia", '$now("[H01]:[m01]", "+0900")')).toBe("08:30");
+  });
 });

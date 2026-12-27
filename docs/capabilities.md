@@ -852,8 +852,11 @@ pipeline.
 - In: `from` (the JSON, e.g. `{{forecast.json}}`), `expression`, `maxItems` [500].
 - Out: `items`, `value` (the expression's result as it is).
 - `{{` starts a reference, so write an object inside an object as `{ {` with a space.
-- `$today` is today's date (`YYYY-MM-DD`) in Storm's time zone, the one its schedules keep (M73-T4); `$now()` is the
-  instant, in UTC, so a date cut from it is UTC's (just after midnight here, still yesterday there).
+- `$today` is today's date (`YYYY-MM-DD`) in Storm's time zone, the one its schedules keep (M73-T4), and `$time` the
+  time of day there (`HH:MM`). `$now()` is the instant, in UTC, so a date cut from it is UTC's (just after midnight
+  here, still yesterday there). Compare a date with `$today` (`return_by >= $today`), and a date and time written
+  without an offset with `$today & "T" & $time` (`$day & "T09:00" > $today & "T" & $time`). All three are of one
+  moment, the step's.
 
 ```yaml
 # Open-Meteo answers with parallel arrays: hourly.time[] and hourly.temperature_2m[]
