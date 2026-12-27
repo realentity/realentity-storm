@@ -1,6 +1,5 @@
 import { createPrismaConnection, StormRemadeError, type PrismaConnection } from "@realentity/storm-db";
 import { defaultCatalog } from "@realentity/storm-steps";
-import { TestEnvironment } from "@realentity/storm-testing";
 import { randomUUID } from "node:crypto";
 import { PipelineRunner } from "../src/runner/pipeline-runner";
 import { ExecutorRegistry, NO_ATTENTION, type StepContext } from "../src/runner/step-executor";
@@ -23,18 +22,20 @@ describe("data.history takes the collection its version holds by id", () => {
   let db: PrismaConnection;
   let userId: string;
 
+  // Its own user: the counts and the clean-up are of its collections only, whatever other files left in the database.
   beforeAll(async () => {
     db = createPrismaConnection();
-    userId = (await db.client.user.findUniqueOrThrow({ where: { email: TestEnvironment.ADMIN_EMAIL } })).userId;
+    userId = (await db.client.user.create({ data: { email: `held-ids-${randomUUID()}@storm.test` } })).userId;
   });
 
   afterEach(async () => {
-    await db.client.run.deleteMany();
-    await db.client.pipeline.deleteMany();
-    await db.client.collection.deleteMany();
+    await db.client.run.deleteMany({ where: { userId } });
+    await db.client.pipeline.deleteMany({ where: { userId } });
+    await db.client.collection.deleteMany({ where: { userId } });
   });
 
   afterAll(async () => {
+    await db.client.user.delete({ where: { userId } });
     await db.close();
   });
 
@@ -54,6 +55,7 @@ describe("data.history takes the collection its version holds by id", () => {
   const history = (acronym: string, ctx: StepContext, items: object[] = [{ url: "https://shop.test/a", price: 5 }]) =>
     new HistoryStep(db.client).execute({ items, collection: acronym, key: "url", value: "price", keep: 60 }, ctx) as Promise<{ recorded: number }>;
   const points = (collectionId: string) => db.client.dataPoint.count({ where: { collectionId } });
+  const collections = () => db.client.collection.count({ where: { userId } });
 
   it("takes the collection its version holds", async () => {
     const held = await make(userId, "prices");
@@ -61,7 +63,7 @@ describe("data.history takes the collection its version holds by id", () => {
     expect((await namedCollection(db.client, context(ids), "prices"))?.collectionId).toBe(held.collectionId);
     expect(await history("prices", context(ids))).toMatchObject({ recorded: 1 });
     expect(await points(held.collectionId)).toBe(1);
-    expect(await db.client.collection.count()).toBe(1);
+    expect(await collections()).toBe(1);
   });
 
   it("a collection removed and made again since stops the run: its version names another one", async () => {
@@ -83,7 +85,7 @@ describe("data.history takes the collection its version holds by id", () => {
     const held = await make(userId, "prices");
     await db.client.collection.delete({ where: { collectionId: held.collectionId } });
     await expect(history("prices", context({ prices: held.collectionId }))).rejects.toThrow('There is no collection "prices" any more: save the pipeline again');
-    expect(await db.client.collection.count()).toBe(0);
+    expect(await collections()).toBe(0);
   });
 
   it("a version that holds none takes the user's collection of that acronym; another user's is none", async () => {
@@ -111,6 +113,6 @@ describe("data.history takes the collection its version holds by id", () => {
   it("a dry run makes none, nor a write of nothing", async () => {
     expect(await history("bill_amounts", context(undefined, true))).toMatchObject({ recorded: 1 });
     expect(await history("bill_amounts", context(), [])).toMatchObject({ recorded: 0 });
-    expect(await db.client.collection.count()).toBe(0);
+    expect(await collections()).toBe(0);
   });
 });
