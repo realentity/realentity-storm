@@ -83,6 +83,46 @@ describe("watching the server: health reports", () => {
     await request(api.http).get("/api/health/checks").expect(401);
   });
 
+  // M79-T1: the worker's self-check writes its rows beside the server's reports.
+  it("the self-check's rows: shown apart, a ❌ told once in one message, a ⚠️ and a recovery not told", async () => {
+    const self = (name: string, ok: boolean, detail: string, more: { warning?: boolean; advice?: string; hoursAgo?: number } = {}) =>
+      db.client.healthCheck.upsert({
+        where: { name },
+        create: { name, source: "SELF", ok, warning: more.warning ?? false, detail, advice: more.advice ?? "", reportedAt: new Date(Date.now() - (more.hoursAgo ?? 0) * HOUR), maxAgeHours: 13 },
+        update: { ok, warning: more.warning ?? false, detail, advice: more.advice ?? "", reportedAt: new Date(Date.now() - (more.hoursAgo ?? 0) * HOUR) },
+      });
+    await report({ name: "backup", ok: true, detail: "Backup finished OK" }).expect(204);
+    await self("Queue", true, "Jobs failed in the last 24 hours: learning 1", { warning: true, advice: "History shows the runs" });
+    await self("Secrets", false, "1 don't open with this key: site", { advice: "Put back the key" });
+    await self("Data folders", false, "Can't write to run files (/data/artifacts)", { advice: "uid 1000" });
+    await evaluate(0);
+    await evaluate(0);
+    expect(alerts).toEqual([
+      "❌ Storm's self-check:\n• Data folders: Can't write to run files (/data/artifacts). uid 1000\n• Secrets: 1 don't open with this key: site. Put back the key",
+    ]);
+
+    const view = (await agent.get("/api/health/checks").expect(200)).body as HealthView;
+    expect(view.checks.map((c) => c.name)).toEqual(["backup"]);
+    expect(view.self.map((c) => [c.name, c.ok, c.warning, c.problem, c.advice])).toEqual([
+      ["Data folders", false, false, true, "uid 1000"],
+      ["Queue", true, true, false, "History shows the runs"],
+      ["Secrets", false, false, true, "Put back the key"],
+    ]);
+
+    // Fine again: shown, not told.
+    alerts = [];
+    await self("Secrets", true, "All open with this key: site");
+    await evaluate(0);
+    expect(alerts).toEqual([]);
+
+    // The self-check stopped: its rows go stale, told in one message (Data folders was told already, and still is one).
+    await self("Secrets", true, "All open with this key: site", { hoursAgo: 14 });
+    await self("Queue", true, "No job failed in the last 24 hours; none waiting", { hoursAgo: 14 });
+    await self("Data folders", true, "run files, documents: writable", { hoursAgo: 14 });
+    await evaluate(0);
+    expect(alerts).toEqual([expect.stringMatching(/^❌ Storm's self-check:\n• Queue: not checked since .* UTC\n• Secrets: not checked since .* UTC$/)]);
+  });
+
   it("the container's health check asks the database (M74-T9d: database.ping), and says when it doesn't answer", async () => {
     const ping = jest.spyOn(database, "ping");
     await request(api.http).get("/api/health").expect(200);

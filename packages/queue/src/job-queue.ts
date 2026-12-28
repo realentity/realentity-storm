@@ -62,6 +62,11 @@ export class JobQueue {
     await this.boss.send(QUEUES.learning, data);
   }
 
+  /** M79: a self-check now (Health page's Check now, the worker's start), besides the one every 6 hours. */
+  async requestSelfCheck(): Promise<void> {
+    await this.boss.send(QUEUES.selfCheck, {});
+  }
+
   /** A reflection now (Rules page), besides the nightly one. */
   async requestReflection(userId: string): Promise<void> {
     const data: ReflectionJob = { userId };

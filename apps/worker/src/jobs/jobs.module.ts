@@ -31,6 +31,7 @@ import { AppFileStore } from "../steps/app-file-steps";
 import { coreSteps } from "../steps/core-steps";
 import { Triggers } from "../runner/triggers";
 import { JobHandlers } from "./job-handlers";
+import { SelfCheck } from "../health/self-check";
 import { ProposalNotifier } from "./proposal-notifier";
 import { MorningBrief, type TodaysEvents } from "./morning-brief";
 import { WeeklyReview } from "./weekly-review";
@@ -339,6 +340,7 @@ class JobsLifecycle implements OnApplicationBootstrap, OnModuleDestroy {
               controls,
               (topicBackfillId, startAfter) => queue.enqueueBackfill(topicBackfillId, startAfter),
             ),
+            selfCheck: new SelfCheck(db.client, keys, queue, { artifactsDir: env.ARTIFACTS_DIR, documentsDir: env.DOCUMENTS_DIR }),
           },
         ),
     },
