@@ -28,8 +28,8 @@ test("Health: the worker running, and each job's report: ok, a problem with its 
   }
 
   await page.goto("/health");
-  await expect(page.getByText("Worker").locator("..")).toContainText("running");
-  await expect(page.getByText("Worker").locator("..")).toContainText("last seen");
+  await expect(page.getByText("Worker", { exact: true }).locator("..")).toContainText("running");
+  await expect(page.getByText("Worker", { exact: true }).locator("..")).toContainText("last seen");
   const row = (name: string) => page.getByTestId("health-check").filter({ hasText: `${name}-${tag}` });
   await expect(row("backup")).toContainText("ok");
   await expect(row("backup")).toContainText("made-up.tar.gz, 12 MB");
@@ -38,6 +38,26 @@ test("Health: the worker running, and each job's report: ok, a problem with its 
   await expect(row("restore")).toContainText("the restored database has no Users table");
   await expect(row("disk")).toContainText("no report");
   await expect(row("disk")).toContainText("2 h");
+});
+
+// M79-T3: the worker's self-check on the Health page: its rows from the worker's start, Check now, where things are set up.
+test("Health: the self-check's rows, Check now, and the way to where a thing is set up", async ({ page }) => {
+  await page.goto("/health");
+  const section = page.getByTestId("self-check");
+  const row = (name: string) => section.getByTestId("self-check-row").filter({ hasText: name });
+  // The worker checked when it started.
+  await expect(row("Version and database")).toContainText("ok", { timeout: 60_000 });
+  await expect(row("Version and database")).toContainText("the database migrated");
+  await expect(row("Data folders")).toContainText("writable");
+  await expect(section).toContainText("Last checked");
+
+  await section.getByTestId("check-now").click();
+  await expect(section.getByTestId("check-now")).toHaveText("Check now", { timeout: 60_000 });
+  await expect(section.getByRole("alert")).toHaveCount(0);
+  await expect(row("Secrets")).toBeVisible();
+
+  await row("Secrets").getByRole("link", { name: "Credentials" }).click();
+  await expect(page).toHaveURL(/\/credentials$/);
 });
 
 test("a page that isn't there says so, with the way back home", async ({ page }) => {

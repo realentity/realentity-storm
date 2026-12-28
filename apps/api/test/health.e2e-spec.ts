@@ -1,5 +1,6 @@
 import { createPrismaConnection, database, type PrismaConnection } from "@realentity/storm-db";
-import { type HealthView } from "@realentity/storm-shared";
+import { JobQueue } from "@realentity/storm-queue";
+import { type HealthView, type SelfCheckRequestView } from "@realentity/storm-shared";
 import request from "supertest";
 import { HealthChecks } from "../src/health/health-checks";
 import { createTestApp, type TestApp } from "./support/test-app";
@@ -121,6 +122,18 @@ describe("watching the server: health reports", () => {
     await self("Data folders", true, "run files, documents: writable", { hoursAgo: 14 });
     await evaluate(0);
     expect(alerts).toEqual([expect.stringMatching(/^❌ Storm's self-check:\n• Queue: not checked since .* UTC\n• Secrets: not checked since .* UTC$/)]);
+  });
+
+  // M79-T3: the Health page's Check now.
+  it("Check now asks the worker for a self-check, for the signed-in user only", async () => {
+    const asked = jest.spyOn(JobQueue.prototype, "requestSelfCheck").mockResolvedValue();
+    await request(api.http).post("/api/health/self-check").expect(401);
+    expect(asked).not.toHaveBeenCalled();
+    const before = Date.now();
+    const { requestedAt } = (await agent.post("/api/health/self-check").expect(202)).body as SelfCheckRequestView;
+    expect(asked).toHaveBeenCalledTimes(1);
+    expect(new Date(requestedAt).getTime()).toBeGreaterThanOrEqual(before - 1000);
+    asked.mockRestore();
   });
 
   it("the container's health check asks the database (M74-T9d: database.ping), and says when it doesn't answer", async () => {

@@ -5,7 +5,7 @@ import { blankSecrets, defaultTimeZone, type SelfCheckResult } from "@realentity
 import { Logger } from "@nestjs/common";
 import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
-import { access, rm, writeFile } from "node:fs/promises";
+import { access, mkdir, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { wantedSchedules } from "../jobs/job-handlers";
 import { checkCredentials } from "../secrets/credential-check";
@@ -191,7 +191,7 @@ export class SelfCheck {
     return [{ name: "Time", level: "ok", detail: `${zone}; the clocks agree` }];
   }
 
-  /** Each data folder takes a file: one written and removed. */
+  /** Each data folder takes a file: one written and removed (a folder not there yet made first, as Storm's stores do). */
   private async dataFolders(): Promise<SelfCheckResult[]> {
     const folders: [string, string][] = [
       ["run files", this.folders.artifactsDir],
@@ -204,6 +204,7 @@ export class SelfCheck {
     for (const [label, dir] of folders) {
       const probe = join(dir, `.self-check-${randomUUID()}`);
       try {
+        await mkdir(dir, { recursive: true });
         await writeFile(probe, "");
         await rm(probe, { force: true });
       } catch {
