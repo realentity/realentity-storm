@@ -31,6 +31,8 @@ export const QUEUES = {
   morningBrief: "morning-brief",
   /** A topic's backfill moves on (M43-T5): its estimate, its batches submitted and checked, by its status. */
   topicBackfill: "topic-backfill",
+  /** M79: is Storm set up right, and can it reach what it needs? Every 6 hours, at the worker's start, and from Check now. */
+  selfCheck: "self-check",
 } as const;
 
 export interface RunJob {
@@ -52,6 +54,9 @@ export const WEEKLY_REVIEW_SCHEDULE = { cron: "0 19 * * 0", get tz() { return de
 
 /** The morning brief: before the day starts, after the nightly jobs. */
 export const MORNING_BRIEF_SCHEDULE = { cron: "30 7 * * *", get tz() { return defaultTimeZone(); } };
+
+/** M79: the self-check, every 6 hours (besides the worker's start and Check now). */
+export const SELF_CHECK_SCHEDULE = { cron: "0 */6 * * *", get tz() { return defaultTimeZone(); } };
 
 export interface LearningJob {
   proposalId: string;
@@ -128,6 +133,9 @@ export const QUEUE_DEFINITIONS: Queue[] = [
   { name: QUEUES.weeklyReview, policy: "stately", retryLimit: 2, retryDelay: 600 },
   { name: QUEUES.morningBrief, policy: "stately", retryLimit: 2, retryDelay: 300 },
   { name: QUEUES.topicBackfill, policy: "standard", retryLimit: 3, retryDelay: 120, retryBackoff: true },
+  // M79: one at a time; a Check now while one runs waits for it, a third is dropped (it would find the same). Its checks
+  // tell what failed, so a job that throws isn't tried again.
+  { name: QUEUES.selfCheck, policy: "stately", retryLimit: 0, expireInSeconds: 10 * 60 },
   { name: QUEUES.events, policy: "standard", retryLimit: 3, retryDelay: 30 },
   { name: QUEUES.webhooks, policy: "standard", retryLimit: 3, retryDelay: 30 },
   // Waits up to flow.later's longest delay (a year) before it may run.

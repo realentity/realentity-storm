@@ -15,7 +15,11 @@ export type HealthReport = z.input<typeof HealthReportSchema>;
 export interface HealthCheckView {
   name: string;
   ok: boolean;
+  /** M79: ok, but worth a look (⚠️); only the self-check's rows have it. */
+  warning: boolean;
   detail: string;
+  /** M79: what to do about it, when it isn't fine; empty otherwise. */
+  advice: string;
   reportedAt: string;
   maxAgeHours: number;
   /** No report for longer than maxAgeHours. */
@@ -25,5 +29,21 @@ export interface HealthCheckView {
 
 export interface HealthView {
   worker: { state: "up" | "down" | "unknown"; lastSeenAt: string | null };
+  /** What the server's jobs reported (POST /hooks/health). */
   checks: HealthCheckView[];
+  /** M79: the worker's self-check, one row per thing it checks. */
+  self: HealthCheckView[];
+}
+
+/** M79: how a self-check's result reads: ✅ fine, ⚠️ worth a look, ❌ wrong. */
+export type SelfCheckLevel = "ok" | "warning" | "failed";
+
+/** M79: one thing the self-check checked; `name` is shown as it is, and is the row's key. */
+export interface SelfCheckResult {
+  name: string;
+  level: SelfCheckLevel;
+  /** What was found: names and counts, never a value. */
+  detail: string;
+  /** What to do, when it isn't fine. */
+  advice?: string;
 }

@@ -1,5 +1,5 @@
 import { type KeyRing, open, openField } from "@realentity/storm-crypto";
-import { ANY_OWNER, credentials, dataItems, emailAccounts, type PrismaClient } from "@realentity/storm-db";
+import { ANY_OWNER, credentials, dataItems, emailAccounts, googleAccounts, type PrismaClient } from "@realentity/storm-db";
 import { isSealed } from "@realentity/storm-shared";
 
 export interface CredentialCheck {
@@ -28,6 +28,15 @@ export async function checkCredentials(prisma: PrismaClient, keys: KeyRing): Pro
       result.ok.push(`email ${row.address}`);
     } catch {
       result.failed.push({ name: `email ${row.address}`, keyVersion: row.keyVersion });
+    }
+  }
+  // M79-T1: Google accounts' refresh tokens, by their address; every user's.
+  for (const row of await googleAccounts.list(prisma, ANY_OWNER, { orderBy: { email: "asc" } })) {
+    try {
+      open(keys, row.googleAccountId, row);
+      result.ok.push(`google ${row.email}`);
+    } catch {
+      result.failed.push({ name: `google ${row.email}`, keyVersion: row.keyVersion });
     }
   }
   // M52: App entities' encrypted fields, by where they are (never their values).

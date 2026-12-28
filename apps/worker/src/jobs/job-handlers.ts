@@ -7,6 +7,7 @@ import {
   REFLECTION_SCHEDULE,
   WEEKLY_REVIEW_SCHEDULE,
   MORNING_BRIEF_SCHEDULE,
+  SELF_CHECK_SCHEDULE,
   type JobQueue,
   type LaterJob,
   type LearningJob,
@@ -22,6 +23,7 @@ import {
 import { appFileOrphans, sweepOrphans, type OrphanPlace } from "@realentity/storm-files";
 import { Logger } from "@nestjs/common";
 import { type ArtifactStore } from "../browser/artifact-store";
+import { type SelfCheck } from "../health/self-check";
 import { type Learning } from "../learning/learning";
 import { type Reflector } from "../learning/reflection";
 import { type PipelineRunner } from "../runner/pipeline-runner";
@@ -32,6 +34,20 @@ import { type TopicBackfills } from "../sources/backfill";
 import { type ProposalNotifier } from "./proposal-notifier";
 import { type MorningBrief } from "./morning-brief";
 import { type WeeklyReview } from "./weekly-review";
+
+/**
+ * The schedules pg-boss should hold for the pipelines: the enabled ones whose current version has a schedule trigger,
+ * by pipelineId (the schedule's key). Every user's: pg-boss holds one list. M79: the self-check compares them too.
+ */
+export async function wantedSchedules(prisma: PrismaClient): Promise<Map<string, ScheduleTrigger>> {
+  const saved = await pipelines.listCurrent(prisma, ANY_OWNER, { where: { enabled: true } });
+  const wanted = new Map<string, ScheduleTrigger>();
+  for (const { version } of saved) {
+    const trigger = (version.definition as unknown as CompiledDefinition).trigger;
+    if (isScheduled(trigger)) wanted.set(version.pipelineId, trigger);
+  }
+  return wanted;
+}
 
 /** M75-T4: how long the outside requests' log keeps a request. */
 export const OUTSIDE_REQUEST_DAYS = 30;
@@ -68,6 +84,8 @@ export class JobHandlers {
       brief?: MorningBrief;
       /** M43-T5: topics' backfills. */
       backfills?: TopicBackfills;
+      /** M79: is Storm set up right? */
+      selfCheck?: SelfCheck;
     } = {},
   ) {}
 
@@ -108,6 +126,13 @@ export class JobHandlers {
     if (review) {
       await boss.work(QUEUES.weeklyReview, work, () => review.sendAll());
       await boss.schedule(QUEUES.weeklyReview, WEEKLY_REVIEW_SCHEDULE.cron, {}, { tz: WEEKLY_REVIEW_SCHEDULE.tz });
+    }
+    const { selfCheck } = this.more;
+    if (selfCheck) {
+      await boss.work(QUEUES.selfCheck, work, async () => void (await selfCheck.run()));
+      await boss.schedule(QUEUES.selfCheck, SELF_CHECK_SCHEDULE.cron, {}, { tz: SELF_CHECK_SCHEDULE.tz });
+      // M79: at the start too, so a deploy is checked by itself.
+      await this.queue.requestSelfCheck();
     }
     if (this.retention) {
       await boss.work(QUEUES.maintenance, work, () => this.maintain());
@@ -188,14 +213,7 @@ export class JobHandlers {
 
   /** pg-boss schedules = the enabled pipelines whose current version has a schedule trigger (key: pipelineId). */
   async syncSchedules(): Promise<void> {
-    // Every user's: pg-boss holds one list of schedules.
-    const saved = await pipelines.listCurrent(this.prisma, ANY_OWNER, { where: { enabled: true } });
-    const wanted = new Map<string, ScheduleTrigger>();
-    for (const { version } of saved) {
-      const trigger = (version.definition as unknown as CompiledDefinition).trigger;
-      if (isScheduled(trigger)) wanted.set(version.pipelineId, trigger);
-    }
-
+    const wanted = await wantedSchedules(this.prisma);
     const boss = this.queue.boss;
     // getSchedules(name) only returns the schedule without a key: list all and filter.
     for (const schedule of await boss.getSchedules()) {
