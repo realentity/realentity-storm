@@ -124,6 +124,24 @@ describe("watching the server: health reports", () => {
     expect(alerts).toEqual([expect.stringMatching(/^❌ Storm's self-check:\n• Queue: not checked since .* UTC\n• Secrets: not checked since .* UTC$/)]);
   });
 
+  // M79-T4: the two kinds of rows told side by side, each as it should be.
+  it("in one evaluation, a server's report is told as before and the self-check's failures in a message of their own", async () => {
+    const self = (name: string, ok: boolean, detail: string, warning = false) =>
+      db.client.healthCheck.create({ data: { name, source: "SELF", ok, warning, detail, advice: "", reportedAt: new Date(), maxAgeHours: 13 } });
+    await report({ name: "backup", ok: true, detail: "Backup finished OK" }).expect(204);
+    await self("Email: me@storm.test", false, "IMAP: Invalid credentials");
+    await self("Queue", true, "Jobs failed in the last 24 hours: learning 1", true);
+    alerts = [];
+    await report({ name: "backup", ok: false, detail: "Backup failed (exit 1)" }).expect(204);
+    expect(alerts).toEqual(["⚠️ Storm: backup: Backup failed (exit 1)", "❌ Storm's self-check:\n• Email: me@storm.test: IMAP: Invalid credentials"]);
+
+    // The server's recovery is told; the self-check's isn't.
+    alerts = [];
+    await db.client.healthCheck.update({ where: { name: "Email: me@storm.test" }, data: { ok: true, detail: "It signs in to IMAP and to SMTP" } });
+    await report({ name: "backup", ok: true, detail: "Backup finished OK" }).expect(204);
+    expect(alerts).toEqual(["✅ Storm: backup is fine again: Backup finished OK"]);
+  });
+
   // M79-T3: the Health page's Check now.
   it("Check now asks the worker for a self-check, for the signed-in user only", async () => {
     const asked = jest.spyOn(JobQueue.prototype, "requestSelfCheck").mockResolvedValue();
