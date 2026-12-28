@@ -17,18 +17,22 @@ This repository is public. Everything committed here, in every commit, is visibl
 - After the merge the branch is deleted, on GitHub and locally (`git branch -D`, since a squashed branch doesn't look
   merged; `git fetch --prune`).
 - A milestone's work goes through an integration branch, `feat/m74-<name>`, from an up-to-date `dev`. Each of its
-  changes is a small branch from the integration branch, with a pull request into it, CI (browser tests included) and a
-  squash merge there, as above. `dev` is merged into it now and then, so it doesn't drift. When the milestone is done,
-  one pull request from it to `dev`, merged with a merge commit, so each change keeps its own commit; then the
-  integration branch is deleted too.
+  changes is one commit on it, its message the task and what changed (`feat: M74-T3 …`), checked locally first (below)
+  and pushed: no pull request inside a milestone, and no CI on the push. `dev` is merged into it now and then, so it
+  doesn't drift. When the milestone is done, one pull request from it to `dev`: the full CI tests the milestone as a
+  whole there, and it is merged with a merge commit, so each change keeps its own commit; then the integration branch
+  is deleted too.
 - `dev` goes to `main` once it has passed the gate before a release (a milestone that tests the whole of Storm), and
   after a fix: one pull request, merged with a merge commit (then the release, for a release). `main` stays linear but
   for those merge commits. That pull request runs only the quick checks and CodeQL: its code is `dev`'s, tested on its
   way in. CI runs in full on it if `main` has a commit `dev` hasn't (merge `main` into `dev` first).
 - A fix or change outside a milestone goes into `dev` too, as above, then `dev` into `main`: nothing goes straight to
   `main`.
+- The full CI (build, lint, typecheck, unit tests, the worker's and the api's integration tests, the browser tests in
+  three parts, side by side) runs on a milestone's pull request into `dev`, a fix's into `dev`, any pull request into
+  `main` that isn't `dev` with all of `main`, a run by hand and the weekly run; only the last two measure coverage.
 - Before committing: `pnpm lint`, `pnpm typecheck`, `pnpm test`; for changes to the api or worker also
-  `pnpm test:e2e` (Docker); for the web app `pnpm test:web`.
+  `pnpm test:e2e` (Docker); for the web app `pnpm test:web` (at least the browser tests of the pages it changes).
 
 ## Secrets and private data
 

@@ -979,11 +979,12 @@ Coverage (M73-T2): with `STORM_COVERAGE=1`, the unit and integration tests write
 its `vite.config.ts`). Jest's root is then the repository's, so a package's built code counts wherever it runs, against
 its source through the source maps: an api test that runs the compiler counts for `packages/steps`. `pnpm coverage`
 merges the runs by line (a line is covered when any run covered it; a branch by where it starts) and writes
-`coverage/summary.md`, `coverage/files.md` (per file, most lines not covered first) and `coverage/summary.json`. CI runs
-the test steps this way and puts the summary on the run's page, the files in its download; the api's integration tests
-only on pull requests into `dev` and `main`, since V8 crashes now and then in their long run with coverage on (in the
-debugger Jest's coverage turns on), and the summary says when they weren't. The worker's run, shorter, crashes so
-rarely (once in some 60 runs, exit 132) that it is measured on every pull request and run again when it does. V8
+`coverage/summary.md`, `coverage/files.md` (per file, most lines not covered first) and `coverage/summary.json`. CI
+measures it once a week and on a run by hand (M79-T5), in one job, and puts the summary on the run's page, the files in
+its download; the pull requests don't, so they are faster, and V8's crash now and then in the api's long run with
+coverage on (in the debugger Jest's coverage turns on) holds none of them up: the weekly run is run again when it does.
+A pull request's full CI is jobs side by side: the quick checks, the worker's and the api's integration tests, and the
+browser tests in three parts, each with its own stack (`E2E_SHARD`). V8
 counts a line as covered when the code around it ran, so the lines read high: the branches say more. There is no
 floor: the critical parts (the compiler, the policy guard, the runner and triggers, sealing, the gates, the resources)
 are listed on their own, to be covered well first. The browser tests aren't measured.
