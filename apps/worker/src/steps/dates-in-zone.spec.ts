@@ -1,6 +1,7 @@
 import { readAppSource } from "@realentity/storm-shared";
 import { exampleYaml } from "@realentity/storm-shared/example-files";
 import { defaultCatalog, PipelineCompiler } from "@realentity/storm-steps";
+import { testDay } from "@realentity/storm-testing";
 import { MapStep } from "./map-alert-steps";
 
 /** A data.map step's expression in one of an example App's pipelines. */
@@ -39,5 +40,21 @@ describe("dates in Storm's time zone", () => {
     expect(await mapped(open, { ...contract, ends_on: "2026-12-26" }, JUST_AFTER_MIDNIGHT)).toEqual([]);
     expect(await mapped(open, { ...contract, ends_on: "2027-03-01" }, JUST_AFTER_MIDNIGHT)).toEqual([{ remindAt: "2027-01-16T09:00" }]);
     expect(await mapped(open, { ...contract, ends_on: "2026-12-27" }, JUST_AFTER_MIDNIGHT)).toEqual([{ remindAt: "2026-12-26T22:34:00.000Z" }]);
+  });
+});
+
+// M79-T5: the tests' own dates, counted in calendar days: in the hour before midnight, 90 days on crosses the clocks
+// going forward (2027-03-28) without landing a day late.
+describe("the tests' days", () => {
+  it("are calendar days from today in the tests' zone, across a change of the clocks", () => {
+    const lateEvening = Date.parse("2026-12-28T21:26:00Z"); // 23:26 in Sofia
+    expect([testDay(0, lateEvening), testDay(-1, lateEvening), testDay(90, lateEvening), testDay(46, lateEvening)]).toEqual([
+      "2026-12-28",
+      "2026-12-27",
+      "2027-03-28",
+      "2027-02-12",
+    ]);
+    // Just after midnight there it is the next day, though UTC's is still the 28th.
+    expect(testDay(0, Date.parse("2026-12-28T22:30:00Z"))).toBe("2026-12-29");
   });
 });

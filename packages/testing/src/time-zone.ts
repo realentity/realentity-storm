@@ -8,8 +8,11 @@ export const TEST_TIME_ZONE = "Europe/Sofia";
 /**
  * M73-T8: the date `days` from now in the tests' zone (YYYY-MM-DD): the day Storm's `$today` and the pages count from.
  * UTC's is a day behind it before midnight here, which failed every test that made its dates so for two hours a night.
+ * M79-T5: today's date there, then `days` calendar days on: `days` × 24 hours across the clocks changing landed a day
+ * off in the hour before midnight (23:26 on 2026-12-28 + 90 × 24 h is 2027-03-29 00:26 there, the clocks gone forward).
  */
-export function testDay(days = 0): string {
+export function testDay(days = 0, now = Date.now()): string {
   const format = new Intl.DateTimeFormat("en-CA", { timeZone: TEST_TIME_ZONE, year: "numeric", month: "2-digit", day: "2-digit" });
-  return format.format(new Date(Date.now() + days * 86_400_000));
+  const [year, month, day] = format.format(new Date(now)).split("-").map(Number);
+  return new Date(Date.UTC(year, month - 1, day + days)).toISOString().slice(0, 10);
 }

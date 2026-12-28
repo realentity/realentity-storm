@@ -122,6 +122,31 @@ export async function telegramBotName(botToken: string, send: typeof fetch = fet
   return me.username ? `@${me.username}` : "the bot";
 }
 
+/** M79-T2: where Telegram posts the bot's updates, and its last failure to deliver one (getWebhookInfo). */
+export interface TelegramWebhookInfo {
+  /** "" when no webhook is set. */
+  url: string;
+  pendingUpdates: number;
+  lastErrorAt: Date | null;
+  lastError: string | null;
+}
+
+/** M79-T2: the bot's webhook as Telegram has it. */
+export async function telegramWebhookInfo(botToken: string, send: typeof fetch = fetch): Promise<TelegramWebhookInfo> {
+  const info = (await callBot(botToken, "getWebhookInfo", {}, send)) as {
+    url?: string;
+    pending_update_count?: number;
+    last_error_date?: number;
+    last_error_message?: string;
+  };
+  return {
+    url: info.url ?? "",
+    pendingUpdates: info.pending_update_count ?? 0,
+    lastErrorAt: info.last_error_date ? new Date(info.last_error_date * 1000) : null,
+    lastError: info.last_error_message ?? null,
+  };
+}
+
 /** M63: Telegram posts the bot's updates to `url`, with `secret` in X-Telegram-Bot-Api-Secret-Token (setWebhook). */
 export async function setTelegramWebhook(botToken: string, url: string, secret: string, send: typeof fetch = fetch): Promise<void> {
   await callBot(

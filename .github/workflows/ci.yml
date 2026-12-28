@@ -1,9 +1,15 @@
 name: CI
 
+# Once per change (CLAUDE.md): on its pull request (a milestone's into dev, a fix's into dev; dev into main runs the quick
+# checks). A push after a merge would test the same code again. By hand (Actions -> CI -> Run workflow) and once a
+# week, a full run that also measures coverage (M79-T5: the pull requests don't, so they are faster and V8's crash
+# when the api's long run is measured holds none of them up).
 on:
-  push:
-    branches: [main, dev]
   pull_request:
+  workflow_dispatch:
+  schedule:
+    # Mondays 03:00 UTC.
+    - cron: "0 3 * * 1"
 
 # The token reads the repository and nothing more.
 permissions:
@@ -14,6 +20,38 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  # A pull request from dev into main whose main dev already has: what it merges is dev's code, tested by the pull
+  # requests into dev, so only the quick checks run (CodeQL runs on it apart). Anything else, a pull request from another
+  # branch into main or one main has a commit dev hasn't, gets the full run.
+  scope:
+    name: What to run
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      full: ${{ steps.scope.outputs.full }}
+      # A run by hand or the weekly one: the tests measure coverage, in one job (its numbers are summed up together).
+      coverage: ${{ steps.scope.outputs.coverage }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - id: scope
+        env:
+          EVENT: ${{ github.event_name }}
+          BASE: ${{ github.base_ref }}
+          HEAD_REF: ${{ github.head_ref }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          full=true
+          if [ "$EVENT" = pull_request ] && [ "$BASE" = main ] && [ "$HEAD_REF" = dev ] && git merge-base --is-ancestor origin/main "$HEAD_SHA"; then
+            full=false
+            echo "dev into main, and dev has all of main: dev's code, tested on its way in. The quick checks only."
+          fi
+          echo "full=$full" >> "$GITHUB_OUTPUT"
+          coverage=false
+          if [ "$EVENT" = workflow_dispatch ] || [ "$EVENT" = schedule ]; then coverage=true; fi
+          echo "coverage=$coverage" >> "$GITHUB_OUTPUT"
+
   hygiene:
     name: Secrets and commit messages
     runs-on: ubuntu-latest
@@ -51,11 +89,14 @@ jobs:
             exit 1
           fi
 
+  # M79-T5: a pull request's checks as jobs side by side: the quick ones, the worker's and the api's integration tests,
+  # and the browser tests in three parts. A run takes as long as its slowest job, not their sum.
   verify:
-    name: Build, lint, typecheck, unit and integration tests
+    name: Build, lint, typecheck and unit tests
+    needs: scope
+    if: needs.scope.outputs.full == 'true' && needs.scope.outputs.coverage != 'true'
     runs-on: ubuntu-latest
-    # Room for the tests measuring coverage (M73-T2).
-    timeout-minutes: 45
+    timeout-minutes: 20
     # Turbo runs with --env-mode=loose so tasks see these values (prisma generate needs DATABASE_URL).
     env:
       # Placeholders: unit tests contact no service; integration tests start their own PostgreSQL (Testcontainers).
@@ -85,13 +126,112 @@ jobs:
       - name: Typecheck
         run: pnpm typecheck --env-mode=loose
 
-      # M73-T2: the test steps measure coverage; the step after them sums it up.
+      - name: Unit tests
+        run: pnpm test --env-mode=loose
+
+  worker:
+    name: Integration tests of the worker
+    needs: scope
+    if: needs.scope.outputs.full == 'true' && needs.scope.outputs.coverage != 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    # Turbo runs with --env-mode=loose so tasks see these values (prisma generate needs DATABASE_URL).
+    env:
+      # Placeholders: unit tests contact no service; integration tests start their own PostgreSQL (Testcontainers).
+      DATABASE_URL: postgresql://ci:ci@localhost:5432/ci
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: pnpm/action-setup@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+
+      - name: Install
+        run: pnpm install --frozen-lockfile
+
+      - name: Generate Prisma client
+        run: pnpm db:generate
+
+      # They drive a real Chromium (browser steps, the agent, recipes, forms).
+      - name: Install Chromium for the worker
+        run: pnpm --filter @realentity/storm-worker exec playwright install --with-deps chromium
+
+      - name: Integration tests of the worker
+        run: pnpm test:e2e --env-mode=loose --filter=@realentity/storm-worker
+
+  api:
+    name: Integration tests of the api
+    needs: scope
+    if: needs.scope.outputs.full == 'true' && needs.scope.outputs.coverage != 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    # Turbo runs with --env-mode=loose so tasks see these values (prisma generate needs DATABASE_URL).
+    env:
+      # Placeholders: unit tests contact no service; integration tests start their own PostgreSQL (Testcontainers).
+      DATABASE_URL: postgresql://ci:ci@localhost:5432/ci
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: pnpm/action-setup@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+
+      - name: Install
+        run: pnpm install --frozen-lockfile
+
+      - name: Generate Prisma client
+        run: pnpm db:generate
+
+      - name: Integration tests of the api
+        run: pnpm test:e2e --env-mode=loose --filter=@realentity/storm-api
+
+  # The weekly run and a run by hand: everything above, measured (M73-T2), in one job, summed up on its summary page.
+  coverage:
+    name: Tests measuring coverage
+    needs: scope
+    if: needs.scope.outputs.coverage == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    # Turbo runs with --env-mode=loose so tasks see these values (prisma generate needs DATABASE_URL).
+    env:
+      # Placeholders: unit tests contact no service; integration tests start their own PostgreSQL (Testcontainers).
+      DATABASE_URL: postgresql://ci:ci@localhost:5432/ci
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: pnpm/action-setup@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+
+      - name: Install
+        run: pnpm install --frozen-lockfile
+
+      - name: Generate Prisma client
+        run: pnpm db:generate
+
+      - name: Build
+        run: pnpm build --env-mode=loose
+
+      - name: Lint
+        run: pnpm lint --env-mode=loose
+
+      - name: Typecheck
+        run: pnpm typecheck --env-mode=loose
+
       - name: Unit tests
         run: pnpm test --env-mode=loose
         env:
           STORM_COVERAGE: "1"
 
-      # The worker's integration tests drive a real Chromium (browser steps, the agent, recipes, forms).
       - name: Install Chromium for the worker
         run: pnpm --filter @realentity/storm-worker exec playwright install --with-deps chromium
 
@@ -100,24 +240,16 @@ jobs:
         env:
           STORM_COVERAGE: "1"
 
-      # Measured only on pull requests into dev and main (and pushes to them): with coverage on, V8 crashes now and
-      # then in the api's long run (in its debugger, which Jest's coverage turns on), so a step's pull request isn't
-      # held up by it. Locally, pnpm coverage measures it every time.
+      # With coverage on, V8 crashes now and then in the api's long run (in its debugger, which Jest's coverage turns
+      # on): run it again by hand when it does. Locally, pnpm coverage measures it every time.
       - name: Integration tests of the api
         run: pnpm test:e2e --env-mode=loose --filter=@realentity/storm-api
         env:
-          STORM_COVERAGE: ${{ (github.event_name != 'pull_request' || github.base_ref == 'main' || github.base_ref == 'dev') && '1' || '' }}
+          STORM_COVERAGE: "1"
 
       # Per package and for the critical parts, on the run's summary page; per file in the download.
       - name: Coverage
-        env:
-          API_MEASURED: ${{ (github.event_name != 'pull_request' || github.base_ref == 'main' || github.base_ref == 'dev') && '1' || '' }}
-        run: |
-          if [ -z "$API_MEASURED" ]; then
-            echo "> The api's integration tests aren't measured on this pull request (only on those into dev and main): what they cover is missing below." >> "$GITHUB_STEP_SUMMARY"
-            echo >> "$GITHUB_STEP_SUMMARY"
-          fi
-          pnpm --silent coverage >> "$GITHUB_STEP_SUMMARY"
+        run: pnpm --silent coverage >> "$GITHUB_STEP_SUMMARY"
 
       - name: Upload the coverage
         uses: actions/upload-artifact@v4
@@ -130,15 +262,20 @@ jobs:
           retention-days: 14
 
   browser:
-    name: Browser tests (Playwright, composed stack)
-    # docs/design.md test strategy: end-to-end web tests run on PRs to main, to dev, and to a milestone's integration
-    # branch (feat/m74-…, CLAUDE.md).
-    if: github.event_name == 'pull_request' && (github.base_ref == 'main' || github.base_ref == 'dev' || startsWith(github.base_ref, 'feat/m'))
+    name: Browser tests (part ${{ matrix.shard }} of 3)
+    # docs/design.md test strategy: end-to-end web tests on every full run. M79-T5: in three parts side by side, each
+    # with its own composed stack (playwright.config.ts: E2E_SHARD).
+    needs: scope
+    if: needs.scope.outputs.full == 'true'
     runs-on: ubuntu-latest
-    # M73-T7: the 24 example Apps and the chat's replays took it to 30 minutes.
-    timeout-minutes: 45
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3]
     env:
       DATABASE_URL: postgresql://ci:ci@localhost:5432/ci
+      E2E_SHARD: ${{ matrix.shard }}/3
     steps:
       - uses: actions/checkout@v4
 
@@ -165,6 +302,6 @@ jobs:
         if: failure()
         uses: actions/upload-artifact@v4
         with:
-          name: playwright-report
+          name: playwright-report-${{ matrix.shard }}
           path: apps/web-e2e/playwright-report
           retention-days: 7

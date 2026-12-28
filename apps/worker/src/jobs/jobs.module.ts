@@ -31,6 +31,7 @@ import { AppFileStore } from "../steps/app-file-steps";
 import { coreSteps } from "../steps/core-steps";
 import { Triggers } from "../runner/triggers";
 import { JobHandlers } from "./job-handlers";
+import { SelfCheck } from "../health/self-check";
 import { ProposalNotifier } from "./proposal-notifier";
 import { MorningBrief, type TodaysEvents } from "./morning-brief";
 import { WeeklyReview } from "./weekly-review";
@@ -300,6 +301,7 @@ class JobsLifecycle implements OnApplicationBootstrap, OnModuleDestroy {
         CredentialVault,
         ModelRouter,
         Integrations,
+        TELEGRAM_FETCH,
       ],
       useFactory: (
         db: PrismaService,
@@ -317,6 +319,7 @@ class JobsLifecycle implements OnApplicationBootstrap, OnModuleDestroy {
         vault: CredentialVault,
         router: ModelRouter,
         integrations: Integrations,
+        telegramFetch: typeof fetch,
       ) =>
         new JobHandlers(
           db.client,
@@ -338,6 +341,13 @@ class JobsLifecycle implements OnApplicationBootstrap, OnModuleDestroy {
               router,
               controls,
               (topicBackfillId, startAfter) => queue.enqueueBackfill(topicBackfillId, startAfter),
+            ),
+            selfCheck: new SelfCheck(
+              db.client,
+              keys,
+              queue,
+              { artifactsDir: env.ARTIFACTS_DIR, documentsDir: env.DOCUMENTS_DIR },
+              { connections: { integrations, google, mail: new ImapSmtpConnector(db.client, keys), telegramFetch } },
             ),
           },
         ),
