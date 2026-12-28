@@ -3,7 +3,7 @@ import { createPrismaConnection, NEWEST_MIGRATION, type PrismaConnection } from 
 import { JobQueue, QUEUES } from "@realentity/storm-queue";
 import { type SelfCheckResult } from "@realentity/storm-shared";
 import { randomBytes, randomUUID } from "node:crypto";
-import { mkdir, mkdtemp, readdir, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { SELF_CHECK_MAX_AGE_HOURS, SelfCheck, type SelfCheckOptions } from "../src/health/self-check";
@@ -93,7 +93,9 @@ describe("the self-check of the server", () => {
   });
 
   it("a data folder it can't write to fails, saying what to do", async () => {
-    folders = { ...folders, artifactsDir: join(folders.artifactsDir, "missing") };
+    // Under a file: no folder can be made there.
+    await writeFile(join(root, "a-file"), "");
+    folders = { ...folders, artifactsDir: join(root, "a-file", "artifacts") };
     const folder = row(await check().run(), "Data folders");
     expect(folder).toMatchObject({ level: "failed" });
     expect(folder.advice).toContain("uid 1000");
@@ -102,6 +104,12 @@ describe("the self-check of the server", () => {
     const saved = await db.client.healthCheck.findUniqueOrThrow({ where: { name: "Data folders" } });
     expect(saved).toMatchObject({ ok: false, warning: false });
     expect(saved.advice).toContain("docs/self-hosting.md");
+  });
+
+  it("a data folder not there yet is made, as Storm's stores make it", async () => {
+    folders = { ...folders, artifactsDir: join(root, "not-yet", "artifacts") };
+    expect(row(await check().run(), "Data folders").level).toBe("ok");
+    expect(await readdir(folders.artifactsDir)).toEqual([]);
   });
 
   it("the data folders it can write to are fine, and it leaves nothing in them", async () => {

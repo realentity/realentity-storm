@@ -59,6 +59,7 @@ import {
   type EntityListView,
   type EntityQuery,
   type HealthView,
+  type SelfCheckRequestView,
   type CostsView,
   type DataTypesView,
   type ApproveProposalRequest,
@@ -308,6 +309,8 @@ export const api = {
   },
   health: {
     get: () => request<HealthView>("GET", "/health/checks"),
+    /** M79-T3: Check now. */
+    checkNow: () => request<SelfCheckRequestView>("POST", "/health/self-check"),
   },
   apps: {
     list: () => request<AppSummaryView[]>("GET", "/apps"),

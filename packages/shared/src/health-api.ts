@@ -35,6 +35,11 @@ export interface HealthView {
   self: HealthCheckView[];
 }
 
+/** M79-T3: Check now asked the worker for a self-check: its rows reported at or after this are the new ones. */
+export interface SelfCheckRequestView {
+  requestedAt: string;
+}
+
 /** M79: how a self-check's result reads: ✅ fine, ⚠️ worth a look, ❌ wrong. */
 export type SelfCheckLevel = "ok" | "warning" | "failed";
 
