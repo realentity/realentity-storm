@@ -275,6 +275,28 @@ curl -s -X POST -H "x-storm-health-token: $HEALTH_REPORT_TOKEN" -H 'content-type
 restore-test` reports the same way; when Storm can't be reached (or the token isn't set), it prints the result and
 fails, so the timer's journal or cron's mail has it. The alerts go through the Storm bot of Settings → Telegram.
 
+### Self-check
+
+The **Health** page's **Self-check** says whether Storm is set up right and can reach what it needs. The worker checks
+every 6 hours and when it starts (so an update is checked by itself); **Check now** asks it at once. Each row says
+what it found and, when it isn't ok, what to do, with a link to where the thing is set up:
+
+| Row | What is checked | When it isn't ok |
+|---|---|---|
+| Version and database | the database has this version's migrations | `./docker/storm up` runs them; `./docker/storm logs migrate` says why one failed |
+| Time | `TZ` is a time zone; the database's clock and the worker's agree | set `TZ` in `.env`; the server's clock (NTP) |
+| Data folders | the run files, documents and App files take a file | the folders of `STORM_DATA_DIR`, owned by uid 1000 ([step 2](#2-code-and-env)) |
+| Queue, Schedules | no job failed in the last day or waits for a worker; the schedules are set | History; `./docker/storm logs worker`; `./docker/storm restart worker` sets the schedules again |
+| Secrets | every credential, email and Google account and encrypted field opens with `ENCRYPTION_KEY` | the key they were saved with (as `./docker/storm check`) |
+| Model: … | the key or the server answers with its models (no tokens spent); the default and embeddings models are offered | Settings → AI |
+| Telegram | the bot's token works; Telegram sends the updates to this Storm, and delivered the last ones | Settings → Telegram; Storm reachable from the internet at the webhook's address |
+| Google: … | the account's token refreshes | Settings → Google: connect it again |
+| Email: … | it signs in to IMAP and SMTP (nothing is read or sent) | Settings → Email: the app password, the servers |
+| Database: … | the credential connects, read-only (`SELECT 1`) | Credentials: its connection URL and allowed hosts |
+
+Only what is set up has a row. A ❌ is told on the Storm bot once; a ⚠️ (worth a look) only shows on the page. Not
+checked: the disk's free space (the host's disk check above), and what the pipelines do (History).
+
 ## Checks
 
 | Check | How | Expected |
@@ -283,6 +305,7 @@ fails, so the timer's journal or cron's mail has it. The alerts go through the S
 | No open ports | `sudo ss -tlnp \| grep -E ':7100\|:7101'`; from another machine, `nmap -Pn -p 7100,7101 <host>` | both only on `127.0.0.1`; closed from outside |
 | Restart mid-run | start a run with an LLM step, `./docker/storm restart worker` while it runs | the run continues and ends *done* |
 | Worker alert | `./docker/storm stop worker`, wait 4 minutes, `./docker/storm start worker` | Telegram: "the worker is down", then "the worker is back" |
+| Set up right | **Health → Self-check → Check now** | every row ok, or what to do |
 
 ## Logs
 
