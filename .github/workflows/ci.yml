@@ -1,9 +1,10 @@
 name: CI
 
+# Once per change (CLAUDE.md): on its pull request. A push to dev or main after a merge would test the same code again.
+# By hand (Actions -> CI -> Run workflow) for a full run of any branch.
 on:
-  push:
-    branches: [main, dev]
   pull_request:
+  workflow_dispatch:
 
 # The token reads the repository and nothing more.
 permissions:
@@ -14,6 +15,33 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  # A pull request from dev into main whose main dev already has: what it merges is dev's code, tested by the pull
+  # requests into dev, so only the quick checks run (CodeQL runs on it apart). Anything else, a pull request from another
+  # branch into main or one main has a commit dev hasn't, gets the full run.
+  scope:
+    name: What to run
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      full: ${{ steps.scope.outputs.full }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - id: scope
+        env:
+          EVENT: ${{ github.event_name }}
+          BASE: ${{ github.base_ref }}
+          HEAD_REF: ${{ github.head_ref }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          full=true
+          if [ "$EVENT" = pull_request ] && [ "$BASE" = main ] && [ "$HEAD_REF" = dev ] && git merge-base --is-ancestor origin/main "$HEAD_SHA"; then
+            full=false
+            echo "dev into main, and dev has all of main: dev's code, tested on its way in. The quick checks only."
+          fi
+          echo "full=$full" >> "$GITHUB_OUTPUT"
+
   hygiene:
     name: Secrets and commit messages
     runs-on: ubuntu-latest
@@ -53,6 +81,8 @@ jobs:
 
   verify:
     name: Build, lint, typecheck, unit and integration tests
+    needs: scope
+    if: needs.scope.outputs.full == 'true'
     runs-on: ubuntu-latest
     # Room for the tests measuring coverage (M73-T2).
     timeout-minutes: 45
@@ -100,7 +130,7 @@ jobs:
         env:
           STORM_COVERAGE: "1"
 
-      # Measured only on pull requests into dev and main (and pushes to them): with coverage on, V8 crashes now and
+      # Measured only on pull requests into dev and main (and runs by hand): with coverage on, V8 crashes now and
       # then in the api's long run (in its debugger, which Jest's coverage turns on), so a step's pull request isn't
       # held up by it. Locally, pnpm coverage measures it every time.
       - name: Integration tests of the api
@@ -132,8 +162,12 @@ jobs:
   browser:
     name: Browser tests (Playwright, composed stack)
     # docs/design.md test strategy: end-to-end web tests run on PRs to main, to dev, and to a milestone's integration
-    # branch (feat/m74-…, CLAUDE.md).
-    if: github.event_name == 'pull_request' && (github.base_ref == 'main' || github.base_ref == 'dev' || startsWith(github.base_ref, 'feat/m'))
+    # branch (feat/m74-…, CLAUDE.md), and on a run by hand.
+    needs: scope
+    if: >-
+      needs.scope.outputs.full == 'true' &&
+      (github.event_name == 'workflow_dispatch' ||
+      (github.event_name == 'pull_request' && (github.base_ref == 'main' || github.base_ref == 'dev' || startsWith(github.base_ref, 'feat/m'))))
     runs-on: ubuntu-latest
     # M73-T7: the 24 example Apps and the chat's replays took it to 30 minutes.
     timeout-minutes: 45
