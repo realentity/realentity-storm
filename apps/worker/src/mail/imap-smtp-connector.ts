@@ -180,6 +180,31 @@ export class ImapSmtpConnector implements MailConnector {
     return reported(who, to, () => this.smtp(login, mail));
   }
 
+  /**
+   * M79-T2: the account signs in to IMAP and to SMTP, then out: nothing is read or sent (an IMAP login and logout, SMTP's
+   * EHLO and AUTH). Its "last used" isn't touched: a check isn't a use.
+   */
+  async verify(who: MailWho & { account: string }): Promise<void> {
+    const login = await this.account(who, { use: false });
+    await this.session(login, async () => undefined);
+    const transport = createTransport({
+      host: login.smtpHost,
+      port: login.smtpPort,
+      secure: login.tls,
+      auth: { user: login.user, pass: login.pass },
+      connectionTimeout: TIMEOUT_MS,
+      greetingTimeout: TIMEOUT_MS,
+      socketTimeout: TIMEOUT_MS,
+    });
+    try {
+      await transport.verify();
+    } catch (error) {
+      throw new ReadFailure(smtpKind(error), `SMTP: ${withoutSecret(message(error), login.pass)}`);
+    } finally {
+      transport.close();
+    }
+  }
+
   private async smtp(login: Account, mail: OutgoingMail): Promise<SentMail> {
     const transport = createTransport({
       host: login.smtpHost,
@@ -215,7 +240,7 @@ export class ImapSmtpConnector implements MailConnector {
   }
 
   /** The account asked for (the user's), else their default one; its password opened for this use only. */
-  private async account(who: MailWho): Promise<Account> {
+  private async account(who: MailWho, options: { use: boolean } = { use: true }): Promise<Account> {
     const owner = { userId: who.userId };
     const row = who.account
       ? await emailAccounts.tryGet(this.prisma, owner, who.account)
@@ -226,7 +251,7 @@ export class ImapSmtpConnector implements MailConnector {
       throw new Error(`${row.address}: TLS is off for a server that isn't local`);
     }
     const pass = open(this.keys, row.emailAccountId, row);
-    await emailAccounts.markUsed(this.prisma, owner, row.emailAccountId);
+    if (options.use) await emailAccounts.markUsed(this.prisma, owner, row.emailAccountId);
     return { ...row, user: row.address, pass };
   }
 }
