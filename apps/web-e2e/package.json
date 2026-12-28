@@ -5,6 +5,7 @@
   "description": "Browser tests (Playwright) against the composed stack: PostgreSQL, api, worker and the web app",
   "scripts": {
     "test:web": "playwright test",
+    "timings": "node scripts/timings.mjs",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "lint": "eslint src tests playwright.config.ts"
   },

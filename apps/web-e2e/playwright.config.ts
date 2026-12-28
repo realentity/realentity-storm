@@ -1,12 +1,22 @@
 import { defineConfig, devices } from "@playwright/test";
 import { TEST_TIME_ZONE } from "@realentity/storm-testing";
+import { join } from "node:path";
+import { partFiles } from "./src/parts";
 import { STORAGE_STATE, WEB_PORT, WEB_URL, API_PORT } from "./src/stack";
 
-/** M79-T5: one part of the tests (CI runs three side by side, each with its own stack): E2E_SHARD=1/3. */
-function shard(): { current: number; total: number } | null {
+/**
+ * M79-T5: one part of the tests (CI runs three side by side, each with its own stack): E2E_SHARD=1/3. The parts are of
+ * about the same time, by tests/timings.json (src/parts.ts); every file when it isn't set.
+ */
+function testMatch(): string[] | undefined {
   const match = /^(\d+)\/(\d+)$/.exec(process.env.E2E_SHARD ?? "");
-  return match ? { current: Number(match[1]), total: Number(match[2]) } : null;
+  if (!match) return undefined;
+  return partFiles(join(__dirname, "tests"), Number(match[1]), Number(match[2])).map((file) => `**/${file}`);
 }
+
+/** M79-T5: in CI, each test file's time too (uploaded with the run), for `pnpm timings` to keep the parts even. */
+const TIMINGS_REPORT = "playwright-timings/report.json";
+const PART = testMatch();
 
 /**
  * Browser tests against the composed stack (docs/design.md test strategy: PRs to main). Global setup starts PostgreSQL, the
@@ -17,12 +27,12 @@ export default defineConfig({
   testDir: "./tests",
   fullyParallel: false,
   workers: 1,
-  shard: shard(),
+  ...(PART ? { testMatch: PART } : {}),
   forbidOnly: !!process.env.CI,
   retries: process.env.CI ? 1 : 0,
   timeout: 60_000,
   expect: { timeout: 15_000 },
-  reporter: process.env.CI ? [["github"], ["html", { open: "never" }]] : [["list"]],
+  reporter: process.env.CI ? [["github"], ["html", { open: "never" }], ["json", { outputFile: TIMINGS_REPORT }]] : [["list"]],
   globalSetup: "./src/global-setup.ts",
   use: {
     baseURL: WEB_URL,
