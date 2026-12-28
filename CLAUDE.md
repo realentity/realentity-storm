@@ -11,8 +11,9 @@ This repository is public. Everything committed here, in every commit, is visibl
   `git pull`, so it only gets what has passed the gate before a release. `dev` holds the finished milestones that
   haven't yet.
 - One small branch per change, named by kind: `feat/…`, `fix/…`, `docs/…`, `chore/…`. It goes to GitHub with a pull
-  request; CI runs on it (the browser tests only run on pull requests). It is squash-merged: one commit per change, the
-  pull request's title as its message, so the title says what changed.
+  request; CI runs on it, once: on its pull request, not again on the push of the merge. It is merged only up to date
+  with its base (the base merged into it first, and CI green after that), so what CI tested is what the base gets. It
+  is squash-merged: one commit per change, the pull request's title as its message, so the title says what changed.
 - After the merge the branch is deleted, on GitHub and locally (`git branch -D`, since a squashed branch doesn't look
   merged; `git fetch --prune`).
 - A milestone's work goes through an integration branch, `feat/m74-<name>`, from an up-to-date `dev`. Each of its
@@ -20,9 +21,12 @@ This repository is public. Everything committed here, in every commit, is visibl
   squash merge there, as above. `dev` is merged into it now and then, so it doesn't drift. When the milestone is done,
   one pull request from it to `dev`, merged with a merge commit, so each change keeps its own commit; then the
   integration branch is deleted too.
-- `dev` goes to `main` once it has passed the gate before a release (a milestone that tests the whole of Storm): one
-  pull request, merged with a merge commit, then the release. `main` stays linear but for those merge commits.
-- A fix or change outside a milestone goes straight to `main`, as above, and `main` is then merged into `dev`.
+- `dev` goes to `main` once it has passed the gate before a release (a milestone that tests the whole of Storm), and
+  after a fix: one pull request, merged with a merge commit (then the release, for a release). `main` stays linear but
+  for those merge commits. That pull request runs only the quick checks and CodeQL: its code is `dev`'s, tested on its
+  way in. CI runs in full on it if `main` has a commit `dev` hasn't (merge `main` into `dev` first).
+- A fix or change outside a milestone goes into `dev` too, as above, then `dev` into `main`: nothing goes straight to
+  `main`.
 - Before committing: `pnpm lint`, `pnpm typecheck`, `pnpm test`; for changes to the api or worker also
   `pnpm test:e2e` (Docker); for the web app `pnpm test:web`.
 
