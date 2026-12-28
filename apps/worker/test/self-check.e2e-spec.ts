@@ -95,11 +95,13 @@ describe("the self-check of the server", () => {
   it("a data folder it can't write to fails, saying what to do", async () => {
     folders = { ...folders, artifactsDir: join(folders.artifactsDir, "missing") };
     const folder = row(await check().run(), "Data folders");
-    expect(folder).toMatchObject({ level: "failed", advice: expect.stringContaining("uid 1000") });
+    expect(folder).toMatchObject({ level: "failed" });
+    expect(folder.advice).toContain("uid 1000");
     expect(folder.detail).toBe(`Can't write to run files (${folders.artifactsDir})`);
     expect(row(await check().run(), "Data folders").level).toBe("failed");
     const saved = await db.client.healthCheck.findUniqueOrThrow({ where: { name: "Data folders" } });
-    expect(saved).toMatchObject({ ok: false, warning: false, advice: expect.stringContaining("docs/self-hosting.md") });
+    expect(saved).toMatchObject({ ok: false, warning: false });
+    expect(saved.advice).toContain("docs/self-hosting.md");
   });
 
   it("the data folders it can write to are fine, and it leaves nothing in them", async () => {
@@ -122,7 +124,8 @@ describe("the self-check of the server", () => {
     else expect(right.detail).not.toContain(name);
 
     const wrong = row(await check({}, ring(randomBytes(32))).run(), "Secrets");
-    expect(wrong).toMatchObject({ level: "failed", advice: expect.stringContaining("ENCRYPTION_KEY") });
+    expect(wrong).toMatchObject({ level: "failed" });
+    expect(wrong.advice).toContain("ENCRYPTION_KEY");
     expect(wrong.detail).toContain(name);
     expect(wrong.detail).not.toContain("made-up-secret");
   });
@@ -131,7 +134,8 @@ describe("the self-check of the server", () => {
     const jobId = await queue.boss.send(QUEUES.learning, { proposalId: randomUUID() }, { retryLimit: 0 });
     await queue.boss.fail(QUEUES.learning, jobId!, new Error("made up"));
     const jobs = row(await check().run(), "Queue");
-    expect(jobs).toMatchObject({ level: "warning", advice: expect.stringContaining("logs worker") });
+    expect(jobs).toMatchObject({ level: "warning" });
+    expect(jobs.advice).toContain("logs worker");
     expect(jobs.detail).toMatch(new RegExp(`failed in the last 24 hours: .*${QUEUES.learning} \\d+`));
     await queue.boss.deleteJob(QUEUES.learning, jobId!);
   });
@@ -146,7 +150,8 @@ describe("the self-check of the server", () => {
     const { pipelineId } = await db.client.pipelineVersion.findUniqueOrThrow({ where: { pipelineVersionId: versionId } });
     await db.client.scheduledStart.create({ data: { userId, pipelineId, data: {}, fireAt: new Date(Date.now() - 60 * 60_000) } });
     const late = row(await check(options).run(), "Schedules");
-    expect(late).toMatchObject({ level: "warning", advice: expect.stringContaining("restart worker") });
+    expect(late).toMatchObject({ level: "warning" });
+    expect(late.advice).toContain("restart worker");
     expect(late.detail).toMatch(/\d+ later starts? \(flow\.later\) over 15 minutes late/);
   });
 
