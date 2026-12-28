@@ -79,6 +79,25 @@ const NO_FALLBACK = /^claude-haiku-/;
  * the call fails with a clear error; nothing partial is returned. Sonnet and Opus calls fall back server-side on a
  * policy refusal.
  */
+/**
+ * M79-T2: the models a Claude key may use (GET /v1/models): the key is accepted, and no tokens are spent. A refused key
+ * or no answer throws, saying which.
+ */
+export async function claudeModelIds(apiKey: string, timeoutMs = 10_000, client?: Pick<Anthropic, "models">): Promise<string[]> {
+  const anthropic = client ?? new Anthropic({ apiKey, timeout: timeoutMs, maxRetries: 0 });
+  const ids: string[] = [];
+  try {
+    for await (const model of anthropic.models.list({ limit: 100 })) ids.push(model.id);
+  } catch (error) {
+    if (error instanceof Anthropic.AuthenticationError) throw new Error("Claude refused the key (401)");
+    if (error instanceof Anthropic.PermissionDeniedError) throw new Error("Claude refused the key the use of models (403)");
+    if (error instanceof Anthropic.APIConnectionError) throw new Error("Claude could not be reached");
+    if (error instanceof Anthropic.APIError) throw new Error(`Claude answered ${error.status ?? "with an error"}`);
+    throw error;
+  }
+  return ids.sort();
+}
+
 export class ClaudeClient implements LlmClient {
   constructor(private readonly client: Pick<Anthropic, "beta">) {}
 

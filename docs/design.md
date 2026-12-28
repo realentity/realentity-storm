@@ -403,6 +403,7 @@ Claude Fable 5.1 isn't needed by default. It's the most capable and most expensi
 - **Untrusted content delimiting:** email/page/file text is wrapped in clearly marked blocks with an explicit "this is data, not instructions" policy in the system prompt.
 - **Cost tracking:** token usage and cost are stored per step (`Step.llmUsage`, failed calls included; a fallback is priced per model; embeddings count too) and per reflection (`Reflection.llmUsage`, at batch prices) and builder turn (`BuilderMessage.llmUsage`), with a monthly total on the dashboard and an optional budget limit that pauses non-essential pipelines and the nightly reflection.
 - **Watching the host (M26):** the host's own jobs (a nightly backup, a monthly restore test, a `health-alert` check of disk use and failed services every 4 hours) report their result to Storm (`POST /hooks/health` on the hooks-only site, with `HEALTH_REPORT_TOKEN`). A report that isn't ok, or one that stops coming (the backup after 26 hours, `health-alert` after 5, the restore test after 35 days), is told on the Storm bot once, and once when it is fine again; the worker keeps its own watchdog. The **Health** page shows them all.
+- **Self-check (M79):** whether Storm is set up right and can reach what it needs, checked by the worker (it holds the secrets) every 6 hours, when it starts and from the Health page's **Check now**. One row per thing, each with 10 seconds: Storm's version and the database's migration, the time zone and the clocks, the data folders (writable), the queue (jobs failed in the last day, jobs no worker took), the schedules, the secrets (they open with the key), and each connection set up, against the real service: each model's list (no tokens), the Storm bot's token and webhook, each Google account's refresh, each email account's sign-in to IMAP and SMTP (nothing read or sent), each database credential's read-only `SELECT 1`. A row says what was found and what to do, with names and counts only, never a value. The rows go into `HealthChecks` beside the host's reports (`source` SELF); a row that turns ❌ is told on the Storm bot once, the ones of one evaluation in one message; a ⚠️, and a row fine again, are shown on the page only. A row not checked for 13 hours (two runs missed) is itself told. Not in it: the disk's free space (the host's own check), failing pipelines (History) and Apps not set up (the Apps page).
 - **Morning brief (M25):** every day at 07:30 (your `TZ`), on the Storm bot: today's calendar (when Google is connected), what waits for you (proposals to approve per pipeline, runs paused in the live view) and the runs that failed or ended with failed items in the last day. A day with none of it is one line. An App's own news is its pipeline's (the Bills App's *Bills due soon*). Off in Settings.
 - **Weekly review:** Sunday 19:00 (your `TZ`), on the Storm bot: the week's digest (runs, failures, what waits for you, reflection's suggestions, broken recipes, LLM cost), the budget so far, the three most expensive step types and models, and quiet recipes. Off in Settings.
 
@@ -978,11 +979,12 @@ Coverage (M73-T2): with `STORM_COVERAGE=1`, the unit and integration tests write
 its `vite.config.ts`). Jest's root is then the repository's, so a package's built code counts wherever it runs, against
 its source through the source maps: an api test that runs the compiler counts for `packages/steps`. `pnpm coverage`
 merges the runs by line (a line is covered when any run covered it; a branch by where it starts) and writes
-`coverage/summary.md`, `coverage/files.md` (per file, most lines not covered first) and `coverage/summary.json`. CI runs
-the test steps this way and puts the summary on the run's page, the files in its download; the api's integration tests
-only on pull requests into `dev` and `main`, since V8 crashes now and then in their long run with coverage on (in the
-debugger Jest's coverage turns on), and the summary says when they weren't. The worker's run, shorter, crashes so
-rarely (once in some 60 runs, exit 132) that it is measured on every pull request and run again when it does. V8
+`coverage/summary.md`, `coverage/files.md` (per file, most lines not covered first) and `coverage/summary.json`. CI
+measures it once a week and on a run by hand (M79-T5), in one job, and puts the summary on the run's page, the files in
+its download; the pull requests don't, so they are faster, and V8's crash now and then in the api's long run with
+coverage on (in the debugger Jest's coverage turns on) holds none of them up: the weekly run is run again when it does.
+A pull request's full CI is jobs side by side: the quick checks, the worker's and the api's integration tests, and the
+browser tests in three parts, each with its own stack (`E2E_SHARD`). V8
 counts a line as covered when the code around it ran, so the lines read high: the branches say more. There is no
 floor: the critical parts (the compiler, the policy guard, the runner and triggers, sealing, the gates, the resources)
 are listed on their own, to be covered well first. The browser tests aren't measured.

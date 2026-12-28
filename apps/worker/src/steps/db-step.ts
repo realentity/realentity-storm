@@ -96,6 +96,27 @@ export class DbQueryStep implements StepExecutor {
 }
 
 /**
+ * M79-T2: a database credential's connection still works: it connects, read-only, and `SELECT 1`. What fails says so
+ * without the connection string or its password.
+ */
+export async function pingDatabase(connectionString: string, timeoutMs: number, open: Connect = connect): Promise<void> {
+  const password = passwordOf(connectionString);
+  const mask = (text: string) => [connectionString, ...(password.length >= 4 ? [password] : [])].reduce((m, s) => m.split(s).join("•••"), text);
+  const client = open(connectionString, timeoutMs);
+  client.on("error", () => undefined);
+  let connected = false;
+  try {
+    await client.connect();
+    connected = true;
+    await client.query("SELECT 1");
+  } catch (error) {
+    throw new ReadFailure(kindOf(error, connected), mask(error instanceof Error ? error.message : String(error)));
+  } finally {
+    await client.end().catch(() => undefined);
+  }
+}
+
+/**
  * M75-T3: a failed query by kind. The server refusing who connects (28P01 a wrong password, 28000 no such role or no
  * way in for it) is the credential's; anything else before the query ran (a host or a database that isn't there, a
  * refused connection, a timeout, TLS) the connection's; after it, the query's (an SQL error, its statement timeout).

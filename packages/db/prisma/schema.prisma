@@ -796,18 +796,29 @@ model DocumentFile {
 /// Not user data, so no userId.
 /// What the server's own jobs reported (M26): the nightly backup, the monthly restore test, disk and failed services.
 /// A report that is not ok, or one that stops coming (older than maxAgeHours), is a problem: told once, and once
-/// when it is fine again.
+/// when it is fine again. M79: the worker's self-check writes here too, one row per thing it checks (source SELF).
 model HealthCheck {
-  name        String    @id
+  name        String       @id
+  source      HealthSource @default(HOST)
   ok          Boolean
+  /// M79: ok, but worth a look (⚠️): shown on the Health page, never told on Telegram.
+  warning     Boolean      @default(false)
   detail      String
+  /// M79: what to do about it, when it isn't fine.
+  advice      String       @default("")
   reportedAt  DateTime
   maxAgeHours Int
   /// The last state told on Telegram: each change is told once.
-  toldProblem Boolean   @default(false)
+  toldProblem Boolean      @default(false)
   toldAt      DateTime?
 
   @@map("HealthChecks")
+}
+
+/// M79: who wrote a HealthCheck: the server's jobs (POST /hooks/health) or the worker's self-check.
+enum HealthSource {
+  HOST
+  SELF
 }
 
 model ServiceHeartbeat {

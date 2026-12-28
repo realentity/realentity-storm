@@ -78,7 +78,7 @@ const EARLY_MS = 60_000;
  * The user's Google accounts for the calendar steps (M14-T1) and topics' Drive folders (M43-T2), several since M50-T8:
  * the one asked for, else the default. A refresh token is opened only here, for a fresh access token (kept in memory until shortly before it expires). Google refusing it
  * (revoked, expired) marks the connection NEEDS_RECONNECT, and a call that works marks it CONNECTED again: Settings shows
- * the state as last seen, nothing checks it in the background. A service the user didn't allow (the calendar or Drive
+ * the state as last seen; M79's self-check refreshes each account's token every 6 hours (`verify`). A service the user didn't allow (the calendar or Drive
  * unticked) needs them without breaking the connection for the other one.
  */
 export class GoogleConnection {
@@ -157,6 +157,18 @@ export class GoogleConnection {
       if (response.ok) await this.worked(who, accountId);
       return response;
     }
+  }
+
+  /**
+   * M79-T2: the account's refresh token still gives an access token (a fresh one: a cached token isn't asked), with the
+   * scopes it grants. Google refusing it marks the account NEEDS_RECONNECT, as a step's call does; one marked so already
+   * is refused without asking Google (only reconnecting it in Settings clears that).
+   */
+  async verify(who: GoogleWho & { account: string }): Promise<{ email: string; scopes: string[] }> {
+    this.tokens.delete(who.account);
+    const { email, scopes, accountId } = await this.accessToken(who);
+    await this.worked(who, accountId);
+    return { email, scopes };
   }
 
   /** The account asked for (the user's), else the default; a fresh access token for it, cached until shortly before it expires. */
