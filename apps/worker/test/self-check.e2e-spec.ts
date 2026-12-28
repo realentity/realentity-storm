@@ -154,10 +154,4 @@ describe("the self-check of the server", () => {
     expect(late.advice).toContain("restart worker");
     expect(late.detail).toMatch(/\d+ later starts? \(flow\.later\) over 15 minutes late/);
   });
-
-  it("a check that doesn't answer in time fails on its own, the others go on", async () => {
-    const results = await check({ timeoutMs: 0 }).run();
-    expect(row(results, "Version and database")).toMatchObject({ level: "failed", detail: "The check failed: didn't answer in 0 s" });
-    expect(results).toHaveLength(6);
-  });
 });

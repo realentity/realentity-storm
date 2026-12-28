@@ -301,6 +301,7 @@ class JobsLifecycle implements OnApplicationBootstrap, OnModuleDestroy {
         CredentialVault,
         ModelRouter,
         Integrations,
+        TELEGRAM_FETCH,
       ],
       useFactory: (
         db: PrismaService,
@@ -318,6 +319,7 @@ class JobsLifecycle implements OnApplicationBootstrap, OnModuleDestroy {
         vault: CredentialVault,
         router: ModelRouter,
         integrations: Integrations,
+        telegramFetch: typeof fetch,
       ) =>
         new JobHandlers(
           db.client,
@@ -340,7 +342,13 @@ class JobsLifecycle implements OnApplicationBootstrap, OnModuleDestroy {
               controls,
               (topicBackfillId, startAfter) => queue.enqueueBackfill(topicBackfillId, startAfter),
             ),
-            selfCheck: new SelfCheck(db.client, keys, queue, { artifactsDir: env.ARTIFACTS_DIR, documentsDir: env.DOCUMENTS_DIR }),
+            selfCheck: new SelfCheck(
+              db.client,
+              keys,
+              queue,
+              { artifactsDir: env.ARTIFACTS_DIR, documentsDir: env.DOCUMENTS_DIR },
+              { connections: { integrations, google, mail: new ImapSmtpConnector(db.client, keys), telegramFetch } },
+            ),
           },
         ),
     },

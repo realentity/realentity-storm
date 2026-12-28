@@ -9,6 +9,7 @@ import { access, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { wantedSchedules } from "../jobs/job-handlers";
 import { checkCredentials } from "../secrets/credential-check";
+import { connectionChecks, type Check, type SelfCheckConnections } from "./connection-checks";
 
 /** A self-check row older than this is a problem itself: two runs (every 6 hours) missed. */
 export const SELF_CHECK_MAX_AGE_HOURS = 13;
@@ -36,12 +37,8 @@ export interface SelfCheckOptions {
   /** The schedules without a key Storm keeps (tests start fewer). */
   systemSchedules?: readonly string[];
   timeoutMs?: number;
-}
-
-/** One check: its rows, or what it throws becomes one failed row under `name`. */
-interface Check {
-  name: string;
-  run: (now: Date) => Promise<SelfCheckResult[]>;
+  /** M79-T2: the outside services, checked one by one; without them, only the server's own checks run. */
+  connections?: SelfCheckConnections;
 }
 
 /**
@@ -54,6 +51,7 @@ export class SelfCheck {
   private readonly version: string;
   private readonly systemSchedules: readonly string[];
   private readonly timeoutMs: number;
+  private readonly connections: SelfCheckConnections | undefined;
 
   constructor(
     private readonly prisma: PrismaClient,
@@ -65,12 +63,13 @@ export class SelfCheck {
     this.version = options.version ?? packageVersion();
     this.systemSchedules = options.systemSchedules ?? SYSTEM_SCHEDULES;
     this.timeoutMs = options.timeoutMs ?? CHECK_TIMEOUT_MS;
+    this.connections = options.connections;
   }
 
   /** Every check, each within its time limit; the rows written, those of things no longer there removed. */
   async run(now = new Date()): Promise<SelfCheckResult[]> {
     const results: SelfCheckResult[] = [];
-    for (const check of this.checks()) {
+    for (const check of [...this.checks(), ...(await this.connectionChecks())]) {
       results.push(...(await this.within(check, now)));
     }
     await this.save(results, now);
@@ -88,6 +87,18 @@ export class SelfCheck {
       { name: "Schedules", run: (now) => this.schedules(now) },
       { name: "Secrets", run: () => this.secrets() },
     ];
+  }
+
+  /** M79-T2: one check per connection set up; listing them failing is a row of its own. */
+  private async connectionChecks(): Promise<Check[]> {
+    const connections = this.connections;
+    if (!connections) return [];
+    try {
+      return await connectionChecks(this.prisma, this.keys, connections, this.timeoutMs);
+    } catch (error) {
+      const message = blankSecrets(error instanceof Error ? error.message : String(error));
+      return [{ name: "Connections", run: () => Promise.reject(new Error(message)) }];
+    }
   }
 
   private async within(check: Check, now: Date): Promise<SelfCheckResult[]> {
