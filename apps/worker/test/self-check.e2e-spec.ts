@@ -3,7 +3,7 @@ import { createPrismaConnection, NEWEST_MIGRATION, type PrismaConnection } from 
 import { JobQueue, QUEUES } from "@realentity/storm-queue";
 import { type SelfCheckResult } from "@realentity/storm-shared";
 import { randomBytes, randomUUID } from "node:crypto";
-import { mkdir, mkdtemp, readdir, rm, writeFile } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, readdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { SELF_CHECK_MAX_AGE_HOURS, SelfCheck, type SelfCheckOptions } from "../src/health/self-check";
@@ -112,8 +112,36 @@ describe("the self-check of the server", () => {
     expect(await readdir(folders.artifactsDir)).toEqual([]);
   });
 
+  it("the documents are only read: a read-only documents folder, as the worker's under Docker, is fine", async () => {
+    // A read-only mount: chmod stands in (where it takes, as in CI; Windows keeps a folder writable).
+    await chmod(folders.documentsDir, 0o555);
+    try {
+      expect(row(await check().run(), "Data folders")).toEqual({
+        name: "Data folders",
+        level: "ok",
+        detail: "run files, App files: writable; documents: readable",
+      });
+    } finally {
+      await chmod(folders.documentsDir, 0o755);
+    }
+  });
+
+  it("a documents folder it can't read fails; one not there yet is fine and isn't made", async () => {
+    await rm(folders.documentsDir, { recursive: true });
+    await writeFile(folders.documentsDir, "");
+    expect(row(await check().run(), "Data folders")).toMatchObject({ level: "failed", detail: `Can't read documents (${folders.documentsDir})` });
+
+    await rm(folders.documentsDir);
+    expect(row(await check().run(), "Data folders")).toEqual({ name: "Data folders", level: "ok", detail: "run files: writable" });
+    expect(await readdir(root)).toEqual(["artifacts"]);
+  });
+
   it("the data folders it can write to are fine, and it leaves nothing in them", async () => {
-    expect(row(await check().run(), "Data folders")).toEqual({ name: "Data folders", level: "ok", detail: "run files, documents, App files: writable" });
+    expect(row(await check().run(), "Data folders")).toEqual({
+      name: "Data folders",
+      level: "ok",
+      detail: "run files, App files: writable; documents: readable",
+    });
     for (const dir of [folders.artifactsDir, folders.documentsDir, join(folders.documentsDir, "app-files")]) {
       expect((await readdir(dir)).filter((name) => name.startsWith(".self-check-"))).toEqual([]);
     }
