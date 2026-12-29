@@ -155,6 +155,22 @@ describe("the self-check of the connections", () => {
     expect(JSON.stringify(refused)).not.toContain("made-up-bot-token");
   });
 
+  it("the Storm bot whose webhook Storm didn't register: Telegram's webhook says whether it has one", async () => {
+    await integration("TELEGRAM", "Telegram", "123:made-up-bot-token", { chatId: "42" });
+    const mine = (results: SelfCheckResult[]) => results.filter((r) => r.name === "Telegram");
+
+    const outside = mine(await run({ telegramFetch: telegram({ url: "https://hooks.example/telegram-made-up-path" }) }));
+    expect(outside).toEqual([{ name: "Telegram", level: "ok", detail: "@storm_test_bot: the token works; Telegram sends its updates to a webhook registered outside Storm" }]);
+    expect(JSON.stringify(outside)).not.toContain("made-up-path");
+
+    const none = mine(await run({ telegramFetch: telegram({ url: "" }) }));
+    expect(none).toEqual([{ name: "Telegram", level: "ok", detail: "@storm_test_bot: the token works; no webhook (commands and buttons off)" }]);
+
+    const lastError = Math.floor(Date.now() / 1000) - 600;
+    const failing = mine(await run({ telegramFetch: telegram({ url: "https://hooks.example/telegram-made-up-path", last_error_date: lastError, last_error_message: "Wrong response from the webhook: 502 Bad Gateway" }) }))[0];
+    expect(failing.level).toBe("warning");
+  });
+
   // M80-T5: an App bot has a row of its own, while it and the Storm bot are on.
   it("an App bot: its own row, its webhook at its own address; none while it or the Storm bot is off", async () => {
     const stormId = await integration("TELEGRAM", "Telegram", "123:made-up-bot-token", { chatId: "42" });

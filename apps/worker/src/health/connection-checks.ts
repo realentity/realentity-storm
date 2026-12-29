@@ -152,7 +152,14 @@ async function botCheck(name: string, token: string, expected: string | null, fi
       },
     ];
   }
-  return [{ name, level: "ok", detail: expected ? `${botName}: the token works; updates reach Storm` : `${botName}: the token works; no webhook (commands and buttons off)` }];
+  // A webhook Storm didn't register (a gateway's deploy did, say) is Telegram's to report: its address isn't shown,
+  // since it may hold a secret path.
+  const detail = expected
+    ? "updates reach Storm"
+    : info.url
+      ? "Telegram sends its updates to a webhook registered outside Storm"
+      : "no webhook (commands and buttons off)";
+  return [{ name, level: "ok", detail: `${botName}: the token works; ${detail}` }];
 }
 
 async function googleCheck(name: string, deps: SelfCheckConnections, account: { googleAccountId: string; userId: string }): Promise<SelfCheckResult[]> {

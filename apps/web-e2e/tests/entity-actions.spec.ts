@@ -213,6 +213,10 @@ pages:
 
   await page.goto(`/a/${appId}/paper`);
   await expect(page.getByTestId("entity-row").getByTestId("entity-image")).toHaveCount(1);
+  // Large enough on the list to tell what it is (6rem high), not wider than a column (8rem).
+  const thumb = page.getByTestId("entity-row").getByTestId("entity-image").locator("img");
+  await expect(thumb).toHaveCSS("max-height", "96px");
+  await expect(thumb).toHaveCSS("max-width", "128px");
 });
 
 // M47-E1: a monitor added on its list, checked by the button; its status, response time chart and incident
