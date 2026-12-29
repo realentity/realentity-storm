@@ -3,11 +3,14 @@ import { AppsModule } from "../apps/apps.module";
 import { PipelinesModule } from "../pipelines/pipelines.module";
 import { BundlesController } from "./bundles.controller";
 import { BundlesService } from "./bundles.service";
+import { EXAMPLE_FILES, shippedExamples } from "./example-files";
+import { ExampleUpdatesController } from "./example-updates.controller";
+import { ExampleUpdatesService } from "./example-updates.service";
 
 /** M35-T5: import and export of Apps and pipelines as YAML; apart from both, as it saves both. */
 @Module({
   imports: [AppsModule, PipelinesModule],
-  controllers: [BundlesController],
-  providers: [BundlesService],
+  controllers: [BundlesController, ExampleUpdatesController],
+  providers: [BundlesService, ExampleUpdatesService, { provide: EXAMPLE_FILES, useValue: shippedExamples }],
 })
 export class BundlesModule {}

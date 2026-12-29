@@ -1,6 +1,6 @@
 import { type BundleCheckView, type BundleItemView, type BundleMode, type BundleOutsideView } from "@realentity/storm-shared";
 import { IconDownload, IconFileImport, IconUpload } from "@tabler/icons-react";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { useNavigate } from "react-router-dom";
 import { toast } from "react-toastify";
 import { api } from "../lib/endpoints";
@@ -192,7 +192,8 @@ function ImportDialog({ onClose, onImported }: Readonly<{ onClose: () => void; o
   );
 }
 
-function CheckList({ check }: Readonly<{ check: BundleCheckView }>) {
+/** The check of a file as an import saves it; `broken`: what to say of the pipelines it would break (row 50: an update's). */
+export function CheckList({ check, broken }: Readonly<{ check: BundleCheckView; broken?: (names: string, one: boolean) => ReactNode }>) {
   return (
     <div className="d-flex flex-column gap-2" data-testid="import-check">
       {check.errors.map((e, i) => (
@@ -226,8 +227,14 @@ function CheckList({ check }: Readonly<{ check: BundleCheckView }>) {
       ))}
       {check.broken.length > 0 && (
         <div className="text-danger small" data-testid="import-broken">
-          It would break {check.broken.map((p) => `"${p.name}"`).join(", ")}, which the file leaves out: add{" "}
-          {check.broken.length === 1 ? "it" : "them"} to the file, or keep what {check.broken.length === 1 ? "it uses" : "they use"}.
+          {broken ? (
+            broken(check.broken.map((p) => `"${p.name}"`).join(", "), check.broken.length === 1)
+          ) : (
+            <>
+              It would break {check.broken.map((p) => `"${p.name}"`).join(", ")}, which the file leaves out: add{" "}
+              {check.broken.length === 1 ? "it" : "them"} to the file, or keep what {check.broken.length === 1 ? "it uses" : "they use"}.
+            </>
+          )}
         </div>
       )}
       {check.outside.length > 0 && <OutsideList outside={check.outside} />}

@@ -10,6 +10,7 @@ import { AppDataActions } from "../components/AppDataActions";
 import { PausedNotice, PauseButton } from "../components/AppPause";
 import { DeleteButton } from "../components/DeleteButton";
 import { AppChecklist } from "../components/AppChecklist";
+import { ExampleUpdate } from "../components/ExampleUpdate";
 import { ExportYaml } from "../components/ImportYaml";
 import { toast } from "react-toastify";
 import { Empty, ErrorAlert, Loading, PageHeader } from "../components/ui";
@@ -110,6 +111,7 @@ export function AppPage() {
       <AppDataActions app={data} onDone={app.reload} />
       <PipelinesOff pipelines={data.pipelines} />
       <AppChecklist appId={appId} />
+      <ExampleUpdate appId={appId} onUpdated={app.reload} />
       <div className="mb-3">
         <NeedsCard
           title="What it needs (shared by its pipelines)"

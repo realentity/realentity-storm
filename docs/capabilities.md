@@ -288,6 +288,16 @@ types:
     can't be `mine`, encrypted, a file, an image or a credential.
 
   Items no longer in their source count too. An import that the data doesn't allow can still be installed as a copy.
+- **Updating an App from its example:** an App installed from one of Storm's examples (**Apps → Examples**)
+  keeps which example it is, a fingerprint of its file and which of its pipelines each of the example's became, by id.
+  When a later Storm brings another version of that file, the App's page says so (an App installed before Storm kept
+  the fingerprint has the button without the notice), and **Update from the example** shows what changes, part by
+  part, as an import does, before anything is saved. It updates the App as itself (its title and acronym) and the
+  pipelines the example's became; a pipeline that is on stays on, one new in the example comes in off. What you
+  changed in them yourself is replaced; Restore takes the update back. Nothing is deleted: a pipeline the example no
+  longer has is kept and listed, and the update is refused while the new App would break it; one you deleted isn't
+  added back. For an App installed before, a pipeline is matched by its acronym in the App, and the update stops
+  where one may have been installed under another (Import YAML is then the way).
 - **Changing an App's data (M72):** on a paused App's page (below), **Change its data**: a field's values deleted
   (what pipelines wrote and what you set; a field defined inside it stays, and data the App doesn't define goes by its
   name too), a type's items deleted, a type's stage data deleted (the stage and every date), or the items in one
