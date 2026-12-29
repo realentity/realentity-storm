@@ -157,6 +157,11 @@ export async function setTelegramWebhook(botToken: string, url: string, secret: 
   );
 }
 
+/** M80: Telegram stops posting the bot's updates (deleteWebhook): an App bot removed from Storm. */
+export async function deleteTelegramWebhook(botToken: string, send: typeof fetch = fetch): Promise<void> {
+  await callBot(botToken, "deleteWebhook", { drop_pending_updates: true }, send);
+}
+
 async function callTelegram(config: TelegramConfig, method: string, body: Record<string, unknown>, send: typeof fetch): Promise<unknown> {
   const { botToken, chatId } = config;
   if (!botToken || !chatId) throw new Error("The Storm bot isn't set up (Settings → Telegram)");
