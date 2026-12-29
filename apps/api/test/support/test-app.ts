@@ -113,27 +113,35 @@ export async function withoutModels(): Promise<void> {
   }
 }
 
+const INTEGRATION_IDS = {
+  TELEGRAM: "00000000-0000-4000-8000-0000000007e1",
+  TELEGRAM_APP_BOT: "00000000-0000-4000-8000-0000000007e2",
+  GOOGLE_OAUTH: "00000000-0000-4000-8000-000000000900",
+} as const;
+/** M80: the id of the App bot `withAppBot` saves: its address is /hooks/telegram/<it>. */
+export const APP_BOT_ID = INTEGRATION_IDS.TELEGRAM_APP_BOT;
+
 /**
  * M63: one connection of the seeded user as Settings saves it (its secret sealed, a webhook secret as its hash), or
  * none (null); the api's cache forgets, so the next request sees it.
  */
 async function withIntegration(
   api: { app: INestApplication },
-  kind: "TELEGRAM" | "GOOGLE_OAUTH",
-  row: { secret: string; config: Record<string, string>; secretHash?: string } | null,
+  kind: "TELEGRAM" | "TELEGRAM_APP_BOT" | "GOOGLE_OAUTH",
+  row: { secret: string; config: Record<string, string | string[] | null>; secretHash?: string } | null,
 ): Promise<void> {
   const db = createPrismaConnection();
   try {
     const user = await db.client.user.findFirstOrThrow({ orderBy: { dateCreated: "asc" } });
     await db.client.integration.deleteMany({ where: { userId: user.userId, kind } });
     if (row) {
-      const integrationId = kind === "TELEGRAM" ? "00000000-0000-4000-8000-0000000007e1" : "00000000-0000-4000-8000-000000000900";
+      const integrationId = INTEGRATION_IDS[kind];
       await db.client.integration.create({
         data: {
           integrationId,
           userId: user.userId,
           kind,
-          name: kind === "TELEGRAM" ? "Telegram" : "Google",
+          name: { TELEGRAM: "Telegram", TELEGRAM_APP_BOT: "@app_test_bot", GOOGLE_OAUTH: "Google" }[kind],
           config: row.config,
           secretHint: `…${row.secret.slice(-4)}`,
           secretHash: row.secretHash ?? null,
@@ -158,6 +166,14 @@ export function withTelegram(api: { app: INestApplication }, bot: { botToken: st
       ...(bot.webhookSecret ? { secretHash: createHash("sha256").update(bot.webhookSecret).digest("hex") } : {}),
     },
   );
+}
+
+/** M80: one App bot of Settings → Telegram → Bots (`APP_BOT_ID`, "@app_test_bot"), or none: its token, Apps and default. */
+export function withAppBot(
+  api: { app: INestApplication },
+  bot: { botToken: string; appIds: string[]; defaultPipelineId?: string | null } | null,
+): Promise<void> {
+  return withIntegration(api, "TELEGRAM_APP_BOT", bot && { secret: bot.botToken, config: { appIds: bot.appIds, defaultPipelineId: bot.defaultPipelineId ?? null } });
 }
 
 /** M63: Google's OAuth client of Settings → Google (made-up values). */

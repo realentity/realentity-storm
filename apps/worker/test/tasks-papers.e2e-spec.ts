@@ -52,9 +52,12 @@ describe("Tasks and Papers", () => {
   let photo: Buffer;
   /** The Bot API's getFile and file download, for the photos the tests send. */
   let downloads: string[];
+  /** M80: the token each download used. */
+  let tokens: string[];
   const botApi: typeof fetch = (input) => {
     const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
     downloads.push(url.replace(/bot[^/]+/, "bot<token>"));
+    tokens.push(/bot([^/]+)/.exec(url)?.[1] ?? "");
     if (url.endsWith("/getFile")) return Promise.resolve(new Response(JSON.stringify({ ok: true, result: { file_path: "photos/file_7.jpg", file_size: photo.length } })));
     return Promise.resolve(new Response(new Uint8Array(photo)));
   };
@@ -71,6 +74,7 @@ describe("Tasks and Papers", () => {
     telegram = new Counting("notify.telegram", () => ({ sent: true }));
     reader = new ReceiptReader();
     downloads = [];
+    tokens = [];
     const store = new AppFileStore(root);
     runner = new PipelineRunner(
       db.client,
@@ -80,7 +84,12 @@ describe("Tasks and Papers", () => {
         new SaveStep(db.client, root),
         new MapStep(),
         new ExtractStep(reader, new ModelRouter(() => Promise.resolve(null))).withFiles(db.client, store),
-        new FileKeepStep(db.client, store, {} as MailConnector, undefined, 25, { config: { botToken: "123:test", chatId: "4242" }, fetch: botApi }),
+        new FileKeepStep(db.client, store, {} as MailConnector, undefined, 25, {
+          config: { botToken: "123:test", chatId: "4242" },
+          // M80: the Papers bot is on; any other App bot is off or gone.
+          bot: (botId) => Promise.resolve(botId === "papers-bot" ? { botToken: "456:papers", chatId: "4242" } : {}),
+          fetch: botApi,
+        }),
         telegram,
       ]),
     );
@@ -489,6 +498,23 @@ describe("Tasks and Papers", () => {
       const appId = await runCommand("paper_from_telegram.yaml", "apps/papers.yaml", command("paper", "Washing machine", sentPhoto));
       expect(await only(appId, "paper")).toMatchObject({ title: "Washing machine", document: { mime: "image/jpeg" } });
       expect(telegram.calls.map((c) => c.text)).toEqual(["Kept: Washing machine. Reading it now."]);
+    });
+
+    it("examples/apps/papers.yaml: a photo sent to an App bot is downloaded with that bot's token (M80-I2)", async () => {
+      const appId = await runCommand("paper_from_telegram.yaml", "apps/papers.yaml", command("paper", "Kettle", { ...sentPhoto, botId: "papers-bot" }));
+      expect(await only(appId, "paper")).toMatchObject({ title: "Kettle", document: { mime: "image/jpeg" } });
+      expect(tokens).toEqual(["456:papers", "456:papers"]);
+    });
+
+    it("examples/apps/papers.yaml: a photo sent to an App bot since switched off fails, saying so (M80-I2)", async () => {
+      const { definition } = await install("apps/papers.yaml");
+      const versionId = await createVersion(db.client, userId, read("paper_from_telegram.yaml"), compiler, { app: definition });
+      const runId = await runner.start(versionId, { trigger: "telegram", triggerData: command("paper", "Kettle", { ...sentPhoto, botId: "gone-bot" }) });
+      expect(await runner.advance(runId)).toBe("FAILED");
+      expect(await db.client.step.findFirst({ where: { runId, error: { not: null } }, select: { error: true } })).toEqual({
+        error: expect.stringContaining("The bot it was sent to is off or gone") as unknown,
+      });
+      expect(tokens).toEqual([]);
     });
 
     it("examples/apps/papers.yaml: /paper without a photo or file keeps nothing and says why", async () => {

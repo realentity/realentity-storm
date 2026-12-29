@@ -173,6 +173,23 @@ describe("notify.telegram", () => {
     expect(JSON.parse((send.mock.calls[1] as unknown as [string, RequestInit])[1].body as string)).toMatchObject({ chat_id: "43" });
   });
 
+  // M80-I2 (the step's half): an App on a bot of its own: through that bot, dry runs too; a run without an App, the Storm bot.
+  it("goes through the bot of the run's App", async () => {
+    const send = jest.fn(ok);
+    const forApp = jest.fn((appId: string) => Promise.resolve(appId === "memos" ? { botToken: "789:memos", chatId: "42" } : { botToken: "123:storm", chatId: "42" }));
+    const step = new TelegramStep({ botToken: "123:storm", chatId: "42" }, send, forApp);
+    await step.execute(input("notify.telegram", { text: "Kept" }), { ...context(), appId: "memos" });
+    await step.execute(input("notify.telegram", { text: "Kept" }), { ...context(true), appId: "memos" });
+    await step.execute(input("notify.telegram", { text: "Due" }), { ...context(), appId: "tasks" });
+    await step.execute(input("notify.telegram", { text: "Hi" }), context());
+    expect(send.mock.calls.map((call) => (call as unknown as [string])[0].split("/")[3])).toEqual(["bot789:memos", "bot789:memos", "bot123:storm", "bot123:storm"]);
+    expect(forApp.mock.calls).toEqual([
+      ["memos", "u"],
+      ["memos", "u"],
+      ["tasks", "u"],
+    ]);
+  });
+
   it("marks dry-run messages", async () => {
     const send = jest.fn(ok);
     await new TelegramStep({ botToken: "123:t", chatId: "42" }, send).execute(input("notify.telegram", { text: "Hi" }), context(true));

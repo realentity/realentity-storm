@@ -95,6 +95,12 @@ export async function setTelegramCommands(
   );
 }
 
+/** M80: the bot's menu in your chat taken away (deleteMyCommands): an App bot with no command on. */
+export async function deleteTelegramCommands(source: TelegramSource, send: typeof fetch = fetch): Promise<void> {
+  const config = await telegramConfig(source);
+  await callTelegram(config, "deleteMyCommands", { scope: { type: "chat", chat_id: Number(config.chatId) } }, send);
+}
+
 /** The Bot API lets a bot download files up to this size. */
 export const TELEGRAM_FILE_MAX_BYTES = 20 * 1_048_576;
 
@@ -155,6 +161,11 @@ export async function setTelegramWebhook(botToken: string, url: string, secret: 
     { url, secret_token: secret, allowed_updates: ["message", "callback_query"], max_connections: 2, drop_pending_updates: true },
     send,
   );
+}
+
+/** M80: Telegram stops posting the bot's updates (deleteWebhook): an App bot removed from Storm. */
+export async function deleteTelegramWebhook(botToken: string, send: typeof fetch = fetch): Promise<void> {
+  await callBot(botToken, "deleteWebhook", { drop_pending_updates: true }, send);
 }
 
 async function callTelegram(config: TelegramConfig, method: string, body: Record<string, unknown>, send: typeof fetch): Promise<unknown> {

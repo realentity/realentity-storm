@@ -4,15 +4,40 @@ import { type PrismaClient } from "./generated/prisma/client";
 /** An Integration as the clients need it: its secret opened. Never leaves the process. */
 export interface OpenIntegration {
   integrationId: string;
-  kind: "CLAUDE" | "OPENAI_COMPATIBLE" | "TELEGRAM" | "GOOGLE_OAUTH";
+  kind: "CLAUDE" | "OPENAI_COMPATIBLE" | "TELEGRAM" | "TELEGRAM_APP_BOT" | "GOOGLE_OAUTH";
   name: string;
   enabled: boolean;
   baseUrl: string | null;
-  /** Nothing secret: { chatId, webhookUrl } for TELEGRAM, { clientId } for GOOGLE_OAUTH. */
+  /** Nothing secret: { chatId, webhookUrl } for TELEGRAM, { appIds, defaultPipelineId, webhookUrl } for TELEGRAM_APP_BOT, { clientId } for GOOGLE_OAUTH. */
   config: Record<string, unknown>;
   secret: string | null;
   /** M63: the Telegram webhook secret's SHA-256 (hex), compared and never opened. */
   secretHash: string | null;
+}
+
+/** M80: a bot of some Apps' own (Settings → Telegram → Bots), as the senders and the hooks need it. */
+export interface TelegramAppBot {
+  /** Its integration's id: also its address, `<hooks>/telegram/<botId>`. */
+  botId: string;
+  /** Its @username. */
+  name: string;
+  enabled: boolean;
+  botToken: string | null;
+  /** The Apps it serves, by id: each App is on one bot at most. */
+  appIds: string[];
+  /** The pipeline a message or a file without a command starts; null: none. */
+  defaultPipelineId: string | null;
+  webhookUrl: string | null;
+}
+
+/** M80: an App bot's config, read safely: what isn't a list of ids or an id is left out. */
+export function appBotConfig(config: Record<string, unknown>): { appIds: string[]; defaultPipelineId: string | null; webhookUrl: string | null } {
+  const appIds = Array.isArray(config.appIds) ? config.appIds.filter((id): id is string => typeof id === "string") : [];
+  return {
+    appIds,
+    defaultPipelineId: typeof config.defaultPipelineId === "string" ? config.defaultPipelineId : null,
+    webhookUrl: typeof config.webhookUrl === "string" ? config.webhookUrl : null,
+  };
 }
 
 /** M63: the run limits in effect (Settings → Runs & browser), their defaults while none is set. */
@@ -136,6 +161,34 @@ export class Integrations {
     const bot = (await this.of(userId)).find((i) => i.kind === "TELEGRAM");
     const chatId = typeof bot?.config.chatId === "string" ? bot.config.chatId : undefined;
     return bot?.enabled && bot.secret && chatId ? { botToken: bot.secret, chatId } : {};
+  }
+
+  /** M80: the App bots, in the order they were added. */
+  async telegramAppBots(owner?: string): Promise<TelegramAppBot[]> {
+    const userId = await this.ownerOf(owner);
+    if (!userId) return [];
+    return (await this.of(userId))
+      .filter((i) => i.kind === "TELEGRAM_APP_BOT")
+      .map((i) => ({ botId: i.integrationId, name: i.name, enabled: i.enabled, botToken: i.secret, ...appBotConfig(i.config) }));
+  }
+
+  /**
+   * M80: the bot an App's messages go through: its own while that bot is on and the Storm bot is set up and on (the chat
+   * is the Storm bot's), else the Storm bot. `botId` null: the Storm bot. {} when neither can send.
+   */
+  async telegramFor(appId: string | null | undefined, owner?: string): Promise<{ botToken?: string; chatId?: string; botId?: string | null }> {
+    const storm = await this.telegram(owner);
+    if (!storm.botToken || !storm.chatId) return {};
+    const bot = appId ? (await this.telegramAppBots(owner)).find((b) => b.enabled && b.botToken && b.appIds.includes(appId)) : undefined;
+    return bot ? { botToken: bot.botToken!, chatId: storm.chatId, botId: bot.botId } : { ...storm, botId: null };
+  }
+
+  /** M80: a bot by its id, to answer on and download with: null, the Storm bot. {} when it can't send. */
+  async telegramBot(botId: string | null, owner?: string): Promise<{ botToken?: string; chatId?: string }> {
+    const storm = await this.telegram(owner);
+    if (!botId || !storm.chatId) return storm;
+    const bot = (await this.telegramAppBots(owner)).find((b) => b.botId === botId && b.enabled && b.botToken);
+    return bot ? { botToken: bot.botToken!, chatId: storm.chatId } : {};
   }
 
   /** The webhook secret's hash, while the bot is on: /hooks/telegram takes only updates that carry it. */

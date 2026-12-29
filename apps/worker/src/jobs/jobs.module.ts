@@ -217,6 +217,8 @@ class JobsLifecycle implements OnApplicationBootstrap, OnModuleDestroy {
           appFiles: new AppFileStore(env.DOCUMENTS_DIR),
           router,
           telegram: () => integrations.telegram(),
+          telegramBot: (botId, userId) => integrations.telegramBot(botId, userId),
+          telegramFor: (appId, userId) => integrations.telegramFor(appId, userId),
           fetch: telegramFetch,
           mail,
           prisma: db.client,

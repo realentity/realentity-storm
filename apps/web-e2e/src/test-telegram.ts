@@ -4,8 +4,8 @@ import { testDay } from "@realentity/storm-testing";
 /**
  * M73-T5: Telegram's Bot API as the browser stack's api and worker see it (their TELEGRAM_FETCH): nothing leaves the
  * machine. A token with "revoked" in it is refused as Telegram refuses one it doesn't know; any other is the bot
- * @storm_e2e_bot, and every message is taken as sent. M73-T6: the files a test sends the bot (TELEGRAM_FILES, by their
- * file_id) are there to download.
+ * @storm_e2e_bot (M80: one with "appbot" in it @app<its number>_e2e_bot), and every message is taken as sent. M73-T6:
+ * the files a test sends the bot (TELEGRAM_FILES, by their file_id) are there to download.
  */
 export const TEST_BOT = "storm_e2e_bot";
 
@@ -35,7 +35,9 @@ export const TEST_TELEGRAM_FETCH: typeof fetch = (input, init) => {
   }
   if (!method) return answer(404, { ok: false, description: "Not Found" });
   if (token.includes("revoked")) return answer(401, { ok: false, error_code: 401, description: "Unauthorized" });
-  if (method === "getMe") return answer(200, { ok: true, result: { id: 1, is_bot: true, first_name: "Storm", username: TEST_BOT } });
+  // M80: a token with "appbot" in it is another bot of its own, named by the number before its colon.
+  const username = token.includes("appbot") ? `app${token.split(":")[0]}_e2e_bot` : TEST_BOT;
+  if (method === "getMe") return answer(200, { ok: true, result: { id: 1, is_bot: true, first_name: "Storm", username } });
   if (method === "sendMessage") return answer(200, { ok: true, result: { message_id: 1 } });
   if (method === "getFile") {
     const fileId = String((JSON.parse(typeof init?.body === "string" ? init.body : "{}") as { file_id?: string }).file_id);

@@ -40,6 +40,40 @@ user id. See [self-hosting.md](self-hosting.md) ("Webhooks and Telegram") for th
 **Setting:** *Settings → Telegram → Approve on Telegram* turns the Approve/Reject buttons on proposals on or off (default: on).
 *Settings → Telegram → Morning brief* and *Weekly review* turn those messages on or off.
 
+### 1.1 Bots for Apps (optional)
+
+With many Apps on Telegram, one chat gets crowded and every message needs its command. An App can have a bot of its
+own: in **Settings → Telegram → Bots for Apps → Add a bot**, give a second bot's token from @BotFather, choose its
+Apps, and the command a message **without a command** starts:
+
+| Field | What it is |
+| --- | --- |
+| **Bot token** | Another bot of yours (not the Storm bot), sealed like the Storm bot's |
+| **Its Apps** | One or more; an App is on one bot at most (an App already on another is greyed out) |
+| **Without a command** | One of those Apps' commands, e.g. `/paper`: a message, or a photo or a file without a caption command, starts it |
+| **Register its webhook** | Paste the Storm bot's webhook secret (all bots share it; Storm keeps only its hash). Its address is the Storm bot's + `/<its id>`, or one you give |
+
+Then everything of those Apps goes through that bot, and nothing else does:
+
+| You send | To | What happens | The answer comes from |
+| --- | --- | --- | --- |
+| A photo, no caption | the Papers bot (default `/paper`) | `/paper` with the photo | the Papers bot |
+| "Washing machine" as a PDF's caption | the Papers bot | `/paper Washing machine` with the PDF | the Papers bot |
+| "Buy bread #home" | the Memos bot (default `/memo`) | `/memo Buy bread #home` | the Memos bot |
+| `/memo …` | the Storm bot | nothing: "/memo is on @your_memos_bot: send it there" | the Storm bot |
+| `/status`, `/run`, a message for the builder | an App bot | nothing: its commands, and that the rest is on the Storm bot | the App bot |
+
+- The pipelines' own messages (`notify.telegram`) come from the App's bot too, whatever started the run: "Kept: …"
+  after `/paper`, and Papers' reminders on its schedule.
+- **Storm's** messages stay on the Storm bot: proposals and their buttons, "Storm needs you", questions, alerts, the
+  brief, the digest and the review, also about a run of an App on another bot.
+- Each bot's menu (the `/` button) has its own commands: an App bot's are its Apps'.
+- The chat is the Storm bot's (your user id), so an App bot needs the Storm bot set up and on. Press **Start** once in
+  each bot's chat: Telegram lets a bot message you only after that.
+- Switching an App bot off, or removing it (asked first), puts its Apps back on the Storm bot. Removed, Storm asks
+  Telegram to stop sending its updates. **Test** sends a message from it to your chat.
+- A bot has one webhook: registering a bot in Storm takes it from wherever it pointed before (another tool's workflow).
+
 ---
 
 ## 2. Commands
@@ -81,6 +115,8 @@ with what follows it as `{{trigger.text}}` and a photo or file sent with it (the
 - The Tasks, Memos and Papers examples come with `/task`, `/memo` and `/paper`: switch those pipelines on.
 - **Settings → Telegram → Telegram commands** lists them all: Storm's own, and each pipeline's with the pipeline it starts, those
   that are off too (they answer once on), and which pipeline has a command when two want it.
+- A command of an App on a bot of its own (§1.1) answers on that bot only, and the list says which ("on @…"); the Storm
+  bot's `/help` lists those last, by bot.
 
 ### Examples
 
@@ -268,7 +304,7 @@ cap), the bot says so.
 ## 5. Sending your own messages from a pipeline: `notify.telegram`
 
 Any pipeline can message you with the `notify.telegram` step. It sends only to your chat, and in a dry run the text
-starts with `[Dry run]`. Use `{{…}}` to insert outputs from earlier steps, and `when:` to send only when there is
+starts with `[Dry run]`. It comes from the bot of the pipeline's App: its own (§1.1) while that is on, else the Storm bot. Use `{{…}}` to insert outputs from earlier steps, and `when:` to send only when there is
 something to say.
 
 ### Example: tell you only when something changed
@@ -353,7 +389,8 @@ Other pipelines that use Telegram: [release-watch.yaml](../examples/apps/release
 - **Message length:** Telegram's limit is 4096 characters. Longer proposals are cut off and must be decided in Storm.
   Longer builder answers are truncated.
 - **No voice, and images or files only with a command:** a photo or file captioned with a pipeline's command
-  (`/paper …`) goes to that pipeline; any other image, file or voice message is ignored.
+  (`/paper …`) goes to that pipeline; any other image, file or voice message is ignored. On an App bot with a default
+  command (§1.1), a photo or file without one goes to that command.
 - **Item picking (`gate.review`) is done in Storm**, not in the chat.
 - **Late commands are dropped** (older than 5 minutes). Button presses and replies are still handled.
 
@@ -367,3 +404,6 @@ Other pipelines that use Telegram: [release-watch.yaml](../examples/apps/release
 | No Approve button | The payload was too long, it's a `gate.review`, or *Approve on Telegram* is off |
 | "It changed since this message" | The payload was edited after the message was sent: decide in Storm |
 | A reply to a question went to the builder | It was a new message, not a Telegram *reply* to the question |
+| An App bot doesn't answer | It, or the Storm bot, is switched off; its webhook wasn't registered from Storm with the Storm bot's secret; or a gateway in front doesn't pass `/hooks/telegram/<its id>` |
+| A command answers "is on @…" | Its App is on that bot (§1.1): send it there, or take the App off the bot in Settings |
+| An App bot can't send you anything | Press **Start** in its chat once |

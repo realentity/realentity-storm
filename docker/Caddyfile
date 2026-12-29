@@ -58,6 +58,16 @@
 		reverse_proxy api:3000
 	}
 
+	# M80: an App bot's updates, at /hooks/telegram/<its id>.
+	@appbot {
+		method POST
+		path_regexp appbot ^/hooks/telegram/([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})$
+	}
+	handle @appbot {
+		rewrite * /api/hooks/telegram/{re.appbot.1}
+		reverse_proxy api:3000
+	}
+
 	handle {
 		respond 404
 	}

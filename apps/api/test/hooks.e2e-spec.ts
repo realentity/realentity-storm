@@ -1,5 +1,5 @@
 import { batchHash } from "@realentity/storm-crypto";
-import { createPrismaConnection, type Prisma, type PrismaConnection } from "@realentity/storm-db";
+import { createPrismaConnection, Integrations, type Prisma, type PrismaConnection } from "@realentity/storm-db";
 import { QUEUES } from "@realentity/storm-queue";
 import { type PipelineDetailView, type TelegramCommandsView, type WebhookView } from "@realentity/storm-shared";
 import { defaultCatalog, type StepDefinition } from "@realentity/storm-steps";
@@ -12,7 +12,7 @@ import { TELEGRAM_CHAT_IDLE_MS } from "../src/telegram/telegram-builder";
 import { TELEGRAM_FETCH } from "../src/telegram/telegram-notices";
 import { propose, say, ScriptedChat, statePlan } from "./support/scripted-chat";
 import { freeName } from "./support/names";
-import { createTestApp, withTelegram, type TestApp } from "./support/test-app";
+import { APP_BOT_ID, createTestApp, withAppBot, withTelegram, type TestApp } from "./support/test-app";
 import { inApp, inItsApp } from "./support/in-app";
 
 const TEST_STEPS: StepDefinition[] = [
@@ -52,6 +52,8 @@ const BOT = { botToken: `123456:${"a".repeat(35)}`, chatId: String(ME), webhookS
 
 interface Call {
   method: string;
+  /** M80: the bot's token it was sent with. */
+  token: string;
   body: Record<string, unknown>;
 }
 
@@ -73,7 +75,11 @@ describe("M12: the Storm bot and webhooks", () => {
   beforeAll(async () => {
     Object.assign(process.env, ENV);
     const fakeFetch: typeof fetch = (input, init) => {
-      calls.push({ method: (input as string).split("/").pop()!, body: JSON.parse(init?.body as string) as Record<string, unknown> });
+      calls.push({
+        method: (input as string).split("/").pop()!,
+        token: (input as string).split("/bot")[1]?.split("/")[0] ?? "",
+        body: JSON.parse(init?.body as string) as Record<string, unknown>,
+      });
       return Promise.resolve(new Response(JSON.stringify({ ok: true, result: { message_id: 100 + calls.length } })));
     };
     api = await createTestApp({
@@ -711,6 +717,171 @@ describe("M12: the Storm bot and webhooks", () => {
     });
   });
 
+  // M80-T2, U1, S1 (the api's half): an App bot's updates, at its own address
+  describe("M80: App bots", () => {
+    const APP_BOT_TOKEN = `223344:${"m".repeat(35)}`;
+    const KEEP = (command: string, name: string) => `
+title: ${name}
+trigger: { on: telegram.command, command: ${command}, description: "Keep one: /${command} text" }
+steps:
+  - id: tell
+    type: notify.telegram
+    with: { text: "{{trigger.text}}" }
+`;
+    const toBot = (update: unknown, secret: string | null = SECRET, botId: string = APP_BOT_ID) => {
+      const call = request(api.http).post(`/api/hooks/telegram/${botId}`);
+      return (secret === null ? call : call.set("x-telegram-bot-api-secret-token", secret)).send(update as object);
+    };
+    const photo = (caption?: string, from = ME) => ({
+      update_id: ++updates,
+      message: {
+        message_id: updates,
+        from: { id: from },
+        chat: { id: from, type: "private" },
+        date: Math.floor(Date.now() / 1000),
+        ...(caption ? { caption } : {}),
+        photo: [{ file_id: "receipt-id", file_size: 5_000 }],
+      },
+    });
+    /** Two command pipelines, on, each in an App of its own; the first's App on the App bot, with it as the default. */
+    async function setUp(withDefault = true) {
+      const memo = await createPipeline(KEEP("memo", "Keep a memo"), true);
+      const task = await createPipeline(KEEP("task", "Add a task"), true);
+      const { appId } = await db.client.pipeline.findUniqueOrThrow({ where: { pipelineId: memo.pipelineId }, select: { appId: true } });
+      await withAppBot(api, { botToken: APP_BOT_TOKEN, appIds: [appId], defaultPipelineId: withDefault ? memo.pipelineId : null });
+      calls = [];
+      return { memo, task, appId };
+    }
+    const runsOf = (pipelineId: string) => db.client.run.findMany({ where: { pipelineVersion: { pipelineId } }, orderBy: { startedAt: "asc" } });
+
+    afterEach(async () => {
+      await withAppBot(api, null);
+      await withTelegram(api, BOT);
+    });
+
+    it("a photo or a message without a command is the default command; its own commands work; the answer comes from it", async () => {
+      const { memo } = await setUp();
+      await toBot(photo()).expect(200);
+      await toBot(photo("Washing machine")).expect(200);
+      await toBot(message("Buy bread #home")).expect(200);
+      await toBot(message("/memo Call Ana")).expect(200);
+      await toBot(message("/memo@app_test_bot typed with the bot's name")).expect(200);
+
+      const runs = await runsOf(memo.pipelineId);
+      expect(runs.map((r) => r.triggerData)).toMatchObject([
+        { command: "memo", text: "", file: { telegramFileId: "receipt-id", mime: "image/jpeg", botId: APP_BOT_ID } },
+        { command: "memo", text: "Washing machine", file: { telegramFileId: "receipt-id", botId: APP_BOT_ID } },
+        { command: "memo", text: "Buy bread #home", file: null },
+        { command: "memo", text: "Call Ana", file: null },
+        { command: "memo", text: "typed with the bot's name", file: null },
+      ]);
+      expect(runs.every((r) => r.trigger === "telegram")).toBe(true);
+      expect(sent().map((c) => [c.token, c.body.text])).toEqual(Array(5).fill([APP_BOT_TOKEN, "On it: Keep a memo."]));
+    });
+
+    it("answers anything else with its commands, on it: Storm's own, another App's, /start; never the builder", async () => {
+      const { memo, task } = await setUp();
+      for (const text of ["/run Keep a memo", "/task Buy milk", "/status", "/new", "/start", "/help"]) await toBot(message(text)).expect(200);
+      expect(await db.client.run.count({ where: { pipelineVersion: { pipelineId: { in: [memo.pipelineId, task.pipelineId] } } } })).toBe(0);
+      expect(llm.requests).toHaveLength(0);
+      const answers = sent();
+      expect(answers.every((c) => c.token === APP_BOT_TOKEN)).toBe(true);
+      expect(answers[0].body.text).toBe(
+        [
+          "/run isn't on @app_test_bot.",
+          "@app_test_bot:",
+          "/memo: Keep one: /memo text",
+          "A message or a file without a command: /memo.",
+          "Storm's own commands, the builder and approvals are on the Storm bot.",
+        ].join("\n"),
+      );
+      expect(answers[1].body.text).toContain("/task isn't on @app_test_bot.");
+      expect(answers[4].body.text).toMatch(/^@app_test_bot:/);
+      expect(answers[5].body.text).not.toContain("isn't on");
+    });
+
+    it("without a default, a message or a photo without a command gets its commands", async () => {
+      const { memo } = await setUp(false);
+      await toBot(message("Buy bread")).expect(200);
+      await toBot(photo()).expect(200);
+      expect(await runsOf(memo.pipelineId)).toHaveLength(0);
+      expect(sent().map((c) => c.body.text)).toEqual(Array(2).fill(expect.not.stringContaining("without a command") as unknown));
+    });
+
+    it("on the Storm bot, a command of an App on a bot of its own says where it is; the other Apps' as before", async () => {
+      const { memo, task } = await setUp();
+      await telegram(message("/memo Call Ana")).expect(200);
+      expect(sent().at(-1)).toMatchObject({ token: BOT.botToken, body: { text: "/memo is on @app_test_bot: send it there." } });
+      expect(await runsOf(memo.pipelineId)).toHaveLength(0);
+      await telegram(message("/task Buy milk")).expect(200);
+      expect(await runsOf(task.pipelineId)).toHaveLength(1);
+
+      // The App bot off (or removed): its App is on the Storm bot again.
+      await db.client.integration.update({ where: { integrationId: APP_BOT_ID }, data: { enabled: false } });
+      api.app.get(Integrations).forget();
+      await telegram(message("/memo Call Ana")).expect(200);
+      expect(await runsOf(memo.pipelineId)).toHaveLength(1);
+    });
+
+    it("takes only the Storm bot's secret, a bot that is there and on, while the Storm bot is on; only from you", async () => {
+      const { memo } = await setUp();
+      await toBot(message("Buy bread"), null).expect(404);
+      await toBot(message("Buy bread"), "wrong").expect(404);
+      await toBot(message("Buy bread"), SECRET, "00000000-0000-4000-8000-000000000000").expect(404);
+      await toBot(message("Buy bread"), SECRET, "not-a-bot").expect(404);
+      // From someone else, in a group, or late: ignored without an answer.
+      await toBot(message("Buy bread", 777, { id: 777, type: "private" })).expect(200);
+      await toBot(message("Buy bread", ME, { id: -100, type: "group" })).expect(200);
+      await toBot(message("Buy bread", ME, { id: ME, type: "private" }, 600)).expect(200);
+      await toBot(photo(undefined, 777)).expect(200);
+      expect(sent()).toHaveLength(0);
+      expect(await runsOf(memo.pipelineId)).toHaveLength(0);
+
+      await db.client.integration.update({ where: { integrationId: APP_BOT_ID }, data: { enabled: false } });
+      api.app.get(Integrations).forget();
+      await toBot(message("Buy bread")).expect(404);
+      await db.client.integration.update({ where: { integrationId: APP_BOT_ID }, data: { enabled: true } });
+      await db.client.integration.updateMany({ where: { kind: "TELEGRAM" }, data: { enabled: false } });
+      api.app.get(Integrations).forget();
+      await toBot(message("Buy bread")).expect(404);
+    });
+
+    // M80-T3: each bot's menu; /help and Settings say where each command is.
+    it("each bot has its menu: the Storm bot its own and the other Apps', an App bot its Apps'; /help and Settings say which", async () => {
+      const { memo, task } = await setUp();
+      // A change of what is on: the menus are sent again, each to its bot.
+      await agent.patch(`/api/pipelines/${task.pipelineId}`).send({ enabled: false }).expect(200);
+      await agent.patch(`/api/pipelines/${task.pipelineId}`).send({ enabled: true }).expect(200);
+      const menuOf = (token: string) => (sent("setMyCommands").filter((c) => c.token === token).at(-1)?.body.commands as { command: string }[] | undefined)?.map((c) => c.command);
+      expect(menuOf(BOT.botToken)).toEqual(["run", "status", "inbox", "pause", "resume", "new", "edit", "help", "task"]);
+      expect(menuOf(APP_BOT_TOKEN)).toEqual(["memo"]);
+      expect(sent("setMyCommands").find((c) => c.token === APP_BOT_TOKEN)!.body.scope).toEqual({ type: "chat", chat_id: ME });
+
+      await telegram(message("/help")).expect(200);
+      const help = sent().at(-1)!.body.text as string;
+      expect(help).toContain("/task: Keep one: /task text");
+      expect(help).not.toContain("/memo:");
+      expect(help.split("\n").at(-1)).toBe("On @app_test_bot: /memo");
+
+      const listed = ((await agent.get("/api/telegram/commands").expect(200)).body as TelegramCommandsView).commands;
+      expect(listed.filter((c) => c.pipeline).map((c) => [c.command, c.bot])).toEqual([
+        ["memo", "@app_test_bot"],
+        ["task", null],
+      ]);
+      expect(listed.filter((c) => !c.pipeline).every((c) => c.bot === null)).toBe(true);
+
+      // Its last command off: its menu is taken away.
+      await agent.patch(`/api/pipelines/${memo.pipelineId}`).send({ enabled: false }).expect(200);
+      expect(sent("deleteMyCommands")).toMatchObject([{ token: APP_BOT_TOKEN, body: { scope: { type: "chat", chat_id: ME } } }]);
+    });
+
+    it("a button pressed on it says to open the Storm bot", async () => {
+      await setUp();
+      await toBot(press("approve:x:y")).expect(200);
+      expect(sent("answerCallbackQuery")).toMatchObject([{ token: APP_BOT_TOKEN, body: { text: "Open it on the Storm bot" } }]);
+    });
+  });
+
   // M49-U1, I1 (the api's half), S1: a pipeline's command on the bot
   describe("M49: commands of pipelines", () => {
     const THING = (command = "thing", name = "Add a thing") => `
@@ -796,9 +967,10 @@ steps:
         {
           command: "thing",
           description: "Add a thing: /thing milk",
-          pipeline: { pipelineId: first.pipelineId, name: "Add a thing", enabled: false },
+          pipeline: { pipelineId: first.pipelineId, name: "Add a thing", enabled: false, appId: expect.any(String) as unknown },
           answers: false,
           takenBy: null,
+          bot: null,
         },
         expect.objectContaining({ command: "thing", pipeline: expect.objectContaining({ name: "Another thing" }) as unknown, answers: false, takenBy: null }),
       ]);

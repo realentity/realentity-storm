@@ -65,7 +65,12 @@ describe("the self-check of the connections", () => {
     await db.close();
   });
 
-  const integration = async (kind: "CLAUDE" | "OPENAI_COMPATIBLE" | "TELEGRAM", name: string, secret: string, config: Record<string, string> = {}) => {
+  const integration = async (
+    kind: "CLAUDE" | "OPENAI_COMPATIBLE" | "TELEGRAM" | "TELEGRAM_APP_BOT",
+    name: string,
+    secret: string,
+    config: Record<string, string | string[]> = {},
+  ) => {
     const integrationId = randomUUID();
     await db.client.integration.create({ data: { integrationId, userId, kind, name, config, ...sealIntegration(keys, integrationId, secret) } });
     return integrationId;
@@ -148,6 +153,31 @@ describe("the self-check of the connections", () => {
     const refused = mine(await run({ telegramFetch: telegram({ url: "" }, true) }))[0];
     expect(refused).toMatchObject({ level: "failed", detail: "Telegram refused the message (401: Unauthorized)" });
     expect(JSON.stringify(refused)).not.toContain("made-up-bot-token");
+  });
+
+  // M80-T5: an App bot has a row of its own, while it and the Storm bot are on.
+  it("an App bot: its own row, its webhook at its own address; none while it or the Storm bot is off", async () => {
+    const stormId = await integration("TELEGRAM", "Telegram", "123:made-up-bot-token", { chatId: "42" });
+    const address = "https://storm.example/api/hooks/telegram/00000000-0000-4000-8000-0000000000b1";
+    const botId = await integration("TELEGRAM_APP_BOT", "@memos_test_bot", "456:made-up-memos-token", { appIds: [], webhookUrl: address });
+    const mine = (results: SelfCheckResult[]) => results.filter((r) => r.name === "Telegram: @memos_test_bot");
+
+    expect(mine(await run({ telegramFetch: telegram({ url: address }) }))).toEqual([
+      { name: "Telegram: @memos_test_bot", level: "ok", detail: "@storm_test_bot: the token works; updates reach Storm" },
+    ]);
+    expect(mine(await run({ telegramFetch: telegram({ url: "https://storm.example/api/hooks/telegram" }) }))[0]).toMatchObject({
+      level: "failed",
+      detail: expect.stringContaining("Telegram sends its updates to another address") as unknown,
+    });
+    const refused = mine(await run({ telegramFetch: telegram({ url: "" }, true) }))[0];
+    expect(refused).toMatchObject({ level: "failed", advice: "Settings → Telegram → Bots for Apps: save @memos_test_bot's token again" });
+    expect(JSON.stringify(refused)).not.toContain("made-up-memos-token");
+
+    await db.client.integration.update({ where: { integrationId: botId }, data: { enabled: false } });
+    expect(mine(await run({ telegramFetch: telegram({ url: address }) }))).toEqual([]);
+    await db.client.integration.update({ where: { integrationId: botId }, data: { enabled: true } });
+    await db.client.integration.update({ where: { integrationId: stormId }, data: { enabled: false } });
+    expect(mine(await run({ telegramFetch: telegram({ url: address }) }))).toEqual([]);
   });
 
   it("a Google account whose token refreshes is fine; one Google refuses fails and needs reconnecting", async () => {

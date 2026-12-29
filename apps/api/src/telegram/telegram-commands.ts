@@ -1,12 +1,14 @@
 import {
   BUILT_IN_COMMANDS,
+  deleteTelegramCommands,
   isEventTrigger,
   setTelegramCommands,
   type CompiledDefinition,
   type TelegramCommandsView,
+  type TelegramSource,
   type Trigger,
 } from "@realentity/storm-shared";
-import { pipelines as pipelineResources } from "@realentity/storm-db";
+import { Integrations, pipelines as pipelineResources, type TelegramAppBot } from "@realentity/storm-db";
 import { Injectable, Logger, type OnApplicationBootstrap } from "@nestjs/common";
 import { PrismaService } from "../database/prisma.service";
 import { TelegramNotices } from "./telegram-notices";
@@ -18,6 +20,8 @@ export interface PipelineCommand {
   pipelineId: string;
   pipelineVersionId: string;
   name: string;
+  /** M80: its App: the bot it answers on is that App's. */
+  appId: string;
 }
 
 /** The command a trigger answers to (M49), if it is a telegram.command. */
@@ -35,13 +39,19 @@ export function commandOf(trigger: Trigger): { command: string; description?: st
 @Injectable()
 export class TelegramCommands implements OnApplicationBootstrap {
   private readonly logger = new Logger(TelegramCommands.name);
-  /** The menu last sent: sent again only when it changes. */
-  private sent: string | null = null;
+  /** The menu last sent to each bot ("storm", or an App bot's id): sent again only when it changes. */
+  private readonly sent = new Map<string, string>();
 
   constructor(
     private readonly prisma: PrismaService,
     private readonly notices: TelegramNotices,
+    private readonly integrations: Integrations,
   ) {}
+
+  /** M80: the App bots that answer now (on, with a token): an App on one has its commands there only. */
+  async appBots(userId: string): Promise<TelegramAppBot[]> {
+    return (await this.integrations.telegramAppBots(userId)).filter((b) => b.enabled && b.botToken);
+  }
 
   async onApplicationBootstrap(): Promise<void> {
     const users = await this.prisma.client.user.findMany({ select: { userId: true } }).catch(() => []);
@@ -59,14 +69,16 @@ export class TelegramCommands implements OnApplicationBootstrap {
    */
   async list(userId: string): Promise<TelegramCommandsView> {
     const pipelines = await this.ofPipelines(userId, false);
-    const own = BUILT_IN_COMMANDS.filter((c) => c.command !== "start").map((c) => ({ ...c, pipeline: null, answers: true, takenBy: null }));
+    const bots = await this.appBots(userId);
+    const own = BUILT_IN_COMMANDS.filter((c) => c.command !== "start").map((c) => ({ ...c, pipeline: null, answers: true, takenBy: null, bot: null }));
     const theirs = pipelines
       .map((p) => ({
         command: p.command,
         description: p.description,
-        pipeline: { pipelineId: p.pipelineId, name: p.name, enabled: p.enabled },
+        pipeline: { pipelineId: p.pipelineId, name: p.name, enabled: p.enabled, appId: p.appId },
         answers: p.enabled,
         takenBy: p.enabled ? null : (pipelines.find((o) => o.enabled && o.command === p.command)?.name ?? null),
+        bot: bots.find((b) => b.appIds.includes(p.appId))?.name ?? null,
       }))
       .sort(
         (a, b) =>
@@ -95,6 +107,7 @@ export class TelegramCommands implements OnApplicationBootstrap {
               pipelineId: p.pipelineId,
               pipelineVersionId: p.currentVersionId!,
               name: p.name,
+              appId: p.appId,
               enabled: p.enabled,
             },
           ]
@@ -128,25 +141,41 @@ export class TelegramCommands implements OnApplicationBootstrap {
     return `/${wanted.command} is already "${taken.name}"'s command: switch that one off, or give this one another, e.g. ${instead}`;
   }
 
-  /** M63: another bot or chat was saved: the next sync sends the menu again. */
+  /** M63: another bot or chat was saved: the next sync sends the menus again. */
   forgetMenu(): void {
-    this.sent = null;
+    this.sent.clear();
   }
 
-  /** The bot's menu, as the registry is now: Storm's own commands, then the pipelines'. Never throws. */
+  /**
+   * The bots' menus, as the registry is now: the Storm bot's own commands, then the pipelines' whose App isn't on an App
+   * bot; each App bot's, its Apps' commands (none: its menu taken away). Never throws.
+   */
   async sync(userId: string): Promise<void> {
     if (!(await this.notices.configured())) return;
+    let registry: PipelineCommand[];
+    let bots: TelegramAppBot[];
     try {
-      const commands = [...BUILT_IN_COMMANDS.filter((c) => c.command !== "start"), ...(await this.registry(userId))].map((c) => ({
-        command: c.command,
-        description: c.description,
-      }));
-      const menu = JSON.stringify(commands);
-      if (menu === this.sent) return;
-      await setTelegramCommands(this.notices.config, commands, this.notices.send);
-      this.sent = menu;
+      [registry, bots] = await Promise.all([this.registry(userId), this.appBots(userId)]);
     } catch (error) {
-      this.logger.warn(`The bot's menu wasn't updated: ${error instanceof Error ? error.message : String(error)}`);
+      this.logger.warn(`The bots' menus weren't updated: ${error instanceof Error ? error.message : String(error)}`);
+      return;
+    }
+    const onBot = (c: PipelineCommand) => bots.some((b) => b.appIds.includes(c.appId));
+    await this.send("storm", "the Storm bot", this.notices.config, [...BUILT_IN_COMMANDS.filter((c) => c.command !== "start"), ...registry.filter((c) => !onBot(c))]);
+    const { chatId } = await this.integrations.telegram(userId);
+    for (const bot of bots)
+      await this.send(bot.botId, bot.name, { botToken: bot.botToken!, chatId }, registry.filter((c) => bot.appIds.includes(c.appId)));
+  }
+
+  private async send(key: string, name: string, config: TelegramSource, commands: readonly { command: string; description: string }[]): Promise<void> {
+    const menu = JSON.stringify(commands.map((c) => ({ command: c.command, description: c.description })));
+    if (menu === this.sent.get(key)) return;
+    try {
+      if (commands.length === 0) await deleteTelegramCommands(config, this.notices.send);
+      else await setTelegramCommands(config, commands, this.notices.send);
+      this.sent.set(key, menu);
+    } catch (error) {
+      this.logger.warn(`${name}'s menu wasn't updated: ${error instanceof Error ? error.message : String(error)}`);
     }
   }
 }
