@@ -46,6 +46,12 @@ export async function connectionChecks(prisma: PrismaClient, keys: KeyRing, deps
     }
     const bot = integrations.find((i) => i.kind === "TELEGRAM" && i.enabled);
     if (bot) checks.push({ name: "Telegram", run: (now) => telegramCheck(bot, deps.telegramFetch ?? fetch, now) });
+    // M80: each App bot that is on, while the Storm bot is (its chat and secret are the Storm bot's): its own row.
+    if (bot)
+      for (const appBot of integrations.filter((i) => i.kind === "TELEGRAM_APP_BOT" && i.enabled)) {
+        const name = `Telegram: ${appBot.name}`;
+        checks.push({ name, run: (now) => appBotCheck(name, appBot, deps.telegramFetch ?? fetch, now) });
+      }
   }
   for (const account of await googleAccounts.list(prisma, ANY_OWNER, { orderBy: { email: "asc" } })) {
     const name = `Google: ${account.email}`;
@@ -107,18 +113,29 @@ async function telegramCheck(bot: OpenIntegration, send: typeof fetch, now: Date
   const fix = "Settings → Telegram: save the bot again (its token, your chat id, the address)";
   const chatId = typeof bot.config.chatId === "string" ? bot.config.chatId : null;
   if (!bot.secret || !chatId) return [{ name: "Telegram", level: "warning", detail: "The bot is on but not set up: its token or your chat id is missing", advice: fix }];
+  return botCheck("Telegram", bot.secret, typeof bot.config.webhookUrl === "string" ? bot.config.webhookUrl : null, fix, send, now);
+}
+
+/** M80: an App bot (Settings → Telegram → Bots for Apps): its token, and its webhook at its own address. */
+async function appBotCheck(name: string, bot: OpenIntegration, send: typeof fetch, now: Date): Promise<SelfCheckResult[]> {
+  const fix = `Settings → Telegram → Bots for Apps: save ${bot.name}'s token again`;
+  if (!bot.secret) return [{ name, level: "warning", detail: "The bot is on but has no token", advice: fix }];
+  return botCheck(name, bot.secret, typeof bot.config.webhookUrl === "string" ? bot.config.webhookUrl : null, fix, send, now);
+}
+
+/** A bot's token (getMe) and where Telegram sends its updates, against where Storm registered them. */
+async function botCheck(name: string, token: string, expected: string | null, fix: string, send: typeof fetch, now: Date): Promise<SelfCheckResult[]> {
   let botName: string;
   try {
-    botName = await telegramBotName(bot.secret, send);
+    botName = await telegramBotName(token, send);
   } catch (error) {
-    return [{ name: "Telegram", level: "failed", detail: messageOf(error), advice: fix }];
+    return [{ name, level: "failed", detail: messageOf(error), advice: fix }];
   }
-  const expected = typeof bot.config.webhookUrl === "string" ? bot.config.webhookUrl : null;
-  const info = await telegramWebhookInfo(bot.secret, send);
+  const info = await telegramWebhookInfo(token, send);
   if (expected && info.url !== expected) {
     return [
       {
-        name: "Telegram",
+        name,
         level: "failed",
         detail: `${botName}: Telegram sends its updates ${info.url ? "to another address" : "nowhere (no webhook)"}: commands and buttons don't reach Storm`,
         advice: "Settings → Telegram: register the webhook again",
@@ -128,14 +145,14 @@ async function telegramCheck(bot: OpenIntegration, send: typeof fetch, now: Date
   if (info.lastErrorAt && now.getTime() - info.lastErrorAt.getTime() < TELEGRAM_ERROR_HOURS * 3_600_000) {
     return [
       {
-        name: "Telegram",
+        name,
         level: "warning",
         detail: `${botName}: Telegram couldn't deliver an update at ${info.lastErrorAt.toISOString().slice(0, 16).replace("T", " ")} UTC (${info.lastError ?? "no reason given"})${info.pendingUpdates ? `; ${info.pendingUpdates} waiting` : ""}`,
         advice: "Storm must be reachable from the internet at the webhook's address (docs/self-hosting.md)",
       },
     ];
   }
-  return [{ name: "Telegram", level: "ok", detail: expected ? `${botName}: the token works; updates reach Storm` : `${botName}: the token works; no webhook (commands and buttons off)` }];
+  return [{ name, level: "ok", detail: expected ? `${botName}: the token works; updates reach Storm` : `${botName}: the token works; no webhook (commands and buttons off)` }];
 }
 
 async function googleCheck(name: string, deps: SelfCheckConnections, account: { googleAccountId: string; userId: string }): Promise<SelfCheckResult[]> {
