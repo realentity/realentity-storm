@@ -285,7 +285,7 @@ what it found and, when it isn't ok, what to do, with a link to where the thing 
 |---|---|---|
 | Version and database | the database has this version's migrations | `./docker/storm up` runs them; `./docker/storm logs migrate` says why one failed |
 | Time | `TZ` is a time zone; the database's clock and the worker's agree | set `TZ` in `.env`; the server's clock (NTP) |
-| Data folders | the run files, documents and App files take a file | the folders of `STORM_DATA_DIR`, owned by uid 1000 ([step 2](#2-code-and-env)) |
+| Data folders | the run files and App files take a file; the documents can be read (the worker only reads them) | the folders of `STORM_DATA_DIR`, owned by uid 1000 ([step 2](#2-code-and-env)) |
 | Queue, Schedules | no job failed in the last day or waits for a worker; the schedules are set | History; `./docker/storm logs worker`; `./docker/storm restart worker` sets the schedules again |
 | Secrets | every credential, email and Google account and encrypted field opens with `ENCRYPTION_KEY` | the key they were saved with (as `./docker/storm check`) |
 | Model: … | the key or the server answers with its models (no tokens spent); the default and embeddings models are offered | Settings → AI |
