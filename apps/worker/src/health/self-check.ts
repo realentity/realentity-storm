@@ -5,7 +5,7 @@ import { blankSecrets, defaultTimeZone, type SelfCheckResult } from "@realentity
 import { Logger } from "@nestjs/common";
 import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
-import { access, mkdir, rm, writeFile } from "node:fs/promises";
+import { access, mkdir, readdir, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { wantedSchedules } from "../jobs/job-handlers";
 import { checkCredentials } from "../secrets/credential-check";
@@ -191,24 +191,35 @@ export class SelfCheck {
     return [{ name: "Time", level: "ok", detail: `${zone}; the clocks agree` }];
   }
 
-  /** Each data folder takes a file: one written and removed (a folder not there yet made first, as Storm's stores do). */
+  /**
+   * Each data folder as the worker uses it. The ones it writes take a file: one written and removed (a folder not there
+   * yet made first, as Storm's stores do). The documents it only reads: under Docker they are mounted read-only to the
+   * worker (the api writes them), so a write there would fail although all is well.
+   */
   private async dataFolders(): Promise<SelfCheckResult[]> {
-    const folders: [string, string][] = [
-      ["run files", this.folders.artifactsDir],
-      ["documents", this.folders.documentsDir],
-    ];
+    const written: [string, string][] = [["run files", this.folders.artifactsDir]];
     const appFiles = join(this.folders.documentsDir, "app-files");
     // Made at the first App file outside Docker; a folder of its own under Docker (./docker/storm up refuses without it).
-    if (await exists(appFiles)) folders.push(["App files", appFiles]);
+    if (await exists(appFiles)) written.push(["App files", appFiles]);
     const refused: string[] = [];
-    for (const [label, dir] of folders) {
+    for (const [label, dir] of written) {
       const probe = join(dir, `.self-check-${randomUUID()}`);
       try {
         await mkdir(dir, { recursive: true });
         await writeFile(probe, "");
         await rm(probe, { force: true });
       } catch {
-        refused.push(`${label} (${dir})`);
+        refused.push(`Can't write to ${label} (${dir})`);
+      }
+    }
+    // Made by the api at the first upload outside Docker: not there yet is fine.
+    const documents = this.folders.documentsDir;
+    const readsDocuments = await exists(documents);
+    if (readsDocuments) {
+      try {
+        await readdir(documents);
+      } catch {
+        refused.push(`Can't read documents (${documents})`);
       }
     }
     if (refused.length > 0) {
@@ -216,12 +227,13 @@ export class SelfCheck {
         {
           name: "Data folders",
           level: "failed",
-          detail: `Can't write to ${refused.join(", ")}`,
+          detail: refused.join("; "),
           advice: "The folder must exist and belong to the containers' user (uid 1000): docs/self-hosting.md",
         },
       ];
     }
-    return [{ name: "Data folders", level: "ok", detail: `${folders.map(([label]) => label).join(", ")}: writable` }];
+    const detail = `${written.map(([label]) => label).join(", ")}: writable${readsDocuments ? "; documents: readable" : ""}`;
+    return [{ name: "Data folders", level: "ok", detail }];
   }
 
   /** Jobs that failed in the last day, and jobs ready to run that no worker took. */
