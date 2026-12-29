@@ -967,7 +967,7 @@ steps:
         {
           command: "thing",
           description: "Add a thing: /thing milk",
-          pipeline: { pipelineId: first.pipelineId, name: "Add a thing", enabled: false },
+          pipeline: { pipelineId: first.pipelineId, name: "Add a thing", enabled: false, appId: expect.any(String) as unknown },
           answers: false,
           takenBy: null,
           bot: null,

@@ -75,7 +75,7 @@ export class TelegramCommands implements OnApplicationBootstrap {
       .map((p) => ({
         command: p.command,
         description: p.description,
-        pipeline: { pipelineId: p.pipelineId, name: p.name, enabled: p.enabled },
+        pipeline: { pipelineId: p.pipelineId, name: p.name, enabled: p.enabled, appId: p.appId },
         answers: p.enabled,
         takenBy: p.enabled ? null : (pipelines.find((o) => o.enabled && o.command === p.command)?.name ?? null),
         bot: bots.find((b) => b.appIds.includes(p.appId))?.name ?? null,

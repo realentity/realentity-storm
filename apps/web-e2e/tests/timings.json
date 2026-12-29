@@ -77,6 +77,7 @@
   "start-menu.spec.ts": 2.8,
   "step-builder.spec.ts": 26.6,
   "system-apps.spec.ts": 8.2,
+  "telegram-bots.spec.ts": 52,
   "telegram-commands.spec.ts": 2.4,
   "theme.spec.ts": 1.4,
   "topics.spec.ts": 29,
