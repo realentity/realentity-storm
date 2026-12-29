@@ -111,6 +111,9 @@ import {
   type SettingsView,
   type TelegramCommandsView,
   type TelegramConnectionRequest,
+  type TelegramAppBotRequest,
+  type TelegramAppBotSaved,
+  type TelegramAppBotView,
   type TelegramConnectionSaved,
   type TelegramConnectionView,
   type TelegramTestView,
@@ -421,6 +424,14 @@ export const api = {
       save: (body: TelegramConnectionRequest) => request<TelegramConnectionSaved>("PUT", "/telegram/connection", body),
       test: () => request<TelegramTestView>("POST", "/telegram/connection/test"),
       remove: () => request<void>("DELETE", "/telegram/connection"),
+    },
+    /** M80: the App bots (Settings → Telegram → Bots for Apps). */
+    bots: {
+      list: () => request<TelegramAppBotView[]>("GET", "/telegram/bots"),
+      add: (body: TelegramAppBotRequest) => request<TelegramAppBotSaved>("POST", "/telegram/bots", body),
+      save: (botId: string, body: TelegramAppBotRequest) => request<TelegramAppBotSaved>("PUT", `/telegram/bots/${botId}`, body),
+      test: (botId: string) => request<TelegramTestView>("POST", `/telegram/bots/${botId}/test`),
+      remove: (botId: string) => request<void>("DELETE", `/telegram/bots/${botId}`),
     },
   },
   // M62: Settings → AI → Model servers.

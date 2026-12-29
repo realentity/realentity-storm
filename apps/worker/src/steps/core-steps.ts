@@ -29,6 +29,7 @@ import { BrowserDetailsStep, BrowserExtractStep } from "./recipe-steps";
 import { RecipeFallback } from "./recipe-fallback";
 import { BrowserTeachStep, RecipeWriter } from "./teach-step";
 import { TelegramStep, type TelegramSource } from "./telegram-step";
+import { type TelegramConfig } from "@realentity/storm-shared";
 import { type Setting } from "../runner/setting";
 import { TopicApplyStep, TopicExtractStep } from "./topic-memory-steps";
 import { TopicTidyStep } from "./topic-tidy-step";
@@ -42,6 +43,10 @@ export interface CoreStepDependencies {
   router: ModelRouter;
   /** M63: the Storm bot of Settings → Telegram, looked up at each message. */
   telegram: TelegramSource;
+  /** M80: an App bot by its id (Settings → Telegram → Bots): a file sent to it is downloaded with its token. */
+  telegramBot?: (botId: string, userId: string) => Promise<TelegramConfig>;
+  /** M80: the bot an App's messages go through: its App bot while that is on, else the Storm bot. */
+  telegramFor?: (appId: string, userId: string) => Promise<TelegramConfig>;
   fetch?: typeof fetch;
   mail: MailConnector;
   prisma: PrismaClient;
@@ -77,7 +82,7 @@ export interface CoreStepDependencies {
 
 /** Implementations of the catalog's steps (gates need none: the runner handles them). */
 export function coreSteps(deps: CoreStepDependencies): StepExecutor[] {
-  const telegram = new TelegramStep(deps.telegram, deps.fetch);
+  const telegram = new TelegramStep(deps.telegram, deps.fetch, deps.telegramFor);
   const drive = deps.drive ?? (deps.google ? new DriveClient(deps.google) : undefined);
   return [
     new DedupeStep(deps.prisma),
@@ -101,7 +106,7 @@ export function coreSteps(deps: CoreStepDependencies): StepExecutor[] {
     new SummarizeStep(deps.llm, deps.router, deps.learning),
     deps.appFiles ? new ExtractStep(deps.llm, deps.router, deps.learning).withFiles(deps.prisma, deps.appFiles) : new ExtractStep(deps.llm, deps.router, deps.learning),
     ...(deps.appFiles
-      ? [new FileKeepStep(deps.prisma, deps.appFiles, deps.mail, deps.browser?.artifacts, deps.downloadMaxMb, { config: deps.telegram, fetch: deps.fetch })]
+      ? [new FileKeepStep(deps.prisma, deps.appFiles, deps.mail, deps.browser?.artifacts, deps.downloadMaxMb, { config: deps.telegram, bot: deps.telegramBot, fetch: deps.fetch })]
       : []),
     // file.read without a browser: an App's files only (the browser's steps add documents and downloads).
     ...(deps.appFiles && !deps.browser ? [new FileReadStep(deps.prisma, undefined, undefined, deps.appFiles)] : []),

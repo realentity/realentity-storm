@@ -16,6 +16,7 @@ import { EmailAccountsCard } from "../components/EmailAccountsCard";
 import { ModelServersCard } from "../components/ModelServersCard";
 import { OutsideSystemsCard } from "../components/OutsideSystemsCard";
 import { GoogleAccountsCard } from "../components/GoogleAccountsCard";
+import { TelegramBotsCard } from "../components/TelegramBotsCard";
 import { TelegramCommandsCard } from "../components/TelegramCommandsCard";
 import { TelegramConnectionCard } from "../components/TelegramConnectionCard";
 import { ErrorAlert, Loading, PageHeader } from "../components/ui";
@@ -84,11 +85,17 @@ function WithSettings({ section }: { section: Exclude<Section, "email" | "google
   const catalog = useCatalog();
   // M63: the commands card asks again once the bot changed.
   const [botChanges, setBotChanges] = useState(0);
+  // M80: the bots-for-Apps card asks again once the Storm bot changed (whether it is set up, its address).
+  const [stormChanges, setStormChanges] = useState(0);
   if (!settings.data) return settings.error ? <ErrorAlert error={settings.error} /> : <Loading />;
   if (section === "telegram")
     return (
       <div className="d-flex flex-column gap-3" style={{ maxWidth: 820 }}>
-        <TelegramConnectionCard hooksPublicUrl={settings.data.hooksPublicUrl} onChanged={() => (settings.reload(), setBotChanges((n) => n + 1))} />
+        <TelegramConnectionCard
+          hooksPublicUrl={settings.data.hooksPublicUrl}
+          onChanged={() => (settings.reload(), setBotChanges((n) => n + 1), setStormChanges((n) => n + 1))}
+        />
+        <TelegramBotsCard key={stormChanges} hooksPublicUrl={settings.data.hooksPublicUrl} onChanged={() => setBotChanges((n) => n + 1)} />
         <HooksAddress settings={settings.data} onSaved={settings.reload} />
         <TelegramApprovals settings={settings.data} onSaved={settings.reload} />
         <TelegramCommandsCard key={botChanges} />

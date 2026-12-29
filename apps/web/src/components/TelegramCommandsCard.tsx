@@ -6,7 +6,8 @@ import { ErrorAlert, Loading } from "./ui";
 
 /**
  * M49: the Storm bot's commands in one place: Storm's own, then each pipeline's with the pipeline it starts, those that
- * are off too (they answer once on). Read again whenever the page is opened.
+ * are off too (they answer once on). Read again whenever the page is opened. M80: a command whose App is on a bot of its
+ * own says which.
  */
 export function TelegramCommandsCard() {
   const view = useLoad(() => api.telegram.commands(), []);
@@ -43,7 +44,12 @@ export function TelegramCommandsCard() {
                   <Link to={`/pipelines/${c.pipeline!.pipelineId}`} className="small">
                     {c.pipeline!.name}
                   </Link>
-                  {!c.answers && <span className="badge bg-yellow-lt ms-auto">off</span>}
+                  {c.bot && (
+                    <span className="badge bg-azure-lt ms-auto" data-testid="telegram-command-bot">
+                      on {c.bot}
+                    </span>
+                  )}
+                  {!c.answers && <span className={`badge bg-yellow-lt${c.bot ? "" : " ms-auto"}`}>off</span>}
                 </div>
                 <div className="small text-secondary">{c.description}</div>
                 {!c.answers && (

@@ -1,6 +1,6 @@
 import { appFiles, apps, type AppFileRow, type Prisma, type PrismaClient } from "@realentity/storm-db";
 import { FileProblem, readStored, recordFile, removeFromDisk, storeFile, sweepFiles, detectFile, safeName, type EntityFile } from "@realentity/storm-files";
-import { downloadTelegramFile, FILE_KINDS, fileRefId, telegramReady, type TelegramSource } from "@realentity/storm-shared";
+import { downloadTelegramFile, FILE_KINDS, fileRefId, telegramReady, type TelegramConfig, type TelegramSource } from "@realentity/storm-shared";
 import { type EmailMessage } from "@realentity/storm-steps";
 import { type ArtifactStore } from "../browser/artifact-store";
 import { mailWho, type MailConnector } from "../mail/mail-connector";
@@ -64,7 +64,7 @@ interface KeepInput {
   message?: EmailMessage;
   mailbox: string;
   artifact?: string;
-  telegram?: { telegramFileId: string; name: string; mime: string; size: number } | null;
+  telegram?: { telegramFileId: string; name: string; mime: string; size: number; botId?: string } | null;
   max: number;
 }
 
@@ -83,8 +83,11 @@ export class FileKeepStep implements StepExecutor {
     private readonly mail: MailConnector,
     private readonly artifacts?: ArtifactStore,
     private readonly limitMb: Setting<number> = DEFAULT_MAX_MB,
-    /** M49: the bot, to download a file sent with a command; tests give a stand-in fetch. */
-    private readonly telegram?: { config: TelegramSource; fetch?: typeof fetch },
+    /**
+     * M49: the bot, to download a file sent with a command; tests give a stand-in fetch. M80: `bot`, an App bot by its
+     * id, for a file sent to one.
+     */
+    private readonly telegram?: { config: TelegramSource; bot?: (botId: string, userId: string) => Promise<TelegramConfig>; fetch?: typeof fetch },
   ) {}
 
   async execute(input: Record<string, unknown>, context: StepContext): Promise<unknown> {
@@ -108,9 +111,12 @@ export class FileKeepStep implements StepExecutor {
     } else if (telegram !== undefined) {
       // A command sent without a photo or file: nothing to keep.
       if (telegram !== null) {
-        if (!this.telegram || !(await telegramReady(this.telegram.config))) throw new Error("The Storm bot isn't set up (Settings → Telegram)");
+        const bot = this.telegram && telegram.botId ? this.telegram.bot : undefined;
+        const config: TelegramSource | undefined = bot ? () => bot(telegram.botId!, context.userId) : this.telegram?.config;
+        if (!this.telegram || !config || !(await telegramReady(config)))
+          throw new Error(telegram.botId ? "The bot it was sent to is off or gone (Settings → Telegram → Bots)" : "The Storm bot isn't set up (Settings → Telegram)");
         const content = await downloadTelegramFile(
-          this.telegram.config,
+          config,
           telegram.telegramFileId,
           Math.min(maxMb * 1_048_576, 20 * 1_048_576),
           this.telegram.fetch,

@@ -697,6 +697,9 @@ enum IntegrationKind {
   OPENAI_COMPATIBLE
   /// M63: the Storm bot: its token sealed, { chatId, webhookUrl } in config, the webhook secret as secretHash.
   TELEGRAM
+  /// M80: a bot of some Apps' own: its token sealed, { appIds, defaultPipelineId, webhookUrl } in config; the chat and the
+  /// webhook secret are the Storm bot's.
+  TELEGRAM_APP_BOT
   /// M63: Google's OAuth client: its secret sealed, { clientId } in config.
   GOOGLE_OAUTH
 }
@@ -713,8 +716,8 @@ model Integration {
   name          String
   /// Off: its models aren't used; a task choosing one falls back to the default model, its choice kept.
   enabled       Boolean         @default(true)
-  /// Nothing secret: { baseUrl } for an OPENAI_COMPATIBLE server, { chatId, webhookUrl } for TELEGRAM, { clientId }
-  /// for GOOGLE_OAUTH.
+  /// Nothing secret: { baseUrl } for an OPENAI_COMPATIBLE server, { chatId, webhookUrl } for TELEGRAM, { appIds,
+  /// defaultPipelineId, webhookUrl } for TELEGRAM_APP_BOT, { clientId } for GOOGLE_OAUTH.
   config        Json            @default("{}")
   ciphertext    Bytes?
   iv            Bytes?

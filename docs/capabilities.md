@@ -731,7 +731,7 @@ steps:
 | `{ on: flow.later }` | Another pipeline's `flow.later` fires | `data`, `key`, `scheduledAt`, `scheduledByRunId` |
 | `{ on: entity.changed, type: job, field: salary, stage: interview }` | A data item of the pipeline's App is added or changed, by another pipeline or by you (`type`, `field` and `stage` by their acronyms; `field`: only changes of it; `stage`: only a move into that state) | `app`, `type`, `key`, `item`, `before` (null when added), `changed` (field names), `by`, `stage` (`from`, `to`, or null) |
 | `{ on: entity.action, type: job }` | A data item's button on its page (`type` by its acronym) | `app`, `type`, `key`, `item`, `action` |
-| `{ on: telegram.command, command: task, description: "Add a task" }` | You send `/task Buy milk` to the Storm bot, maybe as a photo's or a file's caption (M49). Only while the pipeline is on; a command is one pipeline's (switching on a second with it is refused, with a name to use instead); it is in the bot's menu with its `description`. Never one of the bot's own (`/run`, `/inbox`, …) | `command`, `text` (what follows it: data, never a target), `file` (a photo or file sent with it, for `file.keep`'s `telegram`; null without one), `messageId`, `sentAt` |
+| `{ on: telegram.command, command: task, description: "Add a task" }` | You send `/task Buy milk` to the Storm bot, maybe as a photo's or a file's caption (M49). Only while the pipeline is on; a command is one pipeline's (switching on a second with it is refused, with a name to use instead); it is in the bot's menu with its `description`. Never one of the bot's own (`/run`, `/inbox`, …). M80: when its App is on an App bot of its own (Settings → Telegram → Bots), it is sent there instead, and the Storm bot says so; there a message or a file without a command starts the bot's default command, all of it as `text` | `command`, `text` (what follows it: data, never a target), `file` (a photo or file sent with it, for `file.keep`'s `telegram`; null without one), `messageId`, `sentAt` |
 | `{ webhook: hmac-sha256 }` or `{ webhook: token }` | An HTTP call from the internet (GitHub-style signature, or a bearer token) | `body`, `event`, `receivedAt` |
 
 Only an email's own addresses (`email.classified`) may be used as targets of a side effect. Webhook bodies,
@@ -1829,7 +1829,8 @@ so `browser.upload` sends exactly the version you approved.
 
 #### `file.keep`
 Keeps an email's attachments (`message`, read from `mailbox`), a file `browser.download` kept (`artifact`) or a photo or
-file sent to the Storm bot with a command (`telegram: "{{trigger.file}}"`, M49; null keeps nothing) as files of the
+file sent to the Storm bot with a command (`telegram: "{{trigger.file}}"`, M49; null keeps nothing; M80: one sent to an
+App bot is downloaded with that bot's token, and fails when that bot is off or gone) as files of the
 pipeline's App, for a type's file or image `field` (both by acronym, M46). Checked by content: an image field takes only PNG,
 JPEG, WebP or GIF; a file field also PDFs, office documents and text. Their references go into that field of
 `data.save`'s items, which attaches them to the data item; kept files no data item takes are removed after a day. Nothing
@@ -1889,7 +1890,9 @@ place it differently; it must come before its step, after every step that step u
 ### 4.9 Telling you
 
 #### `notify.telegram`
-Sends you a Telegram message (only to you, never to anyone else). See [telegram.md](telegram.md).
+Sends you a Telegram message (only to you, never to anyone else). See [telegram.md](telegram.md). M80: from the bot of
+the pipeline's App: an App bot of its own while that is on (Settings → Telegram → Bots), whatever started the run, else
+the Storm bot.
 - In: `text` (up to 4000 characters).
 - Out: `sent`.
 

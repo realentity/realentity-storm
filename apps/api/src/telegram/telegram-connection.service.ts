@@ -14,6 +14,7 @@ import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { AuthService } from "../auth/auth.service";
 import { PrismaService } from "../database/prisma.service";
 import { hintOf } from "../integrations/integrations.service";
+import { TelegramAppBots } from "./telegram-app-bots.service";
 import { TelegramCommands } from "./telegram-commands";
 import { TELEGRAM_FETCH } from "./telegram-notices";
 
@@ -38,6 +39,7 @@ export class TelegramConnection {
     private readonly integrations: Integrations,
     private readonly auth: AuthService,
     private readonly commands: TelegramCommands,
+    private readonly appBots: TelegramAppBots,
     @Inject(TELEGRAM_FETCH) private readonly send: typeof fetch,
   ) {}
 
@@ -49,6 +51,7 @@ export class TelegramConnection {
     const existing = await this.row(userId);
     if (body.botToken !== undefined || body.chatId !== undefined || body.webhook !== undefined) this.auth.checkCode(body.code);
     if (!existing && (!body.botToken || !body.chatId)) throw new BadRequestException("The bot's token and your chat id are needed to set it up");
+    if (body.botToken) await this.appBots.refuseKnownToken(userId, body.botToken, existing?.integrationId ?? null);
 
     const integrationId = existing?.integrationId ?? randomUUID();
     const config: TelegramRowConfig = { ...((existing?.config ?? {}) as TelegramRowConfig), ...(body.chatId !== undefined ? { chatId: body.chatId } : {}) };
@@ -78,6 +81,8 @@ export class TelegramConnection {
       ? await this.prisma.client.integration.update({ where: { integrationId }, data })
       : await this.prisma.client.integration.create({ data: { integrationId, userId, kind: "TELEGRAM", name: "Telegram", ...data } });
     this.integrations.forget(userId);
+    // M80: the App bots share the secret: those Storm registered are registered again with the new one.
+    const reregistered = webhookSecret ? await this.appBots.reregister(userId, webhookSecret) : [];
     // A new bot or chat gets the command menu (M49).
     if (body.botToken !== undefined || body.chatId !== undefined || body.enabled) {
       this.commands.forgetMenu();
@@ -87,6 +92,7 @@ export class TelegramConnection {
       ...view(row),
       ...(body.webhook?.secret === "generate" && webhookSecret ? { webhookSecret } : {}),
       ...(registered ? { registered } : {}),
+      ...(reregistered.length > 0 ? { reregistered } : {}),
     };
   }
 

@@ -58,6 +58,57 @@ export interface TelegramConnectionView {
 export interface TelegramConnectionSaved extends TelegramConnectionView {
   webhookSecret?: string;
   registered?: { ok: boolean; error: string | null };
+  /** M80: a new webhook secret, registered again with each App bot whose webhook Storm had registered. */
+  reregistered?: { bot: string; ok: boolean; error: string | null }[];
+}
+
+/**
+ * M80: an App bot (Settings → Telegram → Bots): a bot of some Apps' own. Everything of its Apps goes through it; the
+ * chat and the webhook secret are the Storm bot's. Adding one needs `botToken`; later saves change only what they name.
+ * A token, or registering, asks for the authenticator code again.
+ */
+export const TelegramAppBotSchema = z
+  .object({
+    botToken: z.string().trim().regex(TELEGRAM_BOT_TOKEN_PATTERN, "a bot token from @BotFather (123456:ABC...)").optional(),
+    /** The Apps it serves, by id; an App is on one bot at most. */
+    appIds: z.array(z.uuid()).max(100).optional(),
+    /** The pipeline a message or a file without a command starts: one of its Apps' with a Telegram command; null, none. */
+    defaultPipelineId: z.uuid().nullable().optional(),
+    enabled: z.boolean().optional(),
+    /**
+     * Register its webhook with the Storm bot's secret, pasted (Storm keeps only its hash): at `url`, or the Storm bot's
+     * address (else the hooks address + /telegram) + /<botId>.
+     */
+    register: z
+      .object({
+        secret: z.string().trim().regex(TELEGRAM_WEBHOOK_SECRET_PATTERN, "32 to 256 of A-Z a-z 0-9 _ -"),
+        url: z.url({ protocol: /^https$/ }).max(500).optional(),
+      })
+      .strict()
+      .optional(),
+    code: Code.optional(),
+  })
+  .strict();
+export type TelegramAppBotRequest = z.infer<typeof TelegramAppBotSchema>;
+
+export interface TelegramAppBotView {
+  botId: string;
+  /** Its @username. */
+  name: string;
+  enabled: boolean;
+  /** The token's last four characters. */
+  tokenHint: string | null;
+  /** Its Apps, by id with their names; an App gone since is left out. */
+  apps: { appId: string; name: string }[];
+  /** Its default: the pipeline, its name and its command; null, none (or it is gone). */
+  defaultPipeline: { pipelineId: string; name: string; command: string | null } | null;
+  /** Where its webhook was last registered from Storm. */
+  webhookUrl: string | null;
+  dateUpdated: string;
+}
+
+export interface TelegramAppBotSaved extends TelegramAppBotView {
+  registered?: { ok: boolean; error: string | null };
 }
 
 export interface TelegramTestView {

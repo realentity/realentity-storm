@@ -27,6 +27,7 @@ import { TelegramBot } from "../telegram/telegram-bot";
 import { WebhooksService } from "./webhooks.service";
 
 const digest = (text: string) => createHash("sha256").update(text).digest();
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 /**
  * What reaches Storm from the Internet (M12-T5): whatever brings calls in (a gateway in front, if any) forwards to the
@@ -70,6 +71,25 @@ export class HooksController {
     const expected = await this.integrations.telegramWebhookHash();
     if (!expected || !secret || !timingSafeEqual(digest(secret), Buffer.from(expected, "hex"))) throw new NotFoundException();
     await this.bot.handle(request.body);
+    return { ok: true };
+  }
+
+  /**
+   * M80: an App bot's updates, at its own address with the Storm bot's secret. A wrong secret, an unknown bot or one that
+   * is off gets the same 404 as an unknown path.
+   */
+  @Post("telegram/:botId")
+  @HttpCode(200)
+  async appBot(
+    @Param("botId") botId: string,
+    @Headers("x-telegram-bot-api-secret-token") secret: string | undefined,
+    @Req() request: Request,
+  ): Promise<{ ok: true }> {
+    const expected = await this.integrations.telegramWebhookHash();
+    if (!expected || !secret || !timingSafeEqual(digest(secret), Buffer.from(expected, "hex"))) throw new NotFoundException();
+    const bot = UUID.test(botId) ? await this.bot.appBot(botId) : null;
+    if (!bot) throw new NotFoundException();
+    await this.bot.handleAppBot(request.body, bot);
     return { ok: true };
   }
 

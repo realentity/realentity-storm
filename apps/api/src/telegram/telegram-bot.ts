@@ -12,10 +12,11 @@ import {
   shownPipeline,
   type TargetView,
   telegramConfig,
+  type TelegramConfig,
   type TelegramMessage,
 } from "@realentity/storm-shared";
 import { batchHash } from "@realentity/storm-crypto";
-import { apps as appResources, PIPELINE_SHOWN, pipelines as pipelineResources } from "@realentity/storm-db";
+import { apps as appResources, Integrations, PIPELINE_SHOWN, pipelines as pipelineResources, type TelegramAppBot } from "@realentity/storm-db";
 import { HttpException, Inject, Injectable, Logger } from "@nestjs/common";
 import { z } from "zod";
 import { SERVER_ENV } from "../config/server-env";
@@ -107,7 +108,60 @@ export class TelegramBot {
     private readonly facts: FactsService,
     private readonly builder: TelegramBuilder,
     private readonly commands: TelegramCommands,
+    private readonly integrations: Integrations,
   ) {}
+
+  /** M80: an App bot by its id, while it is on with a token and the Storm bot is set up and on; else null (404). */
+  async appBot(botId: string): Promise<TelegramAppBot | null> {
+    const storm = await this.integrations.telegram();
+    if (!storm.botToken || !storm.chatId) return null;
+    return (await this.integrations.telegramAppBots()).find((b) => b.botId === botId && b.enabled && b.botToken) ?? null;
+  }
+
+  /**
+   * M80: an update to an App bot. It takes its Apps' commands only, and a message or a file without a command as its
+   * default command; anything else gets its commands and "the rest is on the Storm bot", never the builder. Its buttons
+   * (none but links) and replies are not Storm's questions: questions are asked on the Storm bot.
+   */
+  async handleAppBot(raw: unknown, bot: TelegramAppBot, now = new Date()): Promise<void> {
+    const parsed = UpdateSchema.safeParse(raw);
+    if (!parsed.success) return;
+    const { chatId } = await this.integrations.telegram();
+    if (!chatId || !bot.botToken) return;
+    const owner = Number(chatId);
+    const config: TelegramConfig = { botToken: bot.botToken, chatId };
+    const say = (message: string | TelegramMessage) =>
+      sendTelegramMessage(config, typeof message === "string" ? { text: message } : message, this.notices.send);
+    const update = parsed.data;
+    try {
+      if (update.callback_query) {
+        if (isMine(owner, update.callback_query.from, update.callback_query.message?.chat))
+          await answerTelegramCallback(config, update.callback_query.id, "Open it on the Storm bot", this.notices.send);
+        return;
+      }
+      const message = update.message;
+      if (!message || !isMine(owner, message.from, message.chat)) return;
+      if (now.getTime() / 1000 - message.date > MAX_COMMAND_AGE_SECONDS) return;
+      const userId = await this.userId();
+      const text = (message.text ?? message.caption ?? "").trim();
+      const [word = ""] = text.split(/\s+/);
+      const theirs = (await this.commands.registry(userId)).filter((c) => bot.appIds.includes(c.appId));
+      const file = fileOf(message);
+      const sent = { file: file && { ...file, botId: bot.botId }, message };
+      if (text.startsWith("/")) {
+        const command = word.toLowerCase().replace(/@\w+$/, "").slice(1);
+        const pipeline = theirs.find((c) => c.command === command);
+        if (pipeline) return this.byCommand(userId, pipeline, { ...sent, command, text: text.slice(word.length).trim() }, say);
+        await say(appBotHelp(bot, theirs, command === "start" || command === "help" ? null : command));
+        return;
+      }
+      const fallback = theirs.find((c) => c.pipelineId === bot.defaultPipelineId);
+      if (fallback) return this.byCommand(userId, fallback, { ...sent, command: fallback.command, text }, say);
+      await say(appBotHelp(bot, theirs, null));
+    } catch (error) {
+      this.logger.warn(`Telegram update ${update.update_id} to ${bot.name} not handled: ${error instanceof Error ? error.message : String(error)}`);
+    }
+  }
 
   /** Whatever Telegram sent. Never throws: Telegram would send it again. */
   async handle(raw: unknown, now = new Date()): Promise<void> {
@@ -131,7 +185,7 @@ export class TelegramBot {
   }
 
   private mine(from: { id: number } | undefined, chat: { id: number; type: string } | undefined): boolean {
-    return from?.id === this.ownerId && chat?.type === "private" && chat.id === this.ownerId;
+    return this.ownerId !== null && isMine(this.ownerId, from, chat);
   }
 
   private async command(message: NonNullable<Update["message"]>, now: Date): Promise<void> {
@@ -170,8 +224,11 @@ export class TelegramBot {
       default: {
         // M49: a pipeline's command, with what follows it and the photo or file it came with.
         const pipeline = command.length > 1 ? await this.commands.find(userId, command.slice(1)) : undefined;
+        // M80: an App on a bot of its own answers there only.
+        const elsewhere = pipeline && (await this.commands.appBots(userId)).find((b) => b.appIds.includes(pipeline.appId));
+        if (elsewhere) return this.tell(`${command} is on ${elsewhere.name}: send it there.`);
         if (pipeline)
-          return this.byCommand(userId, pipeline, { command: command.slice(1), text: text.slice(word.length).trim(), file, message });
+          return this.byCommand(userId, pipeline, { command: command.slice(1), text: text.slice(word.length).trim(), file, message }, (m) => this.say(m));
         return this.tell(await this.help(userId));
       }
     }
@@ -182,6 +239,7 @@ export class TelegramBot {
     userId: string,
     pipeline: PipelineCommand,
     sent: { command: string; text: string; file: TelegramFile | null; message: NonNullable<Update["message"]> },
+    say: (message: string | TelegramMessage) => Promise<number>,
   ): Promise<void> {
     try {
       const run = await this.runs.startVersion(userId, pipeline.pipelineVersionId, false, "telegram", {
@@ -191,16 +249,22 @@ export class TelegramBot {
         messageId: sent.message.message_id,
         sentAt: new Date(sent.message.date * 1000).toISOString(),
       });
-      await this.say({ text: `On it: ${pipeline.name}.`, buttons: this.open(`/runs/${run.runId}`, "Open the run") });
+      await say({ text: `On it: ${pipeline.name}.`, buttons: this.open(`/runs/${run.runId}`, "Open the run") });
     } catch (error) {
-      await this.say(`${pipeline.name} didn't start: ${reasonOf(error)}`);
+      await say(`${pipeline.name} didn't start: ${reasonOf(error)}`);
     }
   }
 
-  /** Storm's own commands, then the pipelines'. */
+  /** Storm's own commands, then the pipelines' on this bot; M80: then each App bot's, by name. */
   private async help(userId: string): Promise<string> {
-    const mine = (await this.commands.registry(userId)).map((c) => `/${c.command}: ${c.description}`);
-    return [...HELP, ...mine, BUILDER_HELP].join("\n");
+    const [registry, bots] = await Promise.all([this.commands.registry(userId), this.commands.appBots(userId)]);
+    const onBot = (appId: string) => bots.some((b) => b.appIds.includes(appId));
+    const mine = registry.filter((c) => !onBot(c.appId)).map((c) => `/${c.command}: ${c.description}`);
+    const elsewhere = bots.flatMap((b) => {
+      const theirs = registry.filter((c) => b.appIds.includes(c.appId)).map((c) => `/${c.command}`);
+      return theirs.length ? [`On ${b.name}: ${theirs.join(", ")}`] : [];
+    });
+    return [...HELP, ...mine, BUILDER_HELP, ...elsewhere].join("\n");
   }
 
   /** A reply to a question's message: the answer (kept as a fact, the run goes on). False: it replies to something else. */
@@ -454,6 +518,26 @@ interface TelegramFile {
   name: string;
   mime: string;
   size: number;
+  /** M80: the App bot it was sent to (its file opens only with that bot's token); left out, the Storm bot. */
+  botId?: string;
+}
+
+/** From the user, in their private chat with the bot (its id is their user id). */
+function isMine(owner: number, from: { id: number } | undefined, chat: { id: number; type: string } | undefined): boolean {
+  return from?.id === owner && chat?.type === "private" && chat.id === owner;
+}
+
+/** M80: what an App bot takes: its commands, its default, and that the rest is on the Storm bot. */
+function appBotHelp(bot: TelegramAppBot, commands: readonly PipelineCommand[], unknown: string | null): string {
+  const fallback = commands.find((c) => c.pipelineId === bot.defaultPipelineId);
+  return [
+    ...(unknown ? [`/${unknown} isn't on ${bot.name}.`] : []),
+    `${bot.name}:`,
+    ...commands.map((c) => `/${c.command}: ${c.description}`),
+    ...(commands.length === 0 ? ["No commands on yet: switch on a pipeline with a Telegram command in its App."] : []),
+    ...(fallback ? [`A message or a file without a command: /${fallback.command}.`] : []),
+    "Storm's own commands, the builder and approvals are on the Storm bot.",
+  ].join("\n");
 }
 
 function fileOf(message: NonNullable<Update["message"]>): TelegramFile | null {

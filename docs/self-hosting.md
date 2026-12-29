@@ -142,7 +142,7 @@ Make `https://<public host>/hooks/*` reach `127.0.0.1:7101/hooks/*`, by whatever
 - **A reverse proxy** on the Internet that forwards only `POST /hooks/` to the hooks site (over a VPN if it runs on
   another machine).
 - **A gateway of your own** that checks paths and secrets before forwarding (defence in depth): forward to
-  `/hooks/telegram` and `/hooks/<webhook id>` and nothing else.
+  `/hooks/telegram`, `/hooks/telegram/<bot id>` (an App bot's, below) and `/hooks/<webhook id>` and nothing else.
 
 Then in **Settings → Telegram** (nothing goes in `.env`; no restart):
 
@@ -158,6 +158,13 @@ Then in **Settings → Telegram** (nothing goes in `.env`; no restart):
 webhook the bot still **sends** (notifications work), but commands and buttons don't. Everything the bot does:
 [telegram.md](telegram.md).
 
+**Bots for Apps** (optional, **Settings → Telegram → Bots for Apps**): a bot of its own for an App or two, so their
+chat stays apart from the Storm bot's (docs: [telegram.md](telegram.md) §1.1). It uses the Storm bot's chat and **the
+same webhook secret**; only its address differs: `<hooks address>/telegram/<bot id>` (Storm registers it at the Storm
+bot's registered address + `/<bot id>` unless you give another). Storm keeps only the secret's hash, so paste it when
+you register an App bot; a new secret for the Storm bot registers the App bots again. The hooks-only site passes these
+addresses; a gateway that checks paths must pass them too.
+
 A bot has one webhook: a second Storm (a test one) needs a bot of its own. With the same bot, its buttons go to the
 first one's address, and **Register** on the second takes the first one's commands and buttons away.
 
@@ -167,6 +174,7 @@ first one's address, and **Register** on the second takes the first one's comman
 |---|---|
 | The bot is silent though calls arrive | the chat id in Settings → Telegram isn't your user id: Storm ignores anyone else without a word |
 | `404` from `/hooks/telegram` | the webhook secret saved in Settings differs from the `secret_token` the webhook was registered with, or the bot is switched off: save the secret again with **Register** ticked |
+| `404` from `/hooks/telegram/<bot id>` | the same, for an App bot; or that bot is switched off or removed, or the Storm bot is off (App bots answer only while it is on) |
 | A webhook gets `202` but no run starts | the worker's log: `wrong or missing signature` (**New secret** replaced it), or the pipeline isn't enabled |
 
 ## 6. Features that need setup
@@ -290,6 +298,7 @@ what it found and, when it isn't ok, what to do, with a link to where the thing 
 | Secrets | every credential, email and Google account and encrypted field opens with `ENCRYPTION_KEY` | the key they were saved with (as `./docker/storm check`) |
 | Model: … | the key or the server answers with its models (no tokens spent); the default and embeddings models are offered | Settings → AI |
 | Telegram | the bot's token works; Telegram sends the updates to this Storm, and delivered the last ones | Settings → Telegram; Storm reachable from the internet at the webhook's address |
+| Telegram: @… | the same for each App bot that is on, at its own address | Settings → Telegram → Bots for Apps |
 | Google: … | the account's token refreshes | Settings → Google: connect it again |
 | Email: … | it signs in to IMAP and SMTP (nothing is read or sent) | Settings → Email: the app password, the servers |
 | Database: … | the credential connects, read-only (`SELECT 1`) | Credentials: its connection URL and allowed hosts |

@@ -3,7 +3,7 @@ import { request as httpRequest, type Server } from "node:http";
 import { type AddressInfo } from "node:net";
 import { join } from "node:path";
 import { GenericContainer, TestContainers, Wait, type StartedTestContainer } from "testcontainers";
-import { createTestApp, withTelegram, type TestApp } from "./support/test-app";
+import { APP_BOT_ID, createTestApp, withAppBot, withTelegram, type TestApp } from "./support/test-app";
 
 /** The image docker/Dockerfile builds the web stage from. */
 const CADDY_IMAGE = "caddy:2.10-alpine";
@@ -20,6 +20,7 @@ describe("the hooks-only site", () => {
   beforeAll(async () => {
     api = await createTestApp();
     await withTelegram(api, { botToken: `123456:${"b".repeat(35)}`, chatId: "4242", webhookSecret: SECRET });
+    await withAppBot(api, { botToken: `223344:${"c".repeat(35)}`, appIds: [] });
     await api.app.listen(0, "0.0.0.0");
     const apiPort = ((api.app.getHttpServer() as Server).address() as AddressInfo).port;
     await TestContainers.exposeHostPorts(apiPort);
@@ -36,6 +37,7 @@ describe("the hooks-only site", () => {
   });
 
   afterAll(async () => {
+    if (api) await withAppBot(api, null);
     if (api) await withTelegram(api, null);
     await caddy?.stop();
     await api?.close();
@@ -58,6 +60,13 @@ describe("the hooks-only site", () => {
     expect(await send("POST", "/hooks/telegram", "{}", { "x-telegram-bot-api-secret-token": "nope" })).toBe(404);
   });
 
+  // M80: an App bot's address, with the same secret; an id that is no bot's reaches the api, which says 404 too.
+  it("passes POST /hooks/telegram/<an App bot's id> on to the api", async () => {
+    expect(await send("POST", `/hooks/telegram/${APP_BOT_ID}`, "{}", { "x-telegram-bot-api-secret-token": SECRET })).toBe(200);
+    expect(await send("POST", `/hooks/telegram/${APP_BOT_ID}`, "{}", { "x-telegram-bot-api-secret-token": "nope" })).toBe(404);
+    expect(await send("POST", "/hooks/telegram/00000000-0000-4000-8000-000000000000", "{}", { "x-telegram-bot-api-secret-token": SECRET })).toBe(404);
+  });
+
   it("serves nothing else: not the app, not the api, not other methods, not a path that climbs out", async () => {
     const attempts: [string, string][] = [
       ["GET", "/"],
@@ -67,6 +76,9 @@ describe("the hooks-only site", () => {
       ["GET", "/api/proposals"],
       ["GET", "/hooks/telegram"],
       ["POST", "/hooks/telegram/extra"],
+      ["POST", `/hooks/telegram/${APP_BOT_ID}/extra`],
+      ["POST", `/hooks/telegram/../${APP_BOT_ID}`],
+      ["GET", `/hooks/telegram/${APP_BOT_ID}`],
       ["POST", "/hooks/../api/auth/login"],
       ["POST", "/hooks/%2e%2e/auth/login"],
       ["POST", "/hooks/..%2fauth%2flogin"],
