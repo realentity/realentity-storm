@@ -500,6 +500,17 @@ describe("Tasks and Papers", () => {
       expect(telegram.calls.map((c) => c.text)).toEqual(["Kept: Washing machine. Reading it now."]);
     });
 
+    it("examples/apps/papers.yaml: /paper with #tags: tagged, the title without them", async () => {
+      const appId = await runCommand("paper_from_telegram.yaml", "apps/papers.yaml", command("paper", "Car insurance 2027 #car #insurance", sentPhoto));
+      expect(await only(appId, "paper")).toMatchObject({ title: "Car insurance 2027", tags: ["car", "insurance"], document: { mime: "image/jpeg" } });
+      expect(telegram.calls.map((c) => c.text)).toEqual(["Kept: Car insurance 2027. Reading it now."]);
+    });
+
+    it("examples/apps/papers.yaml: /paper with only a #tag: tagged, named by its day", async () => {
+      const appId = await runCommand("paper_from_telegram.yaml", "apps/papers.yaml", command("paper", "#home", sentPhoto));
+      expect(await only(appId, "paper")).toMatchObject({ title: expect.stringMatching(/^Paper of \d{4}-\d{2}-\d{2}$/) as unknown, tags: ["home"] });
+    });
+
     it("examples/apps/papers.yaml: a photo sent to an App bot is downloaded with that bot's token (M80-I2)", async () => {
       const appId = await runCommand("paper_from_telegram.yaml", "apps/papers.yaml", command("paper", "Kettle", { ...sentPhoto, botId: "papers-bot" }));
       expect(await only(appId, "paper")).toMatchObject({ title: "Kettle", document: { mime: "image/jpeg" } });
