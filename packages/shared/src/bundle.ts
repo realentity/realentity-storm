@@ -1,7 +1,7 @@
 import { parse } from "yaml";
 import { z } from "zod";
 import { AcronymSchema, type AppIssue } from "./app";
-import { ExampleNeedSchema } from "./examples";
+import { ExampleNeedSchema, type ExampleNeed } from "./examples";
 
 /**
  * M35-T5: Apps and pipelines as YAML files to import and export. One file may hold several documents (`---` between
@@ -135,6 +135,35 @@ export interface BundleCheckView {
   broken: { pipelineId: string; name: string; errors: AppIssue[] }[];
   /** M74-T3: what it names outside itself, as found now: shown before Import, bound so by it. */
   outside: BundleOutsideView[];
+}
+
+/**
+ * Row 50: what an App installed from an example keeps of it (`Apps.example`): the example's id and needs (M40-T2),
+ * and, since row 50, a fingerprint of its file and which pipeline each of its pipelines became (by its key in the
+ * file), by id.
+ */
+export interface AppExampleRecord {
+  id: string;
+  needs: ExampleNeed[];
+  fingerprint?: string;
+  pipelines?: Record<string, string>;
+}
+
+/** Row 50: the example an App was installed from, on its page. */
+export interface AppExampleView {
+  id: string;
+  name: string;
+  /** Storm's example changed since it was installed or last updated from it; null: not known (installed before). */
+  newer: boolean | null;
+}
+
+/** Row 50: an App updated from its example, checked as an import is, with what the update leaves as it is. */
+export interface ExampleUpdateCheckView extends BundleCheckView {
+  example: { id: string; name: string };
+  /** The App's pipelines the example no longer has: kept as they are (delete one on its page). */
+  kept: { pipelineId: string; name: string }[];
+  /** The example's pipelines whose installed one was deleted since: not added back. */
+  skipped: string[];
 }
 
 export interface BundleExportView {

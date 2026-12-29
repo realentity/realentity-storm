@@ -199,6 +199,25 @@ export function freePipelineAcronyms(documents: BundleDocument[], taken: readonl
   // One kept is taken by the pipeline it replaces: still taken for every other.
   const used = new Set<string>();
   const others = new Set(taken);
+  return renamePipelines(documents, (acronym, scope) => {
+    // Kept once: another of the file asking for the same gets a free one, so no two of a file share one.
+    const keep = kept.has(`${scope}/${acronym}`) && !used.has(acronym) ? acronym : null;
+    const to = keep ?? freeAcronym(acronym, new Set([...others, ...used]));
+    used.add(to);
+    return to;
+  });
+}
+
+/**
+ * Row 50: an example's pipelines under the acronyms they have in the App installed from it (`to`, by the acronym the
+ * example writes), what names them following; one not in `to` keeps its own. Unchanged documents are as they are.
+ */
+export function pipelineAcronymsAs(documents: BundleDocument[], to: ReadonlyMap<string, string>): string[] {
+  return renamePipelines(documents, (acronym) => to.get(acronym) ?? acronym);
+}
+
+/** Each pipeline of the file under the acronym `pick` gives it (by the one it writes, or its title proposes). */
+function renamePipelines(documents: BundleDocument[], pick: (acronym: string, scope: string) => string): string[] {
   // "<App acronym, empty for none>/<acronym as written>" → its acronym as saved.
   const moved = new Map<string, string>();
   const written = documents.map((document) => {
@@ -208,11 +227,9 @@ export function freePipelineAcronyms(documents: BundleDocument[], taken: readonl
     const title = parsed?.title ?? parsed?.name;
     const acronym = typeof parsed?.acronym === "string" ? parsed.acronym : typeof title === "string" ? acronymFromTitle(title) : null;
     const scope = typeof parsed?.app === "string" ? parsed.app : "";
-    // Kept once: another of the file asking for the same gets a free one, so no two of a file share one.
-    const keep = acronym !== null && kept.has(`${scope}/${acronym}`) && !used.has(acronym) ? acronym : null;
-    const to = keep ?? (acronym === null ? null : freeAcronym(acronym, new Set([...others, ...used])));
-    if (to !== null) used.add(to);
-    if (acronym !== null && to !== null) moved.set(`${scope}/${acronym}`, to);
+    if (acronym === null) return null;
+    const to = pick(acronym, scope);
+    moved.set(`${scope}/${acronym}`, to);
     return to;
   });
   const changed = written.some((to, i) => to !== null && to !== (parse(documents[i].source) as { acronym?: unknown } | null)?.acronym);

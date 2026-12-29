@@ -47,6 +47,8 @@ import {
   type AppCheckView,
   type ChecklistView,
   type ExampleNeed,
+  type AppExampleView,
+  type ExampleUpdateCheckView,
   type SetupView,
   type AppMapView,
   type AppPreviewView,
@@ -351,6 +353,10 @@ export const api = {
     removeApp: (appId: string) => request<void>("DELETE", `/apps/${appId}`),
     /** The App with its pipelines. */
     uninstall: (appId: string) => request<void>("POST", `/apps/${appId}/uninstall`),
+    /** Row 50: the example it was installed from, and whether Storm's is newer; then updated from it. */
+    example: (appId: string) => request<{ example: AppExampleView | null }>("GET", `/apps/${appId}/example`),
+    checkExampleUpdate: (appId: string) => request<ExampleUpdateCheckView>("POST", `/apps/${appId}/example/check`),
+    updateFromExample: (appId: string) => request<ExampleUpdateCheckView>("POST", `/apps/${appId}/example/update`),
     /** M72-T10: `pipelines`, those its buttons run as picked in the designer, by id. */
     check: (source: string, appId?: string, pipelines?: ReferenceBindings["pipelines"]) =>
       request<AppCheckView>("POST", "/apps/check", { source, ...(appId ? { appId } : {}), ...(pipelines ? { bindings: { pipelines } } : {}) }),
