@@ -111,3 +111,19 @@ test("a list without its tab, with New and a Removed tab; the entity page in sec
   await page.getByTestId("toggle-preview").click();
   await expect(page.getByTestId("page-preview")).toBeVisible();
 });
+
+// Row 51: a list shown as cards, chosen on the Pages tab: written into the YAML, drawn so in the preview, a table again
+test("a list as cards: its size chosen on the Pages tab, written and drawn so in the preview; a table again", async ({ page }) => {
+  await designing(page, TASKS(unique("Tasks")));
+  await page.getByTestId("tab-pages").click();
+  await expect(page.getByTestId("page-layout")).toHaveValue("table");
+  await page.getByTestId("page-layout").selectOption("large");
+  expect(await yaml(page, "tab-pages")).toContain("  - list: task\n    layout: { cards: { size: large } }\n");
+  await expect(page.getByTestId("app-check")).toContainText("No problems");
+  await expect(page.getByTestId("page-preview").getByTestId("list-cards")).toHaveAttribute("data-size", "large");
+  await page.getByTestId("page-layout").selectOption("medium");
+  expect(await yaml(page, "tab-pages")).toContain("  - list: task\n    layout: cards\n");
+  await page.getByTestId("page-layout").selectOption("table");
+  expect(await yaml(page, "tab-pages")).not.toContain("layout:");
+  await expect(page.getByTestId("page-preview").getByTestId("list-cards")).toHaveCount(0);
+});

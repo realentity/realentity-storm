@@ -1,5 +1,6 @@
 import { exampleYaml } from "./example-files";
 import { addPage, moveListPage, removePage, setPageProperty } from "./app-page-designer";
+import { listPageOf } from "./app-pages";
 import { checkAppSource } from "./app-source";
 
 const SOURCE = `title: Bills
@@ -53,6 +54,22 @@ describe("the Pages tab's edits (M37-T1)", () => {
     expect(added).toContain("  - list: bill\n    add: true\n    columns: [issuer, amount]   # the two I look at\n");
     expect(checkAppSource(added).errors).toEqual([]);
     expect(setPageProperty(added, "list", "bill", "add", undefined)).toBe(SOURCE);
+  });
+
+  // Row 51: a list as cards, written after its add, read as its size, the table again when taken away
+  it("sets a list's layout: cards of a size, read so; another layout or size refused; the table again without it", () => {
+    const cards = setPageProperty(SOURCE, "list", "bill", "layout", "cards");
+    expect(cards).toContain("  - list: bill\n    layout: cards\n    columns: [issuer, amount]   # the two I look at\n");
+    expect(listPageOf(checkAppSource(cards).definition!, "bill").cards).toEqual({ size: "medium" });
+    const large = setPageProperty(cards, "list", "bill", "layout", { cards: { size: "large" } });
+    expect(large).toContain("    layout: { cards: { size: large } }\n");
+    expect(listPageOf(checkAppSource(large).definition!, "bill").cards).toEqual({ size: "large" });
+    expect(listPageOf(checkAppSource(SOURCE).definition!, "bill").cards).toBeNull();
+    expect(listPageOf(checkAppSource(setPageProperty(SOURCE, "list", "bill", "layout", "table")).definition!, "bill").cards).toBeNull();
+    for (const wrong of ["grid", { cards: { size: "huge" } }, { cards: { size: "large", rows: 2 } }]) {
+      expect(checkAppSource(setPageProperty(SOURCE, "list", "bill", "layout", wrong)).errors[0]?.path).toMatch(/^pages\.0\.layout/);
+    }
+    expect(setPageProperty(large, "list", "bill", "layout", undefined)).toBe(SOURCE);
   });
 
   it("removes a property, its default in its place", () => {

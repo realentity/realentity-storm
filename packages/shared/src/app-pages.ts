@@ -11,6 +11,7 @@ import {
   movesFrom,
   NOT_THROUGH_KINDS,
   type AppDefinition,
+  type CardSize,
   type DataType,
   type EntityActionDef,
   type EntityField,
@@ -181,6 +182,8 @@ export interface ResolvedListPage {
   /** Each row's stage moves of mine (M33): from a state, where to. */
   moves: { field: string; to: Record<string, string[]>; titles: Record<string, string> } | null;
   chart: { history: string; label: string; stepped: boolean } | null;
+  /** Row 51: drawn as cards of this size; null: as a table. */
+  cards: { size: CardSize } | null;
 }
 
 export interface ResolvedViewPage {
@@ -356,6 +359,7 @@ export function listPageOf(app: AppDefinition, typeName: string, uses: Record<st
       : null,
     removed: page?.removed ?? false,
     chart: page?.chart ? { history: page.chart.history, label: page.chart.label ?? "Over time", stepped: page.chart.stepped } : null,
+    cards: page?.layout === "cards" ? { size: "medium" } : typeof page?.layout === "object" ? { size: page.layout.cards.size } : null,
     moves:
       page?.moves && type.stages
         ? {

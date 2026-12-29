@@ -24,6 +24,8 @@ pages:
   - list: memo
     menu: { label: Memos, icon: bookmark }
     add: true
+    # Mostly photos: cards with each one large, quicker to look through than a table.
+    layout: { cards: { size: large } }
     columns: [photo, title, tags, "@firstSeen"]
     # The tags in use with their counts, and a calendar of the days memos were kept on, beside the list.
     filters: [tags, { "@firstSeen": calendar }]
