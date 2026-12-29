@@ -264,7 +264,7 @@ jobs:
   browser:
     name: Browser tests (part ${{ matrix.shard }} of 3)
     # docs/design.md test strategy: end-to-end web tests on every full run. M79-T5: in three parts side by side, each
-    # with its own composed stack (playwright.config.ts: E2E_SHARD).
+    # with its own composed stack, of about the same time (playwright.config.ts: E2E_SHARD, tests/timings.json).
     needs: scope
     if: needs.scope.outputs.full == 'true'
     runs-on: ubuntu-latest
@@ -305,3 +305,13 @@ jobs:
           name: playwright-report-${{ matrix.shard }}
           path: apps/web-e2e/playwright-report
           retention-days: 7
+
+      # Each file's time, for pnpm --filter @realentity/storm-web-e2e timings: the parts kept of about the same time.
+      - name: Upload the timings
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: browser-timings-${{ matrix.shard }}
+          path: apps/web-e2e/playwright-timings/report.json
+          retention-days: 14
+          if-no-files-found: ignore
