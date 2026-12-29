@@ -225,7 +225,7 @@ export class TelegramBot {
         // M49: a pipeline's command, with what follows it and the photo or file it came with.
         const pipeline = command.length > 1 ? await this.commands.find(userId, command.slice(1)) : undefined;
         // M80: an App on a bot of its own answers there only.
-        const elsewhere = pipeline && (await this.integrations.telegramAppBots()).find((b) => b.enabled && b.botToken && b.appIds.includes(pipeline.appId));
+        const elsewhere = pipeline && (await this.commands.appBots(userId)).find((b) => b.appIds.includes(pipeline.appId));
         if (elsewhere) return this.tell(`${command} is on ${elsewhere.name}: send it there.`);
         if (pipeline)
           return this.byCommand(userId, pipeline, { command: command.slice(1), text: text.slice(word.length).trim(), file, message }, (m) => this.say(m));
@@ -255,10 +255,16 @@ export class TelegramBot {
     }
   }
 
-  /** Storm's own commands, then the pipelines'. */
+  /** Storm's own commands, then the pipelines' on this bot; M80: then each App bot's, by name. */
   private async help(userId: string): Promise<string> {
-    const mine = (await this.commands.registry(userId)).map((c) => `/${c.command}: ${c.description}`);
-    return [...HELP, ...mine, BUILDER_HELP].join("\n");
+    const [registry, bots] = await Promise.all([this.commands.registry(userId), this.commands.appBots(userId)]);
+    const onBot = (appId: string) => bots.some((b) => b.appIds.includes(appId));
+    const mine = registry.filter((c) => !onBot(c.appId)).map((c) => `/${c.command}: ${c.description}`);
+    const elsewhere = bots.flatMap((b) => {
+      const theirs = registry.filter((c) => b.appIds.includes(c.appId)).map((c) => `/${c.command}`);
+      return theirs.length ? [`On ${b.name}: ${theirs.join(", ")}`] : [];
+    });
+    return [...HELP, ...mine, BUILDER_HELP, ...elsewhere].join("\n");
   }
 
   /** A reply to a question's message: the answer (kept as a fact, the run goes on). False: it replies to something else. */

@@ -1890,7 +1890,9 @@ place it differently; it must come before its step, after every step that step u
 ### 4.9 Telling you
 
 #### `notify.telegram`
-Sends you a Telegram message (only to you, never to anyone else). See [telegram.md](telegram.md).
+Sends you a Telegram message (only to you, never to anyone else). See [telegram.md](telegram.md). M80: from the bot of
+the pipeline's App: an App bot of its own while that is on (Settings → Telegram → Bots), whatever started the run, else
+the Storm bot.
 - In: `text` (up to 4000 characters).
 - Out: `sent`.
 

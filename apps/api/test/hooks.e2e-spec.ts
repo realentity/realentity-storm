@@ -846,6 +846,35 @@ steps:
       await toBot(message("Buy bread")).expect(404);
     });
 
+    // M80-T3: each bot's menu; /help and Settings say where each command is.
+    it("each bot has its menu: the Storm bot its own and the other Apps', an App bot its Apps'; /help and Settings say which", async () => {
+      const { memo, task } = await setUp();
+      // A change of what is on: the menus are sent again, each to its bot.
+      await agent.patch(`/api/pipelines/${task.pipelineId}`).send({ enabled: false }).expect(200);
+      await agent.patch(`/api/pipelines/${task.pipelineId}`).send({ enabled: true }).expect(200);
+      const menuOf = (token: string) => (sent("setMyCommands").filter((c) => c.token === token).at(-1)?.body.commands as { command: string }[] | undefined)?.map((c) => c.command);
+      expect(menuOf(BOT.botToken)).toEqual(["run", "status", "inbox", "pause", "resume", "new", "edit", "help", "task"]);
+      expect(menuOf(APP_BOT_TOKEN)).toEqual(["memo"]);
+      expect(sent("setMyCommands").find((c) => c.token === APP_BOT_TOKEN)!.body.scope).toEqual({ type: "chat", chat_id: ME });
+
+      await telegram(message("/help")).expect(200);
+      const help = sent().at(-1)!.body.text as string;
+      expect(help).toContain("/task: Keep one: /task text");
+      expect(help).not.toContain("/memo:");
+      expect(help.split("\n").at(-1)).toBe("On @app_test_bot: /memo");
+
+      const listed = ((await agent.get("/api/telegram/commands").expect(200)).body as TelegramCommandsView).commands;
+      expect(listed.filter((c) => c.pipeline).map((c) => [c.command, c.bot])).toEqual([
+        ["memo", "@app_test_bot"],
+        ["task", null],
+      ]);
+      expect(listed.filter((c) => !c.pipeline).every((c) => c.bot === null)).toBe(true);
+
+      // Its last command off: its menu is taken away.
+      await agent.patch(`/api/pipelines/${memo.pipelineId}`).send({ enabled: false }).expect(200);
+      expect(sent("deleteMyCommands")).toMatchObject([{ token: APP_BOT_TOKEN, body: { scope: { type: "chat", chat_id: ME } } }]);
+    });
+
     it("a button pressed on it says to open the Storm bot", async () => {
       await setUp();
       await toBot(press("approve:x:y")).expect(200);
@@ -941,6 +970,7 @@ steps:
           pipeline: { pipelineId: first.pipelineId, name: "Add a thing", enabled: false },
           answers: false,
           takenBy: null,
+          bot: null,
         },
         expect.objectContaining({ command: "thing", pipeline: expect.objectContaining({ name: "Another thing" }) as unknown, answers: false, takenBy: null }),
       ]);

@@ -95,6 +95,12 @@ export async function setTelegramCommands(
   );
 }
 
+/** M80: the bot's menu in your chat taken away (deleteMyCommands): an App bot with no command on. */
+export async function deleteTelegramCommands(source: TelegramSource, send: typeof fetch = fetch): Promise<void> {
+  const config = await telegramConfig(source);
+  await callTelegram(config, "deleteMyCommands", { scope: { type: "chat", chat_id: Number(config.chatId) } }, send);
+}
+
 /** The Bot API lets a bot download files up to this size. */
 export const TELEGRAM_FILE_MAX_BYTES = 20 * 1_048_576;
 

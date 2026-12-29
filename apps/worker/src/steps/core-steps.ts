@@ -45,6 +45,8 @@ export interface CoreStepDependencies {
   telegram: TelegramSource;
   /** M80: an App bot by its id (Settings → Telegram → Bots): a file sent to it is downloaded with its token. */
   telegramBot?: (botId: string, userId: string) => Promise<TelegramConfig>;
+  /** M80: the bot an App's messages go through: its App bot while that is on, else the Storm bot. */
+  telegramFor?: (appId: string, userId: string) => Promise<TelegramConfig>;
   fetch?: typeof fetch;
   mail: MailConnector;
   prisma: PrismaClient;
@@ -80,7 +82,7 @@ export interface CoreStepDependencies {
 
 /** Implementations of the catalog's steps (gates need none: the runner handles them). */
 export function coreSteps(deps: CoreStepDependencies): StepExecutor[] {
-  const telegram = new TelegramStep(deps.telegram, deps.fetch);
+  const telegram = new TelegramStep(deps.telegram, deps.fetch, deps.telegramFor);
   const drive = deps.drive ?? (deps.google ? new DriveClient(deps.google) : undefined);
   return [
     new DedupeStep(deps.prisma),
