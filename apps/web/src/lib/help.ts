@@ -73,6 +73,8 @@ export const HELP = {
   pageWhenTotal: "A total of only some entities of each group, e.g. Unpaid: the amount of those whose status is due.",
   pageMoves: "On each row, a button for each stage move you may make from where it is (Mark paid).",
   pageRemoved: "A Removed tab: the entities a pipeline's complete save no longer found.",
+  pageLayout:
+    "A table, a row each; or cards, each with its first image or file column large across its top and the other columns under it: small, medium or large (at most 14, 20 or 30rem wide).",
   pageSection: "A section of the entity's own page: its title and the fields under it.",
   pageViewFields: "The fields on the entity's own page, in order.",
   pageFormFields:

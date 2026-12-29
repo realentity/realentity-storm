@@ -686,6 +686,10 @@ export function filterEntry(entry: PageFilterEntry): { field: string; control?: 
  * A type's list page (M31): in the menu under Pages, its columns, filters, search, sort and groups with totals. A
  * field's format comes from its kind. Anything left out has a default from the type's fields.
  */
+/** Row 51: how wide a list's cards are (`layout: { cards: { size } }`). */
+export const CARD_SIZES = ["small", "medium", "large"] as const;
+export type CardSize = (typeof CARD_SIZES)[number];
+
 export const ListPageSchema = z
   .object({
     list: z.string().regex(TYPE_NAME, TYPE_NAME_HINT),
@@ -757,6 +761,13 @@ export const ListPageSchema = z
       .describe(
         "the user adds (the key and the form's fields) and deletes them by hand too, on a type pipelines write; never with a " +
           "complete data.save. A type of mine is always added by hand",
+      ),
+    // Row 51: the list as cards
+    layout: z
+      .union([z.enum(["table", "cards"]), z.object({ cards: z.object({ size: z.enum(CARD_SIZES).default("medium") }).strict() }).strict()])
+      .optional()
+      .describe(
+        "how the list is drawn: table (the default), or cards: a card per data item, its first image or file column large across its top and the other columns under it; { cards: { size: small | medium | large } }: how wide (default medium)",
       ),
     // M33, as M29-T8's
     chart: z

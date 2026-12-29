@@ -473,6 +473,23 @@ function TypePages({
               </label>
             </Row>
           )}
+          <Row label="Shown as" help={HELP.pageLayout}>
+            <select
+              className="form-select form-select-sm w-auto"
+              value={list.cards ? list.cards.size : "table"}
+              disabled={!editable}
+              onChange={(e) => {
+                const size = e.target.value;
+                set("list", "layout", size === "table" ? undefined : size === "medium" ? "cards" : { cards: { size } });
+              }}
+              data-testid="page-layout"
+            >
+              <option value="table">a table</option>
+              <option value="small">small cards</option>
+              <option value="medium">medium cards</option>
+              <option value="large">large cards</option>
+            </select>
+          </Row>
           <Row label="Removed tab" help={HELP.pageRemoved}>
             <label className="form-check mb-0">
               <input
