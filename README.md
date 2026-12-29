@@ -287,8 +287,9 @@ be there before Storm starts.
    [docs/local-models.md](docs/local-models.md)), or both. Saving a key asks for the code from the app again. Each
    server has an on/off switch, and **Model per task** chooses which model does what.
 
-**Apps → Examples** installs ready-made Apps and pipelines, each with a checklist of what it still needs. The
-**Builder** makes new ones from a description.
+**Apps → Examples** installs ready-made Apps and pipelines, each with a checklist of what it still needs. When a later
+Storm brings a newer version of one, its page says so: **Update from the example** shows what changes, then updates it.
+The **Builder** makes new ones from a description.
 
 Changed `.env` later? `STORM_LOCAL=1 ./docker/storm up` again applies it. A new password or authenticator: run step 2
 again and replace both lines.

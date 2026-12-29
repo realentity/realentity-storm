@@ -18,17 +18,27 @@ import {
   type BundleItemView,
   type CompiledDefinition,
   type ExampleNeed,
+  type AppExampleRecord,
   acronymFromTitle,
   appAcronym,
 } from "@realentity/storm-shared";
-import { apps as appResources, pipelines as pipelineResources } from "@realentity/storm-db";
+import { apps as appResources, pipelines as pipelineResources, type Prisma } from "@realentity/storm-db";
 import { diffApps, diffDefinitions } from "@realentity/storm-steps";
-import { BadRequestException, ConflictException, Injectable, NotFoundException } from "@nestjs/common";
+import { BadRequestException, ConflictException, Inject, Injectable, NotFoundException } from "@nestjs/common";
 import { parse as parseYaml } from "yaml";
 import { AppsService } from "../apps/apps.service";
 import { PrismaService } from "../database/prisma.service";
 import { SAVE_MS } from "../apps/app-lock";
 import { NO_APP, PipelinesService } from "../pipelines/pipelines.service";
+import { EXAMPLE_FILES, fingerprintOf, type ExampleFiles } from "./example-files";
+
+/** Row 50: what a save of a file is asked besides it: checked before anything is saved, done in its transaction. */
+export interface SaveHooks {
+  /** Throws to refuse the save, with the file's check. */
+  guard?: (view: BundleCheckView) => void;
+  /** After the file is saved, in the same transaction: the saved ids are in the view. */
+  saved?: (view: BundleCheckView) => Promise<void>;
+}
 
 /**
  * M35-T5: Apps and pipelines in and out as YAML files: an App with its pipelines in one structured file (app-package.ts),
@@ -44,18 +54,20 @@ export class BundlesService {
     private readonly prisma: PrismaService,
     private readonly apps: AppsService,
     private readonly pipelines: PipelinesService,
+    @Inject(EXAMPLE_FILES) private readonly examples: ExampleFiles,
   ) {}
 
   async check(userId: string, text: string, mode?: BundleMode, acronym?: string): Promise<BundleCheckView> {
     return (await this.read(userId, text, mode, acronym)).view;
   }
 
-  async save(userId: string, { text, mode, example, acronym }: BundleRequest): Promise<BundleCheckView> {
+  async save(userId: string, { text, mode, example, acronym }: BundleRequest, hooks: SaveHooks = {}): Promise<BundleCheckView> {
     const { view, app, pipelines, setup } = await this.read(userId, text, mode, acronym);
     if (!view.ok) throw new BadRequestException({ message: "The file has problems: nothing was saved", ...view });
     if (!mode && view.items.some((i) => i.id !== null)) {
       throw new ConflictException({ message: "Some of this file is here already: choose to update it or to install a copy", ...view });
     }
+    hooks.guard?.(view);
     // All of the file or none of it: an App never stays without the pipelines it came with.
     await this.prisma.transaction(async () => {
       if (app) {
@@ -85,6 +97,18 @@ export class BundlesService {
       // its pipelines, and a trigger may name one further down.
       const saved = view.items.flatMap((i) => (i.kind === "pipeline" && i.id ? [i.id] : []));
       await this.apps.bindWithin(userId, appId ?? null, saved);
+      // Row 50: installed from an example: which pipeline each of its pipelines became, by id, and its file as it was.
+      const installed = view.items.find((i) => i.kind === "app");
+      if (example && installed?.action === "create" && installed.id) {
+        const file = this.examples()[example.id];
+        const record: AppExampleRecord = {
+          ...example,
+          ...(file !== undefined ? { fingerprint: fingerprintOf(file) } : {}),
+          pipelines: Object.fromEntries(pipelines.flatMap((p, i) => (p.key && pipelineItems[i]?.id ? [[p.key, pipelineItems[i].id]] : []))),
+        };
+        await appResources.update(this.prisma.client, { userId }, { kind: "app", id: installed.id }, { example: record as unknown as Prisma.InputJsonValue });
+      }
+      await hooks.saved?.(view);
     }, SAVE_MS);
     return view;
   }
@@ -261,6 +285,7 @@ export class BundlesService {
       setup,
       app: appDocument && app ? { source: appDocument.source } : null,
       pipelines: pipelineDocuments.map((d, i) => ({
+        key: d.key,
         source: d.source,
         name: items.filter((x) => x.kind === "pipeline")[i].name,
         inApp: app !== null && (parseYaml(d.source) as { app?: unknown }).app === fileApp,
