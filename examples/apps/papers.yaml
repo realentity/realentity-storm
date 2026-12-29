@@ -13,9 +13,9 @@ app:
   description: Receipts, invoices, warranties and contracts, read for you, with their dates
   icon: receipt
   summary: >-
-    Receipts, invoices, warranties and contracts with their photo or PDF, read for you: the merchant, the
-    amount and the dates. A warranty's end in your calendar, a claim with its receipt on a button; a reminder
-    before a contract's notice runs out; last month's expenses and documents to your accountant.
+    Receipts, invoices, warranties and contracts with their photo or PDF, read for you and grouped by your tags. A
+    warranty's end in your calendar, a claim with its receipt on a button; a reminder before a contract's notice runs
+    out; last month's expenses and documents to your accountant.
   setup:
     - { kind: llm, label: "The LLM, to read the papers" }
     - { kind: google-calendar, label: "Google Calendar, for warranties" }
@@ -40,6 +40,8 @@ types:
       notice_days: { type: number, label: Notice (days), when: { kind: contract }, help: "How many days before its end it must be cancelled" }
       seller: { type: ref, to: merchant, mine: true, label: Write to, help: "The merchant claims and cancellations go to" }
       notes: { type: longtext }
+      # Groups of your own (home, insurance, car), as Memos' tags: #words on Telegram; matched without case.
+      tags: { type: list, of: text, control: chips }
   merchant:
     mine: true                     # you add them: their address is the only one Papers writes to
     key: name
@@ -51,21 +53,21 @@ pages:
   - list: paper
     menu: { label: Papers, icon: receipt }
     add: true
-    columns: [document, title, kind, merchant, amount, date, { field: warranty_until, due: { days: 30 } }, { field: ends_on, due: { days: 60 } }]
-    filters: [kind, category]
-    search: [title, merchant, notes]
+    columns: [document, title, merchant, amount, date, tags, { field: warranty_until, due: { days: 30 } }, { field: ends_on, due: { days: 60 } }]
+    filters: [tags, kind, category]
+    search: [title, merchant, notes, tags]
     sort: -date
     actions:
       - { label: Expense report, run: expense_report, confirm: "Make last month's expense report? You pick the papers and see the email before it goes." }
   - view: paper
     sections:
-      - { title: Paper, fields: [kind, merchant, amount, date, category, warranty_until, ends_on, notice_days, seller, notes] }
+      - { title: Paper, fields: [kind, merchant, amount, date, category, tags, warranty_until, ends_on, notice_days, seller, notes] }
       - { title: Document, fields: [document] }
     actions:
       - { label: Claim warranty, run: warranty_claim, when: { kind: [receipt, warranty] }, confirm: "Draft a warranty claim to this paper's merchant? You see it before it goes." }
       - { label: Cancel contract, run: contract_cancel, when: { kind: contract }, confirm: "Draft a cancellation of this contract to its merchant? You see it before it goes." }
   - form: paper
-    fields: [title, document, kind, merchant, amount, currency, date, category, warranty_until, ends_on, notice_days, seller, notes]
+    fields: [title, document, kind, merchant, amount, currency, date, category, tags, warranty_until, ends_on, notice_days, seller, notes]
   - list: merchant
     menu: { label: Merchants, icon: tag }
     add: true
@@ -150,10 +152,10 @@ pipelines:
   paper_from_telegram:
     # A photo or a PDF sent to the Storm bot with /paper and its title as the caption becomes a paper in the Papers App
     #; read_paper then reads it and fills in the merchant, the amount and
-    # the dates. Switch it on to have /paper in the bot's menu.
+    # the dates. Every #word in the caption is a tag, left out of the title. Switch it on to have /paper in the bot's menu.
     title: From Telegram
     description: A photo or PDF sent with /paper on Telegram becomes a paper, read for you.
-    trigger: { on: telegram.command, command: paper, description: "Keep a receipt or warranty: a photo or PDF with /paper and its title as the caption" }
+    trigger: { on: telegram.command, command: paper, description: "Keep a receipt or warranty: a photo or PDF with /paper, its title and #tags as the caption" }
     steps:
       - id: keep
         type: file.keep
@@ -162,7 +164,18 @@ pipelines:
         type: data.map
         with:
           from: { text: "{{trigger.text}}", sentAt: "{{trigger.sentAt}}", document: "{{keep.first}}" }
-          expression: 'document ? { "title": $trim(text) ? $substring($trim(text), 0, 120) : "Paper of " & $substring(sentAt, 0, 10), "document": document }'
+          # The caption is its title, without its #tags (all tags: as written); no title: named by its day.
+          expression: |-
+            (
+              $tag := /#([^\s#.,;:!?()]+)/;
+              $tags := [$match(text, $tag).groups[0]];
+              $bare := $trim($replace($replace($trim(text), /#[^\s#.,;:!?()]+[.,;:!?]*/, ""), /\s+/, " "));
+              document ? {
+                "title": $bare ? $substring($bare, 0, 120) : "Paper of " & $substring(sentAt, 0, 10),
+                "document": document,
+                "tags": $count($tags) > 0 ? $tags : undefined
+              }
+            )
       - id: save
         type: data.save
         with: { type: paper, items: "{{paper.items}}" }

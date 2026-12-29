@@ -71,11 +71,12 @@ export function ViewValue({
       const file = asFileRef(value);
       if (!file) return <>{asText(value)}</>;
       const href = api.apps.fileUrl(file.id);
-      // An image shows its thumbnail, in a file field too (a paper's photo).
+      // An image shows its thumbnail, in a file field too (a paper's photo): in a list large enough to tell what it is,
+      // not wider than a column should be.
       if (file.mime.startsWith("image/")) {
         return (
           <a href={href} target="_blank" rel="noopener noreferrer" title={file.name} data-testid="entity-image">
-            <img src={api.apps.thumbUrl(file.id)} alt={file.name} className="rounded border" style={{ maxHeight: full ? "16rem" : "2.5rem", maxWidth: "100%" }} loading="lazy" />
+            <img src={api.apps.thumbUrl(file.id)} alt={file.name} className="rounded border" style={full ? { maxHeight: "16rem", maxWidth: "100%" } : { maxHeight: "6rem", maxWidth: "8rem" }} loading="lazy" />
           </a>
         );
       }

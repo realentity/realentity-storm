@@ -673,7 +673,7 @@ function FileInput({
       {file && (
         <div className="d-flex align-items-center gap-2 mb-2">
           {file.mime.startsWith("image/") ? (
-            <img src={api.apps.thumbUrl(file.id)} alt={file.name} className="rounded border" style={{ maxHeight: "4rem" }} />
+            <img src={api.apps.thumbUrl(file.id)} alt={file.name} className="rounded border" style={{ maxHeight: "8rem", maxWidth: "100%" }} />
           ) : (
             <IconPaperclip size={18} className="text-secondary" />
           )}
