@@ -226,6 +226,8 @@ export const TelegramFileSchema = z.object({
   name: z.string(),
   mime: z.string(),
   size: z.number().int(),
+  /** M80: the App bot it was sent to (only its token opens the file); left out, the Storm bot. */
+  botId: z.string().optional(),
 });
 
 /** M46: a stored file as an entity holds it (FileRef). */

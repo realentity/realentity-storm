@@ -18,6 +18,8 @@ export interface PipelineCommand {
   pipelineId: string;
   pipelineVersionId: string;
   name: string;
+  /** M80: its App: the bot it answers on is that App's. */
+  appId: string;
 }
 
 /** The command a trigger answers to (M49), if it is a telegram.command. */
@@ -95,6 +97,7 @@ export class TelegramCommands implements OnApplicationBootstrap {
               pipelineId: p.pipelineId,
               pipelineVersionId: p.currentVersionId!,
               name: p.name,
+              appId: p.appId,
               enabled: p.enabled,
             },
           ]
