@@ -297,7 +297,7 @@ what it found and, when it isn't ok, what to do, with a link to where the thing 
 | Queue, Schedules | no job failed in the last day or waits for a worker; the schedules are set | History; `./docker/storm logs worker`; `./docker/storm restart worker` sets the schedules again |
 | Secrets | every credential, email and Google account and encrypted field opens with `ENCRYPTION_KEY` | the key they were saved with (as `./docker/storm check`) |
 | Model: … | the key or the server answers with its models (no tokens spent); the default and embeddings models are offered | Settings → AI |
-| Telegram | the bot's token works; Telegram sends the updates to this Storm, and delivered the last ones | Settings → Telegram; Storm reachable from the internet at the webhook's address |
+| Telegram | the bot's token works; Telegram sends the updates to this Storm, and delivered the last ones (a webhook registered outside Storm, by a gateway's deploy say, is reported as such) | Settings → Telegram; Storm reachable from the internet at the webhook's address |
 | Telegram: @… | the same for each App bot that is on, at its own address | Settings → Telegram → Bots for Apps |
 | Google: … | the account's token refreshes | Settings → Google: connect it again |
 | Email: … | it signs in to IMAP and SMTP (nothing is read or sent) | Settings → Email: the app password, the servers |
