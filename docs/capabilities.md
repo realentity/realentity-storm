@@ -387,6 +387,9 @@ pages:
       totals: [amount, { field: amount, label: Unpaid, when: { status: due } }]
     moves: true                              # the stage moves that are yours, as buttons on each row (Mark paid)
     removed: true                            # a Removed tab
+  - list: memo
+    layout: { cards: { size: large } }       # cards instead of a table; layout: cards is medium
+    columns: [photo, title, tags, "@firstSeen"]
   - view: bill
     sections:                                # or fields: [amount, due, status], without sections
       - { title: Payment, fields: [amount, due, status] }
@@ -399,6 +402,13 @@ pages:
 - **`group.totals`** (up to 4) sums number and money fields per group; `{ field, label, when }` sums only the data
   items `when` says (the unpaid ones).
 - **`moves: true`** shows, on each row, the moves of its stage that are yours (`by` includes `me`) as buttons.
+- **`layout: cards`** draws the list as cards instead of a table: each data item a card, its first image or
+  file column large across its top (an image as its picture, opening the file; a file as its link), the type's title
+  under it as the link to the data item, then the other columns in their order, each with its label, as the table
+  shows them. `{ cards: { size: small | medium | large } }`: at most 14, 20 or 30rem wide (default medium); as many
+  fit across as the screen allows, one on a phone. Search, filters, sort, groups (a heading across the cards), the
+  stage buttons and paging are the table's. An item without the image is a card of its text. The App designer's
+  Pages tab sets it (*Shown as*).
 - **Icons:** an App's `icon` and a menu's `icon` are one of `list` (the default), `package`, `news`, `rss`, `bell`,
   `tag`, `star`, `bookmark`, `calendar`, `chart`, `world`, `home`, `car`, `book`, `cpu`, `heart`, `briefcase`,
   `receipt`, `cloud`, `lock`.
