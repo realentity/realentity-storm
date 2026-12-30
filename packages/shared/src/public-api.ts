@@ -121,6 +121,30 @@ export interface PublicItemView {
   lastSeenAt: string;
 }
 
+/** M81-T3: starting a run: as the Run button does (no input), or a dry run. */
+export const PublicRunRequestSchema = z.object({ dryRun: z.boolean().default(false) }).strict();
+export type PublicRunRequest = z.output<typeof PublicRunRequestSchema>;
+
+/** M81-T3: a run a token started. */
+export interface PublicRunView {
+  runId: string;
+  pipelineId: string;
+  /** The pipeline's name. */
+  pipeline: string;
+  /** QUEUED, RUNNING, WAITING_FOR_USER, DONE, FAILED or ABORTED. */
+  status: string;
+  dryRun: boolean;
+  /** The step it is at, or ended at; null before the first. */
+  step: string | null;
+  /** A proposal of it waits for your approval in Storm (its gate). */
+  waitingForApproval: boolean;
+  summary: string | null;
+  startedAt: string;
+  finishedAt: string | null;
+  /** Each step's output by its key (a list for a forEach), once it is over; null before. */
+  outputs: Record<string, unknown> | null;
+}
+
 export interface PublicItemsView {
   items: PublicItemView[];
   /** How many match, all pages together. */

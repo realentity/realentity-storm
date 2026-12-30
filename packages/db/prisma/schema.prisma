@@ -182,6 +182,7 @@ model AccessToken {
   dateUpdated   DateTime         @updatedAt
   grants        AccessGrant[]
   log           AccessLogEntry[]
+  runs          Run[]
 
   @@unique([userId, name])
   @@map("AccessTokens")
@@ -534,6 +535,10 @@ model Run {
   takeovers       Takeover[]
   questions       Question[]
   outsideRequests OutsideRequest[]
+  /// M81: started through the public API with an access token (trigger "api"): which (its row may go), and its name.
+  accessTokenId   String?          @db.Uuid
+  accessToken     AccessToken?     @relation(fields: [accessTokenId], references: [accessTokenId], onDelete: SetNull)
+  startedByToken  String?          @db.VarChar(100)
 
   @@index([userId, status])
   @@map("Runs")

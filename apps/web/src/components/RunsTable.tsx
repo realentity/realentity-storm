@@ -29,6 +29,8 @@ export function RunsTable({ runs, showPipeline = true }: { runs: RunSummaryView[
               <td>v{run.version}</td>
               <td>
                 {run.trigger}
+                {/* M81: started through the public API: by which access token. */}
+                {run.startedByToken && <div className="small text-secondary">token {run.startedByToken}</div>}
                 {run.dryRun && run.trigger !== "dry-run" && <span className="badge bg-azure-lt ms-1">dry run</span>}
               </td>
               <td>

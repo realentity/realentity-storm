@@ -1,5 +1,9 @@
--- M81-T1: access tokens (Settings → Access tokens), their grants per App and type, the access log, and the refused
--- attempts no token is known for.
+-- M81: access tokens (Settings → Access tokens), their grants per App and type, the access log, the refused attempts
+-- no token is known for, and the runs a token started.
+
+-- AlterTable
+ALTER TABLE "Runs" ADD COLUMN     "accessTokenId" UUID,
+ADD COLUMN     "startedByToken" VARCHAR(100);
 
 -- CreateTable
 CREATE TABLE "AccessTokens" (
@@ -92,6 +96,9 @@ ALTER TABLE "AccessLog" ADD CONSTRAINT "AccessLog_userId_fkey" FOREIGN KEY ("use
 
 -- AddForeignKey
 ALTER TABLE "AccessLog" ADD CONSTRAINT "AccessLog_accessTokenId_fkey" FOREIGN KEY ("accessTokenId") REFERENCES "AccessTokens"("accessTokenId") ON DELETE CASCADE ON UPDATE CASCADE;
+
+-- AddForeignKey
+ALTER TABLE "Runs" ADD CONSTRAINT "Runs_accessTokenId_fkey" FOREIGN KEY ("accessTokenId") REFERENCES "AccessTokens"("accessTokenId") ON DELETE SET NULL ON UPDATE CASCADE;
 
 -- By hand: run only on an App's row (all its types); changeMine only with write; the App's own row (typeId null)
 -- once per token (the unique key above takes NULLs as different).
