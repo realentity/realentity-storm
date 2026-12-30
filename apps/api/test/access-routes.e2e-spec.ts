@@ -75,7 +75,17 @@ const PUBLIC_ROUTES = [
 ];
 
 /** The public API's routes: the only ones a token reaches. */
-const TOKEN_ROUTES = ["GET /api/v1/token"];
+const TOKEN_ROUTES = [
+  "GET /api/v1/token",
+  "GET /api/v1/openapi.json",
+  "GET /api/v1/apps",
+  "GET /api/v1/apps/:app/types",
+  "GET /api/v1/apps/:app/types/:type/items",
+  "GET /api/v1/apps/:app/types/:type/items/:key",
+  "POST /api/v1/apps/:app/types/:type/items",
+  "PATCH /api/v1/apps/:app/types/:type/items/:key",
+  "DELETE /api/v1/apps/:app/types/:type/items/:key",
+];
 
 // M81-S2: the route sweep
 describe("every route's kind", () => {
@@ -137,7 +147,8 @@ describe("every route's kind", () => {
   it("refuses the session cookie on every token route", async () => {
     for (const route of routes.filter((r) => r.kind === "token")) {
       const path = filled(route.path);
-      const answer = await (route.method === "GET" ? agent.get(path) : agent.post(path));
+      const method = route.method.toLowerCase() as "get" | "post" | "put" | "patch" | "delete";
+      const answer = await agent[method](path);
       expect([route.path, answer.status]).toEqual([route.path, 401]);
     }
   });

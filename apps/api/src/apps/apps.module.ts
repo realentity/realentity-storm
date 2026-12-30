@@ -21,6 +21,6 @@ import { EntityActionsService } from "./entity-actions.service";
   // AppPagesController first: its /apps/menu before AppsController's /apps/:appId.
   controllers: [AppPagesController, AppsController, AppFilesController, AppUsesController, ApprovedTargetsController],
   providers: [AppsService, AppPagesService, TypeItemsService, EntityActionsService, AppFilesService, AppUsesService, AppDataActionsService, ApprovedTargetsService, sealKeysProvider],
-  exports: [AppsService, AppUsesService],
+  exports: [AppsService, AppUsesService, EntityActionsService],
 })
 export class AppsModule {}

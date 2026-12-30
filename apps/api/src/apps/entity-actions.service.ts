@@ -52,6 +52,14 @@ import { AppUsesService } from "./app-uses.service";
 
 type Item = Record<string, unknown>;
 
+/**
+ * M81: who makes a change: the user on the App's pages (the form's fields), or a program with an access token, through
+ * the public API: the fields it may write, as its grants allow them (checked before), and the token, which the App's
+ * pipelines are told (entity.changed, by: token).
+ */
+export type ChangeAuthor = { by: "me" } | { by: "token"; token: { id: string; name: string }; fields: string[] };
+const ME: ChangeAuthor = { by: "me" };
+
 /** M46: a type's file and image fields. */
 function fileFields(type: DataType): string[] {
   return Object.entries(type.fields).flatMap(([name, f]) => (FILE_KINDS.includes(f.type) ? [name] : []));
@@ -78,14 +86,14 @@ export class EntityActionsService {
    * The fields on the entity's form; null or "" clears one, so a field pipelines write too shows theirs again (M45:
    * Reset).
    */
-  saveValues(userId: string, appId: string, typeName: string, key: string, values: Item): Promise<void> {
-    return changingData(this.prisma, userId, appId, () => this.writeValues(userId, appId, typeName, key, values));
+  saveValues(userId: string, appId: string, typeName: string, key: string, values: Item, author: ChangeAuthor = ME): Promise<void> {
+    return changingData(this.prisma, userId, appId, () => this.writeValues(userId, appId, typeName, key, values, author));
   }
 
-  private async writeValues(userId: string, appId: string, typeName: string, key: string, values: Item): Promise<void> {
+  private async writeValues(userId: string, appId: string, typeName: string, key: string, values: Item, author: ChangeAuthor): Promise<void> {
     const { app, type, ids, typeId } = await this.app(userId, appId, typeName);
     const entity = await this.held(userId, typeId, key);
-    const allowed = viewPageOf(app, typeName).form.map((f) => f.field);
+    const allowed = author.by === "token" ? author.fields.filter((f) => f !== type.key) : viewPageOf(app, typeName).form.map((f) => f.field);
     const checked = this.sealed(
       ids,
       typeName,
@@ -110,7 +118,7 @@ export class EntityActionsService {
         canonicalJson(comparableSealed(entityValueAt(before, f) ?? null)) !==
         canonicalJson(comparableSealed(entityValueAt(after, f) ?? null)),
     );
-    if (changed.length > 0) await this.tell(userId, appId, ids, app, typeName, key, after, before, changed, null);
+    if (changed.length > 0) await this.tell(userId, appId, ids, app, typeName, key, after, before, changed, null, author);
   }
 
   /** Moves its stage, as a move by: [me] allows; the date it first reached a state is kept. */
@@ -138,14 +146,14 @@ export class EntityActionsService {
    * An entity added by hand, from its list's form (M32: a type of mine, every field; M45: a list with `add`, its key and
    * its form's fields). What I set is kept as mine, over what a pipeline writes later.
    */
-  create(userId: string, appId: string, typeName: string, values: Item): Promise<string> {
-    return changingData(this.prisma, userId, appId, () => this.add(userId, appId, typeName, values));
+  create(userId: string, appId: string, typeName: string, values: Item, author: ChangeAuthor = ME): Promise<string> {
+    return changingData(this.prisma, userId, appId, () => this.add(userId, appId, typeName, values, author));
   }
 
-  private async add(userId: string, appId: string, typeName: string, values: Item): Promise<string> {
+  private async add(userId: string, appId: string, typeName: string, values: Item, author: ChangeAuthor): Promise<string> {
     const { app, type, ids, typeId } = await this.app(userId, appId, typeName);
     if (!addedByHand(app, typeName)) throw new ConflictException(`${typeName} is added by pipelines; its list doesn't add one by hand`);
-    const allowed = listPageOf(app, typeName).create!.map((f) => f.field);
+    const allowed = author.by === "token" ? author.fields : listPageOf(app, typeName).create!.map((f) => f.field);
     let checked = this.check(type, allowed, values);
     await this.checkRefs(userId, appId, app, ids, type, checked, checked);
     // M48: a key Storm makes.
@@ -187,6 +195,7 @@ export class EntityActionsService {
       null,
       Object.keys(type.fields).filter((f) => entityValueAt(item, f) != null),
       stage ? { from: null, to: stage } : null,
+      author,
     );
     return key;
   }
@@ -391,6 +400,7 @@ export class EntityActionsService {
     before: Item | null,
     changed: string[],
     stage: { from: string | null; to: string } | null,
+    author: ChangeAuthor = ME,
   ): Promise<void> {
     const dataType = app.types[type];
     const data = {
@@ -401,7 +411,8 @@ export class EntityActionsService {
       item: this.handles(ids, type, key, dataType, item),
       before: before ? this.handles(ids, type, key, dataType, before) : null,
       changed,
-      by: "me",
+      by: author.by,
+      ...(author.by === "token" ? { token: author.token } : {}),
       stage,
     };
     await this.prisma.afterCommit(async () => {

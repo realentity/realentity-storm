@@ -1,0 +1,143 @@
+import { CONDITION_OPS, PUBLIC_ITEMS_LIMIT_MAX, PublicItemValuesSchema } from "@realentity/storm-shared";
+import { z } from "zod";
+
+/**
+ * M81-T2: the public API described as OpenAPI 3.1, for clients and code generators (`GET /api/v1/openapi.json`). The
+ * request bodies come from the shared zod schemas the routes check them with; the answers are described here.
+ */
+export function openApiDocument(version: string): Record<string, unknown> {
+  const values = z.toJSONSchema(PublicItemValuesSchema, { io: "input" });
+  const ref = (name: string) => ({ $ref: `#/components/schemas/${name}` });
+  const json = (schema: object) => ({ content: { "application/json": { schema } } });
+  const answer = (description: string, schema?: object) => (schema ? { description, ...json(schema) } : { description });
+  const errors = {
+    "400": answer("What was sent isn't valid: the message says what"),
+    "401": answer("No access token, or not one Storm takes (wrong, expired, revoked)"),
+    "403": answer("Seen, but the token lacks a right this needs (changeMine, or read on a ref's type)"),
+    "404": answer("Not there, or not in the token's grants: the two look the same"),
+    "429": answer("Too many calls: wait a little"),
+  };
+  const app = { name: "app", in: "path", required: true, description: "The App's id or acronym", schema: { type: "string" } };
+  const type = { name: "type", in: "path", required: true, description: "The type's id or acronym", schema: { type: "string" } };
+  const key = { name: "key", in: "path", required: true, description: "The item's key", schema: { type: "string" } };
+  const nullable = (schema: object) => ({ anyOf: [schema, { type: "null" }] });
+  const str = { type: "string" };
+  const grant = {
+    type: "object",
+    properties: {
+      appId: str,
+      typeId: nullable(str),
+      read: { type: "boolean" },
+      write: { type: "boolean" },
+      changeMine: { type: "boolean" },
+      run: { type: "boolean" },
+      appName: str,
+      typeTitle: nullable(str),
+    },
+  };
+  const item = {
+    type: "object",
+    properties: { key: str, values: { type: "object", additionalProperties: true }, stage: nullable(str), firstSeenAt: str, lastSeenAt: str },
+  };
+
+  return {
+    openapi: "3.1.0",
+    info: {
+      title: "Storm's public API",
+      version,
+      description:
+        "An App's data items, for programs, scripts and MCP clients, with an access token from Settings → Access tokens. " +
+        "A token reaches only what its grants name: per App and type, read, write and changeMine as separate rights.",
+    },
+    servers: [{ url: "/api/v1" }],
+    security: [{ token: [] }],
+    components: {
+      securitySchemes: { token: { type: "http", scheme: "bearer", description: "Authorization: Bearer storm_…" } },
+      schemas: {
+        Token: { type: "object", properties: { name: str, prefix: str, expiresAt: nullable(str), grants: { type: "array", items: grant } } },
+        App: {
+          type: "object",
+          properties: {
+            appId: str,
+            acronym: str,
+            name: str,
+            run: { type: "boolean" },
+            types: { type: "array", items: { type: "object", properties: { typeId: str, acronym: str, title: str } } },
+          },
+        },
+        Type: {
+          type: "object",
+          properties: {
+            typeId: str,
+            acronym: str,
+            title: str,
+            key: str,
+            mine: { type: "boolean" },
+            addedByHand: { type: "boolean" },
+            stages: nullable({ type: "object", properties: { field: str, initial: str, states: { type: "array", items: str } } }),
+            fields: {
+              type: "array",
+              items: {
+                type: "object",
+                properties: {
+                  name: str,
+                  label: nullable(str),
+                  type: str,
+                  required: { type: "boolean" },
+                  mine: { type: "boolean" },
+                  values: nullable({ type: "array", items: str }),
+                  to: nullable(str),
+                },
+              },
+            },
+            rights: { type: "object", properties: { read: { type: "boolean" }, write: { type: "boolean" }, changeMine: { type: "boolean" } } },
+          },
+        },
+        Item: item,
+        Items: { type: "object", properties: { items: { type: "array", items: item }, total: { type: "integer" }, offset: { type: "integer" }, limit: { type: "integer" } } },
+        Values: values,
+      },
+    },
+    paths: {
+      "/token": { get: { summary: "What this token may do", responses: { "200": answer("The token", ref("Token")), "401": errors["401"] } } },
+      "/apps": { get: { summary: "The Apps the token's grants name", responses: { "200": answer("The Apps", { type: "array", items: ref("App") }), "401": errors["401"] } } },
+      "/apps/{app}/types": {
+        get: { summary: "An App's types the token sees, with their fields", parameters: [app], responses: { "200": answer("The types", { type: "array", items: ref("Type") }), ...errors } },
+      },
+      "/apps/{app}/types/{type}/items": {
+        get: {
+          summary: "A type's items: filtered, sorted, a page at a time (needs read)",
+          parameters: [
+            app,
+            type,
+            { name: "where", in: "query", description: `A JSON array of { field, op, value }; op one of ${CONDITION_OPS.join(", ")}`, schema: str },
+            { name: "sort", in: "query", description: "A field, - first for descending; or @firstSeen, @lastSeen", schema: str },
+            { name: "limit", in: "query", schema: { type: "integer", minimum: 1, maximum: PUBLIC_ITEMS_LIMIT_MAX, default: 100 } },
+            { name: "offset", in: "query", schema: { type: "integer", minimum: 0, default: 0 } },
+          ],
+          responses: { "200": answer("A page of items", ref("Items")), ...errors },
+        },
+        post: {
+          summary: "Adds an item (needs write; fields of mine need changeMine)",
+          parameters: [app, type],
+          requestBody: { required: true, ...json(ref("Values")) },
+          responses: { "201": answer("The item, or only its key when the token doesn't read the type", ref("Item")), "409": answer("It is there already, or the type isn't added to by hand"), ...errors },
+        },
+      },
+      "/apps/{app}/types/{type}/items/{key}": {
+        get: { summary: "One item (needs read)", parameters: [app, type, key], responses: { "200": answer("The item", ref("Item")), ...errors } },
+        patch: {
+          summary: "Changes an item's fields: a missing one stays, null clears it (needs write)",
+          parameters: [app, type, key],
+          requestBody: { required: true, ...json(ref("Values")) },
+          responses: { "200": answer("The item, or only its key", ref("Item")), ...errors },
+        },
+        delete: {
+          summary: "Deletes an item, as its page does (needs write)",
+          parameters: [app, type, key, { name: "force", in: "query", description: "true: although others point at it", schema: { type: "boolean" } }],
+          responses: { "204": answer("Deleted"), "409": answer("Others point at it: send force=true to delete it anyway"), ...errors },
+        },
+      },
+    },
+  };
+}
