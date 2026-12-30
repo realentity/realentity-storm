@@ -165,7 +165,7 @@ export const TEST_EXECUTORS = [
   // M47-E1: checks that reach nothing: an address with "down" in it is down, any other up in 42 ms.
   {
     type: "http.check",
-    execute: (input: Record<string, unknown>) => Promise.resolve(check(String(input.url), { status: String(input.url).includes("down") ? 503 : 200, certExpires: "2027-01-31", certDays: 78 })),
+    execute: (input: Record<string, unknown>) => Promise.resolve(check(String(input.url), { status: String(input.url).includes("down") ? 503 : 200, certExpires: "2027-01-31", certDays: 78, found: null })),
   },
   {
     type: "net.check",

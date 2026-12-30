@@ -60,6 +60,37 @@ describe("checks (M47)", () => {
       `steps[0].with.host: {{trigger.item.subject}} isn't a field of mine: ${WHY}`,
     ]);
   });
+
+  // A text the page must contain is the user's, as the address: else a page of theirs could be probed byte by byte
+  it("takes contains written in the pipeline or a field of mine; never a webhook's, an email's or a field pipelines write", () => {
+    const CONTAINS =
+      "contains is written in the pipeline, or is exactly a field of mine of an App's data item ({{item.contains}} over " +
+      "data.read's items of a type whose field is mine), never from emails, pages, webhooks or other steps: it would " +
+      "say what a page of yours holds";
+    const monitors = { id: "read", type: "data.read", with: { type: "monitor" } };
+    const check = (contains: string, trigger: object = { schedule: "*/5 * * * *" }, extra: object[] = [monitors]) =>
+      compiler.compile(
+        {
+          title: "P",
+          app: "server_ops",
+          trigger,
+          steps: [...extra, { id: "check", type: "http.check", forEach: "{{read.items}}", with: { url: "{{item.url}}", contains } }],
+        },
+        { app: serverOps },
+      );
+    ok(check("pong"));
+    ok(check("{{item.contains}}"));
+    // A field pipelines write, a text built around one, a webhook's body: never.
+    expect(errorsOf(check("{{item.error}}"))).toEqual([`steps[1].with.contains: ${CONTAINS}`]);
+    expect(errorsOf(check('"status":"{{item.contains}}"'))).toEqual([`steps[1].with.contains: ${CONTAINS}`]);
+    expect(errorsOf(check("{{trigger.body.text}}", { webhook: "token" }))).toEqual([`steps[1].with.contains: ${CONTAINS}`]);
+    // A HEAD answer has no page.
+    const head = compiler.compile(
+      { title: "P", app: "server_ops", steps: [{ id: "check", type: "http.check", with: { url: "https://status.example.org/", method: "HEAD", contains: "ok" } }] },
+      { app: serverOps },
+    );
+    expect(errorsOf(head)).toEqual([expect.stringMatching(/contains.*a HEAD answer has no page: contains needs GET/)]);
+  });
 });
 
 // M59-T6: http.fetch reads a Feed's url you typed on its host, as a check reads a Monitor's

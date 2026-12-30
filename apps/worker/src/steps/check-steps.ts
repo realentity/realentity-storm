@@ -9,6 +9,8 @@ import { USER_AGENT } from "./http-steps";
 
 const MAX_REDIRECTS = 5;
 const DAY_MS = 86_400_000;
+/** With contains, how much of the page is read at most: the text is looked for there. */
+export const CONTAINS_MAX_BYTES = 64 * 1024;
 
 /**
  * M47: never checked, even from a field of mine: this machine (loopback), link-local (169.254.169.254 is the cloud's
@@ -127,14 +129,18 @@ interface HttpCheckInput {
   url: string;
   method: "GET" | "HEAD";
   expect?: number | null;
+  contains?: string | null;
   ignoreTlsErrors: boolean;
   timeoutSeconds: number;
 }
 
 /**
- * http.check (M47-T1): whether a web address answers, how fast, its certificate's expiry. Never fails the step and
- * never reads the page: the answer's headers are enough, the body is dropped. Redirects are followed (each address
- * vetted again), at most 5. A private address only when the compiler marked the address a field of mine.
+ * http.check (M47-T1): whether a web address answers, how fast, its certificate's expiry. Never fails the step.
+ * Without `contains` it never reads the page: the answer's headers are enough, the body is dropped. With it (written in
+ * the pipeline or a field of mine, as the compiler checks), an answer that is up by its status is read up to 64 KB,
+ * within the same timeout, for that text: the output says only whether it was there, never any of the page.
+ * Redirects are followed (each address vetted again), at most 5. A private address only when the compiler marked the
+ * address a field of mine.
  */
 export class HttpCheckStep implements StepExecutor {
   readonly type = "http.check";
@@ -145,8 +151,9 @@ export class HttpCheckStep implements StepExecutor {
   }
 
   async execute(input: Record<string, unknown>, context: StepContext): Promise<unknown> {
-    const { url, method, expect, ignoreTlsErrors, timeoutSeconds } = input as unknown as HttpCheckInput;
+    const { url, method, expect, contains, ignoreTlsErrors, timeoutSeconds } = input as unknown as HttpCheckInput;
     const start = Date.now();
+    const deadline = start + timeoutSeconds * 1000;
     let address: string | null = null;
     let cert: Date | null = null;
     try {
@@ -154,27 +161,33 @@ export class HttpCheckStep implements StepExecutor {
       for (let hop = 0; ; hop++) {
         const vetted = await this.guard.address(target.hostname, context.privateHosts === true);
         address = vetted.address;
-        const response = await this.ask(target, vetted, method, ignoreTlsErrors, timeoutSeconds * 1000 - (Date.now() - start));
+        const response = await this.ask(target, vetted, method, ignoreTlsErrors, deadline - Date.now());
         const status = response.statusCode ?? 0;
         if (target.protocol === "https:") cert = certExpiry(response) ?? cert;
-        response.destroy();
         const location = response.headers.location;
         if (status >= 300 && status < 400 && location && expect !== status && hop < MAX_REDIRECTS) {
+          response.destroy();
           target = new URL(location, target);
           if (target.protocol !== "http:" && target.protocol !== "https:") return this.outcome(start, address, cert, status, false, `redirected to ${target.protocol}`);
           continue;
         }
         const up = expect === undefined || expect === null ? status >= 200 && status < 400 : status === expect;
-        return this.outcome(start, address, cert, status, up, up ? null : `status ${status}${expect === undefined || expect === null ? "" : `, not ${expect}`}`);
+        if (!up || !contains) {
+          response.destroy();
+          return this.outcome(start, address, cert, status, up, up ? null : `status ${status}${expect === undefined || expect === null ? "" : `, not ${expect}`}`);
+        }
+        // Up by its status: the page read for the text, and only whether it was there kept.
+        const found = await pageContains(response, contains, deadline - Date.now());
+        return this.outcome(start, address, cert, status, found, found ? null : `the page doesn't contain "${contains}"`, found);
       }
     } catch (error) {
       const refused = error instanceof Refused;
-      return { ...result(start, address, { up: false, error: (error as Error).message, refused }), status: null, ...certFields(cert) };
+      return { ...result(start, address, { up: false, error: (error as Error).message, refused }), status: null, ...certFields(cert), found: null };
     }
   }
 
-  private outcome(start: number, address: string | null, cert: Date | null, status: number, up: boolean, error: string | null) {
-    return { ...result(start, address, { up, error }), status, ...certFields(cert) };
+  private outcome(start: number, address: string | null, cert: Date | null, status: number, up: boolean, error: string | null, found: boolean | null = null) {
+    return { ...result(start, address, { up, error }), status, ...certFields(cert), found };
   }
 
   private ask(url: URL, vetted: { address: string; family: number }, method: string, insecure: boolean, timeout: number): Promise<IncomingMessage> {
@@ -195,6 +208,35 @@ export class HttpCheckStep implements StepExecutor {
       req.end();
     });
   }
+}
+
+/**
+ * Whether the page's first 64 KB hold the text, as bytes (UTF-8): read until it is found, the limit or the end, then
+ * dropped. Nothing of the page leaves here. Out of time: an error (down, said why).
+ */
+function pageContains(response: IncomingMessage, text: string, timeout: number): Promise<boolean> {
+  const wanted = Buffer.from(text, "utf8");
+  return new Promise((resolve, reject) => {
+    let page = Buffer.alloc(0);
+    let settled = false;
+    const done = (outcome: boolean | Error) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      response.removeAllListeners("data").removeAllListeners("end");
+      response.destroy();
+      if (outcome instanceof Error) reject(outcome);
+      else resolve(outcome);
+    };
+    const timer = setTimeout(() => done(new Error(`the page wasn't read within ${Math.round(Math.max(timeout, 0) / 1000)} s`)), Math.max(timeout, 0));
+    response.on("data", (chunk: Buffer) => {
+      page = Buffer.concat([page, chunk]).subarray(0, CONTAINS_MAX_BYTES);
+      if (page.includes(wanted)) done(true);
+      else if (page.length >= CONTAINS_MAX_BYTES) done(false);
+    });
+    response.on("end", () => done(page.includes(wanted)));
+    response.on("error", (error) => done(error));
+  });
 }
 
 function certExpiry(response: IncomingMessage): Date | null {
