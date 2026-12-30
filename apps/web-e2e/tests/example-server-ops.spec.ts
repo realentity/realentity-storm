@@ -79,6 +79,17 @@ test("Server ops: monitors checked from their list, one down opens an incident, 
       await expect(page.getByRole("heading", { name })).toBeVisible();
       await page.goto(`/a/${appId}/monitor`);
     }
+    // A push monitor: its form asks how often a report is expected, no address and no tries.
+    await page.getByTestId("add-entity").click();
+    const pushForm = page.getByTestId("add-form");
+    await pushForm.getByLabel("Name").fill("backup");
+    await pushForm.getByLabel("Kind").selectOption("push");
+    await expect(pushForm.getByLabel("Address")).toHaveCount(0);
+    await expect(pushForm.getByLabel("Failed checks before an incident")).toHaveCount(0);
+    await pushForm.getByLabel("Report expected every (hours)").fill("26");
+    await pushForm.getByRole("button", { name: "Add" }).click();
+    await expect(page.getByRole("heading", { name: "backup" })).toBeVisible();
+    await page.goto(`/a/${appId}/monitor`);
     // shop's runbook, added on its page: a restart hook, its header encrypted.
     await page.getByTestId("entity-row").filter({ hasText: "shop" }).getByRole("link", { name: "shop", exact: true }).click();
     const runbooks = page.getByTestId("related-runbook");
@@ -100,6 +111,9 @@ test("Server ops: monitors checked from their list, one down opens an incident, 
     await expect(row("nas")).toContainText("up");
     await expect(row("router")).toContainText("up");
     await expect(row("shop")).toContainText("down");
+    // No report yet: no status, no incident.
+    await expect(row("backup")).toContainText(/push/i);
+    await expect(row("backup")).not.toContainText(/\b(up|down)\b/);
     await page.goto(`/a/${appId}/incident`);
     await expect(page.getByTestId("entity-row")).toHaveCount(1);
     await expect(page.getByTestId("entity-row")).toContainText("shop is down");
