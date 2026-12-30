@@ -61,35 +61,38 @@ describe("checks (M47)", () => {
     ]);
   });
 
-  // A text the page must contain is the user's, as the address: else a page of theirs could be probed byte by byte
-  it("takes contains written in the pipeline or a field of mine; never a webhook's, an email's or a field pipelines write", () => {
-    const CONTAINS =
-      "contains is written in the pipeline, or is exactly a field of mine of an App's data item ({{item.contains}} over " +
+  // What the page must say is the user's, as the address: else a page of theirs could be probed bit by bit
+  it("takes match written in the pipeline (as JSONata) or a field of mine; never a webhook's, an email's or a field pipelines write", () => {
+    const MATCH =
+      "match is written in the pipeline, or is exactly a field of mine of an App's data item ({{item.match}} over " +
       "data.read's items of a type whose field is mine), never from emails, pages, webhooks or other steps: it would " +
       "say what a page of yours holds";
     const monitors = { id: "read", type: "data.read", with: { type: "monitor" } };
-    const check = (contains: string, trigger: object = { schedule: "*/5 * * * *" }, extra: object[] = [monitors]) =>
+    const check = (match: string, trigger: object = { schedule: "*/5 * * * *" }, extra: object[] = [monitors]) =>
       compiler.compile(
         {
           title: "P",
           app: "server_ops",
           trigger,
-          steps: [...extra, { id: "check", type: "http.check", forEach: "{{read.items}}", with: { url: "{{item.url}}", contains } }],
+          steps: [...extra, { id: "check", type: "http.check", forEach: "{{read.items}}", with: { url: "{{item.url}}", match } }],
         },
         { app: serverOps },
       );
-    ok(check("pong"));
-    ok(check("{{item.contains}}"));
-    // A field pipelines write, a text built around one, a webhook's body: never.
-    expect(errorsOf(check("{{item.error}}"))).toEqual([`steps[1].with.contains: ${CONTAINS}`]);
-    expect(errorsOf(check('"status":"{{item.contains}}"'))).toEqual([`steps[1].with.contains: ${CONTAINS}`]);
-    expect(errorsOf(check("{{trigger.body.text}}", { webhook: "token" }))).toEqual([`steps[1].with.contains: ${CONTAINS}`]);
+    ok(check('status = "ok"'));
+    ok(check("{{item.match}}"));
+    ok(check(""));
+    // Written in the pipeline: JSONata, checked when saved.
+    expect(errorsOf(check('status = "ok'))).toEqual(['steps[1].with.match: a JSONata expression (see jsonata.org), e.g. status = "ok"']);
+    // A field pipelines write, an expression built around one, a webhook's body: never.
+    expect(errorsOf(check("{{item.error}}"))).toEqual([`steps[1].with.match: ${MATCH}`]);
+    expect(errorsOf(check('status = "{{item.match}}"'))).toEqual([`steps[1].with.match: ${MATCH}`]);
+    expect(errorsOf(check("{{trigger.body.text}}", { webhook: "token" }))).toEqual([`steps[1].with.match: ${MATCH}`]);
     // A HEAD answer has no page.
     const head = compiler.compile(
-      { title: "P", app: "server_ops", steps: [{ id: "check", type: "http.check", with: { url: "https://status.example.org/", method: "HEAD", contains: "ok" } }] },
+      { title: "P", app: "server_ops", steps: [{ id: "check", type: "http.check", with: { url: "https://status.example.org/", method: "HEAD", match: 'status = "ok"' } }] },
       { app: serverOps },
     );
-    expect(errorsOf(head)).toEqual([expect.stringMatching(/contains.*a HEAD answer has no page: contains needs GET/)]);
+    expect(errorsOf(head)).toEqual([expect.stringMatching(/match.*a HEAD answer has no page: match needs GET/)]);
   });
 });
 

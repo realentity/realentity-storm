@@ -4,13 +4,15 @@ import { request as httpRequest, type IncomingMessage } from "node:http";
 import { request as httpsRequest } from "node:https";
 import { BlockList, connect, isIP, type LookupFunction } from "node:net";
 import { type TLSSocket } from "node:tls";
+import jsonata from "jsonata";
 import { type StepContext, type StepExecutor } from "../runner/step-executor";
 import { USER_AGENT } from "./http-steps";
+import { JSONATA_LIMITS } from "./map-alert-steps";
 
 const MAX_REDIRECTS = 5;
 const DAY_MS = 86_400_000;
-/** With contains, how much of the page is read at most: the text is looked for there. */
-export const CONTAINS_MAX_BYTES = 64 * 1024;
+/** With match, how much of the page is read at most: the expression judges that. */
+export const MATCH_MAX_BYTES = 64 * 1024;
 
 /**
  * M47: never checked, even from a field of mine: this machine (loopback), link-local (169.254.169.254 is the cloud's
@@ -129,16 +131,18 @@ interface HttpCheckInput {
   url: string;
   method: "GET" | "HEAD";
   expect?: number | null;
-  contains?: string | null;
+  match?: string | null;
   ignoreTlsErrors: boolean;
   timeoutSeconds: number;
 }
 
 /**
  * http.check (M47-T1): whether a web address answers, how fast, its certificate's expiry. Never fails the step.
- * Without `contains` it never reads the page: the answer's headers are enough, the body is dropped. With it (written in
- * the pipeline or a field of mine, as the compiler checks), an answer that is up by its status is read up to 64 KB,
- * within the same timeout, for that text: the output says only whether it was there, never any of the page.
+ * Without `match` it never reads the page: the answer's headers are enough, the body is dropped. With it (a JSONata
+ * expression written in the pipeline or a field of mine, as the compiler checks), an answer that is up by its status
+ * is read up to 64 KB, within the same timeout, and is up only when the expression is true over it ($ the page as JSON,
+ * $text as text). The output says only whether it matched, never any of the page: an error names the expression or
+ * JSONata's code, never a value.
  * Redirects are followed (each address vetted again), at most 5. A private address only when the compiler marked the
  * address a field of mine.
  */
@@ -151,7 +155,7 @@ export class HttpCheckStep implements StepExecutor {
   }
 
   async execute(input: Record<string, unknown>, context: StepContext): Promise<unknown> {
-    const { url, method, expect, contains, ignoreTlsErrors, timeoutSeconds } = input as unknown as HttpCheckInput;
+    const { url, method, expect, match, ignoreTlsErrors, timeoutSeconds } = input as unknown as HttpCheckInput;
     const start = Date.now();
     const deadline = start + timeoutSeconds * 1000;
     let address: string | null = null;
@@ -172,22 +176,23 @@ export class HttpCheckStep implements StepExecutor {
           continue;
         }
         const up = expect === undefined || expect === null ? status >= 200 && status < 400 : status === expect;
-        if (!up || !contains) {
+        if (!up || !match?.trim()) {
           response.destroy();
           return this.outcome(start, address, cert, status, up, up ? null : `status ${status}${expect === undefined || expect === null ? "" : `, not ${expect}`}`);
         }
-        // Up by its status: the page read for the text, and only whether it was there kept.
-        const found = await pageContains(response, contains, deadline - Date.now());
-        return this.outcome(start, address, cert, status, found, found ? null : `the page doesn't contain "${contains}"`, found);
+        // Up by its status: the page read and judged, and only whether it matched kept.
+        const text = await readPage(response, deadline - Date.now());
+        const judged = await judge(match, text);
+        return this.outcome(start, address, cert, status, judged.matched === true, judged.error, judged.matched);
       }
     } catch (error) {
       const refused = error instanceof Refused;
-      return { ...result(start, address, { up: false, error: (error as Error).message, refused }), status: null, ...certFields(cert), found: null };
+      return { ...result(start, address, { up: false, error: (error as Error).message, refused }), status: null, ...certFields(cert), matched: null };
     }
   }
 
-  private outcome(start: number, address: string | null, cert: Date | null, status: number, up: boolean, error: string | null, found: boolean | null = null) {
-    return { ...result(start, address, { up, error }), status, ...certFields(cert), found };
+  private outcome(start: number, address: string | null, cert: Date | null, status: number, up: boolean, error: string | null, matched: boolean | null = null) {
+    return { ...result(start, address, { up, error }), status, ...certFields(cert), matched };
   }
 
   private ask(url: URL, vetted: { address: string; family: number }, method: string, insecure: boolean, timeout: number): Promise<IncomingMessage> {
@@ -211,15 +216,14 @@ export class HttpCheckStep implements StepExecutor {
 }
 
 /**
- * Whether the page's first 64 KB hold the text, as bytes (UTF-8): read until it is found, the limit or the end, then
- * dropped. Nothing of the page leaves here. Out of time: an error (down, said why).
+ * The page's first 64 KB as text (UTF-8): read to its end or the limit, then the connection dropped. Out of time: an
+ * error (down, said why).
  */
-function pageContains(response: IncomingMessage, text: string, timeout: number): Promise<boolean> {
-  const wanted = Buffer.from(text, "utf8");
+function readPage(response: IncomingMessage, timeout: number): Promise<string> {
   return new Promise((resolve, reject) => {
     let page = Buffer.alloc(0);
     let settled = false;
-    const done = (outcome: boolean | Error) => {
+    const done = (outcome: string | Error) => {
       if (settled) return;
       settled = true;
       clearTimeout(timer);
@@ -230,13 +234,32 @@ function pageContains(response: IncomingMessage, text: string, timeout: number):
     };
     const timer = setTimeout(() => done(new Error(`the page wasn't read within ${Math.round(Math.max(timeout, 0) / 1000)} s`)), Math.max(timeout, 0));
     response.on("data", (chunk: Buffer) => {
-      page = Buffer.concat([page, chunk]).subarray(0, CONTAINS_MAX_BYTES);
-      if (page.includes(wanted)) done(true);
-      else if (page.length >= CONTAINS_MAX_BYTES) done(false);
+      page = Buffer.concat([page, chunk]).subarray(0, MATCH_MAX_BYTES);
+      if (page.length >= MATCH_MAX_BYTES) done(page.toString("utf8"));
     });
-    response.on("end", () => done(page.includes(wanted)));
+    response.on("end", () => done(page.toString("utf8")));
     response.on("error", (error) => done(error));
   });
+}
+
+/**
+ * The page judged by the user's expression: $ the page as JSON (undefined when it isn't), $text the page as text. Up
+ * only when it is true. What it says never holds a value from the page: the expression, or JSONata's error code.
+ */
+async function judge(match: string, text: string): Promise<{ matched: boolean | null; error: string | null }> {
+  let json: unknown;
+  try {
+    json = JSON.parse(text);
+  } catch {
+    json = undefined;
+  }
+  try {
+    const value: unknown = await jsonata(match, JSONATA_LIMITS).evaluate(json, { text });
+    return value === true ? { matched: true, error: null } : { matched: false, error: `the page doesn't match ${match}` };
+  } catch (error) {
+    const code = (error as { code?: unknown }).code;
+    return { matched: null, error: `the match couldn't be evaluated${typeof code === "string" ? ` (JSONata ${code})` : ""}: ${match}` };
+  }
 }
 
 function certExpiry(response: IncomingMessage): Date | null {

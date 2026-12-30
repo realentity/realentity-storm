@@ -4,7 +4,7 @@ import { z } from "zod";
 import { RecipeAcronymSchema } from "./recipe";
 
 /** data.map's expression parses (M29): a mistake shows when the pipeline is saved, not on its first run. */
-function isJsonata(expression: string): boolean {
+export function isJsonata(expression: string): boolean {
   try {
     jsonata(expression);
     return true;
@@ -78,11 +78,11 @@ export interface StepDefinition {
    */
   checks?: string;
   /**
-   * The input fields a check compares the page with (http.check's contains): written in the pipeline, or exactly a
-   * field of mine, as the address. Text from an email, a webhook or another step could probe a page of yours byte by
-   * byte, since the answer says whether it was there.
+   * The input fields that are a JSONata expression a check judges the page by (http.check's match): written in the
+   * pipeline (then it must parse), or exactly a field of mine, as the address. One from an email, a webhook or another
+   * step could probe a page of yours bit by bit, since the answer says whether it matched.
    */
-  ownText?: string[];
+  ownExpression?: string[];
   /**
    * M59-T6: the input field that is an address to read, which may be a field of mine of an App entity (a Feed's url the
    * user typed, as `checks`): then its host is read though not in allowedDomains, at a public address only.
@@ -805,15 +805,16 @@ export const CORE_STEPS: StepDefinition[] = [
       "Checks whether a web address answers (an uptime monitor): `state` up or down, the HTTP `status`, `ms` to " +
       "the answer, and for https the certificate's expiry (`certExpires`, `certDays`). Up: the status is `expect`, else " +
       "any 2xx or 3xx. It never fails the step (a timeout, a refused connection, a bad certificate are `down` with the " +
-      "`error`). It reads the page only with `contains`: then up also needs that text in its first 64 KB, and the output " +
-      "says only whether it was there (`found`), never any of the page; `contains` is written in the pipeline or is a " +
-      "field of mine, as the address. The address is written in the pipeline or comes from a field of mine of an " +
+      "`error`). It reads the page only with `match`, a JSONata expression over its first 64 KB (`$` the page as JSON, " +
+      "`$text` as text): then up also needs it to be true, e.g. `status = \"ok\"` or `$contains($text, \"pong\")`. The " +
+      "output says only whether it matched (`matched`), never any of the page; `match` is written in the pipeline or is " +
+      "a field of mine, as the address. The address is written in the pipeline or comes from a field of mine of an " +
       "App's data item (a Monitor's url the user typed): only such a one may be a private, LAN or Tailscale address; a " +
       "cloud's metadata or a link-local address never. `ignoreTlsErrors` for a self-signed certificate on your network.",
     sideEffect: false,
     saasSafe: true,
     checks: "url",
-    ownText: ["contains"],
+    ownExpression: ["match"],
     input: z
       .object({
         url: z.url({ protocol: /^https?$/ }),
@@ -826,21 +827,21 @@ export const CORE_STEPS: StepDefinition[] = [
           .nullable()
           .optional()
           .describe("the status that means up; default (or null) any 2xx or 3xx"),
-        contains: z
+        match: z
           .string()
-          .max(200)
+          .max(500)
           .nullable()
           .optional()
-          .describe('a text the page must contain to be up, e.g. "pong"; empty: the page is never read'),
+          .describe('JSONata the page must make true to be up ($: the page as JSON; $text: as text), e.g. status = "ok"; empty: the page is never read'),
         ignoreTlsErrors: z.boolean().default(false),
         timeoutSeconds: z.number().int().min(1).max(60).default(10),
       })
-      .refine((input) => !(input.method === "HEAD" && input.contains), { message: "a HEAD answer has no page: contains needs GET", path: ["contains"] }),
+      .refine((input) => !(input.method === "HEAD" && input.match), { message: "a HEAD answer has no page: match needs GET", path: ["match"] }),
     output: CheckResult.extend({
       status: z.number().int().nullable(),
       certExpires: z.string().nullable().describe("YYYY-MM-DD"),
       certDays: z.number().int().nullable().describe("days until the certificate expires"),
-      found: z.boolean().nullable().describe("with contains: whether the page had it; null when it wasn't read"),
+      matched: z.boolean().nullable().describe("with match: whether the page made it true; null when the page wasn't read"),
     }),
   },
   {
