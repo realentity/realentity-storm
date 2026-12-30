@@ -7,13 +7,14 @@ import { RunsService } from "../runs/runs.service";
 import { AccessGrants } from "./access-grants";
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-const FINISHED = new Set(["DONE", "FAILED", "ABORTED"]);
 
 /**
  * M81-T3 (notes: public API): runs started by an access token. A pipeline of an App the token may run is started as
  * the Run button starts it (RunsService.start), whatever its trigger, with no input: its gates still stop it for
- * approval in Storm, pausing, limits and budgets hold, and History names the token. A token reads only the runs it
- * started: anything else is a 404.
+ * approval in Storm, pausing, limits and budgets hold, and History names the token. No dry run: one fills its trigger
+ * with the pipeline's last real event, which the token mustn't see. A token reads only the runs it started, and of
+ * them only where they are and what they say: never their steps' outputs, which may hold what its grants don't (a
+ * type it can't read, an email, a page). Anything else is a 404.
  */
 @Injectable()
 export class PublicRunsService {
@@ -23,7 +24,7 @@ export class PublicRunsService {
     private readonly runs: RunsService,
   ) {}
 
-  async start(access: AuthenticatedAccess, appRef: string, pipelineRef: string, dryRun: boolean): Promise<PublicRunView> {
+  async start(access: AuthenticatedAccess, appRef: string, pipelineRef: string): Promise<PublicRunView> {
     const owner = { userId: access.userId };
     const appSignature = UUID.test(appRef) ? { kind: "app" as const, id: appRef } : ACRONYM.test(appRef) ? { kind: "app" as const, acronym: appRef, scope: owner } : null;
     const app = appSignature ? await appResources.tryGet(this.prisma.client, owner, appSignature, { select: { appId: true } }) : null;
@@ -37,7 +38,7 @@ export class PublicRunsService {
     const pipeline = signature ? await pipelineResources.tryGet(this.prisma.client, owner, signature, { select: { pipelineId: true, appId: true } }) : null;
     // A pipeline of another App, by its id, is as one that isn't there.
     if (!pipeline || pipeline.appId !== app.appId) throw new NotFoundException();
-    const run = await this.runs.start(access.userId, pipeline.pipelineId, dryRun, "api", { accessTokenId: access.accessTokenId, name: access.name });
+    const run = await this.runs.start(access.userId, pipeline.pipelineId, false, "api", { accessTokenId: access.accessTokenId, name: access.name });
     return view(run);
   }
 
@@ -49,28 +50,18 @@ export class PublicRunsService {
   }
 }
 
-/** A run as the token reads it: where it is, what it waits for, and its steps' outputs once it is over. */
+/** A run as the token reads it: where it is, whether it waits for approval, what it says it did. */
 function view(run: RunDetailView): PublicRunView {
-  const finished = FINISHED.has(run.status);
   const at = [...run.steps].reverse().find((step) => step.status !== "PENDING");
-  const outputs: Record<string, unknown> = {};
-  if (finished) {
-    for (const step of run.steps) {
-      if (step.itemIndex === null) outputs[step.stepKey] = step.output ?? null;
-      else ((outputs[step.stepKey] ??= []) as unknown[])[step.itemIndex] = step.output ?? null;
-    }
-  }
   return {
     runId: run.runId,
     pipelineId: run.pipelineId,
     pipeline: run.pipelineName,
     status: run.status,
-    dryRun: run.dryRun,
     step: at?.stepKey ?? null,
     waitingForApproval: run.proposals.some((proposal) => proposal.status === "PENDING_REVIEW"),
     summary: run.summary,
     startedAt: run.startedAt,
     finishedAt: run.finishedAt,
-    outputs: finished ? outputs : null,
   };
 }

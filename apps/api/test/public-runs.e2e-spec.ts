@@ -86,18 +86,20 @@ describe("runs through the public API", () => {
   it("starts a pipeline as Run does, by id or acronym, whatever its trigger, and History names the token", async () => {
     const token = await make("runner", [{ appId, typeId: null, run: true }]);
     const byAcronym = (await start(token, "/apps/api_runs/pipelines/api_manual/runs").expect(202)).body as PublicRunView;
-    expect(byAcronym).toEqual(expect.objectContaining({ pipelineId: manual.pipelineId, status: "QUEUED", dryRun: false, outputs: null, waitingForApproval: false }));
+    expect(byAcronym).toEqual(expect.objectContaining({ pipelineId: manual.pipelineId, status: "QUEUED", waitingForApproval: false }));
     const byId = (await start(token, `/apps/${appId}/pipelines/${scheduled.pipelineId}/runs`).expect(202)).body as PublicRunView;
     expect(byId.pipelineId).toBe(scheduled.pipelineId);
-    const dry = (await start(token, "/apps/api_runs/pipelines/api_manual/runs", { dryRun: true }).expect(202)).body as PublicRunView;
-    expect(dry.dryRun).toBe(true);
+    // No dry run (it would fill the trigger with a past event), and nothing else to send.
+    await start(token, "/apps/api_runs/pipelines/api_manual/runs", { dryRun: true }).expect(400);
+    // Never its steps' outputs: they may hold what the token can't read.
+    expect(Object.keys(byAcronym).sort()).toEqual(["finishedAt", "pipeline", "pipelineId", "runId", "startedAt", "status", "step", "summary", "waitingForApproval"]);
 
     const history = (await agent.get(`/api/runs?pipelineId=${manual.pipelineId}`).expect(200)).body as RunSummaryView[];
     const shown = history.find((run) => run.runId === byAcronym.runId);
     expect(shown).toEqual(expect.objectContaining({ trigger: "api", startedByToken: "runner" }));
 
     expect(((await read(token, byAcronym.runId).expect(200)).body as PublicRunView).runId).toBe(byAcronym.runId);
-    await start(token, "/apps/api_runs/pipelines/api_manual/runs", { dryRun: true, input: { x: 1 } }).expect(400);
+    await start(token, "/apps/api_runs/pipelines/api_manual/runs", { input: { x: 1 } }).expect(400);
   });
 
   it("refuses without the run right, another App's pipeline, and a run it didn't start", async () => {

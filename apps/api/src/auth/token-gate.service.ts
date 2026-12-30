@@ -14,20 +14,10 @@ import {
 import { type Response } from "express";
 import { createHash } from "node:crypto";
 import { PrismaService } from "../database/prisma.service";
+import { AccessLimiter, type AccessLimits } from "./access-limiter";
 import { type AuthenticatedAccess, type AuthenticatedRequest } from "./public.decorator";
 
-/** M81: the gate's limits; the tests give their own. */
-export interface AccessLimits {
-  /** Refused attempts from one address within `failureWindowMs` before it is blocked… */
-  failuresPerAddress: number;
-  failureWindowMs: number;
-  /** …for this long (every call from it refused, with a good token too). */
-  blockMs: number;
-  /** Calls one token makes in a minute before it waits. */
-  callsPerTokenPerMinute: number;
-  /** How long the access log is kept. */
-  logDays: number;
-}
+export { type AccessLimits } from "./access-limiter";
 
 export const ACCESS_LIMITS = Symbol("ACCESS_LIMITS");
 
@@ -40,91 +30,82 @@ export const DEFAULT_ACCESS_LIMITS: AccessLimits = {
 };
 
 /** `lastUsedAt` is written at most this often, so every call doesn't write. */
-const LAST_USED_RESOLUTION_MS = 60_000;
-/** An address's block is told on Telegram at most once in this time. */
-const ALERT_EVERY_MS = 60 * 60_000;
+export const LAST_USED_RESOLUTION_MS = 60_000;
 const PRUNE_EVERY_MS = 6 * 60 * 60_000;
+const SWEEP_EVERY_MS = 60_000;
 const ROUTE_MAX = 200;
 
 /** One answer for every token that doesn't let a call in: nothing says why. */
 const refused = () => new UnauthorizedException();
-const tooMany = () => new HttpException("Too many calls: wait a little", HttpStatus.TOO_MANY_REQUESTS);
+export const tooMany = () => new HttpException("Too many calls: wait a little", HttpStatus.TOO_MANY_REQUESTS);
 
 /**
  * M81 (notes: public API, "The guard"): lets a call to a token route in, or refuses it. The token must be exactly
  * `Authorization: Bearer storm_…`; it is found by its SHA-256 (an index: nothing is compared in a way that leaks
- * time), and its expiry and revocation are checked on every call, with no cache. Refused attempts are counted per
- * address, which is blocked for a while after too many (and that is told on Telegram); calls are limited per token.
- * Every call with a token Storm knows goes into its access log, refused ones too; an attempt with no token it knows,
- * into the refusals (no user's). Both by the route's pattern, never a value. The token's
- * value is never kept, logged or sent back.
+ * time), and its expiry and revocation are checked on every call, with no cache. A call from a web page (an Origin) is
+ * refused. Refused attempts with a token are counted per address, which is blocked for a while after too many (told on
+ * Telegram, once an hour at most); calls are limited per token (AccessLimiter). Every call with a token Storm knows
+ * goes into its access log, refused ones too; an attempt with a wrong token into the refusals (no user's). A call with
+ * no token, an Origin's and a blocked address's write nothing: they can't fill the database. All by the route's
+ * pattern, never a value; the token's value is never kept, logged or sent back.
  */
 @Injectable()
 export class TokenGate implements OnApplicationBootstrap, OnApplicationShutdown {
   private readonly logger = new Logger(TokenGate.name);
-  private readonly limits: AccessLimits;
-  private readonly failures = new Map<string, number[]>();
-  private readonly blockedUntil = new Map<string, number>();
-  private readonly toldAt = new Map<string, number>();
-  private readonly calls = new Map<string, number[]>();
-  private timer: NodeJS.Timeout | null = null;
+  private readonly limiter: AccessLimiter;
+  private timers: NodeJS.Timeout[] = [];
   /** Replaceable in tests. */
   alert: (text: string) => Promise<void>;
+  /** The time; replaceable in tests. */
+  now: () => number = Date.now;
 
   constructor(
     private readonly prisma: PrismaService,
     integrations: Integrations,
-    @Inject(ACCESS_LIMITS) limits: AccessLimits,
+    @Inject(ACCESS_LIMITS) private readonly limits: AccessLimits,
   ) {
-    this.limits = limits;
+    this.limiter = new AccessLimiter(limits);
     this.alert = (text) => sendTelegram(() => integrations.telegram(), text);
   }
 
   onApplicationBootstrap(): void {
-    this.timer = setInterval(() => void this.prune(), PRUNE_EVERY_MS);
-    this.timer.unref();
+    this.timers = [setInterval(() => void this.prune(), PRUNE_EVERY_MS), setInterval(() => this.limiter.sweep(this.now()), SWEEP_EVERY_MS)];
+    for (const timer of this.timers) timer.unref();
     void this.prune();
   }
 
   onApplicationShutdown(): void {
-    if (this.timer) clearInterval(this.timer);
+    for (const timer of this.timers) clearInterval(timer);
   }
 
-  /** Lets the call in (the token's owner and grants on the request), or throws 401 or 429. */
+  /** Lets the call in (the token's owner and grants on the request), or throws 401, 403 or 429. */
   async admit(request: AuthenticatedRequest, response: Response): Promise<AuthenticatedAccess> {
-    const now = Date.now();
-    const address = (request.ip ?? "").slice(0, 64) || null;
+    const now = this.now();
+    const address = addressOf(request);
     const route = routeOf(request);
-    const key = address ?? "?";
 
-    if ((this.blockedUntil.get(key) ?? 0) > now) {
-      this.refusal({ method: request.method, route, status: 429, address });
-      throw tooMany();
-    }
-
+    if (this.limiter.blocked(address ?? "?", now)) throw tooMany();
     // For programs, not other sites' pages: a browser always says the page's origin, a program doesn't.
-    if (request.headers.origin !== undefined) {
-      this.refusal({ method: request.method, route, status: 403, address });
-      throw new ForbiddenException("The public API is for programs: a call from a web page (with an Origin) is refused");
-    }
+    if (request.headers.origin !== undefined) throw new ForbiddenException("The public API is for programs: a call from a web page (with an Origin) is refused");
 
-    const token = bearerOf(request.headers.authorization);
+    const sent = request.headers.authorization;
+    const token = bearerOf(sent);
     const found = token ? await accessTokens.byHash(this.prisma.client, sha256(token)) : null;
-    if (!found || found.revokedAt || (found.expiresAt && found.expiresAt.getTime() <= now)) {
-      // A token Storm knows (expired, revoked) goes into its own log; any other attempt is no user's.
+    if (!found || !usable(found, now)) {
+      // A token Storm knows (expired, revoked) goes into its own log; a wrong one into the refusals. None: nothing.
       if (found) this.write({ userId: found.userId, accessTokenId: found.accessTokenId, method: request.method, route, status: 401, address });
-      else this.refusal({ method: request.method, route, status: 401, address });
+      else if (sent !== undefined) this.refusal({ method: request.method, route, status: 401, address });
       // Guessing a token means sending one: only a call with one counts towards blocking its address.
-      if (request.headers.authorization !== undefined) this.failed(key, address, now);
+      if (sent !== undefined) this.failed(address, now);
       throw refused();
     }
 
-    if (!this.withinCalls(found.accessTokenId, now)) {
+    if (!this.limiter.charge(found.accessTokenId, now)) {
       this.write({ userId: found.userId, accessTokenId: found.accessTokenId, method: request.method, route, status: 429, address });
       throw tooMany();
     }
 
-    if (!found.lastUsedAt || now - found.lastUsedAt.getTime() > LAST_USED_RESOLUTION_MS) {
+    if (usedLongAgo(found.lastUsedAt, now)) {
       void accessTokens.markUsed(this.prisma.client, found.accessTokenId, new Date(now)).catch((error: Error) => this.logger.warn(error.message));
     }
     response.on("finish", () =>
@@ -140,33 +121,20 @@ export class TokenGate implements OnApplicationBootstrap, OnApplicationShutdown 
     };
   }
 
-  /** A refused attempt from the address: blocked after too many in the window, and told once in a while. */
-  private failed(key: string, address: string | null, now: number): void {
-    const recent = (this.failures.get(key) ?? []).filter((at) => now - at < this.limits.failureWindowMs);
-    recent.push(now);
-    this.failures.set(key, recent);
-    if (recent.length < this.limits.failuresPerAddress) return;
-    this.failures.delete(key);
-    this.blockedUntil.set(key, now + this.limits.blockMs);
-    if (now - (this.toldAt.get(key) ?? 0) < ALERT_EVERY_MS) return;
-    this.toldAt.set(key, now);
-    const minutes = Math.round(this.limits.failureWindowMs / 60_000);
-    const blocked = Math.round(this.limits.blockMs / 60_000);
-    void this.alert(
-      `🔐 ${recent.length} calls to Storm's API with a wrong, expired or revoked access token in ${minutes} minutes, from ${address ?? "an unknown address"}: it is blocked for ${blocked} minute${blocked === 1 ? "" : "s"}. If that wasn't you, look at Settings → Access tokens.`,
-    ).catch((error: Error) => this.logger.warn(error.message));
+  /** M81: `count` calls more for the token this minute (an MCP batch's other messages); false: over its limit. */
+  charge(accessTokenId: string, count: number): boolean {
+    return count <= 0 || this.limiter.charge(accessTokenId, this.now(), count);
   }
 
-  /** Whether the token is within its calls per minute (and counts this one). */
-  private withinCalls(accessTokenId: string, now: number): boolean {
-    const recent = (this.calls.get(accessTokenId) ?? []).filter((at) => now - at < 60_000);
-    if (recent.length >= this.limits.callsPerTokenPerMinute) {
-      this.calls.set(accessTokenId, recent);
-      return false;
-    }
-    recent.push(now);
-    this.calls.set(accessTokenId, recent);
-    return true;
+  private failed(address: string | null, now: number): void {
+    const outcome = this.limiter.failed(address ?? "?", now);
+    if (!outcome.tell) return;
+    const minutes = Math.round(this.limits.failureWindowMs / 60_000);
+    const blocked = Math.round(this.limits.blockMs / 60_000);
+    const others = outcome.tell.addresses > 1 ? ` (${outcome.tell.addresses} addresses blocked since the last alert)` : "";
+    void this.alert(
+      `🔐 ${this.limits.failuresPerAddress} calls to Storm's API with a wrong, expired or revoked access token in ${minutes} minutes, from ${address ?? "an unknown address"}: it is blocked for ${blocked} minute${blocked === 1 ? "" : "s"}${others}. If that wasn't you, look at Settings → Access tokens.`,
+    ).catch((error: Error) => this.logger.warn(error.message));
   }
 
   private write(entry: AccessLogData): void {
@@ -179,7 +147,7 @@ export class TokenGate implements OnApplicationBootstrap, OnApplicationShutdown 
 
   private async prune(): Promise<void> {
     try {
-      const before = new Date(Date.now() - this.limits.logDays * 24 * 60 * 60_000);
+      const before = new Date(this.now() - this.limits.logDays * 24 * 60 * 60_000);
       await accessTokens.log.prune(this.prisma.client, before);
       await accessTokens.refusals.prune(this.prisma.client, before);
     } catch (error) {
@@ -190,17 +158,33 @@ export class TokenGate implements OnApplicationBootstrap, OnApplicationShutdown 
 
 const sha256 = (text: string) => createHash("sha256").update(text).digest("hex");
 
+/** A token found that still works: not revoked, not expired (an expiry is the first moment it doesn't). */
+export function usable(token: { revokedAt: Date | null; expiresAt: Date | null }, now: number): boolean {
+  return token.revokedAt === null && (token.expiresAt === null || token.expiresAt.getTime() > now);
+}
+
+/** Whether `lastUsedAt` is old enough to write again (never written: yes). */
+export function usedLongAgo(lastUsedAt: Date | null, now: number): boolean {
+  return lastUsedAt === null || now - lastUsedAt.getTime() > LAST_USED_RESOLUTION_MS;
+}
+
 /** The token of `Authorization: Bearer storm_…`, exactly that; anything else, none. */
 export function bearerOf(header: string | undefined): string | null {
   if (typeof header !== "string") return null;
   const match = /^Bearer (\S+)$/.exec(header);
   const token = match?.[1];
-  return token && ACCESS_TOKEN_PATTERN.test(token) ? token : null;
+  return token !== undefined && ACCESS_TOKEN_PATTERN.test(token) ? token : null;
 }
 
 /** Whether a request carries any bearer token (a session route refuses it). */
 export function hasBearer(header: string | undefined): boolean {
   return typeof header === "string" && /^\s*bearer\b/i.test(header);
+}
+
+/** The caller's address as Express gives it (behind Storm's own proxy: the client's), at most 64 characters; none: null. */
+export function addressOf(request: { ip?: string }): string | null {
+  const ip = (request.ip ?? "").slice(0, 64);
+  return ip === "" ? null : ip;
 }
 
 /** The route's pattern, as Express matched it (`/api/v1/token`): never the values in its path. */

@@ -17,12 +17,13 @@ export class V1RunsController {
     @CurrentAccess() access: AuthenticatedAccess,
     @Param("app") app: string,
     @Param("pipeline") pipeline: string,
-    @Body(new ZodBodyPipe(PublicRunRequestSchema)) body: PublicRunRequest,
+    // Nothing to send: an empty body, or none.
+    @Body(new ZodBodyPipe(PublicRunRequestSchema)) _body: PublicRunRequest,
   ): Promise<PublicRunView> {
-    return this.runs.start(access, app, pipeline, body.dryRun);
+    return this.runs.start(access, app, pipeline);
   }
 
-  /** A run this token started: where it is, and its outputs once it is over. */
+  /** A run this token started: where it is, whether it waits for approval, what it says it did. */
   @Get("runs/:runId")
   get(@CurrentAccess() access: AuthenticatedAccess, @Param("runId") runId: string): Promise<PublicRunView> {
     return this.runs.get(access, runId);

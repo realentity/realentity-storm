@@ -1,4 +1,4 @@
-import { grantAllows, PublicConditionSchema, PUBLIC_ITEMS_LIMIT_MAX, PUBLIC_WHERE_MAX, PublicItemValuesSchema } from "@realentity/storm-shared";
+import { grantAllows, maskSealed, PublicConditionSchema, PUBLIC_ITEMS_LIMIT_MAX, PUBLIC_WHERE_MAX, PublicItemValuesSchema } from "@realentity/storm-shared";
 import { isNotFound } from "@realentity/storm-db";
 import { HttpException, Injectable, Logger } from "@nestjs/common";
 import { z } from "zod";
@@ -123,12 +123,12 @@ export class McpService {
         name: "run_pipeline",
         description: "Starts a pipeline of an App, as its Run button does. Its gates still wait for the user's approval in Storm.",
         needs: "run",
-        input: z.object({ app, pipeline: Ref.describe("The pipeline's acronym (or id)"), dryRun: z.boolean().optional() }).strict(),
-        call: (access, args) => runs.start(access, args.app as string, args.pipeline as string, args.dryRun === true),
+        input: z.object({ app, pipeline: Ref.describe("The pipeline's acronym (or id)") }).strict(),
+        call: (access, args) => runs.start(access, args.app as string, args.pipeline as string),
       },
       {
         name: "get_run",
-        description: `A run this token started: its status, the step it is at, whether it waits for approval, and its outputs once it is over. ${DATA_NOTE}`,
+        description: "A run this token started: its status, the step it is at, whether it waits for the user's approval, and its summary.",
         needs: "run",
         input: z.object({ runId: z.string().max(64) }).strict(),
         call: (access, args) => runs.get(access, args.runId as string),
@@ -199,7 +199,8 @@ export class McpService {
     const parsed = tool.input.safeParse(args ?? {});
     if (!parsed.success) return failed(`Invalid arguments: ${parsed.error.issues.map((issue) => `${issue.path.join(".") || "(arguments)"} ${issue.message}`).join("; ")}`);
     try {
-      const result = await tool.call(access, parsed.data);
+      // Sealed values masked before either form is made: the text one passes the interceptor as a plain string.
+      const result = maskSealed(await tool.call(access, parsed.data));
       const structured = Array.isArray(result) ? { items: result } : (result as Record<string, unknown>);
       return { content: [{ type: "text", text: JSON.stringify(result) }], structuredContent: structured };
     } catch (error) {

@@ -97,6 +97,33 @@ describe("grantsApp and grantsType", () => {
   });
 });
 
+describe("grantsApp with one right", () => {
+  it("names the App for any one right alone", () => {
+    for (const one of [{ read: true }, { write: true }, { write: true, changeMine: true }, { run: true }, { changeMine: true }])
+      expect([one, grantsApp([grant(one)], APP)]).toEqual([one, true]);
+  });
+});
+
+describe("the request schemas, what they take", () => {
+  it("takes each valid grant, its missing rights false", () => {
+    expect(AccessGrantSchema.parse({ appId: APP, typeId: NOTE, read: true })).toEqual({ appId: APP, typeId: NOTE, read: true, write: false, changeMine: false, run: false });
+    for (const valid of [
+      { typeId: NOTE, read: true },
+      { typeId: NOTE, write: true },
+      { typeId: NOTE, write: true, changeMine: true },
+      { typeId: null, run: true },
+      { typeId: null, read: true, write: true, changeMine: true, run: true },
+    ])
+      expect([valid, AccessGrantSchema.safeParse({ appId: APP, ...valid }).success]).toEqual([valid, true]);
+  });
+
+  it("takes an expiry with a zone offset or Z", () => {
+    for (const expiresAt of ["2030-01-01T00:00:00Z", "2030-01-01T00:00:00+02:00", null])
+      expect(AccessTokenCreateSchema.safeParse({ name: "Script", code: "123456", grants: [], expiresAt }).success).toBe(true);
+    expect(AccessTokenCreateSchema.safeParse({ name: "Script", code: "123456", grants: [], expiresAt: "tomorrow" }).success).toBe(false);
+  });
+});
+
 describe("the request schemas", () => {
   it("refuse changeMine without write, run on a type, and a grant with no right", () => {
     expect(AccessGrantSchema.safeParse({ appId: APP, typeId: null, changeMine: true }).success).toBe(false);

@@ -62,9 +62,10 @@ export type PublicItemsQuery = z.output<typeof PublicItemsQuerySchema>;
 /** An item's values to add or change: its fields by name. A missing field stays as it is; null clears it. */
 export const PublicItemValuesSchema = z
   .object({
-    values: z.record(z.string().max(100), z.unknown()).refine((values) => Object.keys(values).length <= PUBLIC_VALUES_MAX, {
-      message: `at most ${PUBLIC_VALUES_MAX} fields`,
-    }),
+    values: z
+      .record(z.string().max(100), z.unknown())
+      .refine((values) => Object.keys(values).length > 0, { message: "name at least one field" })
+      .refine((values) => Object.keys(values).length <= PUBLIC_VALUES_MAX, { message: `at most ${PUBLIC_VALUES_MAX} fields` }),
   })
   .strict();
 export type PublicItemValues = z.output<typeof PublicItemValuesSchema>;
@@ -121,8 +122,8 @@ export interface PublicItemView {
   lastSeenAt: string;
 }
 
-/** M81-T3: starting a run: as the Run button does (no input), or a dry run. */
-export const PublicRunRequestSchema = z.object({ dryRun: z.boolean().default(false) }).strict();
+/** M81-T3: starting a run, as the Run button does: nothing to send (no input; no dry run, which could show a past event). */
+export const PublicRunRequestSchema = z.object({}).strict();
 export type PublicRunRequest = z.output<typeof PublicRunRequestSchema>;
 
 /** M81-T3: a run a token started. */
@@ -133,16 +134,14 @@ export interface PublicRunView {
   pipeline: string;
   /** QUEUED, RUNNING, WAITING_FOR_USER, DONE, FAILED or ABORTED. */
   status: string;
-  dryRun: boolean;
   /** The step it is at, or ended at; null before the first. */
   step: string | null;
   /** A proposal of it waits for your approval in Storm (its gate). */
   waitingForApproval: boolean;
+  /** What it says it did (as History shows it). Never its steps' outputs: they may hold what the token can't read. */
   summary: string | null;
   startedAt: string;
   finishedAt: string | null;
-  /** Each step's output by its key (a list for a forEach), once it is over; null before. */
-  outputs: Record<string, unknown> | null;
 }
 
 export interface PublicItemsView {

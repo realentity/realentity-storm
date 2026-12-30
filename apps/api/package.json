@@ -45,6 +45,7 @@
     "@realentity/storm-config": "workspace:*",
     "@realentity/storm-testing": "workspace:*",
     "@eslint/js": "catalog:",
+    "fast-check": "catalog:",
     "@nestjs/cli": "catalog:",
     "@nestjs/schematics": "catalog:",
     "@nestjs/testing": "catalog:",

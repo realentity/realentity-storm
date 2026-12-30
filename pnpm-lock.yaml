@@ -384,6 +384,9 @@ importers:
       eslint-config-prettier:
         specifier: 'catalog:'
         version: 10.1.8(eslint@9.39.5(jiti@2.7.0))
+      fast-check:
+        specifier: 'catalog:'
+        version: 4.11.1
       globals:
         specifier: 'catalog:'
         version: 16.5.0

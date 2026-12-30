@@ -29,20 +29,37 @@ types:
       owner: { type: text, mine: true }
       project: { type: ref, to: project }
       secret: { type: text, encrypted: true }
+      zone: { type: ref, to: area, match: project }
+      tag: { type: text, mine: true }
   project:
     mine: true
     key: name
     fields:
       name: { type: text, required: true }
+  area:
+    key: name
+    fields:
+      name: { type: text, required: true }
+      project: { type: ref, to: project }
   feed:
     key: url
     fields:
       url: { type: url, required: true }
+  scan:
+    key: name
+    fields:
+      name: { type: text, required: true }
+      paper: { type: file, required: true }
+      signed: { type: text, required: true, mine: true }
 pages:
   - list: note
     add: true
   - list: project
   - list: feed
+  - list: scan
+    add: true
+  - form: scan
+    fields: [paper, signed]
 `;
 
 const SECRET_APP = `
@@ -73,6 +90,7 @@ describe("the public data API", () => {
   let secretId: string;
   let noteType: string;
   let projectType: string;
+  let areaType: string;
 
   const make = async (name: string, grants: Partial<AccessGrantRequest>[]) => {
     forgetCode(api);
@@ -100,6 +118,7 @@ describe("the public data API", () => {
     const typeId = async (acronym: string) => (await db.client.appType.findFirstOrThrow({ where: { appId: notesId, acronym } })).typeId;
     noteType = await typeId("note");
     projectType = await typeId("project");
+    areaType = await typeId("area");
     // The user's own items, made on the pages.
     await ok(agent.post(`/api/apps/${notesId}/pages/project`).send({ values: { name: "Home" } }));
     // Their values as pipelines would write them (size, project, a sealed secret's stand-in): beside the user's own.
@@ -125,8 +144,9 @@ describe("the public data API", () => {
     for (const ref of [notesId, "api_notes"]) {
       const types = (await reader.get(`/apps/${ref}/types`).expect(200)).body as PublicTypeView[];
       expect(types.map((t) => t.acronym)).toEqual(["note"]);
-      expect(types[0].fields.map((f) => f.name)).toEqual(["text", "body", "size", "owner", "project"]);
-      expect(types[0].fields.find((f) => f.name === "owner")?.mine).toBe(true);
+      expect(types[0].fields.map((f) => f.name)).toEqual(["text", "body", "size", "owner", "project", "zone", "tag"]);
+      expect(types[0].mine).toBe(false);
+      expect(types[0].fields.filter((f) => f.mine).map((f) => f.name)).toEqual(["owner", "tag"]);
       expect(types[0].rights).toEqual({ read: true, write: false, changeMine: false });
     }
     await reader.get(`/apps/${secretId}/types`).expect(404);
@@ -184,6 +204,13 @@ describe("the public data API", () => {
     // A ref to a type it doesn't read: refused, so it can't learn which projects there are.
     await writer.patch("/apps/api_notes/types/note/items/Dates", { values: { project: "Home" } }).expect(403);
     await writer.patch("/apps/api_notes/types/note/items/Dates", { values: { project: "Nowhere" } }).expect(403);
+    // Writing a field a ref matches (zone matches project) checks what that ref points at: it needs read there too.
+    const projects = as(await make("projects", [grant({ typeId: noteType, read: true, write: true }), grant({ typeId: projectType, read: true })]));
+    const matched = await projects.patch("/apps/api_notes/types/note/items/Dates", { values: { project: "Home" } }).expect(403);
+    expect(JSON.stringify(matched.body)).toContain("zone");
+    await writer.patch("/apps/api_notes/types/note/items/Dates", { values: {} }).expect(400);
+    // An item holding a field of mine (yours; owner, though not tag) isn't deleted without changeMine.
+    await writer.delete("/apps/api_notes/types/note/items/Apples").expect(403);
     // A type added by pipelines isn't added to by hand.
     const feeds = as(await make("feeds", [grant({ read: true, write: true })]));
     await feeds.post("/apps/api_notes/types/feed/items", { values: { url: "https://example.com/feed" } }).expect(409);
@@ -196,17 +223,37 @@ describe("the public data API", () => {
 
   it("writes fields of mine and a type of mine only with changeMine", async () => {
     const trusted = as(
-      await make("trusted", [grant({ typeId: noteType, read: true, write: true, changeMine: true }), grant({ typeId: projectType, read: true, write: true, changeMine: true })]),
+      await make("trusted", [grant({ typeId: noteType, read: true, write: true, changeMine: true }), grant({ typeId: projectType, read: true, write: true, changeMine: true }), grant({ typeId: areaType, read: true })]),
     );
     await trusted.post("/apps/api_notes/types/project/items", { values: { name: "Work" } }).expect(201);
     const changed = (await trusted.patch("/apps/api_notes/types/note/items/Bread", { values: { owner: "script", project: "Work" } }).expect(200)).body as PublicItemView;
     expect(changed.values).toEqual(expect.objectContaining({ owner: "script", project: "Work" }));
     await trusted.patch("/apps/api_notes/types/note/items/Bread", { values: { project: "Nowhere" } }).expect(400);
+    // A type of mine: it and every field of it are the user's own.
+    const project = ((await trusted.get("/apps/api_notes/types").expect(200)).body as PublicTypeView[]).find((t) => t.acronym === "project");
+    expect(project?.mine).toBe(true);
+    expect(project?.fields.map((f) => [f.name, f.mine])).toEqual([["name", true]]);
 
     const untrusted = as(await make("untrusted", [grant({ typeId: projectType, read: true, write: true })]));
     await untrusted.post("/apps/api_notes/types/project/items", { values: { name: "Other" } }).expect(403);
     await untrusted.delete("/apps/api_notes/types/project/items/Work").expect(403);
-    await trusted.delete("/apps/api_notes/types/project/items/Work?force=true").expect(204);
+
+    // Bread points at Work: the answer says so without naming what points at it.
+    const pointed = await trusted.delete("/apps/api_notes/types/project/items/Work").expect(409);
+    expect(JSON.stringify(pointed.body)).not.toMatch(/note|Bread/i);
+    // force only with write on all the App's types: what points at it may be a type the token doesn't see.
+    await trusted.delete("/apps/api_notes/types/project/items/Work?force=true").expect(403);
+    // Write on all the App's types is enough, whatever else the token holds.
+    const everything = as(await make("everything", [grant({ read: true, write: true, changeMine: true }), { appId: secretId, typeId: null, read: true }]));
+    await everything.delete("/apps/api_notes/types/project/items/Work?force=true").expect(204);
+  });
+
+  it("doesn't ask for a required field the token can't write: a file, or a field of mine without changeMine", async () => {
+    const writer = as(await make("scanner", [grant({ typeId: null, read: true, write: true })]));
+    const added = (await writer.post("/apps/api_notes/types/scan/items", { values: { name: "Letter" } }).expect(201)).body as PublicItemView;
+    expect(added.key).toBe("Letter");
+    await writer.post("/apps/api_notes/types/scan/items", { values: {} }).expect(400);
+    await writer.delete("/apps/api_notes/types/scan/items/Letter").expect(204);
   });
 
   it("answers a write with the key only, when the token doesn't read the type", async () => {

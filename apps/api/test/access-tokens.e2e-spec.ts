@@ -267,6 +267,24 @@ describe("the token gate's limits", () => {
     await request(api.http).get("/api/v1/token").set("Authorization", `Bearer ${made.token}`).expect(429);
   });
 
+  it("counts each message of an MCP batch as a call", async () => {
+    forgetCode(api);
+    const made = (await agent.post("/api/access-tokens").send({ name: "Batcher", code: authenticator.generate(api.totpSecret), grants: [] }).expect(201))
+      .body as AccessTokenMadeView;
+    const ping = (id: number) => ({ jsonrpc: "2.0", id, method: "ping" });
+    // Four a minute: a batch of four is the whole minute's, then nothing more.
+    await request(api.http).post("/api/mcp").set("Authorization", `Bearer ${made.token}`).send([ping(1), ping(2), ping(3), ping(4)]).expect(200);
+    await request(api.http).post("/api/mcp").set("Authorization", `Bearer ${made.token}`).send(ping(5)).expect(429);
+  });
+
+  it("writes nothing for a call without a token: it can't fill the database", async () => {
+    const before = await db.client.accessRefusal.count();
+    for (let i = 0; i < 5; i++) await request(api.http).get("/api/v1/apps").expect(401);
+    await request(api.http).get("/api/v1/apps").set("Origin", "https://page.example").expect(403);
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    expect(await db.client.accessRefusal.count()).toBe(before);
+  });
+
   it("blocks an address after too many refused attempts, a good token too, and tells it once", async () => {
     forgetCode(api);
     const made = (await agent.post("/api/access-tokens").send({ name: "Good", code: authenticator.generate(api.totpSecret), grants: [] }).expect(201))

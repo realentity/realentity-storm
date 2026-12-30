@@ -21,7 +21,7 @@ import {
   type PublicItemView,
   type PublicTypeView,
 } from "@realentity/storm-shared";
-import { BadRequestException, ForbiddenException, Injectable, NotFoundException } from "@nestjs/common";
+import { BadRequestException, ConflictException, ForbiddenException, Injectable, NotFoundException } from "@nestjs/common";
 import { type AuthenticatedAccess } from "../auth/public.decorator";
 import { PrismaService } from "../database/prisma.service";
 import { EntityActionsService } from "../apps/entity-actions.service";
@@ -139,8 +139,22 @@ export class PublicDataService {
   async remove(access: AuthenticatedAccess, appRef: string, typeRef: string, key: string, force: boolean): Promise<void> {
     const found = await this.type(access, appRef, typeRef, "write");
     if (found.type.mine) this.mineAllowed(access, found, `${found.typeName} is a type of mine`);
-    await this.existing(access, found, key);
-    await this.actions.remove(access.userId, found.appId, found.typeName, key, force);
+    const row = await this.existing(access, found, key);
+    // Deleting an item deletes what you wrote in it: with a value in a field of mine, that needs changeMine.
+    const mineFields = Object.entries(found.type.fields).filter(([, field]) => field.mine).map(([name]) => name);
+    const item = entityItem(row.value, row.mine);
+    if (mineFields.some((name) => !empty(item[name]))) this.mineAllowed(access, found, `${key} holds fields of mine`);
+    // Deleting although others point at it leaves them pointing at nothing, in types the token may not see: only with
+    // write on all the App's types.
+    if (force && !access.grants.some((grant) => grant.appId === found.appId && grant.typeId === null && grant.write))
+      throw new ForbiddenException("force needs write on all the App's types: other items may point at it");
+    try {
+      await this.actions.remove(access.userId, found.appId, found.typeName, key, force);
+    } catch (error) {
+      // What points at it may be types the token doesn't see: said without naming them.
+      if (error instanceof ConflictException) throw new ConflictException("Other items point at it: delete it with force=true to delete it anyway");
+      throw error;
+    }
   }
 
   // —— the App and the type, by the grants ——
@@ -275,6 +289,10 @@ export class PublicDataService {
       if (field.mine && !changeMine) this.mineAllowed(access, found, `${name} is a field of mine`);
       if (field.to) this.refAllowed(access, found, name, field.to);
     }
+    // A ref that matches a field written is checked again against what it points at: its answer would say what that
+    // holds, so it too needs read on the type it points at.
+    for (const [name, field] of Object.entries(type.fields))
+      if (field.to && field.match !== undefined && Object.hasOwn(values, field.match)) this.refAllowed(access, found, name, field.to);
     return Object.keys(type.fields).filter((name) => !closed.has(name) && (changeMine || !type.fields[name].mine) && (adding || name !== type.key));
   }
 
@@ -296,10 +314,15 @@ export class PublicDataService {
 }
 
 /** Numbers as numbers, the rest as text; a missing value last either way (as data.read). */
-function order(a: unknown, b: unknown, desc: boolean): number {
+export function order(a: unknown, b: unknown, desc: boolean): number {
   const missing = (v: unknown) => v === undefined || v === null || v === "";
   if (missing(a) || missing(b)) return missing(a) === missing(b) ? 0 : missing(a) ? 1 : -1;
   const text = (v: unknown) => (typeof v === "string" ? v : JSON.stringify(v));
   const result = typeof a === "number" && typeof b === "number" ? a - b : text(a).localeCompare(text(b));
   return desc ? -result : result;
+}
+
+/** No value: missing, null, an empty text or list. */
+export function empty(value: unknown): boolean {
+  return value === undefined || value === null || value === "" || (Array.isArray(value) && value.length === 0);
 }

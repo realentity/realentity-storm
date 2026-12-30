@@ -66,7 +66,7 @@ curl -H "Authorization: Bearer $TOKEN" "$STORM/apps/memos/types/memo/items?sort=
 | `POST /apps/{app}/types/{type}/items` | add one: `{ "values": { … } }` |
 | `PATCH /apps/{app}/types/{type}/items/{key}` | change some fields: a missing one stays, `null` clears it |
 | `DELETE /apps/{app}/types/{type}/items/{key}` | delete it; `?force=true` although others point at it |
-| `POST /apps/{app}/pipelines/{pipeline}/runs` | start a pipeline; `{ "dryRun": true }` to try it |
+| `POST /apps/{app}/pipelines/{pipeline}/runs` | start a pipeline, as its Run button does |
 | `GET /runs/{runId}` | a run this token started |
 | `GET /openapi.json` | all of it, as OpenAPI 3.1 |
 
@@ -78,15 +78,23 @@ curl -G -H "Authorization: Bearer $TOKEN" $STORM/apps/bills/types/bill/items \
   --data-urlencode 'where=[{"field":"status","op":"eq","value":"unpaid"}]' --data-urlencode 'sort=due'
 ```
 
-**Writes** go the way your edits on an App's page go: the App's pipelines are told (`entity.changed`, `by: token`, with
-the token's name), and a type that only pipelines add to isn't added to by hand. Some fields are never written through
-the API: the key once an item exists, its stage, credentials, encrypted fields and files. A ref may point only at a
-type the token reads. Encrypted fields and credentials are never served either.
+**Writes** change only the fields they name: a missing one stays as it is, `null` clears it, and a change must name
+at least one. Every field of the type may be written but Storm's own parts: the key once an item exists, its stage,
+and credentials, encrypted fields and files. A ref may point only at a type the token reads (and a field another ref
+matches, only when the token reads that ref's type too). Encrypted fields and credentials are never served either.
 
-**Runs** start as the Run button starts them, whatever the pipeline's trigger, without input (to send a program's data
-to a pipeline, give it a `webhook` trigger: [capabilities.md](capabilities.md) §3). Its gates still wait for your
-approval in Storm, the kill switch and a paused App still stop it. `GET /runs/{runId}` says where it is, whether it
-waits for you, and each step's output once it is over.
+They go the way your edits on an App's page go: the App's pipelines are told (`entity.changed`, `by: token`, with the
+token's name), a type that only pipelines add to isn't added to by hand, and a value a token writes stays on top of
+what pipelines write later, as your own edit does, until it is cleared with `null`. Deleting an item that holds a
+value in a field of mine needs **Change my fields**; deleting one others point at answers `409` without saying what
+points at it, and `force=true` needs write on all the App's types.
+
+**Runs** start as the Run button starts them, whatever the pipeline's trigger, with nothing to send (to send a
+program's data to a pipeline, give it a `webhook` trigger: [capabilities.md](capabilities.md) §3). Its gates still wait
+for your approval in Storm, the kill switch and a paused App still stop it. `GET /runs/{runId}` says where it is (its
+status and step), whether it waits for you, and its summary. Never its steps' outputs: a pipeline may read what the
+token can't (a type it has no read on, your emails, a page). No dry runs either: one is tried with the pipeline's last
+real event, which a token mustn't see.
 
 **Answers.** What the token's grants don't name is a `404`, the same as what isn't there. A right it lacks on what it
 does see (`changeMine`, or read on a ref's type) is a `403` saying which. A bad request is a `400` naming the field.
@@ -126,8 +134,9 @@ choice.
 - `/api/v1` and `/api/mcp` take a token only, never your sign-in's cookie; every other route refuses a token. One
   guard decides by the route, and a test checks every route Storm has.
 - A token is checked on every call (its expiry, whether it is revoked), with no cache: revoked is revoked at once.
-- Calls are limited per token. An address that sends wrong tokens again and again is blocked for a while, and Storm
-  tells you on Telegram.
+- Calls are limited per token (each message of an MCP batch counts). An address that sends wrong tokens again and again
+  is blocked for a while, and Storm tells you on Telegram (once an hour at most). A call without a token writes nothing,
+  so it can't fill your database.
 - A call from a web page (with an `Origin` header) is refused: the API is for programs.
 - The token's value is never written down: not in a log, an error or an answer after it was made. The access log
   keeps each call's route as its pattern (`/api/v1/apps/:app/…`), never the values in it.

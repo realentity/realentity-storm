@@ -9,7 +9,7 @@
 //
 // --again: pass 1 once more on its survivors only (after tests were added for them); --fresh: everything again.
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -17,8 +17,11 @@ const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..", "..", "..");
 
 const STEPS_UNIT = "pnpm --filter @realentity/storm-steps exec jest --bail --silent";
 const STEPS_BUILD = "pnpm --filter @realentity/storm-steps build";
+const SHARED_BUILD = "pnpm --filter @realentity/storm-shared build";
 const WORKER_E2E = (...specs) =>
   `pnpm --filter @realentity/storm-worker exec jest --config ./test/jest-e2e.config.js --runInBand --bail --silent ${specs.map((s) => `test/${s}.e2e-spec.ts`).join(" ")}`;
+/** M81: the api's unit tests named. */
+const API_UNIT = (...specs) => `pnpm --filter @realentity/storm-api exec jest --bail --silent ${specs.join(" ")}`;
 const API_E2E = (...specs) =>
   `pnpm --filter @realentity/storm-api exec jest --config ./test/jest-e2e.config.js --runInBand --bail --silent ${specs.map((s) => `test/${s}.e2e-spec.ts`).join(" ")}`;
 
@@ -39,6 +42,43 @@ export const PARTS = {
     file: "apps/worker/src/runner/policy-guard.ts",
     pass1: ["pnpm --filter @realentity/storm-worker exec jest --bail --silent src/runner/policy-guard.spec.ts"],
     pass2: [WORKER_E2E("approved-targets", "gate-after-change", "halfway", "runner", "read-failures", "agent")],
+  },
+  // M81-T7: the public API's guard, its token gate, and its grant checks.
+  "access-rule": {
+    file: "packages/shared/src/access-api.ts",
+    pass1: ["pnpm --filter @realentity/storm-shared exec jest --bail --silent src/access-api.spec.ts"],
+    pass2: [SHARED_BUILD, API_E2E("public-data", "mcp", "public-runs", "access-tokens")],
+    after: SHARED_BUILD,
+  },
+  "access-guard": {
+    file: "apps/api/src/auth/access.guard.ts",
+    pass1: [API_E2E("access-routes", "access-tokens")],
+    pass2: [API_E2E("auth", "mcp")],
+  },
+  "token-gate": {
+    file: "apps/api/src/auth/token-gate.service.ts",
+    pass1: [API_UNIT("src/auth/access-limiter.spec.ts"), API_E2E("access-tokens", "access-routes")],
+    pass2: [API_E2E("mcp", "public-data", "auth")],
+  },
+  "access-limiter": {
+    file: "apps/api/src/auth/access-limiter.ts",
+    pass1: [API_UNIT("src/auth/access-limiter.spec.ts")],
+    pass2: [API_E2E("access-tokens")],
+  },
+  mcp: {
+    file: "apps/api/src/access/mcp.service.ts",
+    pass1: [API_UNIT("src/access/mcp.service.spec.ts"), API_E2E("mcp")],
+    pass2: [API_E2E("public-fuzz", "access-tokens")],
+  },
+  "access-grants": {
+    file: "apps/api/src/access/access-grants.ts",
+    pass1: [API_E2E("public-data", "public-runs")],
+    pass2: [API_E2E("mcp", "public-fuzz")],
+  },
+  "public-data": {
+    file: "apps/api/src/access/public-data.service.ts",
+    pass1: [API_UNIT("src/access/public-data.service.spec.ts"), API_E2E("public-data")],
+    pass2: [API_E2E("mcp", "public-fuzz")],
   },
 };
 
@@ -155,12 +195,33 @@ function main() {
     process.exit(2);
   }
   const file = join(ROOT, config.file);
-  const original = readFileSync(file, "utf8");
   const out = join(ROOT, "coverage", "mutation");
   mkdirSync(out, { recursive: true });
+  // The source as it was, kept until it is back: a run that ended without putting it back (killed, or the file held
+  // by another program) leaves it, and the next run refuses to start on a mutant.
+  const kept = join(out, `${part}.original`);
+  if (existsSync(kept)) {
+    console.error(`A run of ${part} ended with ${config.file} perhaps still mutated: compare it with ${kept}, put it back, then delete that file.`);
+    process.exit(1);
+  }
+  const original = readFileSync(file, "utf8");
+  writeFileSync(kept, original);
   const resultsFile = join(out, `${part}.json`);
   const results = !fresh && existsSync(resultsFile) ? JSON.parse(readFileSync(resultsFile, "utf8")) : {};
-  const restore = () => writeFileSync(file, original);
+  const restore = () => {
+    // Windows refuses a write now and then while an editor or a watcher reads the file: tried again, then checked.
+    for (let tries = 1; ; tries++) {
+      try {
+        writeFileSync(file, original);
+        if (readFileSync(file, "utf8") === original) break;
+      } catch (error) {
+        if (tries >= 20) throw error;
+      }
+      if (tries >= 20) throw new Error(`${config.file} isn't back as it was: put it back from ${kept}`);
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 250);
+    }
+    rmSync(kept);
+  };
   process.on("SIGINT", () => {
     restore();
     process.exit(130);
@@ -171,6 +232,7 @@ function main() {
   // The tests pass on the source as it is, or nothing they say about a mutant counts.
   if (!passes(commands, timeoutMs).passed) {
     console.error(`The tests of pass ${pass} fail on ${config.file} unchanged: fix them first.`);
+    rmSync(kept);
     process.exit(1);
   }
 
