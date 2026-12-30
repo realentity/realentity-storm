@@ -87,6 +87,8 @@ const TOKEN_ROUTES = [
   "DELETE /api/v1/apps/:app/types/:type/items/:key",
   "POST /api/v1/apps/:app/pipelines/:pipeline/runs",
   "GET /api/v1/runs/:runId",
+  "POST /api/mcp",
+  "GET /api/mcp",
 ];
 
 // M81-S2: the route sweep

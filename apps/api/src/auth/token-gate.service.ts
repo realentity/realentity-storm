@@ -1,6 +1,7 @@
 import { accessTokens, Integrations, type AccessLogData, type AccessRefusalData } from "@realentity/storm-db";
 import { ACCESS_TOKEN_PATTERN, sendTelegram } from "@realentity/storm-shared";
 import {
+  ForbiddenException,
   HttpException,
   HttpStatus,
   Inject,
@@ -101,13 +102,20 @@ export class TokenGate implements OnApplicationBootstrap, OnApplicationShutdown 
       throw tooMany();
     }
 
+    // For programs, not other sites' pages: a browser always says the page's origin, a program doesn't.
+    if (request.headers.origin !== undefined) {
+      this.refusal({ method: request.method, route, status: 403, address });
+      throw new ForbiddenException("The public API is for programs: a call from a web page (with an Origin) is refused");
+    }
+
     const token = bearerOf(request.headers.authorization);
     const found = token ? await accessTokens.byHash(this.prisma.client, sha256(token)) : null;
     if (!found || found.revokedAt || (found.expiresAt && found.expiresAt.getTime() <= now)) {
       // A token Storm knows (expired, revoked) goes into its own log; any other attempt is no user's.
       if (found) this.write({ userId: found.userId, accessTokenId: found.accessTokenId, method: request.method, route, status: 401, address });
       else this.refusal({ method: request.method, route, status: 401, address });
-      this.failed(key, address, now);
+      // Guessing a token means sending one: only a call with one counts towards blocking its address.
+      if (request.headers.authorization !== undefined) this.failed(key, address, now);
       throw refused();
     }
 

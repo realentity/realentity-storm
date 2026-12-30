@@ -96,6 +96,22 @@ export function openApiDocument(version: string): Record<string, unknown> {
         Item: item,
         Items: { type: "object", properties: { items: { type: "array", items: item }, total: { type: "integer" }, offset: { type: "integer" }, limit: { type: "integer" } } },
         Values: values,
+        Run: {
+          type: "object",
+          properties: {
+            runId: str,
+            pipelineId: str,
+            pipeline: str,
+            status: { type: "string", enum: ["QUEUED", "RUNNING", "WAITING_FOR_USER", "DONE", "FAILED", "ABORTED"] },
+            dryRun: { type: "boolean" },
+            step: nullable(str),
+            waitingForApproval: { type: "boolean" },
+            summary: nullable(str),
+            startedAt: str,
+            finishedAt: nullable(str),
+            outputs: nullable({ type: "object", additionalProperties: true }),
+          },
+        },
       },
     },
     paths: {
@@ -122,6 +138,21 @@ export function openApiDocument(version: string): Record<string, unknown> {
           parameters: [app, type],
           requestBody: { required: true, ...json(ref("Values")) },
           responses: { "201": answer("The item, or only its key when the token doesn't read the type", ref("Item")), "409": answer("It is there already, or the type isn't added to by hand"), ...errors },
+        },
+      },
+      "/apps/{app}/pipelines/{pipeline}/runs": {
+        post: {
+          summary: "Starts a pipeline as its Run button does (needs run): its gates still wait for approval in Storm",
+          parameters: [app, { name: "pipeline", in: "path", required: true, description: "The pipeline's id or acronym", schema: str }],
+          requestBody: { required: false, ...json({ type: "object", properties: { dryRun: { type: "boolean", default: false } }, additionalProperties: false }) },
+          responses: { "202": answer("Queued", ref("Run")), ...errors },
+        },
+      },
+      "/runs/{runId}": {
+        get: {
+          summary: "A run this token started",
+          parameters: [{ name: "runId", in: "path", required: true, schema: str }],
+          responses: { "200": answer("The run", ref("Run")), ...errors },
         },
       },
       "/apps/{app}/types/{type}/items/{key}": {

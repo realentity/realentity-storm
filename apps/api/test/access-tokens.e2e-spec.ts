@@ -271,6 +271,9 @@ describe("the token gate's limits", () => {
     forgetCode(api);
     const made = (await agent.post("/api/access-tokens").send({ name: "Good", code: authenticator.generate(api.totpSecret), grants: [] }).expect(201))
       .body as AccessTokenMadeView;
+    // Calls without a token don't count: they guess nothing.
+    for (let i = 0; i < 5; i++) await request(api.http).get("/api/v1/token").expect(401);
+    await request(api.http).get("/api/v1/token").set("Authorization", `Bearer ${made.token}`).expect(200);
     for (let i = 0; i < 3; i++) await request(api.http).get("/api/v1/token").set("Authorization", `Bearer storm_${"B".repeat(43)}`).expect(401);
     await request(api.http).get("/api/v1/token").set("Authorization", `Bearer ${made.token}`).expect(429);
     await request(api.http).get("/api/v1/token").set("Authorization", `Bearer storm_${"B".repeat(43)}`).expect(429);

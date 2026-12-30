@@ -74,6 +74,11 @@ describe("runs through the public API", () => {
   afterAll(async () => {
     await agent.put("/api/kill-switch").send({ engaged: false });
     await db.client.accessToken.deleteMany();
+    // What the tests made, gone: other specs list the Apps and pipelines there are.
+    const apps = [appId, otherId];
+    await db.client.run.deleteMany({ where: { pipelineVersion: { pipeline: { appId: { in: apps } } } } });
+    await db.client.pipeline.deleteMany({ where: { appId: { in: apps } } });
+    await db.client.app.deleteMany({ where: { appId: { in: apps } } });
     await db.close();
     await api.close();
   });
