@@ -107,11 +107,11 @@ export function AppPage() {
         }
       />
       {data.definition.description && <p className="text-secondary">{data.definition.description}</p>}
+      <ExampleUpdate appId={appId} onUpdated={app.reload} />
       {data.paused && <PausedNotice paused={data.paused} />}
       <AppDataActions app={data} onDone={app.reload} />
       <PipelinesOff pipelines={data.pipelines} />
       <AppChecklist appId={appId} />
-      <ExampleUpdate appId={appId} onUpdated={app.reload} />
       <div className="mb-3">
         <NeedsCard
           title="What it needs (shared by its pipelines)"

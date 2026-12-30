@@ -19,6 +19,7 @@ test("an App from an example: a newer example said on its page, what the update 
   await page.goto(`/apps/${appId}`);
   await expect(page.getByTestId("app-checklist")).toBeVisible();
   await expect(page.getByTestId("example-newer")).toHaveCount(0);
+  await expect(page.getByTestId("example-update")).toHaveCount(0);
 
   // Changed here since (its description), and installed from an older example (another file then).
   const app = (await (await page.request.get(`/api/apps/${appId}`)).json()) as AppDetailView;
@@ -35,8 +36,11 @@ test("an App from an example: a newer example said on its page, what the update 
   }
 
   await page.reload();
-  await expect(page.getByTestId("example-newer")).toContainText("A newer Papers example comes with Storm.");
-  await page.getByTestId("example-update").click();
+  await expect(page.getByTestId("example-newer")).toContainText("A newer Papers example comes with Storm");
+  // On that line under the title, not in the header: primary.
+  const update = page.getByTestId("example-newer").getByTestId("example-update");
+  await expect(update).toHaveClass(/btn-primary/);
+  await update.click();
   const check = page.getByTestId("example-update-check");
   // The App is its next version; its pipelines, as the example has them, are left as they are.
   const items = check.getByTestId("import-item");
@@ -48,6 +52,7 @@ test("an App from an example: a newer example said on its page, what the update 
 
   await expect(page.getByText(`Updated from the Papers example: ${app.name}`)).toBeVisible();
   await expect(page.getByTestId("example-newer")).toHaveCount(0);
+  await expect(page.getByTestId("example-update")).toHaveCount(0);
   // Its description as the example's again (the version history beside it says both changes).
   await expect(page.getByText("Mine, changed", { exact: true })).toHaveCount(0);
   await expect(page.getByText("Receipts, invoices, warranties and contracts, read for you, with their dates", { exact: true })).toBeVisible();

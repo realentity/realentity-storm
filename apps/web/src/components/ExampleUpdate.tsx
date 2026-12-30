@@ -9,10 +9,11 @@ import { CheckList } from "./ImportYaml";
 import { ErrorAlert, Modal } from "./ui";
 
 /**
- * Row 50: an App installed from one of Storm's examples, updated from it. A notice when Storm's example is newer than
- * what was installed; for an App installed before Storm kept that, a button to check. Either opens what the update
- * would change, part by part, as an import is checked (it is one), with what it leaves as it is; nothing is saved
- * before Update, and Restore takes it back.
+ * Row 50: an App installed from one of Storm's examples, updated from it: a line under its title with **Update from
+ * the example**, blue when Storm's example is newer than what was installed, plain when that isn't known (an App
+ * installed before Storm kept it), none when it is as the example is. The button opens what the update would change,
+ * part by part, as an import is checked (it is one), with what it leaves as it is; nothing is saved before Update, and
+ * Restore takes it back.
  */
 export function ExampleUpdate({ appId, onUpdated }: Readonly<{ appId: string; onUpdated: () => void }>) {
   const status = useLoad(() => api.apps.example(appId), [appId]);
@@ -23,25 +24,21 @@ export function ExampleUpdate({ appId, onUpdated }: Readonly<{ appId: string; on
     status.reload();
     onUpdated();
   };
+  const newer = example.newer === true;
   return (
     <>
-      {example.newer ? (
-        <div className="alert alert-info d-flex align-items-center gap-2" data-testid="example-newer">
-          <IconRefresh size={18} />
-          <span className="me-auto">A newer {example.name} example comes with Storm.</span>
-          <button type="button" className="btn btn-sm btn-primary" onClick={() => setOpen(true)} data-testid="example-update">
-            Update from the example
-          </button>
-        </div>
-      ) : (
-        <div className="d-flex align-items-center gap-2 text-secondary small mb-3" data-testid="example-from">
-          <span>Installed from the {example.name} example.</span>
-          <button type="button" className="btn btn-sm" onClick={() => setOpen(true)} data-testid="example-update">
-            <IconRefresh size={16} className="me-1" />
-            Update from the example
-          </button>
-        </div>
-      )}
+      <div
+        className={`alert ${newer ? "alert-info" : "alert-secondary"} d-flex flex-wrap align-items-center gap-2 py-2`}
+        data-testid={newer ? "example-newer" : "example-from"}
+      >
+        <IconRefresh size={18} />
+        <span className="me-auto">
+          {newer ? `A newer ${example.name} example comes with Storm.` : `Installed from the ${example.name} example: see what a newer one would change.`}
+        </span>
+        <button type="button" className={`btn btn-sm ${newer ? "btn-primary" : ""}`} onClick={() => setOpen(true)} data-testid="example-update">
+          Update from the example
+        </button>
+      </div>
       {open && <UpdateDialog appId={appId} name={example.name} onClose={() => setOpen(false)} onUpdated={done} />}
     </>
   );
