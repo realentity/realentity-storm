@@ -60,7 +60,15 @@ describe("checks and monitors", () => {
     userId = (await db.client.user.findUniqueOrThrow({ where: { email: TestEnvironment.ADMIN_EMAIL } })).userId;
     web = createServer((req, res) => {
       if (req.url === "/moved") return res.writeHead(302, { location: "/health" }).end();
-      res.writeHead(healthy ? 200 : 503).end("a page that is never read");
+      if (req.url === "/ping") {
+        const page = healthy ? { status: "ok", reply: "pong", queue: { depth: 12 }, state: "HEALTHY" } : { status: "degraded", queue: { depth: 500 }, state: "Sick" };
+        return res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify(page));
+      }
+      // The text past the first 64 KB: never looked for.
+      if (req.url === "/big") return res.writeHead(200).end(`${"x".repeat(70 * 1024)}pong`);
+      // Headers, then a page that never ends.
+      if (req.url === "/slow") return void res.writeHead(200).write("still");
+      res.writeHead(healthy ? 200 : 503).end("a page read only for match");
     });
     await new Promise<void>((done) => web.listen(0, "127.0.0.1", done));
     webPort = (web.address() as AddressInfo).port;
@@ -290,6 +298,22 @@ describe("checks and monitors", () => {
     expect(await db.client.dataEntity.count({ where: { appId, type: { acronym: "incident" } } })).toBe(1);
   });
 
+  // Must match: an API that answers 200 while its page says it is in trouble is down
+  it("examples/apps/server-ops.yaml: a monitor whose page must match is down when it doesn't; a typo only that monitor down; without the field, as before", async () => {
+    await monitor("api", { kind: "http", url: `http://nas.home.example:${webPort}/ping`, match: 'status = "ok"' });
+    await monitor("typo", { kind: "http", url: `http://nas.home.example:${webPort}/ping`, match: 'status = "ok' });
+    await monitor("site", { kind: "http", url: `http://nas.home.example:${webPort}/ping` });
+    const run = await checking();
+    await run();
+    expect(await entity("monitor", "api")).toMatchObject({ status: "up" });
+    expect(await entity("monitor", "typo")).toMatchObject({ status: "down", error: expect.stringMatching(/^the match couldn't be evaluated \(JSONata \w+\): status = "ok$/) as unknown });
+    healthy = false;
+    await run();
+    expect(await entity("monitor", "api")).toMatchObject({ status: "down", error: 'the page doesn\'t match status = "ok"' });
+    expect(await entity("monitor", "site")).toMatchObject({ status: "up" });
+    expect((await openIncidents()).map(([subject]) => subject)).toEqual(["api", "typo"]);
+  });
+
   // A certificate with less than 14 days left: told once, and once renewed; no incident
   it("examples/apps/server-ops.yaml: a certificate about to expire is told once, and once when it is renewed", async () => {
     const dir = mkdtempSync(join(tmpdir(), "storm-tls-"));
@@ -356,6 +380,42 @@ describe("checks and monitors", () => {
       expect(await net({ host: "nas.home.example", kind: "tcp", port: tcpPort }, false)).toMatchObject({ state: "down", refused: true });
       expect(await net({ host: "nas.home.example", kind: "tcp" })).toMatchObject({ state: "down", error: "a tcp check needs a port" });
       expect(await net({ host: "169.254.169.254", kind: "ping" })).toMatchObject({ state: "down", refused: true });
+    });
+
+    it("with match: up only when the expression is true over the page's first 64 KB, and says only whether it was", async () => {
+      const ping = `http://nas.home.example:${webPort}/ping`;
+      const page = `http://nas.home.example:${webPort}/health`;
+      expect(await http({ url: ping })).toMatchObject({ state: "up", matched: null });
+      // Its JSON: a value, a number under a line, whatever the case; its text.
+      for (const match of ['status = "ok"', "queue.depth < 100", '$lowercase(state) = "healthy"', '$contains($text, "pong")']) {
+        expect(await http({ url: ping, match })).toMatchObject({ state: "up", status: 200, matched: true, error: null });
+      }
+      // A page that isn't JSON: $ is undefined, $text is there.
+      expect(await http({ url: page, match: '$contains($text, "match")' })).toMatchObject({ state: "up", matched: true });
+      expect(await http({ url: page, match: 'status = "ok"' })).toMatchObject({ state: "down", matched: false });
+      healthy = false;
+      const missing = await http({ url: ping, match: "queue.depth < 100" });
+      expect(missing).toMatchObject({ state: "down", up: false, status: 200, matched: false, error: "the page doesn't match queue.depth < 100" });
+      // Nothing of the page in the output, nor a value from it in an error.
+      expect(JSON.stringify(missing)).not.toMatch(/degraded|500|Sick/);
+      const failed = await http({ url: ping, match: "queue.depth + status" });
+      expect(failed).toMatchObject({ state: "down", matched: null, error: expect.stringMatching(/^the match couldn't be evaluated \(JSONata \w+\): queue\.depth \+ status$/) as unknown });
+      expect(JSON.stringify(failed)).not.toMatch(/degraded|Sick/);
+      healthy = true;
+      // Past 64 KB, never seen; an empty match doesn't read the page.
+      expect(await http({ url: `http://nas.home.example:${webPort}/big`, match: '$contains($text, "pong")' })).toMatchObject({ state: "down", matched: false });
+      expect(await http({ url: ping, match: "" })).toMatchObject({ state: "up", matched: null });
+      // A page that doesn't end in time: down, said why.
+      expect(await http({ url: `http://nas.home.example:${webPort}/slow`, match: '$contains($text, "pong")', timeoutSeconds: 1 })).toMatchObject({
+        state: "down",
+        matched: null,
+        error: expect.stringMatching(/within 1 s$/) as unknown,
+      });
+      // Down by its status: the page isn't read.
+      healthy = false;
+      expect(await http({ url: page, match: '$contains($text, "page")' })).toMatchObject({ state: "down", status: 503, matched: null });
+      // HEAD has no page.
+      expect(() => defaultCatalog().get("http.check")!.input.parse({ url: ping, method: "HEAD", match: 'status = "ok"' })).toThrow(/match needs GET/);
     });
 
     it("reads an https certificate's expiry; a self-signed one is down unless its errors are ignored", async () => {

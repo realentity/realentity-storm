@@ -35,6 +35,13 @@ types:
       port: { type: number, mine: true, when: { kind: tcp } }
       expect: { type: number, mine: true, label: Expected status, when: { kind: http } }   # empty: any 2xx or 3xx
       ignore_tls_errors: { type: yesno, mine: true, label: Ignore certificate errors, when: { kind: http } }   # a self-signed certificate
+      # JSONata over the page: $ as JSON, $text as text. Up only when it is true.
+      match:
+        type: text
+        mine: true
+        label: Must match
+        when: { kind: http }
+        help: 'What the page must say to be up, in JSONata: status = "ok" (its JSON), $contains($text, "pong") (its text), queue.depth < 100, $lowercase(state) = "healthy". Empty: the page is never read'
       max_age_hours: { type: number, mine: true, label: Report expected every (hours), when: { kind: push }, help: "No report for longer is down; empty: only a down report is" }
       tries: { type: number, mine: true, label: Failed checks before an incident, when: { kind: [http, tcp, ping] }, help: "Empty: the first one. Down at once on the list; a failure shorter than this doesn't count against its uptime" }
       paused: { type: yesno, mine: true }
@@ -125,12 +132,12 @@ pages:
     sections:
       - { title: Status, fields: [status, error, fails, ms, uptime_7d, uptime_30d, checked_at, cert_expires] }
       - { title: Reports, fields: [reported, report_message, reported_at, waiting_since] }
-      - { title: What is checked, fields: [kind, url, host, port, expect, ignore_tls_errors, max_age_hours, tries, paused] }
+      - { title: What is checked, fields: [kind, url, host, port, expect, match, ignore_tls_errors, max_age_hours, tries, paused] }
       - { title: Issues, fields: [repository] }
     history: { collection: monitor_ms, label: Response time (ms) }
     related: [{ type: runbook, by: monitor, label: Runbooks, columns: [name, method, url], add: true }]
   - form: monitor
-    fields: [kind, url, host, port, expect, ignore_tls_errors, max_age_hours, tries, paused, repository]
+    fields: [kind, url, host, port, expect, match, ignore_tls_errors, max_age_hours, tries, paused, repository]
   - list: incident
     menu: { label: Incidents, icon: cpu }
     columns: [title, source, started_at, minutes, status]
@@ -171,7 +178,8 @@ pages:
 pipelines:
   check_monitors:
     # Your Monitors, in the Server ops App, checked every five minutes:
-    # a web address (http.check: its status, response time and certificate), a port (net.check tcp) or a ping. Each
+    # a web address (http.check: its status, response time and certificate; with Must match, what its page must say),
+    # a port (net.check tcp) or a ping. Each
     # monitor's status is kept on it, its response time as a chart on its page, its uptime over 7 and 30 days from its
     # incidents. One that goes down opens an Incident and tells you on Telegram (with its tries: after that many failed
     # checks in a row); up again, the Incident is resolved with how long it lasted. A paused one isn't checked.
@@ -194,7 +202,7 @@ pipelines:
       - id: webCheck
         type: http.check
         forEach: "{{web.items}}"
-        with: { url: "{{item.url}}", expect: "{{item.expect}}", ignoreTlsErrors: "{{item.ignore_tls_errors}}" }
+        with: { url: "{{item.url}}", expect: "{{item.expect}}", match: "{{item.match}}", ignoreTlsErrors: "{{item.ignore_tls_errors}}" }
       - id: net
         type: data.read
         with:

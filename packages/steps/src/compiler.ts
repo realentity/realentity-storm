@@ -33,7 +33,7 @@ import {
 } from "@realentity/storm-shared";
 import { parse as parseYaml } from "yaml";
 import { type z } from "zod";
-import { defaultCatalog, RETIRED_STEP_TYPES, type StepCatalog, type StepDefinition } from "./catalog";
+import { defaultCatalog, isJsonata, RETIRED_STEP_TYPES, type StepCatalog, type StepDefinition } from "./catalog";
 import { triggerDataSchema, triggerTargetIssue } from "./triggers";
 import { entityTypeInfo, entityTypeOf, mappedTypeInfo } from "./entity-types";
 import { describeSchema, formatType, isAssignable, isOptional, navigate, UNKNOWN, type TypeInfo } from "./type-info";
@@ -173,6 +173,7 @@ export class PipelineCompiler {
       const mapped = step.type === "data.map" && referencesIn(step.with.from).every((r) => this.isOwnReference(r, scope, known)) ? { mine: true } : {};
       if (stepDefinition.sideEffect) this.collectTargets(scope, known, policy, errors);
       if (stepDefinition.checks && this.checkAddress(scope, stepDefinition.checks, known, errors)) privateHosts.push(step.id);
+      for (const field of stepDefinition.ownExpression ?? []) this.checkOwnExpression(scope, field, known, errors);
       if (stepDefinition.ownAddress && this.isOwnAddress(scope, stepDefinition.ownAddress, known)) ownHosts.push(step.id);
       known.set(step.id, { definition: stepDefinition, forEach: scope.forEach, ...entities, ...session, ...mapped });
     });
@@ -301,6 +302,16 @@ export class PipelineCompiler {
           if (referencesIn(valueAt(value, issue.path)).length > 0) continue;
           errors.push({ path: `${fieldPath}${issue.path.length ? `.${formatPath(issue.path)}` : ""}`, message: issue.message });
         }
+      }
+    }
+
+    // A rule between inputs (http.check's HEAD with contains), when all of them are written out: checked now, as each
+    // field is; with references, by the runner once they are resolved.
+    if (referencesIn(provided).length === 0 && !errors.some((e) => e.path.startsWith(`${scope.path}.with`))) {
+      const whole = scope.definition.input.safeParse(provided);
+      for (const issue of whole.success ? [] : whole.error.issues) {
+        if (issue.code !== "custom") continue;
+        errors.push({ path: `${scope.path}.with${issue.path.length ? `.${formatPath(issue.path)}` : ""}`, message: issue.message });
       }
     }
   }
@@ -458,6 +469,30 @@ export class PipelineCompiler {
     if (this.isMineField(whole, scope, known)) return true;
     errors.push({ path: at, message: `{{${whole}}} isn't a field of mine: ${why}` });
     return false;
+  }
+
+  /**
+   * The expression a check judges a page by (http.check's match) is the user's, as its address: written in the
+   * pipeline (then it must be JSONata), or exactly a field of mine. The answer says whether the page matched, so an
+   * expression from an email, a webhook or another step could read a private page bit by bit.
+   */
+  private checkOwnExpression(scope: Scope, field: string, known: Map<string, CompiledStepInfo>, errors: CompileIssue[]): void {
+    const value = scope.step.with[field];
+    if (typeof value !== "string") return;
+    const at = `${scope.path}.with.${field}`;
+    if (referencesIn(value).length === 0) {
+      if (value.trim() && !isJsonata(value)) errors.push({ path: at, message: "a JSONata expression (see jsonata.org), e.g. status = \"ok\"" });
+      return;
+    }
+    const whole = WHOLE_REFERENCE.exec(value)?.[1]?.trim();
+    if (whole && this.isMineField(whole, scope, known)) return;
+    errors.push({
+      path: at,
+      message:
+        `${field} is written in the pipeline, or is exactly a field of mine of an App's data item ({{item.${field}}} over ` +
+        "data.read's items of a type whose field is mine), never from emails, pages, webhooks or other steps: it would " +
+        "say what a page of yours holds",
+    });
   }
 
   /**
