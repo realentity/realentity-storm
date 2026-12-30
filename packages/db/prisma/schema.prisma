@@ -140,6 +140,8 @@ model User {
   unlinkedEmails   UnlinkedEmail[]
   scheduled        ScheduledStart[]
   approvedTargets  ApprovedTarget[]
+  accessTokens     AccessToken[]
+  accessLog        AccessLogEntry[]
 
   @@map("Users")
 }
@@ -158,6 +160,85 @@ model UserSession {
 
   @@index([userId])
   @@map("UserSessions")
+}
+
+/// M81: an access token (Settings → Access tokens): what a program, a script or an MCP client is let in with, to
+/// /api/v1 and /api/mcp only. The token is shown once; only its SHA-256 is kept, and its first characters to tell it
+/// apart. It reaches only what its grants name.
+model AccessToken {
+  accessTokenId String           @id @default(uuid()) @db.Uuid
+  userId        String           @db.Uuid
+  user          User             @relation(fields: [userId], references: [userId], onDelete: Cascade)
+  name          String           @db.VarChar(100)
+  tokenHash     String           @unique @db.VarChar(64)
+  /// "storm_" and its next four characters: which token it is, never enough to use it.
+  prefix        String           @db.VarChar(16)
+  /// Null: it doesn't expire.
+  expiresAt     DateTime?
+  /// Revoked: refused from then on; kept, with its access log, until deleted.
+  revokedAt     DateTime?
+  lastUsedAt    DateTime?
+  dateCreated   DateTime         @default(now())
+  dateUpdated   DateTime         @updatedAt
+  grants        AccessGrant[]
+  log           AccessLogEntry[]
+
+  @@unique([userId, name])
+  @@map("AccessTokens")
+}
+
+/// M81: what a token may do in one App: on one of its types (`typeId`) or on all of them, those it gets later too
+/// (null). `run`, its pipelines, only on the App's row (typeId null). A deleted App or type takes its grants with it.
+model AccessGrant {
+  accessGrantId String      @id @default(uuid()) @db.Uuid
+  accessTokenId String      @db.Uuid
+  token         AccessToken @relation(fields: [accessTokenId], references: [accessTokenId], onDelete: Cascade)
+  appId         String      @db.Uuid
+  app           App         @relation(fields: [appId], references: [appId], onDelete: Cascade)
+  typeId        String?     @db.Uuid
+  type          AppType?    @relation(fields: [typeId], references: [typeId], onDelete: Cascade)
+  read          Boolean     @default(false)
+  write         Boolean     @default(false)
+  /// Writing fields of mine (and items of a `mine` type): a right of its own, never part of write.
+  changeMine    Boolean     @default(false)
+  run           Boolean     @default(false)
+
+  /// One grant per token, App and type; the App's own row (typeId null) once too: a partial index by hand.
+  @@unique([accessTokenId, appId, typeId])
+  @@map("AccessGrants")
+}
+
+/// M81: every call with one of the user's tokens, refused ones too (expired, revoked, over its limit): when, the route
+/// (its pattern, never a value), the answer, the address. Kept 30 days.
+model AccessLogEntry {
+  accessLogEntryId String      @id @default(uuid()) @db.Uuid
+  userId           String      @db.Uuid
+  user             User        @relation(fields: [userId], references: [userId], onDelete: Cascade)
+  accessTokenId    String      @db.Uuid
+  token            AccessToken @relation(fields: [accessTokenId], references: [accessTokenId], onDelete: Cascade)
+  at               DateTime    @default(now())
+  method           String      @db.VarChar(10)
+  route            String      @db.VarChar(200)
+  status           Int
+  address          String?     @db.VarChar(64)
+
+  @@index([accessTokenId, at])
+  @@index([at])
+  @@map("AccessLog")
+}
+
+/// M81: a call to the public API refused with no token Storm knows (none, malformed, wrong, or blocked by address):
+/// whose it was is unknown, so it is no user's data. When, the route's pattern, the answer, the address. Kept 30 days.
+model AccessRefusal {
+  accessRefusalId String   @id @default(uuid()) @db.Uuid
+  at              DateTime @default(now())
+  method          String   @db.VarChar(10)
+  route           String   @db.VarChar(200)
+  status          Int
+  address         String?  @db.VarChar(64)
+
+  @@index([at])
+  @@map("AccessRefusals")
 }
 
 /// Run-time controls (docs/design.md §2.2, §2.6, §5). One row per user, created on first change.
@@ -905,6 +986,8 @@ model App {
   types           AppType[]
   outsideRequests OutsideRequest[]
   approvedTargets ApprovedTarget[]
+  /// M81: the access tokens' grants on it.
+  accessGrants    AccessGrant[]
 
   @@unique([userId, acronym])
   @@unique([userId, systemKey])
@@ -915,19 +998,21 @@ model App {
 /// its acronym, the key its text names it by (unique in its App, never changed); its title, what people read. Kept by
 /// each save of the App: a new acronym gets a new id, a kept one keeps its own, one removed goes, for good.
 model AppType {
-  typeId      String       @id @default(uuid()) @db.Uuid
-  appId       String       @db.Uuid
-  app         App          @relation(fields: [appId], references: [appId], onDelete: Cascade)
-  acronym     String
-  title       String
-  dateCreated DateTime     @default(now())
-  dateUpdated DateTime     @updatedAt
-  fields      AppField[]
-  states      AppState[]
+  typeId       String        @id @default(uuid()) @db.Uuid
+  appId        String        @db.Uuid
+  app          App           @relation(fields: [appId], references: [appId], onDelete: Cascade)
+  acronym      String
+  title        String
+  dateCreated  DateTime      @default(now())
+  dateUpdated  DateTime      @updatedAt
+  fields       AppField[]
+  states       AppState[]
   /// M74-T5b1: what refers to it by its id.
-  items       DataEntity[]
-  files       AppFile[]
-  usedBy      AppUse[]
+  items        DataEntity[]
+  files        AppFile[]
+  usedBy       AppUse[]
+  /// M81: the access tokens' grants on it alone.
+  accessGrants AccessGrant[]
 
   @@unique([appId, acronym])
   @@map("AppTypes")
