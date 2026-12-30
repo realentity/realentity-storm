@@ -16,7 +16,7 @@ import { HttpCheckStep, NetCheckStep, type CheckOptions } from "../src/steps/che
 import { FilterStep, SaveStep } from "../src/steps/data-steps";
 import { ReadStep } from "../src/steps/entity-steps";
 import { HistoryStep } from "../src/steps/history-step";
-import { MapStep } from "../src/steps/map-alert-steps";
+import { AlertStep, MapStep } from "../src/steps/map-alert-steps";
 import { Counting, createVersion } from "./support/test-steps";
 import { itemKey, keepTypes, readItem, readItems, saveRow, updateRow } from "./support/type-ids";
 
@@ -92,6 +92,7 @@ describe("checks and monitors", () => {
         new MapStep(),
         new HistoryStep(db.client),
         new FilterStep(),
+        new AlertStep(db.client),
         new HttpCheckStep(options),
         new NetCheckStep(options),
         telegram,
@@ -196,6 +197,128 @@ describe("checks and monitors", () => {
     expect(await entity("monitor", "nas")).toMatchObject({ status: "up", uptime_7d: 84.52, uptime_30d: 89.72 });
     // 60 of 10,080 and of 43,200 minutes.
     expect(await entity("monitor", "db")).toMatchObject({ status: "down", uptime_7d: 99.4, uptime_30d: 99.86 });
+  });
+
+  /** Check monitors saved; each call one run to its end. */
+  const checking = async () => {
+    const versionId = await createVersion(db.client, userId, CHECK_MONITORS, new PipelineCompiler(defaultCatalog()), { app: readAppSource(SERVER_OPS) });
+    return async () => {
+      const runId = await runner.start(versionId, { trigger: "manual" });
+      expect(await runner.advance(runId)).toBe("DONE");
+    };
+  };
+  const hoursAgo = (hours: number) => new Date(Date.now() - hours * 3_600_000).toISOString();
+  const openIncidents = async () =>
+    (await readItems(db.client, appId, "incident"))
+      .filter((i) => i.stage !== "resolved")
+      .map((i) => [(i.value as { subject: string }).subject, (i.value as { detail?: string }).detail])
+      .sort((x, y) => String(x[0]).localeCompare(String(y[0])));
+
+  // A push monitor: a job's reports (kept by Monitor alerts) judged here, down when it said so or is late
+  it("examples/apps/server-ops.yaml: a push monitor is down when its job reports down or no report comes in time; nothing yet, no status", async () => {
+    const push = (name: string, maxAge: number | undefined, report: Record<string, unknown> = {}) =>
+      saveRow(db.client, appId, "monitor", { key: name, value: { name, ...report }, mine: { kind: "push", ...(maxAge ? { max_age_hours: maxAge } : {}) } });
+    await push("backup", 26, { reported: "up", report_message: "41 MB", reported_at: hoursAgo(1) });
+    await push("late", 26, { reported: "up", reported_at: hoursAgo(30) });
+    await push("failed", 26, { reported: "down", report_message: "disk full", reported_at: hoursAgo(2) });
+    await push("weekly", 174);
+    await push("any", undefined, { reported: "up", reported_at: hoursAgo(1000) });
+    const run = await checking();
+
+    await run();
+    expect(await entity("monitor", "backup")).toMatchObject({ status: "up", uptime_7d: 100 });
+    expect(await entity("monitor", "backup")).not.toHaveProperty("error");
+    expect(await entity("monitor", "late")).toMatchObject({ status: "down", error: "No report for 30 hours" });
+    expect(await entity("monitor", "failed")).toMatchObject({ status: "down", error: "disk full" });
+    // Without max_age_hours, only a down report is down.
+    expect(await entity("monitor", "any")).toMatchObject({ status: "up" });
+    // Nothing reported yet: no status, and when it was first seen.
+    const weekly = await entity("monitor", "weekly");
+    expect(weekly).not.toHaveProperty("status");
+    expect(weekly).toMatchObject({ waiting_since: expect.any(String) as unknown });
+    // At once: a push monitor has no tries.
+    expect(await openIncidents()).toEqual([
+      ["failed", "disk full"],
+      ["late", "No report for 30 hours"],
+    ]);
+    expect(telegram.calls.map((c) => c.text).sort()).toEqual(["Down: failed. disk full", "Down: late. No report for 30 hours"]);
+
+    // Still no report, a week and more after it was first seen: down, and said so. A report up again resolves.
+    await updateRow(db.client, { where: await itemKey(db.client, appId, "monitor", "weekly"), data: { value: { ...weekly, stage: undefined, waiting_since: hoursAgo(200) } } });
+    await updateRow(db.client, {
+      where: await itemKey(db.client, appId, "monitor", "failed"),
+      data: { value: { ...(await entity("monitor", "failed")), stage: undefined, reported: "up", report_message: "ok", reported_at: hoursAgo(0) } },
+    });
+    await run();
+    expect(await entity("monitor", "failed")).toMatchObject({ status: "up" });
+    expect(await entity("monitor", "failed")).not.toHaveProperty("error");
+    expect(await openIncidents()).toEqual([
+      ["late", "No report for 30 hours"],
+      ["weekly", "No report since it was added, 200 hours ago"],
+    ]);
+    expect(telegram.calls.slice(2).map((c) => c.text).sort()).toEqual([
+      "Down: weekly. No report since it was added, 200 hours ago",
+      expect.stringMatching(/^Up again: failed, after \d+ minutes\.$/) as unknown,
+    ]);
+  });
+
+  // Retries: an incident only after its tries failed checks in a row; down on the list at once
+  it("examples/apps/server-ops.yaml: with tries 3, two failed checks open nothing and the third opens one incident", async () => {
+    await monitor("nas", { kind: "http", url: `http://nas.home.example:${webPort}/health`, tries: 3 });
+    const run = await checking();
+    healthy = false;
+    await run();
+    expect(await entity("monitor", "nas")).toMatchObject({ status: "down", fails: 1 });
+    await run();
+    expect(await entity("monitor", "nas")).toMatchObject({ status: "down", fails: 2 });
+    expect(await openIncidents()).toEqual([]);
+    await run();
+    expect(await entity("monitor", "nas")).toMatchObject({ status: "down", fails: 3 });
+    expect(await openIncidents()).toEqual([["nas", "status 503"]]);
+    await run();
+    expect(await db.client.dataEntity.count({ where: { appId, type: { acronym: "incident" } } })).toBe(1);
+    expect(telegram.calls.map((c) => c.text)).toEqual(["Down: nas. status 503"]);
+    healthy = true;
+    await run();
+    expect(await entity("monitor", "nas")).toMatchObject({ status: "up", fails: 0 });
+    expect(await openIncidents()).toEqual([]);
+    // A short failure: down on the list, no incident.
+    healthy = false;
+    await run();
+    healthy = true;
+    await run();
+    expect(await db.client.dataEntity.count({ where: { appId, type: { acronym: "incident" } } })).toBe(1);
+  });
+
+  // A certificate with less than 14 days left: told once, and once renewed; no incident
+  it("examples/apps/server-ops.yaml: a certificate about to expire is told once, and once when it is renewed", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "storm-tls-"));
+    const serve = async (days: number) => {
+      const [key, cert] = [join(dir, `key-${days}.pem`), join(dir, `cert-${days}.pem`)];
+      execFileSync("openssl", ["req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", String(days), "-subj", "/CN=nas.home.example", "-keyout", key, "-out", cert], { stdio: "ignore" });
+      const server = createHttpsServer({ key: readFileSync(key), cert: readFileSync(cert) }, (_req, res) => res.writeHead(204).end());
+      await new Promise<void>((done) => server.listen(0, "127.0.0.1", done));
+      return server;
+    };
+    const [soon, renewed] = [await serve(10), await serve(90)];
+    const at = (server: ReturnType<typeof createHttpsServer>) => `https://nas.home.example:${(server.address() as AddressInfo).port}/`;
+    try {
+      await monitor("nas", { kind: "http", url: at(soon), ignore_tls_errors: true });
+      const run = await checking();
+      await run();
+      await run();
+      expect(telegram.calls.map((c) => c.text)).toEqual([expect.stringMatching(/^The certificate of nas expires in (9|10) days\.$/) as unknown]);
+      expect(await entity("monitor", "nas")).toMatchObject({ status: "up" });
+      expect(await entity("monitor", "nas")).not.toHaveProperty("days");
+      expect(await openIncidents()).toEqual([]);
+      await updateRow(db.client, { where: await itemKey(db.client, appId, "monitor", "nas"), data: { mine: { kind: "http", url: at(renewed), ignore_tls_errors: true } } });
+      await run();
+      expect(telegram.calls.at(-1)?.text).toMatch(/^The certificate of nas is renewed: (89|90) days left\.$/);
+      expect(telegram.calls).toHaveLength(2);
+    } finally {
+      await Promise.all([soon, renewed].map((s) => new Promise<void>((done) => s.close(() => done()))));
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 
   describe("http.check and net.check", () => {

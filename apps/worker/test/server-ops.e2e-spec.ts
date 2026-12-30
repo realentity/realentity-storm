@@ -12,7 +12,7 @@ import { FilterStep, SaveStep } from "../src/steps/data-steps";
 import { ReadStep } from "../src/steps/entity-steps";
 import { AlertStep, MapStep } from "../src/steps/map-alert-steps";
 import { Counting, createVersion } from "./support/test-steps";
-import { createRow, keepTypes, readItems, typeIdOf, updateRows } from "./support/type-ids";
+import { createRow, keepTypes, readItem, readItems, saveRow, typeIdOf, updateRows } from "./support/type-ids";
 
 jest.setTimeout(60_000);
 
@@ -160,6 +160,36 @@ describe("examples/apps/server-ops.yaml", () => {
     expect(told()).toEqual(["Down: api. 5xx above 5%\nhttps://api.example.com/"]);
     await alert({ monitor: "api", status: "UP" });
     expect((await incidents()).map((i) => i.status)).toEqual(["resolved", "resolved"]);
+  });
+
+  it("Monitor alerts: a push monitor's report is kept on it, its incidents left to Check monitors; no monitor made from a webhook", async () => {
+    await saveRow(db.client, appId, "monitor", { key: "backup", value: { name: "backup" }, mine: { kind: "push", max_age_hours: 26 } });
+    const alerts = await saved("monitor_alerts");
+    const alert = (body: unknown) =>
+      runner
+        .start(alerts, { trigger: "webhook", triggerData: { body, event: null, receivedAt: new Date().toISOString() } })
+        .then((runId) => finish(runId));
+    const backup = async () => (await readItem(db.client, appId, "monitor", "backup")).value;
+
+    await alert({ monitor: "backup", status: "down", message: "disk full" });
+    expect(await backup()).toMatchObject({ name: "backup", reported: "down", report_message: "disk full", reported_at: expect.any(String) as unknown });
+    expect(await incidents()).toEqual([]);
+    expect(told()).toEqual([]);
+
+    // Up, without a message: the old one cleared. Uptime Kuma's shape too.
+    await alert({ monitor: "backup", status: "up" });
+    expect(await backup()).toMatchObject({ reported: "up" });
+    expect(await backup()).not.toHaveProperty("report_message");
+    await alert({ monitor: { name: "backup" }, heartbeat: { status: 0, msg: "Timeout" } });
+    expect(await backup()).toMatchObject({ reported: "down", report_message: "Timeout" });
+
+    // Neither up nor down: not a report. Another name: an outside monitor's alert, as before; never a monitor.
+    await alert({ monitor: "backup", status: "pending" });
+    expect(await backup()).toMatchObject({ reported: "down" });
+    await alert({ monitor: "web", status: "down", message: "5xx" });
+    expect((await incidents()).map((i) => [i.subject, i.status])).toEqual([["web", "open"]]);
+    expect(told()).toEqual(["Down: web. 5xx\n"]);
+    expect((await readItems(db.client, appId, "monitor")).map((m) => m.key)).toEqual(["backup"]);
   });
 
   it("Database check and Database down: a check above 0 opens an Incident once, back at 0 resolves it; the check failing opens one, a check that works resolves it", async () => {
