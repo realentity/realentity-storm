@@ -1,6 +1,7 @@
 import {
   AccessTokenCreateSchema,
   AccessTokenUpdateSchema,
+  type AccessGrantChoiceView,
   type AccessLogEntryView,
   type AccessTokenMadeView,
   type AccessTokenView,
@@ -15,6 +16,12 @@ import { AccessTokensService } from "./access-tokens.service";
 @Controller("access-tokens")
 export class AccessTokensController {
   constructor(private readonly tokens: AccessTokensService) {}
+
+  /** What a grant can name: the Apps and their types. Before `:accessTokenId`. */
+  @Get("choices")
+  choices(@CurrentUser() user: AuthenticatedUser): Promise<AccessGrantChoiceView[]> {
+    return this.tokens.choices(user.userId);
+  }
 
   @Get()
   list(@CurrentUser() user: AuthenticatedUser): Promise<AccessTokenView[]> {

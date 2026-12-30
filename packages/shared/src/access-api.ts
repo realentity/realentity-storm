@@ -89,6 +89,13 @@ export const AccessTokenUpdateSchema = z
   .strict();
 export type AccessTokenUpdateRequest = z.input<typeof AccessTokenUpdateSchema>;
 
+/** What a grant can name (Settings → Access tokens): an App and its types. */
+export interface AccessGrantChoiceView {
+  appId: string;
+  name: string;
+  types: { typeId: string; acronym: string; title: string; mine: boolean }[];
+}
+
 export interface AccessGrantView extends AccessGrantRow {
   appName: string;
   /** The type's title; null: all the App's types. */

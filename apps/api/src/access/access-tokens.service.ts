@@ -5,6 +5,8 @@ import {
   ACCESS_TOKENS_MAX,
   AccessTokenCreateSchema,
   AccessTokenUpdateSchema,
+  readAppSource,
+  type AccessGrantChoiceView,
   type AccessGrantView,
   type AccessLogEntryView,
   type AccessTokenMadeView,
@@ -37,6 +39,23 @@ export class AccessTokensService {
 
   async list(userId: string): Promise<AccessTokenView[]> {
     return (await accessTokens.list(this.prisma.client, { userId })).map((row) => view(row));
+  }
+
+  /** What a grant can name: the user's Apps, each with its types (by id) and whether they are of mine. */
+  async choices(userId: string): Promise<AccessGrantChoiceView[]> {
+    const choices: AccessGrantChoiceView[] = [];
+    for (const { app, version } of await apps.listCurrent(this.prisma.client, { userId })) {
+      const definition = readAppSource(version.source);
+      const kept = await appTypes.list(this.prisma.client, { userId }, { kind: "app", id: app.appId });
+      choices.push({
+        appId: app.appId,
+        name: app.name,
+        types: kept
+          .filter((type) => Object.hasOwn(definition.types, type.acronym))
+          .map((type) => ({ typeId: type.id, acronym: type.acronym, title: type.title, mine: definition.types[type.acronym].mine === true })),
+      });
+    }
+    return choices.sort((a, b) => a.name.localeCompare(b.name));
   }
 
   async create(userId: string, body: CreateBody): Promise<AccessTokenMadeView> {
