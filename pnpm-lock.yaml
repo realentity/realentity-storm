@@ -243,7 +243,7 @@ overrides:
   deepmerge-ts@<8: ^8.0.2
   uuid@<11.1.1: ^11.1.1
   glob@>=9 <14.0.6: 14.0.6
-  minimatch@>=7 <11.0.10: ^11.0.10
+  minimatch@>=7 <11.0.25: ^11.0.25
   effect@<3.22.1: ^3.22.1
   cross-spawn@>=7 <7.1.1: ^7.1.1
   terser@>=5 <5.51.3: ^5.51.3
@@ -384,6 +384,9 @@ importers:
       eslint-config-prettier:
         specifier: 'catalog:'
         version: 10.1.8(eslint@9.39.5(jiti@2.7.0))
+      fast-check:
+        specifier: 'catalog:'
+        version: 4.11.1
       globals:
         specifier: 'catalog:'
         version: 16.5.0
@@ -2069,8 +2072,8 @@ packages:
       '@types/node':
         optional: true
 
-  '@isaacs/nonrecursive-glob-match@1.1.13':
-    resolution: {integrity: sha512-ap2HdFYRGVOtvlEWco4U6rroKG8eFIjVCZPggbCBzctGQ/b/U6AFpfYiQazEkpo7aHxf6e7rJjjuRttbcgCylQ==}
+  '@isaacs/nonrecursive-glob-match@1.1.14':
+    resolution: {integrity: sha512-eqjzNmPw1AyLqUOgS+CPLPCYk05vmZ1yXZeUg+Mv0Fg2YTCtPWVT87/Mf9Ybmhdvp4MSpUQofsme45w6pj+p9Q==}
 
   '@istanbuljs/load-nyc-config@1.1.0':
     resolution: {integrity: sha512-VjeHSlIzpv/NyD3N0YuHfXOPDIixcA1q2ZV98wsMqcYlPmv2n3Yb2lYP9XMElnaFVXg5A7YLTeLu6V84uQDjmQ==}
@@ -4982,8 +4985,8 @@ packages:
     resolution: {integrity: sha512-OqbOk5oEQeAZ8WXWydlu9HJjz9WVdEIvamMCcXmuqUYjTknH/sqsWvhQ3vgwKFRR1HpjvNBKQ37nbJgYzGqGcg==}
     engines: {node: '>=6'}
 
-  minimatch@11.0.24:
-    resolution: {integrity: sha512-aOdwBWdgv/7fEfKo+GPzOyxezslYD6cZ29D0EKS/eD/l3Siy4G9xHJ6eKZL7n8gXxue0n19xhw3oi2DAT2edJQ==}
+  minimatch@11.0.31:
+    resolution: {integrity: sha512-0VVQGntbs5RFfnaw6ANgBB/l2Vxwxah4TK+yhXnTkpSpnQiBksd+msHqiZj3qhn3iTwZpFWTXZPfnOQCMTtcfA==}
     engines: {node: 20 || >=22}
 
   minimatch@3.1.5:
@@ -7182,7 +7185,7 @@ snapshots:
     optionalDependencies:
       '@types/node': 22.20.5
 
-  '@isaacs/nonrecursive-glob-match@1.1.13': {}
+  '@isaacs/nonrecursive-glob-match@1.1.14': {}
 
   '@istanbuljs/load-nyc-config@1.1.0':
     dependencies:
@@ -8219,7 +8222,7 @@ snapshots:
       '@typescript-eslint/types': 8.72.1
       '@typescript-eslint/visitor-keys': 8.72.1
       debug: 4.4.3
-      minimatch: 11.0.24
+      minimatch: 11.0.31
       semver: 7.8.6
       tinyglobby: 0.2.17
       ts-api-utils: 2.5.0(typescript@5.9.3)
@@ -9658,7 +9661,7 @@ snapshots:
 
   glob@14.0.6:
     dependencies:
-      minimatch: 11.0.24
+      minimatch: 11.0.31
       minipass: 7.1.3
       path-scurry: 3.0.0
 
@@ -10761,9 +10764,9 @@ snapshots:
 
   mimic-fn@2.1.0: {}
 
-  minimatch@11.0.24:
+  minimatch@11.0.31:
     dependencies:
-      '@isaacs/nonrecursive-glob-match': 1.1.13
+      '@isaacs/nonrecursive-glob-match': 1.1.14
       brace-expansion: 5.1.6
 
   minimatch@3.1.5:

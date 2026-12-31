@@ -4,7 +4,7 @@ import { z } from "zod";
 import { RecipeAcronymSchema } from "./recipe";
 
 /** data.map's expression parses (M29): a mistake shows when the pipeline is saved, not on its first run. */
-function isJsonata(expression: string): boolean {
+export function isJsonata(expression: string): boolean {
   try {
     jsonata(expression);
     return true;
@@ -77,6 +77,12 @@ export interface StepDefinition {
    * pipeline, or a field of mine of an App entity (the user typed it); only the latter may be a private address.
    */
   checks?: string;
+  /**
+   * The input fields that are a JSONata expression a check judges the page by (http.check's match): written in the
+   * pipeline (then it must parse), or exactly a field of mine, as the address. One from an email, a webhook or another
+   * step could probe a page of yours bit by bit, since the answer says whether it matched.
+   */
+  ownExpression?: string[];
   /**
    * M59-T6: the input field that is an address to read, which may be a field of mine of an App entity (a Feed's url the
    * user typed, as `checks`): then its host is read though not in allowedDomains, at a public address only.
@@ -799,30 +805,43 @@ export const CORE_STEPS: StepDefinition[] = [
       "Checks whether a web address answers (an uptime monitor): `state` up or down, the HTTP `status`, `ms` to " +
       "the answer, and for https the certificate's expiry (`certExpires`, `certDays`). Up: the status is `expect`, else " +
       "any 2xx or 3xx. It never fails the step (a timeout, a refused connection, a bad certificate are `down` with the " +
-      "`error`) and never reads the page. The address is written in the pipeline or comes from a field of mine of an " +
+      "`error`). It reads the page only with `match`, a JSONata expression over its first 64 KB (`$` the page as JSON, " +
+      "`$text` as text): then up also needs it to be true, e.g. `status = \"ok\"` or `$contains($text, \"pong\")`. The " +
+      "output says only whether it matched (`matched`), never any of the page; `match` is written in the pipeline or is " +
+      "a field of mine, as the address. The address is written in the pipeline or comes from a field of mine of an " +
       "App's data item (a Monitor's url the user typed): only such a one may be a private, LAN or Tailscale address; a " +
       "cloud's metadata or a link-local address never. `ignoreTlsErrors` for a self-signed certificate on your network.",
     sideEffect: false,
     saasSafe: true,
     checks: "url",
-    input: z.object({
-      url: z.url({ protocol: /^https?$/ }),
-      method: z.enum(["GET", "HEAD"]).default("GET"),
-      expect: z
-        .number()
-        .int()
-        .min(100)
-        .max(599)
-        .nullable()
-        .optional()
-        .describe("the status that means up; default (or null) any 2xx or 3xx"),
-      ignoreTlsErrors: z.boolean().default(false),
-      timeoutSeconds: z.number().int().min(1).max(60).default(10),
-    }),
+    ownExpression: ["match"],
+    input: z
+      .object({
+        url: z.url({ protocol: /^https?$/ }),
+        method: z.enum(["GET", "HEAD"]).default("GET"),
+        expect: z
+          .number()
+          .int()
+          .min(100)
+          .max(599)
+          .nullable()
+          .optional()
+          .describe("the status that means up; default (or null) any 2xx or 3xx"),
+        match: z
+          .string()
+          .max(500)
+          .nullable()
+          .optional()
+          .describe('JSONata the page must make true to be up ($: the page as JSON; $text: as text), e.g. status = "ok"; empty: the page is never read'),
+        ignoreTlsErrors: z.boolean().default(false),
+        timeoutSeconds: z.number().int().min(1).max(60).default(10),
+      })
+      .refine((input) => !(input.method === "HEAD" && input.match), { message: "a HEAD answer has no page: match needs GET", path: ["match"] }),
     output: CheckResult.extend({
       status: z.number().int().nullable(),
       certExpires: z.string().nullable().describe("YYYY-MM-DD"),
       certDays: z.number().int().nullable().describe("days until the certificate expires"),
+      matched: z.boolean().nullable().describe("with match: whether the page made it true; null when the page wasn't read"),
     }),
   },
   {

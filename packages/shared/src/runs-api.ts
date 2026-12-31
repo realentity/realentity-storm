@@ -175,6 +175,8 @@ export interface RunSummaryView {
   pipelineName: string;
   version: number;
   trigger: string;
+  /** M81: the access token's name, when the public API started it (trigger api). */
+  startedByToken: string | null;
   dryRun: boolean;
   status: RunStatusName;
   /** M54-T5: a done run's items that failed and didn't stop it (onError: continue): it is done with failures. */

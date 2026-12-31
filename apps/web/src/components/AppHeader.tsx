@@ -3,6 +3,7 @@ import { IconAlertTriangle, IconSettings } from "@tabler/icons-react";
 import { Fragment, type ReactNode } from "react";
 import { Link } from "react-router-dom";
 import { appPageUrl, useLayout } from "../lib/app-menu";
+import { namedTrail, usePageTitle } from "../lib/page-title";
 import { VIEW_ICON } from "../lib/view";
 import { PausedBanner } from "./AppPause";
 
@@ -14,7 +15,8 @@ export interface Crumb {
 
 /**
  * The top of an open App's pages: where you are (Home › App › page › entity), the App with its icon, a way to manage
- * it, and its pages as tabs. The page it is on, or the list an entity is in, is the active tab.
+ * it, and its pages as tabs. The page it is on, or the list an entity is in, is the active tab. A page named as its
+ * App is named by its kind in the breadcrumb (Home › Memos › List), and the browser's tab says which App it is.
  */
 export function AppHeader({
   appId,
@@ -36,7 +38,9 @@ export function AppHeader({
   const { apps } = useLayout();
   const app = apps.data?.find((a) => a.appId === appId);
   const Icon = VIEW_ICON[app?.icon ?? "list"] ?? VIEW_ICON.list;
-  const crumbs: Crumb[] = [{ label: "Home", to: "/" }, { label: app?.name ?? appName, to: `/a/${appId}` }, ...trail];
+  const name = app?.name ?? appName;
+  const crumbs: Crumb[] = [{ label: "Home", to: "/" }, { label: name, to: `/a/${appId}` }, ...namedTrail(name, current?.kind, trail)];
+  usePageTitle(name);
   const isCurrent = (page: AppMenuPage) => page.kind === current?.kind && page.type === current.type;
 
   return (

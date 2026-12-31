@@ -8,8 +8,12 @@ import { dateIn, timeIn } from "./time";
 
 type Item = Record<string, unknown>;
 
-/** How long, how deep and how long a sequence a data.map expression may take: a recursive one can't hang the worker. */
-const LIMITS = { timeout: 1000, stack: 200, sequence: 100_000 };
+/**
+ * How long, how deep and how long a sequence a data.map expression may take: a recursive one can't hang the worker.
+ * http.check's match has the same.
+ */
+export const JSONATA_LIMITS = { timeout: 1000, stack: 200, sequence: 100_000 };
+const LIMITS = JSONATA_LIMITS;
 
 /** JSONata's own formatting of an instant, for $now() with a picture or a time zone. */
 const FROM_MILLIS = jsonata("$fromMillis(ms, picture, timeZone)");

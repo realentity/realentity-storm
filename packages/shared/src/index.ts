@@ -28,6 +28,8 @@ export * from "./examples";
 export * from "./google";
 export * from "./integrations-api";
 export * from "./connections-api";
+export * from "./access-api";
+export * from "./public-api";
 export * from "./health-api";
 export * from "./data-api";
 export * from "./documents-api";

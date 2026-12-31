@@ -12,6 +12,7 @@ import { IconPlus, IconTrash } from "@tabler/icons-react";
 import { useEffect, useState } from "react";
 import { Navigate, NavLink, useLocation, useParams } from "react-router-dom";
 import { toast } from "react-toastify";
+import { AccessTokensCard } from "../components/AccessTokensCard";
 import { EmailAccountsCard } from "../components/EmailAccountsCard";
 import { ModelServersCard } from "../components/ModelServersCard";
 import { OutsideSystemsCard } from "../components/OutsideSystemsCard";
@@ -37,6 +38,8 @@ const SECTIONS = [
   { key: "telegram", label: "Telegram" },
   { key: "runs", label: "Runs & browser" },
   { key: "outside", label: "Outside systems" },
+  // M81
+  { key: "access", label: "Access tokens" },
 ] as const;
 type Section = (typeof SECTIONS)[number]["key"];
 
@@ -75,11 +78,12 @@ function SectionPage({ section }: { section: Section }) {
   if (section === "email") return <EmailAccountsCard />;
   if (section === "google") return <GoogleAccountsCard />;
   if (section === "outside") return <OutsideSystemsCard />;
+  if (section === "access") return <AccessTokensCard />;
   return <WithSettings section={section} />;
 }
 
 /** The pages that show the settings themselves. */
-function WithSettings({ section }: { section: Exclude<Section, "email" | "google" | "outside"> }) {
+function WithSettings({ section }: { section: Exclude<Section, "email" | "google" | "outside" | "access"> }) {
   const settings = useLoad(() => api.settings.get(), []);
   const spending = useLoad(() => (section === "ai" ? api.settings.spending() : Promise.resolve(undefined)), [section, settings.data?.monthlyBudgetUsd]);
   const catalog = useCatalog();

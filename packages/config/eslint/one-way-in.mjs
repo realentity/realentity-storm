@@ -40,6 +40,11 @@ export const RESOURCE_TABLES = [
   "emailAccount",
   "googleAccount",
   "example",
+  // M81: access tokens, their grants and their log: only through `accessTokens`.
+  "accessToken",
+  "accessGrant",
+  "accessLogEntry",
+  "accessRefusal",
 ];
 
 /** A query of a model: what reads or writes its rows. */

@@ -27,3 +27,4 @@ export * from "./resources/google-accounts";
 export * from "./resources/examples";
 export * from "./resources/runs";
 export * from "./resources/database";
+export * from "./resources/access-tokens";

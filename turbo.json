@@ -7,6 +7,11 @@
       "dependsOn": ["^build"],
       "outputs": ["dist/**", "src/generated/**"]
     },
+    "@realentity/storm-web#build": {
+      "dependsOn": ["^build"],
+      "inputs": ["$TURBO_DEFAULT$", "$TURBO_ROOT$/examples/**"],
+      "outputs": ["dist/**", "src/generated/**"]
+    },
     "generate": {
       "outputs": ["src/generated/**"]
     },
@@ -27,6 +32,7 @@
     },
     "test": {
       "dependsOn": ["^build"],
+      "inputs": ["$TURBO_DEFAULT$", "$TURBO_ROOT$/examples/**", "$TURBO_ROOT$/docs/**"],
       "env": ["STORM_COVERAGE"],
       "outputs": ["coverage/**"]
     },

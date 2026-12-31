@@ -4,7 +4,7 @@ import { acronymOf, createPipeline, startRun, unique, openAppPage } from "./supp
 // M31-E1, S1: an App's list opened from its tile on Home, filtered and grouped with totals, an entity's page; values only as text
 test("an App opens from Home on its list, which filters and groups its entities and opens an entity's page", async ({ page }) => {
   const name = unique("Bills");
-  const label = `Bills ${name.split(" ")[1]}`;
+  const label = `To pay ${name.split(" ")[1]}`;
   const created = await page.request.post("/api/apps", {
     data: {
       source: `title: ${name}
@@ -57,6 +57,8 @@ steps:
   await openAppPage(page, label);
   // Inside the App: where you are, its name, its pages as tabs, and the way to manage it.
   await expect(page.getByTestId("breadcrumb")).toHaveText(new RegExp(`Home.*${name}.*${label}`));
+  // The browser's tab says which App it is.
+  await expect(page).toHaveTitle(name);
   await expect(page.getByTestId("app-name")).toHaveText(name);
   await expect(page.getByTestId("app-manage")).toHaveAttribute("href", /^\/apps\/[0-9a-f-]{36}$/);
   const rows = page.getByTestId("entity-row");
@@ -85,6 +87,7 @@ steps:
   // The entity's page: its list's tab stays the current one, and the breadcrumb goes back to the list.
   await expect(page.getByTestId("app-tab").filter({ hasText: label })).toHaveAttribute("aria-current", "page");
   await expect(page.getByTestId("breadcrumb")).toHaveText(new RegExp(`${label}.*Electricity`));
+  await expect(page).toHaveTitle(name);
   await expect(page.getByTestId("entity-fields").nth(1)).toContainText("javascript:alert(1)");
   await expect(page.getByTestId("entity-link")).toHaveAttribute("href", "https://power.example.org/bill");
   await expect(page.getByTestId("entity-link")).toHaveAttribute("rel", "noopener noreferrer");
@@ -92,4 +95,46 @@ steps:
   await page.getByTestId("breadcrumb").getByRole("link").last().click();
   await expect(page).toHaveURL(/\/a\/[0-9a-f-]{36}\/bill$/);
   await expect(page.getByTestId("entity-row").first()).toBeVisible();
+  // Out of the App: Storm again.
+  await page.goto("/");
+  await expect(page).toHaveTitle("Storm");
+});
+
+// A page named as its App (Memos' Memos) is named by its kind in the breadcrumb: Home › Memos › List
+test("an App whose list is named as the App: Home › App › List, its entity's page Home › App › List › entity", async ({ page }) => {
+  const name = unique("Notes");
+  const created = await page.request.post("/api/apps", {
+    data: {
+      source: `title: ${name}
+types:
+  note:
+    key: text
+    titleField: text
+    fields:
+      text: { type: text, required: true }
+pages:
+  - list: note
+    menu: { label: "${name}" }
+    columns: [text]
+    add: true
+`,
+    },
+  });
+  expect(created.status(), await created.text()).toBe(201);
+  await openAppPage(page, name);
+  const crumbs = page.getByTestId("breadcrumb").getByRole("listitem");
+  await expect(crumbs).toHaveText(["Home", name, "List"]);
+  await expect(crumbs.last()).toHaveAttribute("aria-current", "page");
+  await expect(page).toHaveTitle(name);
+
+  // A note's page: its List step leads back to the list.
+  await page.getByTestId("add-entity").click();
+  const form = page.getByTestId("add-form");
+  await form.getByLabel("Text").fill("Milk");
+  await form.getByRole("button", { name: "Add" }).click();
+  await expect(page.getByRole("heading", { name: "Milk" })).toBeVisible();
+  await expect(crumbs).toHaveText(["Home", name, "List", "Milk"]);
+  await expect(page).toHaveTitle(name);
+  await crumbs.nth(2).getByRole("link", { name: "List" }).click();
+  await expect(page).toHaveURL(/\/a\/[0-9a-f-]{36}\/note$/);
 });

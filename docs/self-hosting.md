@@ -128,6 +128,11 @@ The app listens on `127.0.0.1:7100` only. Publish it to yourself, not to the Int
 
 Open `APP_ORIGIN`, sign in. The dot at the top right turns **green** when the live updates are connected.
 
+The public API (`/api/v1`) and MCP (`/api/mcp`) for scripts and AI clients (M81, [api.md](api.md)) are on the same
+address, so they are as private as the app: a program reaches them over your private network or VPN, with an access
+token from **Settings → Access tokens**. The hooks-only site (below) doesn't pass them. Your proxy must pass the
+`Authorization` header (all the ones above do); a call that carries an `Origin` (a web page's) is refused.
+
 ## 5. Webhooks and Telegram (optional)
 
 Telegram's bot commands and buttons, and pipelines with `trigger: { webhook: … }`, need calls **from the Internet**.

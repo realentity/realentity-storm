@@ -1,6 +1,6 @@
 {
   "name": "@realentity/storm-api",
-  "version": "0.8.0",
+  "version": "0.9.0",
   "private": true,
   "description": "Storm API: auth, credentials (encrypt only), and later pipelines, proposals and runs",
   "scripts": {
@@ -45,6 +45,7 @@
     "@realentity/storm-config": "workspace:*",
     "@realentity/storm-testing": "workspace:*",
     "@eslint/js": "catalog:",
+    "fast-check": "catalog:",
     "@nestjs/cli": "catalog:",
     "@nestjs/schematics": "catalog:",
     "@nestjs/testing": "catalog:",
