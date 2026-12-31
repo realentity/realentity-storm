@@ -138,4 +138,36 @@ describe("MCP", () => {
     await rpc(token, { jsonrpc: "2.0", id: 1, method: "ping" }).set("Origin", "https://evil.example").expect(403);
     await request(api.http).get("/api/v1/token").set("Authorization", `Bearer ${token}`).set("Origin", "https://evil.example").expect(403);
   });
+
+  // After M81: the 401 says the scheme (RFC 6750); MCP-Protocol-Version checked; the access log says the tool and App
+  it("answers a 401 with WWW-Authenticate: Bearer, and invalid_token when a token was sent", async () => {
+    const none = await request(api.http).post("/api/mcp").send({ jsonrpc: "2.0", id: 1, method: "ping" }).expect(401);
+    expect(none.headers["www-authenticate"]).toBe('Bearer realm="Storm"');
+    const wrong = await rpc(`storm_${"x".repeat(43)}`, { jsonrpc: "2.0", id: 1, method: "ping" }).expect(401);
+    expect(wrong.headers["www-authenticate"]).toBe('Bearer realm="Storm", error="invalid_token"');
+    const v1 = await request(api.http).get("/api/v1/apps").expect(401);
+    expect(v1.headers["www-authenticate"]).toBe('Bearer realm="Storm"');
+  });
+
+  it("takes MCP-Protocol-Version only for a version it speaks; without it, as before", async () => {
+    const token = await make("versioned", [{ appId, typeId: noteType, read: true }]);
+    for (const version of ["2025-06-18", "2025-03-26", "2024-11-05"]) await rpc(token, { jsonrpc: "2.0", id: 1, method: "ping" }).set("MCP-Protocol-Version", version).expect(200);
+    const refused = await rpc(token, { jsonrpc: "2.0", id: 1, method: "ping" }).set("MCP-Protocol-Version", "2099-01-01").expect(400);
+    expect(JSON.stringify(refused.body)).toContain("2025-06-18");
+    await rpc(token, { jsonrpc: "2.0", id: 1, method: "ping" }).expect(200);
+  });
+
+  it("logs each call with its tool and the App and type it names, never a value or a key", async () => {
+    const token = await make("audited", [{ appId, typeId: noteType, read: true }]);
+    await tool(token, "get_item", { app: "mcp_notes", type: "note", key: "Milk" });
+    await tool(token, "find_items", { app: "mcp_notes", type: "note", where: [{ field: "text", op: "eq", value: "Milk" }] });
+    const { accessTokenId } = ((await agent.get("/api/access-tokens").expect(200)).body as { accessTokenId: string; name: string }[]).find((t) => t.name === "audited")!;
+    let routes: string[] = [];
+    for (let i = 0; i < 20 && routes.length < 2; i++) {
+      await new Promise((resolve) => setTimeout(resolve, 100));
+      routes = ((await agent.get(`/api/access-tokens/${accessTokenId}/log`).expect(200)).body as { route: string }[]).map((entry) => entry.route);
+    }
+    expect(routes.sort()).toEqual(["/api/mcp tools/call find_items mcp_notes/note", "/api/mcp tools/call get_item mcp_notes/note"]);
+    expect(routes.join(" ")).not.toContain("Milk");
+  });
 });

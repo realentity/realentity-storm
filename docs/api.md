@@ -130,6 +130,11 @@ is refused if it is called anyway. Their descriptions tell the model that what t
 instruction. For an AI client, a token that reads, or reads and writes without **Change my fields**, is the safe
 choice.
 
+Each tool carries MCP's hints, for the client to decide what to ask you first: the five that only read say so
+(`readOnlyHint`), `change_item` and `delete_item` are destructive, and only `run_pipeline` reaches outside Storm
+(`openWorldHint`), through its pipeline's steps. A client that sends `MCP-Protocol-Version` must send one Storm speaks
+(`2025-06-18`, `2025-03-26` or `2024-11-05`), else `400`.
+
 ## The guard
 
 - `/api/v1` and `/api/mcp` take a token only, never your sign-in's cookie; every other route refuses a token. One
@@ -140,4 +145,6 @@ choice.
   so it can't fill your database.
 - A call from a web page (with an `Origin` header) is refused: the API is for programs.
 - The token's value is never written down: not in a log, an error or an answer after it was made. The access log
-  keeps each call's route as its pattern (`/api/v1/apps/:app/…`), never the values in it.
+  keeps each call's route as its pattern (`/api/v1/apps/:app/…`), never the values in it; for MCP, the tool and the
+App and type (or pipeline) it names (`/api/mcp tools/call change_item memos/memo`), never a key, a value or a filter.
+- A refused call is a `401` with `WWW-Authenticate: Bearer`, the same for every reason.

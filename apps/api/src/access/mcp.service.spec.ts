@@ -97,3 +97,46 @@ describe("McpService, its messages and tools", () => {
     expect(whole.result.content[0].text).toMatch(/^Invalid arguments: \(arguments\) /);
   });
 });
+
+// The audit and hints (after M81): what the access log says of a call, and the tools' annotations
+describe("McpService, the access log and the hints", () => {
+  const mcp = new McpService({} as PublicDataService, {} as PublicRunsService);
+  const everything = { ...access, grants: [grant({ read: true, write: true, changeMine: true }), grant({ typeId: null, run: true })] };
+
+  it("says a call's tool and the App and type it names, never a value", () => {
+    expect(mcp.describe(call(1, "change_item", { app: "memos", type: "memo", key: "my secret key", values: { title: "private" } }))).toBe("tools/call change_item memos/memo");
+    expect(mcp.describe(call(1, "run_pipeline", { app: "api_check", pipeline: "wait_at_gate" }))).toBe("tools/call run_pipeline api_check/wait_at_gate");
+    expect(mcp.describe(call(1, "list_apps"))).toBe("tools/call list_apps");
+    expect(mcp.describe({ jsonrpc: "2.0", id: 1, method: "tools/list" })).toBe("tools/list");
+  });
+
+  it("writes only names a tool takes, in their shape: anything else is a ?", () => {
+    expect(mcp.describe(call(1, "drop_everything"))).toBe("tools/call ?");
+    expect(mcp.describe(call(1, "find_items", { app: "memos; DROP", type: "a b", where: [{ field: "x", op: "eq", value: "secret" }] }))).toBe("tools/call find_items");
+    expect(mcp.describe({ jsonrpc: "2.0", id: 1, method: "x".repeat(41) })).toBe("?");
+    expect(mcp.describe("not json-rpc")).toBe("?");
+    expect(mcp.describe(null)).toBe("?");
+    expect(mcp.describe({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "get_item", arguments: null } })).toBe("tools/call get_item");
+    expect(mcp.describe(call(1, "get_item", { app: "a".repeat(65), type: "memo" }))).toBe("tools/call get_item memo");
+  });
+
+  it("says a batch's first five and how many more", () => {
+    const pings = Array.from({ length: 7 }, (_, i) => ({ jsonrpc: "2.0", id: i, method: "ping" }));
+    expect(mcp.describe(pings)).toBe("ping; ping; ping; ping; ping; +2 more");
+    expect(mcp.describe(pings.slice(0, 5))).toBe("ping; ping; ping; ping; ping");
+    expect(mcp.describe([call(1, "get_run", { runId: "r" }), { jsonrpc: "2.0", method: "notifications/initialized" }])).toBe("tools/call get_run; notifications/initialized");
+  });
+
+  it("gives each tool its hints: the reads read only, a delete destructive, a run reaching outside", async () => {
+    const listed = (await mcp.handle(everything, { jsonrpc: "2.0", id: 1, method: "tools/list" })) as {
+      result: { tools: { name: string; annotations: { readOnlyHint: boolean; destructiveHint?: boolean; idempotentHint?: boolean; openWorldHint: boolean } }[] };
+    };
+    const hints = Object.fromEntries(listed.result.tools.map((tool) => [tool.name, tool.annotations]));
+    expect(Object.keys(hints).sort()).toEqual(["add_item", "change_item", "delete_item", "describe_type", "find_items", "get_item", "get_run", "list_apps", "run_pipeline"]);
+    for (const read of ["list_apps", "describe_type", "find_items", "get_item", "get_run"]) expect(hints[read]).toEqual({ readOnlyHint: true, openWorldHint: false });
+    expect(hints.add_item).toEqual({ readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false });
+    expect(hints.change_item).toEqual({ readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: false });
+    expect(hints.delete_item).toEqual({ readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: false });
+    expect(hints.run_pipeline).toEqual({ readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: true });
+  });
+});
