@@ -32,6 +32,7 @@ describe("MCP", () => {
   let agent: ReturnType<typeof request.agent>;
   let db: PrismaConnection;
   let appId: string;
+  let noteType: string;
   let next = 1;
 
   const make = async (name: string, grants: Partial<AccessGrantRequest>[]) => {
@@ -54,6 +55,7 @@ describe("MCP", () => {
     await db.client.accessToken.deleteMany();
     await db.client.app.deleteMany({ where: { acronym: "mcp_notes" } });
     appId = ((await agent.post("/api/apps").send({ source: APP }).expect(201)).body as AppDetailView).appId;
+    noteType = (await db.client.appType.findFirstOrThrow({ where: { appId, acronym: "note" } })).typeId;
     await agent.post(`/api/apps/${appId}/pages/note`).send({ values: { text: "Milk", size: 2 } }).expect(201);
   });
 
@@ -65,7 +67,7 @@ describe("MCP", () => {
   });
 
   it("speaks MCP: initialize in the client's version, ping, notifications accepted, no stream", async () => {
-    const token = await make("client", [{ appId, typeId: null, read: true }]);
+    const token = await make("client", [{ appId, typeId: noteType, read: true }]);
     const init = (await call(token, "initialize", { protocolVersion: "2025-03-26", capabilities: {}, clientInfo: { name: "test", version: "1" } })).result as {
       protocolVersion: string;
       capabilities: { tools: unknown };
@@ -82,8 +84,8 @@ describe("MCP", () => {
   });
 
   it("lists only the tools the grants allow", async () => {
-    expect(await toolNames(await make("reader", [{ appId, typeId: null, read: true }]))).toEqual(["describe_type", "find_items", "get_item", "list_apps"]);
-    expect(await toolNames(await make("writer", [{ appId, typeId: null, write: true, changeMine: true }]))).toEqual([
+    expect(await toolNames(await make("reader", [{ appId, typeId: noteType, read: true }]))).toEqual(["describe_type", "find_items", "get_item", "list_apps"]);
+    expect(await toolNames(await make("writer", [{ appId, typeId: noteType, write: true, changeMine: true }]))).toEqual([
       "add_item",
       "change_item",
       "delete_item",
@@ -94,7 +96,7 @@ describe("MCP", () => {
   });
 
   it("calls the tools through the same grants as the API", async () => {
-    const reader = await make("reader-2", [{ appId, typeId: null, read: true }]);
+    const reader = await make("reader-2", [{ appId, typeId: noteType, read: true }]);
     const apps = await tool(reader, "list_apps", {});
     expect(JSON.parse(apps.content[0].text)).toEqual([expect.objectContaining({ acronym: "mcp_notes" })]);
     const found = await tool(reader, "find_items", { app: "mcp_notes", type: "note", where: [{ field: "size", op: "gte", value: 1 }] });
@@ -117,12 +119,12 @@ describe("MCP", () => {
   });
 
   it("writes a type of mine only with changeMine", async () => {
-    const untrusted = await make("untrusted", [{ appId, typeId: null, read: true, write: true }]);
+    const untrusted = await make("untrusted", [{ appId, typeId: noteType, read: true, write: true }]);
     const refused = await tool(untrusted, "add_item", { app: "mcp_notes", type: "note", values: { text: "Eggs" } });
     expect(refused.isError).toBe(true);
     expect(refused.content[0].text).toContain("changeMine");
 
-    const trusted = await make("trusted", [{ appId, typeId: null, read: true, write: true, changeMine: true }]);
+    const trusted = await make("trusted", [{ appId, typeId: noteType, read: true, write: true, changeMine: true }]);
     expect((await tool(trusted, "add_item", { app: "mcp_notes", type: "note", values: { text: "Eggs", size: 6 } })).structuredContent).toEqual(
       expect.objectContaining({ key: "Eggs" }),
     );
@@ -130,7 +132,7 @@ describe("MCP", () => {
   });
 
   it("is behind the same guard: no token, the session, or a page's Origin is refused", async () => {
-    const token = await make("guarded", [{ appId, typeId: null, read: true }]);
+    const token = await make("guarded", [{ appId, typeId: noteType, read: true }]);
     await request(api.http).post("/api/mcp").send({ jsonrpc: "2.0", id: 1, method: "ping" }).expect(401);
     await agent.post("/api/mcp").send({ jsonrpc: "2.0", id: 1, method: "ping" }).expect(401);
     await rpc(token, { jsonrpc: "2.0", id: 1, method: "ping" }).set("Origin", "https://evil.example").expect(403);

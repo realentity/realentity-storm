@@ -30,6 +30,7 @@ import { AppRestoreListPage, AppRestorePage } from "./pages/AppRestorePage";
 import { AppsPage } from "./pages/AppsPage";
 import { RunPage } from "./pages/RunPage";
 import { RulesPage } from "./pages/RulesPage";
+import { AccessTokenNewPage } from "./pages/AccessTokenNewPage";
 import { SettingsPage } from "./pages/SettingsPage";
 import { TopicsPage } from "./pages/TopicsPage";
 
@@ -70,6 +71,7 @@ export function App() {
             <Route path="costs" element={<CostsPage />} />
             <Route path="health" element={<HealthPage />} />
             <Route path="settings" element={<SettingsPage />} />
+            <Route path="settings/access/new" element={<AccessTokenNewPage />} />
             <Route path="settings/:section" element={<SettingsPage />} />
             <Route path="data" element={<DataPage />} />
             <Route path="data/:appId/:type" element={<DataTypePage />} />

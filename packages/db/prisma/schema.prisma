@@ -188,8 +188,8 @@ model AccessToken {
   @@map("AccessTokens")
 }
 
-/// M81: what a token may do in one App: on one of its types (`typeId`) or on all of them, those it gets later too
-/// (null). `run`, its pipelines, only on the App's row (typeId null). A deleted App or type takes its grants with it.
+/// M81: what a token may do in one App: on one of its types (`typeId`), read, write and changeMine; on the App itself
+/// (typeId null), only `run`, its pipelines. A type it gets later is in no grant. A deleted App or type takes its grants with it.
 model AccessGrant {
   accessGrantId String      @id @default(uuid()) @db.Uuid
   accessTokenId String      @db.Uuid

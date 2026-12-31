@@ -47,6 +47,7 @@ describe("runs through the public API", () => {
   let db: PrismaConnection;
   let appId: string;
   let otherId: string;
+  let noteType: string;
   let manual: PipelineDetailView;
   let scheduled: PipelineDetailView;
   let otherPipeline: PipelineDetailView;
@@ -66,6 +67,7 @@ describe("runs through the public API", () => {
     await db.client.accessToken.deleteMany();
     appId = ((await agent.post("/api/apps").send({ source: APP }).expect(201)).body as AppDetailView).appId;
     otherId = ((await agent.post("/api/apps").send({ source: OTHER }).expect(201)).body as AppDetailView).appId;
+    noteType = (await db.client.appType.findFirstOrThrow({ where: { appId, acronym: "note" } })).typeId;
     manual = await save(pipeline("api_manual"), appId);
     scheduled = await save(pipeline("api_scheduled", 'trigger: { schedule: "0 8 * * *" }'), appId);
     otherPipeline = await save(pipeline("api_elsewhere").replace("type: note", "type: thing"), otherId);
@@ -103,7 +105,7 @@ describe("runs through the public API", () => {
   });
 
   it("refuses without the run right, another App's pipeline, and a run it didn't start", async () => {
-    const reader = await make("no-run", [{ appId, typeId: null, read: true }]);
+    const reader = await make("no-run", [{ appId, typeId: noteType, read: true }]);
     await start(reader, "/apps/api_runs/pipelines/api_manual/runs").expect(404);
 
     const runner = await make("runner-2", [{ appId, typeId: null, run: true }]);

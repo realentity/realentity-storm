@@ -11,21 +11,22 @@ app is ([self-hosting.md](self-hosting.md) §4).
 
 ## Access tokens
 
-Make one in **Settings → Access tokens**: a name (what uses it), an expiry if you want one, what it may do, and the
-code from your authenticator app. The token (`storm_` and 43 characters) is shown **once**: Storm keeps only its
-SHA-256 and its first characters, so it can't show it again. Lost: revoke it and make another.
+Make one in **Settings → Access tokens → New token**: a name (what uses it), an expiry if you want one, what it may
+do, and the code from your authenticator app. The token (`storm_` and 43 characters) is shown **once**: Storm keeps
+only its SHA-256 and its first characters, so it can't show it again. Lost: revoke it and make another.
 
 A token reaches only what its grants name, App by App:
 
 | Right | On | Lets it |
 | --- | --- | --- |
-| Read | a type, or all the App's types | list, filter and read the items |
-| Write | a type, or all the App's types | add items (where the type is added to by hand), change and delete them |
-| Change my fields | a type, or all the App's types | write your own fields (`mine`), and anything of a type of mine |
+| Read | a type | list, filter and read the items |
+| Write | a type | add items (where the type is added to by hand), change and delete them |
+| Change my fields | a type | write your own fields (`mine`), and anything of a type of mine |
 | Run its pipelines | the App | start its pipelines, and read the runs it started |
 
-"All its types" includes types the App gets later. A deleted App or type takes its grants with it. Everything else
-(your settings, credentials, connections, other tokens, the Apps' and pipelines' definitions) no token ever reaches.
+A grant names each type: none covers a type it doesn't name, so a type the App gets later is reached by no token until
+you grant it (the page's *All* row ticks every type there is now). A deleted App or type takes its grants with it.
+Everything else (your settings, credentials, connections, other tokens, the Apps' and pipelines' definitions) no token ever reaches.
 
 Each token's page shows when it was last used and its calls (when, which route, the answer, from where). **Revoke**
 stops it at once and keeps it listed with its log; **Delete** removes it with its log. A run it started keeps its name
@@ -87,7 +88,7 @@ They go the way your edits on an App's page go: the App's pipelines are told (`e
 token's name), a type that only pipelines add to isn't added to by hand, and a value a token writes stays on top of
 what pipelines write later, as your own edit does, until it is cleared with `null`. Deleting an item that holds a
 value in a field of mine needs **Change my fields**; deleting one others point at answers `409` without saying what
-points at it, and `force=true` needs write on all the App's types.
+points at it, and `force=true` needs write on each of the App's types.
 
 **Runs** start as the Run button starts them, whatever the pipeline's trigger, with nothing to send (to send a
 program's data to a pipeline, give it a `webhook` trigger: [capabilities.md](capabilities.md) §3). Its gates still wait

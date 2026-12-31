@@ -91,6 +91,9 @@ describe("the public data API", () => {
   let noteType: string;
   let projectType: string;
   let areaType: string;
+  let feedType: string;
+  let scanType: string;
+  let thingType: string;
 
   const make = async (name: string, grants: Partial<AccessGrantRequest>[]) => {
     forgetCode(api);
@@ -103,7 +106,11 @@ describe("the public data API", () => {
     patch: (path: string, body: object) => request(api.http).patch(`/api/v1${path}`).set("Authorization", `Bearer ${token}`).send(body),
     delete: (path: string) => request(api.http).delete(`/api/v1${path}`).set("Authorization", `Bearer ${token}`),
   });
-  const grant = (over: Partial<AccessGrantRequest>): Partial<AccessGrantRequest> => ({ appId: notesId, typeId: null, ...over });
+  /** A grant on one of the notes' types: a grant names its type, none covers all of them. */
+  const grant = (over: Partial<AccessGrantRequest> & { typeId: string }): Partial<AccessGrantRequest> => ({ appId: notesId, ...over });
+  /** The same rights on each type the App has now, one grant a type. */
+  const everyType = async (appId: string, rights: Pick<Partial<AccessGrantRequest>, "read" | "write" | "changeMine">) =>
+    (await db.client.appType.findMany({ where: { appId }, select: { typeId: true } })).map(({ typeId }) => ({ appId, typeId, ...rights }));
 
   beforeAll(async () => {
     api = await createTestApp({ overrides: [{ provide: ACCESS_LIMITS, useValue: LIMITS }] });
@@ -119,6 +126,9 @@ describe("the public data API", () => {
     noteType = await typeId("note");
     projectType = await typeId("project");
     areaType = await typeId("area");
+    feedType = await typeId("feed");
+    scanType = await typeId("scan");
+    thingType = (await db.client.appType.findFirstOrThrow({ where: { appId: secretId, acronym: "thing" } })).typeId;
     // The user's own items, made on the pages.
     await ok(agent.post(`/api/apps/${notesId}/pages/project`).send({ values: { name: "Home" } }));
     // Their values as pipelines would write them (size, project, a sealed secret's stand-in): beside the user's own.
@@ -212,7 +222,7 @@ describe("the public data API", () => {
     // An item holding a field of mine (yours; owner, though not tag) isn't deleted without changeMine.
     await writer.delete("/apps/api_notes/types/note/items/Apples").expect(403);
     // A type added by pipelines isn't added to by hand.
-    const feeds = as(await make("feeds", [grant({ read: true, write: true })]));
+    const feeds = as(await make("feeds", [grant({ typeId: feedType, read: true, write: true })]));
     await feeds.post("/apps/api_notes/types/feed/items", { values: { url: "https://example.com/feed" } }).expect(409);
 
     // The user's own value of a field stays theirs: the token didn't touch it.
@@ -241,15 +251,19 @@ describe("the public data API", () => {
     // Bread points at Work: the answer says so without naming what points at it.
     const pointed = await trusted.delete("/apps/api_notes/types/project/items/Work").expect(409);
     expect(JSON.stringify(pointed.body)).not.toMatch(/note|Bread/i);
-    // force only with write on all the App's types: what points at it may be a type the token doesn't see.
+    // force only with write on each of the App's types: what points at it may be a type the token doesn't see.
     await trusted.delete("/apps/api_notes/types/project/items/Work?force=true").expect(403);
-    // Write on all the App's types is enough, whatever else the token holds.
-    const everything = as(await make("everything", [grant({ read: true, write: true, changeMine: true }), { appId: secretId, typeId: null, read: true }]));
+    const all = await everyType(notesId, { read: true, write: true, changeMine: true });
+    const allButFeed = as(await make("all-but-feed", [...all.filter((g) => g.typeId !== feedType), grant({ typeId: feedType, read: true })]));
+    const refused = await allButFeed.delete("/apps/api_notes/types/project/items/Work?force=true").expect(403);
+    expect(JSON.stringify(refused.body)).toContain("each of the App's types");
+    // Write on each of the App's types is enough, whatever else the token holds.
+    const everything = as(await make("everything", [...all, { appId: secretId, typeId: thingType, read: true }]));
     await everything.delete("/apps/api_notes/types/project/items/Work?force=true").expect(204);
   });
 
   it("doesn't ask for a required field the token can't write: a file, or a field of mine without changeMine", async () => {
-    const writer = as(await make("scanner", [grant({ typeId: null, read: true, write: true })]));
+    const writer = as(await make("scanner", [grant({ typeId: scanType, read: true, write: true })]));
     const added = (await writer.post("/apps/api_notes/types/scan/items", { values: { name: "Letter" } }).expect(201)).body as PublicItemView;
     expect(added.key).toBe("Letter");
     await writer.post("/apps/api_notes/types/scan/items", { values: {} }).expect(400);
@@ -277,9 +291,10 @@ describe("the public data API", () => {
 
   // M81-S3: every combination of rights gives exactly the expected answer
   it("gives each combination of rights exactly what it allows (generated)", async () => {
-    type Scope = "type" | "all" | "other";
+    // The type itself, another type of the same App, another App's type: only the first reaches the notes.
+    type Scope = "type" | "sibling" | "other";
     const combos: { scope: Scope; read: boolean; write: boolean; changeMine: boolean }[] = [];
-    for (const scope of ["type", "all", "other"] as Scope[])
+    for (const scope of ["type", "sibling", "other"] as Scope[])
       for (const read of [false, true])
         for (const write of [false, true])
           for (const changeMine of write ? [false, true] : [false]) if (read || write) combos.push({ scope, read, write, changeMine });
@@ -287,9 +302,9 @@ describe("the public data API", () => {
     let n = 0;
     for (const combo of combos) {
       const appId = combo.scope === "other" ? secretId : notesId;
-      const typeId = combo.scope === "type" ? noteType : null;
+      const typeId = { type: noteType, sibling: projectType, other: thingType }[combo.scope];
       const token = as(await make(`matrix-${n++}`, [{ appId, typeId, read: combo.read, write: combo.write, changeMine: combo.changeMine }]));
-      const on = combo.scope !== "other";
+      const on = combo.scope === "type";
       const reads = on && combo.read;
       const writes = on && combo.write;
       const label = JSON.stringify(combo);
