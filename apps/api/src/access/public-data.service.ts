@@ -145,9 +145,9 @@ export class PublicDataService {
     const item = entityItem(row.value, row.mine);
     if (mineFields.some((name) => !empty(item[name]))) this.mineAllowed(access, found, `${key} holds fields of mine`);
     // Deleting although others point at it leaves them pointing at nothing, in types the token may not see: only with
-    // write on all the App's types.
-    if (force && !access.grants.some((grant) => grant.appId === found.appId && grant.typeId === null && grant.write))
-      throw new ForbiddenException("force needs write on all the App's types: other items may point at it");
+    // write on each of the App's types.
+    if (force && ![...found.typeIds.values()].every((typeId) => grantAllows(access.grants, found.appId, typeId, "write")))
+      throw new ForbiddenException("force needs write on each of the App's types: other items may point at it");
     try {
       await this.actions.remove(access.userId, found.appId, found.typeName, key, force);
     } catch (error) {

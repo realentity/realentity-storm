@@ -55,13 +55,21 @@ describe("the public API with generated inputs", () => {
     mineId = ((await agent.post("/api/apps").send({ source: MINE }).expect(201)).body as AppDetailView).appId;
     hiddenId = ((await agent.post("/api/apps").send({ source: HIDDEN }).expect(201)).body as AppDetailView).appId;
     await agent.post(`/api/apps/${mineId}/pages/note`).send({ values: { text: "Milk", size: 1 } }).expect(201);
+    const noteType = (await db.client.appType.findFirstOrThrow({ where: { appId: mineId, acronym: "note" } })).typeId;
     await agent.post(`/api/apps/${hiddenId}/pages/secret`).send({ values: { name: MARKER } }).expect(201);
     forgetCode(api);
     token = (
       (
         await agent
           .post("/api/access-tokens")
-          .send({ name: "fuzz", code: authenticator.generate(api.totpSecret), grants: [{ appId: mineId, typeId: null, read: true, write: true, changeMine: true, run: true }] })
+          .send({
+            name: "fuzz",
+            code: authenticator.generate(api.totpSecret),
+            grants: [
+              { appId: mineId, typeId: noteType, read: true, write: true, changeMine: true },
+              { appId: mineId, typeId: null, run: true },
+            ],
+          })
           .expect(201)
       ).body as AccessTokenMadeView
     ).token;

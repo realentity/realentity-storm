@@ -10,7 +10,7 @@ const access: AuthenticatedAccess = {
   name: "client",
   prefix: "storm_abcd",
   expiresAt: null,
-  grants: [{ appId: "a", typeId: null, read: true, write: false, changeMine: false, run: false }],
+  grants: [{ appId: "a", typeId: "id-1", read: true, write: false, changeMine: false, run: false }],
 };
 
 // M81-T7 (the review's finding): a tool's answer is masked in both its forms, the text one too
@@ -28,7 +28,7 @@ describe("McpService", () => {
 });
 
 type Grant = AuthenticatedAccess["grants"][number];
-const grant = (over: Partial<Grant>): Grant => ({ appId: "a", typeId: null, read: false, write: false, changeMine: false, run: false, ...over });
+const grant = (over: Partial<Grant>): Grant => ({ appId: "a", typeId: "id-1", read: false, write: false, changeMine: false, run: false, ...over });
 const call = (id: number, name: string, args: unknown = {}) => ({ jsonrpc: "2.0", id, method: "tools/call", params: { name, arguments: args } });
 type Called = { result: { content: { text: string }[]; isError?: boolean; structuredContent?: unknown } };
 

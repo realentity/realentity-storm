@@ -2,8 +2,9 @@ import { z } from "zod";
 
 /**
  * M81 (notes: public API): access tokens. A program, a script or an MCP client is let in to `/api/v1` and `/api/mcp`
- * with one, and reaches only what its grants name: per App, on one of its types or on all of them (those it gets later
- * too), with read, write and changeMine (fields of mine) as separate rights, and run (its pipelines) per App.
+ * with one, and reaches only what its grants name: per App and type, with read, write and changeMine (fields of mine)
+ * as separate rights, and run (its pipelines) per App. No grant covers a type it doesn't name: a type the App gets
+ * later is reached by no token until one is granted it.
  */
 
 /** A token: `storm_` and 32 random bytes, base64url (43 characters). Anything else is refused before any lookup. */
@@ -17,7 +18,7 @@ export const ACCESS_GRANTS_MAX = 200;
 
 export type AccessRight = "read" | "write" | "changeMine" | "run";
 
-/** A grant as a token holds it: an App, one type of it or all (null), and its rights. */
+/** A grant as a token holds it: an App and one type of it, and its rights; or the App itself (null), and run. */
 export interface AccessGrantRow {
   appId: string;
   typeId: string | null;
@@ -28,14 +29,14 @@ export interface AccessGrantRow {
 }
 
 /**
- * Whether the grants allow a right. Read, write and changeMine are on a type: a grant on that type or on all the App's
- * types gives it. Run is on the App: only its all-types grant gives it (`typeId` is ignored). Nothing else gives
- * anything: no grant, no right.
+ * Whether the grants allow a right. Read, write and changeMine are on a type: only a grant on that type gives it. Run
+ * is on the App: only the App's own grant (typeId null) gives it (`typeId` is ignored). Nothing else gives anything:
+ * no grant, no right.
  */
 export function grantAllows(grants: readonly AccessGrantRow[], appId: string, typeId: string | null, right: AccessRight): boolean {
   if (right === "run") return grants.some((grant) => grant.appId === appId && grant.typeId === null && grant.run);
   if (typeId === null) return false;
-  return grants.some((grant) => grant.appId === appId && (grant.typeId === null || grant.typeId === typeId) && grant[right]);
+  return grants.some((grant) => grant.appId === appId && grant.typeId === typeId && grant[right]);
 }
 
 /** Whether the grants name the App at all (any right on it): only then is it listed, else it is as if it weren't there. */
@@ -53,7 +54,7 @@ const Code = z.string().regex(/^\d{6}$/, "the 6-digit code from your authenticat
 export const AccessGrantSchema = z
   .object({
     appId: z.uuid(),
-    /** One type of the App; null: all of them, those it gets later too. */
+    /** One type of the App; null: the App itself, which holds only run. */
     typeId: z.uuid().nullable(),
     read: z.boolean().default(false),
     write: z.boolean().default(false),
@@ -62,7 +63,11 @@ export const AccessGrantSchema = z
   })
   .strict()
   .refine((grant) => !grant.changeMine || grant.write, { message: "changeMine needs write too", path: ["changeMine"] })
-  .refine((grant) => !grant.run || grant.typeId === null, { message: "run is on the App: give it on all its types (typeId null)", path: ["run"] })
+  .refine((grant) => !grant.run || grant.typeId === null, { message: "run is on the App: give it with typeId null", path: ["run"] })
+  .refine((grant) => grant.typeId !== null || !(grant.read || grant.write || grant.changeMine), {
+    message: "read, write and changeMine are on a type: name it (typeId); a grant covers no type it doesn't name",
+    path: ["typeId"],
+  })
   .refine((grant) => grant.read || grant.write || grant.changeMine || grant.run, { message: "a grant with no right", path: ["read"] });
 export type AccessGrantRequest = z.infer<typeof AccessGrantSchema>;
 
@@ -98,7 +103,7 @@ export interface AccessGrantChoiceView {
 
 export interface AccessGrantView extends AccessGrantRow {
   appName: string;
-  /** The type's title; null: all the App's types. */
+  /** The type's title; null: the App's own grant (run). */
   typeTitle: string | null;
 }
 

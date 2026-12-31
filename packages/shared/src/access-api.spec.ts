@@ -38,28 +38,32 @@ describe("grantAllows", () => {
     expect(grantAllows(grants, OTHER_APP, NOTE, "read")).toBe(false);
   });
 
-  it("gives an all-types grant's rights on every type, those added later too", () => {
-    const grants = [grant({ read: true })];
-    expect(grantAllows(grants, APP, NOTE, "read")).toBe(true);
-    expect(grantAllows(grants, APP, "00000000-0000-4000-8000-00000000b0ff", "read")).toBe(true);
-    expect(grantAllows(grants, OTHER_APP, NOTE, "read")).toBe(false);
+  it("gives nothing on a type from the App's own grant: a type added later is reached by no token", () => {
+    // Such a row the schema refuses; one in the database anyway gives no type anything.
+    const grants = [grant({ read: true, write: true, changeMine: true, run: true })];
+    for (const right of ["read", "write", "changeMine"] as const) {
+      expect(grantAllows(grants, APP, NOTE, right)).toBe(false);
+      expect(grantAllows(grants, APP, "00000000-0000-4000-8000-00000000b0ff", right)).toBe(false);
+    }
+    expect(grantsType(grants, APP, NOTE)).toBe(false);
   });
 
   it("keeps the rights apart: read isn't write, write isn't changeMine", () => {
-    expect(grantAllows([grant({ read: true })], APP, NOTE, "write")).toBe(false);
-    expect(grantAllows([grant({ write: true })], APP, NOTE, "read")).toBe(false);
-    expect(grantAllows([grant({ write: true })], APP, NOTE, "changeMine")).toBe(false);
-    expect(grantAllows([grant({ write: true, changeMine: true })], APP, NOTE, "changeMine")).toBe(true);
+    expect(grantAllows([grant({ typeId: NOTE, read: true })], APP, NOTE, "write")).toBe(false);
+    expect(grantAllows([grant({ typeId: NOTE, write: true })], APP, NOTE, "read")).toBe(false);
+    expect(grantAllows([grant({ typeId: NOTE, write: true })], APP, NOTE, "changeMine")).toBe(false);
+    expect(grantAllows([grant({ typeId: NOTE, write: true, changeMine: true })], APP, NOTE, "changeMine")).toBe(true);
   });
 
-  it("joins an App's grant and a type's", () => {
-    const grants = [grant({ read: true }), grant({ typeId: NOTE, write: true })];
+  it("joins the grants of two types, each on its own", () => {
+    const grants = [grant({ typeId: TASK, read: true }), grant({ typeId: NOTE, write: true })];
     expect(grantAllows(grants, APP, NOTE, "write")).toBe(true);
+    expect(grantAllows(grants, APP, NOTE, "read")).toBe(false);
     expect(grantAllows(grants, APP, TASK, "write")).toBe(false);
     expect(grantAllows(grants, APP, TASK, "read")).toBe(true);
   });
 
-  it("gives run only on the App's all-types grant", () => {
+  it("gives run only on the App's own grant", () => {
     expect(grantAllows([grant({ run: true })], APP, null, "run")).toBe(true);
     expect(grantAllows([grant({ run: true })], OTHER_APP, null, "run")).toBe(false);
     // A run on a type's row (the database refuses it) gives nothing.
@@ -68,7 +72,7 @@ describe("grantAllows", () => {
   });
 
   it("asks a type for read, write and changeMine: none on no type", () => {
-    expect(grantAllows([grant({ read: true })], APP, null, "read")).toBe(false);
+    expect(grantAllows([grant({ read: true }), grant({ typeId: NOTE, read: true })], APP, null, "read")).toBe(false);
   });
 
   it("is never more than one grant gives (generated)", () => {
@@ -112,7 +116,6 @@ describe("the request schemas, what they take", () => {
       { typeId: NOTE, write: true },
       { typeId: NOTE, write: true, changeMine: true },
       { typeId: null, run: true },
-      { typeId: null, read: true, write: true, changeMine: true, run: true },
     ])
       expect([valid, AccessGrantSchema.safeParse({ appId: APP, ...valid }).success]).toEqual([valid, true]);
   });
@@ -125,15 +128,17 @@ describe("the request schemas, what they take", () => {
 });
 
 describe("the request schemas", () => {
-  it("refuse changeMine without write, run on a type, and a grant with no right", () => {
-    expect(AccessGrantSchema.safeParse({ appId: APP, typeId: null, changeMine: true }).success).toBe(false);
+  it("refuse changeMine without write, run on a type, a type's rights on no type, and a grant with no right", () => {
+    expect(AccessGrantSchema.safeParse({ appId: APP, typeId: NOTE, changeMine: true }).success).toBe(false);
+    for (const right of ["read", "write", "changeMine"])
+      expect(AccessGrantSchema.safeParse({ appId: APP, typeId: null, write: right === "changeMine", [right]: true, run: true }).success).toBe(false);
     expect(AccessGrantSchema.safeParse({ appId: APP, typeId: NOTE, run: true }).success).toBe(false);
     expect(AccessGrantSchema.safeParse({ appId: APP, typeId: null }).success).toBe(false);
     expect(AccessGrantSchema.safeParse({ appId: APP, typeId: null, read: true, admin: true }).success).toBe(false);
   });
 
   it("refuse two grants on the same App and type", () => {
-    const body = { name: "Script", code: "123456", grants: [grant({ read: true }), grant({ write: true })] };
+    const body = { name: "Script", code: "123456", grants: [grant({ typeId: NOTE, read: true }), grant({ typeId: NOTE, write: true })] };
     expect(AccessTokenCreateSchema.safeParse(body).success).toBe(false);
   });
 

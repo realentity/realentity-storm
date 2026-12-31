@@ -6,6 +6,7 @@ import {
   type AccessTokenSelfView,
   type AccessTokenView,
   type AppDetailView,
+  type PublicAppView,
 } from "@realentity/storm-shared";
 import { authenticator } from "otplib";
 import request from "supertest";
@@ -69,7 +70,7 @@ describe("access tokens", () => {
     agent = await api.signedIn();
     db = createPrismaConnection();
     await db.client.accessToken.deleteMany();
-    await db.client.app.deleteMany({ where: { acronym: { in: ["token_notes", "token_other"] } } });
+    await db.client.app.deleteMany({ where: { acronym: { in: ["token_notes", "token_other", "token_later"] } } });
     const notesApp = (await agent.post("/api/apps").send({ source: NOTES }).expect(201)).body as AppDetailView;
     const otherApp = (await agent.post("/api/apps").send({ source: OTHER }).expect(201)).body as AppDetailView;
     notes = { appId: notesApp.appId, note: await typeId(notesApp.appId, "note"), tag: await typeId(notesApp.appId, "tag") };
@@ -103,27 +104,69 @@ describe("access tokens", () => {
 
   it("refuses grants on an App that isn't the user's or a type of another App", async () => {
     const nowhere = "00000000-0000-4000-8000-0000000dead0";
-    await agent.post("/api/access-tokens").send({ name: "x", code: code(), grants: [{ appId: nowhere, typeId: null, read: true }] }).expect(400);
+    await agent.post("/api/access-tokens").send({ name: "x", code: code(), grants: [{ appId: nowhere, typeId: null, run: true }] }).expect(400);
     await agent.post("/api/access-tokens").send({ name: "x", code: code(), grants: [{ appId: notes.appId, typeId: other.thing, read: true }] }).expect(400);
     await agent.post("/api/access-tokens").send({ name: "x", code: code(), grants: [{ appId: notes.appId, typeId: notes.note, run: true }] }).expect(400);
     await agent.post("/api/access-tokens").send({ name: "x", code: code(), expiresAt: "2001-01-01T00:00:00Z", grants: [] }).expect(400);
   });
 
+  // No grant on all of an App's types: read, write and changeMine name the type, and the App's own grant (null) runs only.
+  it("refuses read, write or changeMine on the App's own grant, with no type named", async () => {
+    for (const rights of [{ read: true }, { write: true }, { write: true, changeMine: true }, { read: true, run: true }]) {
+      const refused = await agent.post("/api/access-tokens").send({ name: "All types", code: code(), grants: [{ appId: notes.appId, typeId: null, ...rights }] }).expect(400);
+      expect(JSON.stringify(refused.body)).toContain("typeId");
+    }
+    const made = await make({ name: "Run only", grants: [{ appId: notes.appId, typeId: null, run: true }] });
+    await agent.patch(`/api/access-tokens/${made.accessTokenId}`).send({ code: code(), grants: [{ appId: notes.appId, typeId: null, read: true }] }).expect(400);
+    expect(((await self(made.token).expect(200)).body as AccessTokenSelfView).grants).toEqual([expect.objectContaining({ typeId: null, read: false, run: true })]);
+  });
+
+  it("reaches no type the App gets after the token was made, until it is granted that type", async () => {
+    const source = OTHER.replace(/token_other/g, "token_later").replace("Token other", "Token later");
+    const later = (await agent.post("/api/apps").send({ source }).expect(201)).body as AppDetailView;
+    const thing = await typeId(later.appId, "thing");
+    const made = await make({ name: "Later", grants: [{ appId: later.appId, typeId: thing, read: true, write: true }] });
+    const v1 = (path: string) => request(api.http).get(`/api/v1${path}`).set("Authorization", `Bearer ${made.token}`);
+    await v1("/apps/token_later/types/thing/items").expect(200);
+
+    await agent.put(`/api/apps/${later.appId}`).send({ source: `${source}  extra:\n    key: name\n    fields:\n      name: { type: text, required: true }\n` }).expect(200);
+    const extra = await typeId(later.appId, "extra");
+    await v1("/apps/token_later/types/extra/items").expect(404);
+    await request(api.http).post("/api/v1/apps/token_later/types/extra/items").set("Authorization", `Bearer ${made.token}`).send({ values: { name: "x" } }).expect(404);
+    expect(((await v1("/apps").expect(200)).body as PublicAppView[]).map((app) => app.types.map((t) => t.acronym))).toEqual([["thing"]]);
+
+    await agent
+      .patch(`/api/access-tokens/${made.accessTokenId}`)
+      .send({ code: code(), grants: [{ appId: later.appId, typeId: thing, read: true, write: true }, { appId: later.appId, typeId: extra, read: true }] })
+      .expect(200);
+    await v1("/apps/token_later/types/extra/items").expect(200);
+    await db.client.app.delete({ where: { appId: later.appId } });
+  });
+
   it("lets a token in to its own route and says what it may do, never its value", async () => {
-    const made = await make({ name: "Self", grants: [{ appId: notes.appId, typeId: null, read: true, run: true }] });
-    const body = (await self(made.token).expect(200)).body as AccessTokenSelfView;
-    expect(body).toEqual({
+    const made = await make({
       name: "Self",
-      prefix: made.prefix,
-      expiresAt: null,
-      grants: [expect.objectContaining({ appId: notes.appId, typeId: null, read: true, run: true, typeTitle: null })],
+      grants: [
+        { appId: notes.appId, typeId: notes.note, read: true },
+        { appId: notes.appId, typeId: null, run: true },
+      ],
     });
+    const body = (await self(made.token).expect(200)).body as AccessTokenSelfView;
+    expect(body).toEqual({ name: "Self", prefix: made.prefix, expiresAt: null, grants: expect.any(Array) as unknown });
+    expect(body.grants).toHaveLength(2);
+    expect(body.grants).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ appId: notes.appId, typeId: notes.note, read: true, run: false, typeTitle: expect.any(String) as string }),
+        // The App's own grant: run, on no type.
+        expect.objectContaining({ appId: notes.appId, typeId: null, read: false, run: true, typeTitle: null }),
+      ]),
+    );
     expect(JSON.stringify(body)).not.toContain(made.token);
   });
 
   // M81-S1: the token
   it("refuses no token, a malformed, wrong, expired or revoked one, all the same way", async () => {
-    const made = await make({ name: "Soon revoked", grants: [{ appId: notes.appId, typeId: null, read: true }] });
+    const made = await make({ name: "Soon revoked", grants: [{ appId: notes.appId, typeId: notes.note, read: true }] });
     await self(made.token).expect(200);
 
     const wrong = `storm_${"A".repeat(43)}`;
@@ -151,21 +194,21 @@ describe("access tokens", () => {
     );
     await agent.patch(`/api/access-tokens/${made.accessTokenId}`).send({ code: code(), grants: [] }).expect(409);
 
-    const expiring = await make({ name: "Expiring", expiresAt: new Date(Date.now() + 1500).toISOString(), grants: [{ appId: notes.appId, typeId: null, read: true }] });
+    const expiring = await make({ name: "Expiring", expiresAt: new Date(Date.now() + 1500).toISOString(), grants: [{ appId: notes.appId, typeId: notes.note, read: true }] });
     await self(expiring.token).expect(200);
     await new Promise((resolve) => setTimeout(resolve, 1600));
     await self(expiring.token).expect(401);
   });
 
   it("refuses a deleted token", async () => {
-    const made = await make({ name: "Deleted", grants: [{ appId: notes.appId, typeId: null, read: true }] });
+    const made = await make({ name: "Deleted", grants: [{ appId: notes.appId, typeId: notes.note, read: true }] });
     await agent.delete(`/api/access-tokens/${made.accessTokenId}`).expect(204);
     await self(made.token).expect(401);
     await agent.delete(`/api/access-tokens/${made.accessTokenId}`).expect(404);
   });
 
   it("never takes the session cookie on a token route, nor a token on a session route", async () => {
-    const made = await make({ name: "Worlds", grants: [{ appId: notes.appId, typeId: null, read: true }] });
+    const made = await make({ name: "Worlds", grants: [{ appId: notes.appId, typeId: notes.note, read: true }] });
     // Signed in, without a token: the public API refuses the cookie.
     await agent.get("/api/v1/token").expect(401);
     // Signed in, with the token too: a session route refuses the token, whatever the cookie.
@@ -177,7 +220,7 @@ describe("access tokens", () => {
   });
 
   it("changes grants and expiry only with the code, a name without; an App deleted takes its grants", async () => {
-    const made = await make({ name: "Changing", grants: [{ appId: other.appId, typeId: null, read: true }] });
+    const made = await make({ name: "Changing", grants: [{ appId: other.appId, typeId: other.thing, read: true }] });
     await agent.patch(`/api/access-tokens/${made.accessTokenId}`).send({ grants: [] }).expect(403);
     await agent.patch(`/api/access-tokens/${made.accessTokenId}`).send({ expiresAt: null }).expect(403);
     const renamed = (await agent.patch(`/api/access-tokens/${made.accessTokenId}`).send({ name: "Renamed" }).expect(200)).body as AccessTokenView;
@@ -185,19 +228,19 @@ describe("access tokens", () => {
     const changed = (
       await agent
         .patch(`/api/access-tokens/${made.accessTokenId}`)
-        .send({ code: code(), grants: [{ appId: other.appId, typeId: null, read: true, write: true, changeMine: true }, { appId: notes.appId, typeId: notes.tag, read: true }] })
+        .send({ code: code(), grants: [{ appId: other.appId, typeId: other.thing, read: true, write: true, changeMine: true }, { appId: notes.appId, typeId: notes.tag, read: true }] })
         .expect(200)
     ).body as AccessTokenView;
     expect(changed.grants).toHaveLength(2);
 
     const scratch = (await agent.post("/api/apps").send({ source: OTHER.replace(/token_other/g, "token_scratch").replace("Token other", "Token scratch") }).expect(201)).body as AppDetailView;
-    await agent.patch(`/api/access-tokens/${made.accessTokenId}`).send({ code: code(), grants: [{ appId: scratch.appId, typeId: null, read: true }] }).expect(200);
+    await agent.patch(`/api/access-tokens/${made.accessTokenId}`).send({ code: code(), grants: [{ appId: scratch.appId, typeId: await typeId(scratch.appId, "thing"), read: true }] }).expect(200);
     await db.client.app.delete({ where: { appId: scratch.appId } });
     expect(((await self(made.token).expect(200)).body as AccessTokenSelfView).grants).toEqual([]);
   });
 
   it("logs every call by the route's pattern, refused ones too, never the token", async () => {
-    const made = await make({ name: "Logged", grants: [{ appId: notes.appId, typeId: null, read: true }] });
+    const made = await make({ name: "Logged", grants: [{ appId: notes.appId, typeId: notes.note, read: true }] });
     await self(made.token).expect(200);
     await self(made.token).expect(200);
     // Written after the answer: wait for it.
@@ -224,7 +267,7 @@ describe("access tokens", () => {
   });
 
   it("deletes a token with its log", async () => {
-    const made = await make({ name: "Gone", grants: [{ appId: notes.appId, typeId: null, read: true }] });
+    const made = await make({ name: "Gone", grants: [{ appId: notes.appId, typeId: notes.note, read: true }] });
     await self(made.token).expect(200);
     await agent.delete(`/api/access-tokens/${made.accessTokenId}`).expect(204);
     await new Promise((resolve) => setTimeout(resolve, 200));

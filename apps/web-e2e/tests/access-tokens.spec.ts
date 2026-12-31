@@ -2,47 +2,74 @@ import { type AccessTokenView, type AppDetailView } from "@realentity/storm-shar
 import { expect, test } from "@playwright/test";
 import { authenticatorCode, unique } from "./support";
 
-// M81-E1: Settings → Access tokens: a token made with its grants, shown once, used, revoked and deleted.
+// M81-E1: Settings → Access tokens: a token made on its page with its grants, shown once, used, revoked and deleted.
 test("Settings → Access tokens: make one with grants, see it once, use it, revoke it, delete it", async ({ page }) => {
   const name = unique("Script");
   const title = unique("Token notes");
   const acronym = `tok_${Date.now().toString(36)}`;
   const app = (await (
     await page.request.post("/api/apps", {
-      data: { source: `title: ${title}\nacronym: ${acronym}\ntypes:\n  note:\n    mine: true\n    key: text\n    fields:\n      text: { type: text, required: true }\n` },
+      data: {
+        source: `title: ${title}\nacronym: ${acronym}\ntypes:\n  note:\n    mine: true\n    key: text\n    fields:\n      text: { type: text, required: true }\n  label:\n    key: name\n    fields:\n      name: { type: text, required: true }\n`,
+      },
     })
   ).json()) as AppDetailView;
 
   await page.goto("/settings/access");
   const card = page.getByTestId("access-tokens");
   await card.getByTestId("access-token-add").click();
+  await expect(page).toHaveURL(/\/settings\/access\/new$/);
+  const save = page.getByTestId("access-token-save");
+  const why = page.getByTestId("access-token-why");
+  await expect(save).toBeDisabled();
+  await expect(why).toHaveText("Give it a name.");
   await page.getByTestId("access-token-name").fill(name);
+  await expect(why).toHaveText("Tick at least one right.");
 
-  // Read on all the App's types, and run; change my fields warns first.
+  // The search finds the App by a type's title.
+  await page.getByTestId("access-grant-search").fill("label");
   const grants = page.locator(`[data-testid="access-grant-app"][data-app="${title}"]`);
+  await expect(grants).toBeVisible();
+  await page.getByTestId("access-grant-search").fill("no such thing at all zz");
+  await expect(grants).toBeHidden();
+  await page.getByTestId("access-grant-search").fill(title);
+
+  // All ticks each type there is; one type unticked leaves it mixed. Change my fields warns first.
   const all = grants.locator('[data-testid="access-grant-row"][data-type="all"]');
+  const note = grants.locator('[data-testid="access-grant-row"][data-type="Note"]');
+  const label = grants.locator('[data-testid="access-grant-row"][data-type="Label"]');
   await all.getByTestId("access-grant-read").check();
-  await all.getByTestId("access-grant-changeMine").check();
-  await expect(all.getByTestId("access-grant-write")).toBeChecked();
+  await expect(note.getByTestId("access-grant-read")).toBeChecked();
+  await expect(label.getByTestId("access-grant-read")).toBeChecked();
+  await note.getByTestId("access-grant-changeMine").check();
+  await expect(note.getByTestId("access-grant-write")).toBeChecked();
   await expect(page.getByTestId("access-token-mine-warning")).toBeVisible();
-  await all.getByTestId("access-grant-write").uncheck();
-  await expect(all.getByTestId("access-grant-changeMine")).not.toBeChecked();
+  await note.getByTestId("access-grant-write").uncheck();
+  await expect(note.getByTestId("access-grant-changeMine")).not.toBeChecked();
   await expect(page.getByTestId("access-token-mine-warning")).toBeHidden();
+  await label.getByTestId("access-grant-read").uncheck();
+  await expect(all.getByTestId("access-grant-read")).not.toBeChecked();
+  await expect(note.getByTestId("access-grant-read")).toBeChecked();
   await grants.getByTestId("access-grant-run").check();
+  await expect(page.getByTestId("access-token-summary")).toHaveText(`${title}: Note: read · run its pipelines`);
 
-  await expect(page.getByTestId("access-token-save")).toBeDisabled();
+  await expect(why).toHaveText("Enter the 6-digit code from your authenticator app.");
+  await expect(save).toBeDisabled();
   await page.getByTestId("access-token-code").fill(await authenticatorCode());
-  await page.getByTestId("access-token-save").click();
+  await expect(why).toBeHidden();
+  await save.click();
 
-  // Shown once.
+  // Shown once, then back to the list.
   const value = await page.getByTestId("access-token-value").inputValue();
   expect(value).toMatch(/^storm_[A-Za-z0-9_-]{43}$/);
   await page.getByTestId("access-token-done").click();
-  await expect(page.getByTestId("access-token-value")).toBeHidden();
+  await expect(page).toHaveURL(/\/settings\/access$/);
 
   const row = card.getByTestId("access-token").filter({ hasText: name });
   await expect(row.getByTestId("access-token-status")).toHaveText("active");
-  await expect(row.getByTestId("access-token-grant")).toHaveText(`${title}: all types: read · run its pipelines`);
+  await expect(row.getByTestId("access-token-grant")).toContainText("Note: read");
+  await expect(row.getByTestId("access-token-grant")).toContainText("run its pipelines");
+  await expect(row.getByTestId("access-token-grant")).not.toContainText("Label");
   await expect(card).not.toContainText(value);
 
   // A program uses it: it sees the App, and only that.
