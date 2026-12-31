@@ -62,10 +62,10 @@ export class RunsService {
   ) {}
 
   /** A run of the pipeline's current version. A dry run proposes but never executes a side effect. */
-  async start(userId: string, pipelineId: string, dryRun: boolean, trigger: "manual" | "telegram" = "manual"): Promise<RunDetailView> {
+  async start(userId: string, pipelineId: string, dryRun: boolean, trigger: "manual" | "telegram" | "api" = "manual", token?: StartedByToken): Promise<RunDetailView> {
     const pipeline = await pipelines.tryGet(this.prisma.client, { userId }, { kind: "pipeline", id: pipelineId });
     if (!pipeline?.currentVersionId) throw new NotFoundException();
-    return this.startVersion(userId, pipeline.currentVersionId, dryRun, trigger);
+    return this.startVersion(userId, pipeline.currentVersionId, dryRun, trigger, undefined, undefined, token);
   }
 
   /**
@@ -76,10 +76,12 @@ export class RunsService {
     userId: string,
     pipelineVersionId: string,
     dryRun: boolean,
-    trigger: "manual" | "telegram" | "view" = "manual",
+    trigger: "manual" | "telegram" | "view" | "api" = "manual",
     triggerData?: Record<string, unknown>,
     /** M37-T3: a dry run stops after this step. */
     stopAfter?: string,
+    /** M81: started through the public API with this access token. */
+    token?: StartedByToken,
   ): Promise<RunDetailView> {
     await this.controls.assertNotPaused(userId);
     const version = await pipelines.versions.get(this.prisma.client, { userId }, pipelineVersionId);
@@ -103,6 +105,7 @@ export class RunsService {
         ...(tried ? { triggerData: tried as Prisma.InputJsonValue } : {}),
         ...(triggerData && !dryRun ? { triggerData: triggerData as Prisma.InputJsonValue } : {}),
         headed: this.catalog.needsHeaded(definition.steps),
+        ...(token ? { accessTokenId: token.accessTokenId, startedByToken: token.name } : {}),
         status: "QUEUED",
       },
     });
@@ -332,6 +335,12 @@ function stepUsage(value: Prisma.JsonValue): StepUsageView | null {
   };
 }
 
+/** M81: the access token a run was started with, through the public API. */
+export interface StartedByToken {
+  accessTokenId: string;
+  name: string;
+}
+
 function runSummary(run: RunWithPipeline, costUsd: number): RunSummaryView {
   return {
     costUsd,
@@ -340,6 +349,7 @@ function runSummary(run: RunWithPipeline, costUsd: number): RunSummaryView {
     pipelineName: shownPipeline(run.pipelineVersion.pipeline),
     version: run.pipelineVersion.version,
     trigger: run.trigger,
+    startedByToken: run.startedByToken,
     dryRun: run.dryRun,
     status: run.status,
     failedItems: run.status === "DONE" ? run._count.steps : 0,

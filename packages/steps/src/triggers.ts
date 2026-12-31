@@ -37,7 +37,10 @@ export const TRIGGER_DATA: Record<TriggerEventName, z.ZodObject> = {
     before: z.record(z.string(), z.unknown()).nullable(),
     /** The fields that changed (all of them when it was added). */
     changed: z.array(z.string()),
-    by: z.enum(["pipeline", "me"]),
+    /** M81: token, a program with one of the user's access tokens (through the public API). */
+    by: z.enum(["pipeline", "me", "token"]),
+    /** M81: the access token that made it (its id and name), when by: token. */
+    token: z.object({ id: z.string(), name: z.string() }).nullable().optional(),
     /** Its stage's move in this change (M32); null when it didn't move. */
     stage: z.object({ from: z.string().nullable(), to: z.string() }).nullable(),
   }),

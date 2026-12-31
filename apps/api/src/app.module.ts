@@ -1,6 +1,7 @@
 import { Global, Module } from "@nestjs/common";
 import { APP_GUARD, APP_INTERCEPTOR } from "@nestjs/core";
 import { ThrottlerGuard, ThrottlerModule } from "@nestjs/throttler";
+import { AccessModule } from "./access/access.module";
 import { AuthModule } from "./auth/auth.module";
 import { BuilderModule } from "./builder/builder.module";
 import { BundlesModule } from "./bundles/bundles.module";
@@ -72,6 +73,7 @@ export class CoreModule {}
     HealthModule,
     AppsModule,
     DataModule,
+    AccessModule,
   ],
   providers: [
     { provide: APP_GUARD, useClass: ThrottlerGuard },

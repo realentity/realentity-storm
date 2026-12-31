@@ -129,6 +129,11 @@ import {
   type UpdatePipelineRequest,
   type WebhookView,
   type UpdateRuleRequest,
+  type AccessGrantChoiceView,
+  type AccessLogEntryView,
+  type AccessTokenCreateRequest,
+  type AccessTokenMadeView,
+  type AccessTokenView,
 } from "@realentity/storm-shared";
 import { query, request, requestText } from "./api";
 import type { SaveAnswers } from "./draft-conflict";
@@ -421,6 +426,15 @@ export const api = {
       request<BundleCheckView>("POST", "/bundles", { text, ...options }),
     exportApp: (appId: string) => request<BundleExportView>("GET", `/bundles/apps/${appId}`),
     exportPipeline: (pipelineId: string) => request<BundleExportView>("GET", `/bundles/pipelines/${pipelineId}`),
+  },
+  /** M81: Settings → Access tokens: tokens for programs and MCP clients (the public API). */
+  accessTokens: {
+    list: () => request<AccessTokenView[]>("GET", "/access-tokens"),
+    choices: () => request<AccessGrantChoiceView[]>("GET", "/access-tokens/choices"),
+    create: (body: AccessTokenCreateRequest) => request<AccessTokenMadeView>("POST", "/access-tokens", body),
+    revoke: (accessTokenId: string) => request<AccessTokenView>("POST", `/access-tokens/${accessTokenId}/revoke`),
+    remove: (accessTokenId: string) => request<void>("DELETE", `/access-tokens/${accessTokenId}`),
+    log: (accessTokenId: string) => request<AccessLogEntryView[]>("GET", `/access-tokens/${accessTokenId}/log`),
   },
   telegram: {
     commands: () => request<TelegramCommandsView>("GET", "/telegram/commands"),

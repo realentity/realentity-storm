@@ -183,8 +183,17 @@ Storm doesn't fine-tune a model. It keeps what it learns from you as data you ca
 ## Why you can give it your accounts
 
 - **Nothing goes out without Act.** The compiler inserts a gate before every side effect, even if you didn't write one.
-- **Untrusted input is data.** Emails, pages and downloads never trigger actions. Recipients, guests and form
-  addresses come from real data or from the pipeline, never from LLM text.
+- **What you wrote is trusted; everything else is data.** Storm keeps the two apart all the way through. What you
+  wrote yourself (the fields you mark `mine`, an address you typed on a Monitor, the recipients in your pipeline) is
+  trusted, and only that decides where Storm sends, fetches or acts. Everything from outside (an email, a web page, a
+  download, a webhook call, what an LLM writes, what a pipeline read) is data: shown, summarized and saved, never a
+  target. An instruction hidden in an email can't redirect a reply: the compiler refuses any target that isn't yours,
+  before the pipeline ever runs.
+- **Programs get only what you grant.** Access tokens let a script or an AI client (over MCP) read your Apps' data or
+  run their pipelines, App by App and type by type, read and write apart. What a program writes is data too: your
+  own fields need a right of their own you give on purpose, so an AI that read a malicious page can't turn it into
+  something Storm trusts. A token is shown once and kept only as a hash; every call is logged
+  ([docs/api.md](docs/api.md)).
 - **Secrets never reach the LLM.** Credentials are encrypted in PostgreSQL (envelope encryption, the key in `.env`);
   the LLM sees only references like `{{cred:github}}`; the real value is opened only for the step that uses it, and
   only on the hosts it is for. Email passwords and Google tokens are sealed the same way. The web-facing api seals
@@ -352,6 +361,7 @@ changed without a restart, their secrets sealed in the database and saved with y
 | [docs/self-hosting.md](docs/self-hosting.md) | Install, HTTPS, webhooks and Telegram, updates, backups |
 | [docs/local-models.md](docs/local-models.md) | Local models: switching them on and off, which model, measured on a GPU and a CPU |
 | [docs/telegram.md](docs/telegram.md) | What the bot does |
+| [docs/api.md](docs/api.md) | The public API and MCP: access tokens, what they may do, connecting a script or an AI client |
 | [docs/google-setup.md](docs/google-setup.md) | Connecting Google: Calendar, and Drive for topics |
 | [examples/](examples/) | Example pipelines and Apps |
 
