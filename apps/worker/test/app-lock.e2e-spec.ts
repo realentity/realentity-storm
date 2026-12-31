@@ -61,8 +61,9 @@ describe("data.save while its App or its items change", () => {
     oneKey = await itemKey(db.client, appId, "paper", "One");
   });
 
+  // Only this file's App: other files' Apps, and their pipelines, aren't its own.
   afterEach(async () => {
-    await db.client.app.deleteMany();
+    await db.client.app.deleteMany({ where: { appId } });
     await rm(root, { recursive: true, force: true });
   });
 
