@@ -66,20 +66,21 @@ export class AccessTokensService {
     const grants = await this.checked(userId, body.grants);
     const token = `${ACCESS_TOKEN_PREFIX}${randomBytes(32).toString("base64url")}`;
     const row = await accessTokens
-      .create(this.prisma.client, { userId }, { name: body.name, tokenHash: sha256(token), prefix: token.slice(0, ACCESS_TOKEN_SHOWN), expiresAt, grants })
+      .create(this.prisma.client, { userId }, { name: body.name, tokenHash: sha256(token), prefix: token.slice(0, ACCESS_TOKEN_SHOWN), expiresAt, design: body.design, grants })
       .catch(nameTaken(body.name));
     return { ...view(row), token };
   }
 
   async update(userId: string, accessTokenId: string, body: UpdateBody): Promise<AccessTokenView> {
     const existing = await this.row(userId, accessTokenId);
-    if (existing.revokedAt && (body.grants !== undefined || body.expiresAt !== undefined))
-      throw new ConflictException("A revoked token stays revoked: make a new one");
-    if (body.grants !== undefined || body.expiresAt !== undefined) this.auth.checkCode(body.code);
+    // M82: Design is a right as a grant is: a change of it asks for the code, and a revoked token gets none.
+    const rights = body.grants !== undefined || body.expiresAt !== undefined || body.design !== undefined;
+    if (existing.revokedAt && rights) throw new ConflictException("A revoked token stays revoked: make a new one");
+    if (rights) this.auth.checkCode(body.code);
     const grants = body.grants !== undefined ? await this.checked(userId, body.grants) : undefined;
     const expiresAt = body.expiresAt !== undefined ? future(body.expiresAt) : undefined;
     const row = await this.prisma.client
-      .$transaction((tx) => accessTokens.update(tx, { userId }, accessTokenId, { name: body.name, expiresAt, grants }))
+      .$transaction((tx) => accessTokens.update(tx, { userId }, accessTokenId, { name: body.name, expiresAt, design: body.design, grants }))
       .catch(nameTaken(body.name ?? existing.name));
     return view(row);
   }
@@ -158,6 +159,7 @@ function view(row: AccessTokenWithGrants): AccessTokenView {
     expiresAt: row.expiresAt?.toISOString() ?? null,
     revokedAt: row.revokedAt?.toISOString() ?? null,
     lastUsedAt: row.lastUsedAt?.toISOString() ?? null,
+    design: row.design,
     dateCreated: row.dateCreated.toISOString(),
     grants: grantViews(row),
   };

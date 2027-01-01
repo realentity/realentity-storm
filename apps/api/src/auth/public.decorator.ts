@@ -21,6 +21,8 @@ export interface AuthenticatedAccess {
   name: string;
   prefix: string;
   expiresAt: Date | null;
+  /** M82: Storm's steps, formats and the App file check (the Design right). */
+  design: boolean;
   grants: AccessGrantRow[];
 }
 

@@ -82,15 +82,21 @@ const Name = z.string().trim().min(1).max(100);
 /** When it stops working: a time to come; null, never. */
 const Expires = z.iso.datetime({ offset: true }).nullable();
 
-/** A new token: its name, its expiry, its grants; the authenticator code (it lets a program in). */
+/**
+ * M82: the Design right: Storm's steps, formats, rules and examples, and checking an App file as Import does, for an AI
+ * client designing Apps with the user. Of the user's it shows only names and counts (through the check), never a value.
+ */
+const Design = z.boolean();
+
+/** A new token: its name, its expiry, Design, its grants; the authenticator code (it lets a program in). */
 export const AccessTokenCreateSchema = z
-  .object({ name: Name, expiresAt: Expires.default(null), grants: Grants, code: Code })
+  .object({ name: Name, expiresAt: Expires.default(null), design: Design.default(false), grants: Grants, code: Code })
   .strict();
 export type AccessTokenCreateRequest = z.input<typeof AccessTokenCreateSchema>;
 
-/** A change: only what it names. Grants or an expiry ask for the code again; a name alone doesn't. */
+/** A change: only what it names. Grants, Design or an expiry ask for the code again; a name alone doesn't. */
 export const AccessTokenUpdateSchema = z
-  .object({ name: Name.optional(), expiresAt: Expires.optional(), grants: Grants.optional(), code: Code.optional() })
+  .object({ name: Name.optional(), expiresAt: Expires.optional(), design: Design.optional(), grants: Grants.optional(), code: Code.optional() })
   .strict();
 export type AccessTokenUpdateRequest = z.input<typeof AccessTokenUpdateSchema>;
 
@@ -117,6 +123,8 @@ export interface AccessTokenView {
   revokedAt: string | null;
   lastUsedAt: string | null;
   dateCreated: string;
+  /** M82: Storm's steps, formats and the App file check. */
+  design: boolean;
   grants: AccessGrantView[];
 }
 
@@ -139,5 +147,7 @@ export interface AccessTokenSelfView {
   name: string;
   prefix: string;
   expiresAt: string | null;
+  /** M82: whether it may use Storm's steps, formats and the App file check. */
+  design: boolean;
   grants: AccessGrantView[];
 }

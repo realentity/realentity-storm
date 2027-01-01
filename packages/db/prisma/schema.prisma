@@ -178,6 +178,9 @@ model AccessToken {
   /// Revoked: refused from then on; kept, with its access log, until deleted.
   revokedAt     DateTime?
   lastUsedAt    DateTime?
+  /// M82: Storm's steps, formats and examples, and checking an App file as Import does (names and counts of the user's,
+  /// never a value): for an AI client designing Apps with the user. No data of itself; the grants decide what else.
+  design        Boolean          @default(false)
   dateCreated   DateTime         @default(now())
   dateUpdated   DateTime         @updatedAt
   grants        AccessGrant[]

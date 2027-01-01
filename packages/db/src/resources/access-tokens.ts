@@ -1,7 +1,7 @@
 import { type Prisma } from "../generated/prisma/client";
 import { type Db, type UserOwner } from "./resolver";
 
-/** A grant as it is written: an App, one type of it or all (null), its rights. */
+/** A grant as it is written: an App and one type of it, its rights; or the App itself (null), run only. */
 export interface AccessGrantData {
   appId: string;
   typeId: string | null;
@@ -39,6 +39,7 @@ const FOR_GUARD = {
   expiresAt: true,
   revokedAt: true,
   lastUsedAt: true,
+  design: true,
   grants: { select: { appId: true, typeId: true, read: true, write: true, changeMine: true, run: true } },
 } satisfies Prisma.AccessTokenSelect;
 
@@ -84,7 +85,7 @@ export const accessTokens = {
   create: (
     db: Prisma.TransactionClient | Db,
     owner: UserOwner,
-    data: { name: string; tokenHash: string; prefix: string; expiresAt: Date | null; grants: AccessGrantData[] },
+    data: { name: string; tokenHash: string; prefix: string; expiresAt: Date | null; design: boolean; grants: AccessGrantData[] },
   ): Promise<AccessTokenWithGrants> =>
     db.accessToken.create({
       data: {
@@ -93,24 +94,29 @@ export const accessTokens = {
         tokenHash: data.tokenHash,
         prefix: data.prefix,
         expiresAt: data.expiresAt,
+        design: data.design,
         grants: { create: data.grants },
       },
       include: WITH_GRANTS,
     }),
 
   /**
-   * Changes the user's token (by its id): its name, its expiry, and its grants, all replaced when given. Not there or
+   * Changes the user's token (by its id): its name, its expiry, Design, and its grants, all replaced when given. Not there or
    * another user's: P2025.
    */
   async update(
     db: Prisma.TransactionClient,
     owner: UserOwner,
     accessTokenId: string,
-    data: { name?: string; expiresAt?: Date | null; grants?: AccessGrantData[] },
+    data: { name?: string; expiresAt?: Date | null; design?: boolean; grants?: AccessGrantData[] },
   ): Promise<AccessTokenWithGrants> {
     const { count } = await db.accessToken.updateMany({
       where: { accessTokenId, userId: owner.userId },
-      data: { ...(data.name !== undefined ? { name: data.name } : {}), ...(data.expiresAt !== undefined ? { expiresAt: data.expiresAt } : {}) },
+      data: {
+        ...(data.name !== undefined ? { name: data.name } : {}),
+        ...(data.expiresAt !== undefined ? { expiresAt: data.expiresAt } : {}),
+        ...(data.design !== undefined ? { design: data.design } : {}),
+      },
     });
     if (count !== 1) throw Object.assign(new Error("No access token"), { code: "P2025" });
     if (data.grants) {

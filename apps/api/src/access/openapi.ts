@@ -54,7 +54,7 @@ export function openApiDocument(version: string): Record<string, unknown> {
     components: {
       securitySchemes: { token: { type: "http", scheme: "bearer", description: "Authorization: Bearer storm_…" } },
       schemas: {
-        Token: { type: "object", properties: { name: str, prefix: str, expiresAt: nullable(str), grants: { type: "array", items: grant } } },
+        Token: { type: "object", properties: { name: str, prefix: str, expiresAt: nullable(str), design: { type: "boolean" }, grants: { type: "array", items: grant } } },
         App: {
           type: "object",
           properties: {

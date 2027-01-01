@@ -80,7 +80,7 @@ describe("notReady", () => {
   it("says the first thing missing", () => {
     expect(notReady({ name: " ", taken: false, grants: 0, code: false })).toBe("Give it a name.");
     expect(notReady({ name: "a", taken: true, grants: 1, code: true })).toBe("You have a token with this name.");
-    expect(notReady({ name: "a", taken: false, grants: 0, code: true })).toBe("Tick at least one right.");
+    expect(notReady({ name: "a", taken: false, grants: 0, code: true })).toBe("Tick at least one right, or Design Apps.");
     expect(notReady({ name: "a", taken: false, grants: 1, code: false })).toBe("Enter the 6-digit code from your authenticator app.");
     expect(notReady({ name: "a", taken: false, grants: 1, code: true })).toBeNull();
   });

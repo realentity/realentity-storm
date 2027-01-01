@@ -10,6 +10,7 @@ const access: AuthenticatedAccess = {
   name: "client",
   prefix: "storm_abcd",
   expiresAt: null,
+  design: false,
   grants: [{ appId: "a", typeId: "id-1", read: true, write: false, changeMine: false, run: false }],
 };
 

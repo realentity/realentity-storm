@@ -102,6 +102,27 @@ describe("access tokens", () => {
     await agent.post("/api/access-tokens").send({ name: "Reader", grants: [], code: code() }).expect(409);
   });
 
+  // M82-T1: the Design right
+  it("makes a token with Design and no grant; Design is changed with the code, as a grant is", async () => {
+    const made = await make({ name: "Designer", design: true, grants: [] });
+    expect(made).toEqual(expect.objectContaining({ design: true, grants: [] }));
+    expect(((await self(made.token).expect(200)).body as { design: boolean }).design).toBe(true);
+    // Design reaches no App's data: the token sees no App.
+    expect((await request(api.http).get("/api/v1/apps").set("Authorization", `Bearer ${made.token}`).expect(200)).body).toEqual([]);
+
+    const plain = await make({ name: "Plain", grants: [{ appId: notes.appId, typeId: notes.note, read: true }] });
+    expect(plain.design).toBe(false);
+    expect(((await self(plain.token).expect(200)).body as { design: boolean }).design).toBe(false);
+    await agent.patch(`/api/access-tokens/${plain.accessTokenId}`).send({ design: true }).expect(403);
+    await agent.patch(`/api/access-tokens/${plain.accessTokenId}`).send({ design: true, code: "000000" }).expect(403);
+    expect(((await agent.patch(`/api/access-tokens/${plain.accessTokenId}`).send({ design: true, code: code() }).expect(200)).body as AccessTokenView).design).toBe(true);
+    expect(((await self(plain.token).expect(200)).body as { design: boolean }).design).toBe(true);
+
+    await agent.post(`/api/access-tokens/${made.accessTokenId}/revoke`).expect(200);
+    await agent.patch(`/api/access-tokens/${made.accessTokenId}`).send({ design: false, code: code() }).expect(409);
+    await agent.post("/api/access-tokens").send({ name: "Not a right", code: code(), design: "yes", grants: [] }).expect(400);
+  });
+
   it("refuses grants on an App that isn't the user's or a type of another App", async () => {
     const nowhere = "00000000-0000-4000-8000-0000000dead0";
     await agent.post("/api/access-tokens").send({ name: "x", code: code(), grants: [{ appId: nowhere, typeId: null, run: true }] }).expect(400);
@@ -152,7 +173,7 @@ describe("access tokens", () => {
       ],
     });
     const body = (await self(made.token).expect(200)).body as AccessTokenSelfView;
-    expect(body).toEqual({ name: "Self", prefix: made.prefix, expiresAt: null, grants: expect.any(Array) as unknown });
+    expect(body).toEqual({ name: "Self", prefix: made.prefix, expiresAt: null, design: false, grants: expect.any(Array) as unknown });
     expect(body.grants).toHaveLength(2);
     expect(body.grants).toEqual(
       expect.arrayContaining([
