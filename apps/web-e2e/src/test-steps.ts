@@ -51,6 +51,34 @@ export const TEST_STEPS: StepDefinition[] = [
   },
 ];
 
+/** M83-T2: what Mentions' sources give for Acme Storm; null: not one of them. */
+function MENTIONS(url: URL, query: string): Record<string, unknown>[] | null {
+  const ago = (hours: number) => new Date(Date.now() - hours * 3_600_000).toISOString();
+  const rss = (id: string, title: string, summary: string, hours: number) => ({ id, title, url: id, published: ago(hours), summary, source: url.origin });
+  const ours = query.includes("Acme Storm");
+  if (url.hostname === "news.google.com")
+    return ours
+      ? [
+          rss("https://press.example/acme-storm-2", "Acme Storm 2.0 released", "The workflow tool's new version, neutral. score 85", 2),
+          rss("https://press.example/storm-weather", "Acme Storm weather warning", "Heavy rain expected. score 90", 3),
+          rss("https://press.example/old", "Acme Storm last week", "An old one, neutral. score 70", 5 * 24),
+        ]
+      : [];
+  if (url.hostname === "www.reddit.com")
+    return ours ? [rss("https://forum.example/r/acme/1", "Acme Storm keeps crashing", "A negative post: it crashes on start. score 40", 1)] : [];
+  if (url.hostname === "hn.algolia.com")
+    return ours
+      ? [{ objectID: "42", title: null, url: null, story_title: "Show HN: my tools", comment_text: "<p>I use Acme Storm daily, neutral.</p> score 30", author: "dev1", created_at: ago(4) }]
+      : [];
+  if (url.hostname === "api.github.com" && url.pathname === "/search/issues")
+    return ours
+      ? [{ html_url: "https://code.example/acme/storm/issues/7", title: "Support for Acme Storm", body: "Please add it, neutral. score 20", user: { login: "octo" }, created_at: ago(5) }]
+      : [];
+  if (url.hostname === "mastodon.social")
+    return url.pathname === "/tags/acmestorm.rss" ? [rss("https://social.example/@grill/1", "Acme Storm Bar & Grill opens", "A namesake: a restaurant. score 10", 6)] : [];
+  return null;
+}
+
 /** A made-up curve25519 public key (any 32 bytes are one) and its id, as GitHub's secrets/public-key answers. */
 export const GITHUB_PUBLIC_KEY = { key_id: "e2e-key-1", key: Buffer.alloc(32, 7).toString("base64") };
 
@@ -119,6 +147,13 @@ export const TEST_EXECUTORS = [
         const items = [...Array.from({ length: 12 }, (_, i) => article(i + 1, i + 1, 95 - i * 5)), article(13, 5 * 24, 99)];
         return { items, json: null, text: "", documents: [] };
       }
+      // M83-T2: Mentions' sources, for the term Acme Storm (what each says decides the scripted model's answers: a label
+      // it names, "score NN"): an important release, one ruled out by its Not-with word (weather), one too old, a
+      // complaint, a comment, an issue, and a namesake on Mastodon.
+      const asked = (input.query ?? {}) as Record<string, unknown>;
+      const searched = typeof asked.q === "string" ? asked.q : typeof asked.query === "string" ? asked.query : "";
+      const mentioned = MENTIONS(url, searched);
+      if (mentioned) return { items: mentioned, json: null, text: "", documents: [] };
       // M73-T6: GitHub (Lockbox's Sync): a made-up public key to seal secrets to, and one variable there already.
       if (url.hostname === "api.github.com") {
         if (url.pathname.endsWith("/secrets/public-key")) return { items: [], json: GITHUB_PUBLIC_KEY, text: "", documents: [] };

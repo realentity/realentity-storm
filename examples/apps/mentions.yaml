@@ -1,0 +1,306 @@
+# M83-T2: the Mentions App. Your Terms (a name, a product, a topic, with the words that rule a match out) looked for
+# every two hours in Google News, Reddit, Hacker News, GitHub and a Mastodon tag; each new mention checked by the LLM:
+# about your term or a namesake (namesakes kept aside, never told), its tone, how much it matters. A negative one, or
+# one that matters a lot, is told at once; every evening a digest of the day's best, and a spike when a term has over
+# three times its usual count. Bluesky's search needs a login, so it isn't a source (yet).
+app:
+  title: Mentions
+  description: Where your name, product or topic is mentioned in the news and on social sites
+  category: News & web
+  icon: bell
+  summary: >-
+    Your name, product or topic looked for in Google News, Reddit, Hacker News, GitHub and on Mastodon: each mention
+    checked (about you or a namesake, its tone, how much it matters), a negative or an important one told at once, a
+    digest every evening, and a spike when mentions jump.
+  setup:
+    - { kind: llm, label: "The LLM, to tell your term from a namesake, and read each mention's tone" }
+    - { kind: telegram, label: "Telegram, for the alerts and the evening digest" }
+    - { kind: entities, type: term, label: "What to look for (Terms)" }
+types:
+  # What to look for: written by you.
+  term:
+    mine: true
+    key: name
+    titleField: name
+    fields:
+      name: { type: text, required: true, help: "As it is written, e.g. Acme Storm: looked for as these words together" }
+      about: { type: longtext, help: "What it is, in a sentence, so a namesake is told apart: the open-source workflow tool, not the weather" }
+      exclude: { type: list, of: text, label: Not with, help: "Words that rule a match out, one a line: weather, Shakespeare" }
+      tag: { type: text, label: Mastodon tag, help: "A tag to follow on mastodon.social, without the #; empty: none" }
+      paused: { type: yesno, help: "Not looked for until you untick it" }
+  # A mention found: written by find_mentions. Namesakes are kept as ignored, so none is checked twice.
+  mention:
+    key: url
+    titleField: title
+    stages:
+      field: status
+      initial: new
+      states: [new, seen, acted, ignored]
+      titles: { acted: Acted on }
+      moves:
+        - { from: new, to: [seen, acted, ignored], by: [me, pipeline] }
+        - { from: seen, to: [acted, ignored], by: [me] }
+        - { from: [seen, acted, ignored], to: [new], by: [me] }
+    fields:
+      url: { type: url, required: true }
+      title: { type: text, required: true }
+      term: { type: ref, to: term }
+      source: { type: enum, values: [news, reddit, hacker_news, github, mastodon] }
+      tone: { type: enum, values: [positive, neutral, negative] }
+      score: { type: number, label: Weight }
+      reason: { type: text, label: Why }
+      namesake: { type: yesno }
+      snippet: { type: longtext }
+      author: { type: text }
+      published: { type: datetime }
+      found: { type: datetime }
+      note: { type: longtext, mine: true }
+pages:
+  - list: mention
+    menu: { label: Mentions, icon: bell }
+    layout: cards
+    columns: [title, term, source, tone, score, published, status]
+    filters: [term, source, tone, status]
+    search: [title, snippet]
+    sort: -found
+    group: { by: term }
+    moves: true
+    chart: { history: mention_counts, label: Mentions per day }
+    actions:
+      - { label: Look now, run: find_mentions }
+  - view: mention
+    fields: [url, term, source, tone, score, reason, snippet, author, published, found, namesake, note]
+  - list: term
+    menu: { label: Terms, icon: bell }
+    add: true
+    columns: [name, about, tag, paused]
+    sort: name
+  - view: term
+    fields: [name, about, exclude, tag, paused]
+    history: { collection: mention_counts, label: Mentions per day }
+    related:
+      - { type: mention, by: term, label: Its mentions, columns: [title, source, tone, score, status] }
+
+pipelines:
+  find_mentions:
+    # Every two hours, and from the Mentions list's button: each Term not paused, looked for in each source (one that
+    # fails doesn't stop the others); what the last three days gave, with none of its Not-with words, not seen before,
+    # at most 80; each checked: about the Term or a namesake (kept as ignored), its tone, its weight. A negative one, or
+    # one of weight 80 or more, is told at once.
+    title: Find mentions
+    description: Every two hours, new mentions of your Terms, checked; a negative or an important one told at once.
+    trigger: { schedule: "15 */2 * * *" }
+    policy:
+      allowedDomains: [news.google.com, www.reddit.com, hn.algolia.com, api.github.com, mastodon.social]
+    steps:
+      - id: terms
+        type: data.read
+        with: { type: term, where: [{ field: paused, op: neq, value: true }], sort: name, limit: 20 }
+      - id: news
+        type: http.fetch
+        forEach: "{{terms.items}}"
+        onError: continue
+        with: { url: https://news.google.com/rss/search, query: { q: '"{{item.name}}"', hl: en-US, gl: US, ceid: "US:en" }, maxItems: 30 }
+      - id: reddit
+        type: http.fetch
+        forEach: "{{terms.items}}"
+        onError: continue
+        with: { url: https://www.reddit.com/search.rss, query: { q: '"{{item.name}}"', sort: new }, maxItems: 30 }
+      - id: hn
+        type: http.fetch
+        forEach: "{{terms.items}}"
+        onError: continue
+        with:
+          url: https://hn.algolia.com/api/v1/search_by_date
+          query: { query: '"{{item.name}}"', tags: "(story,comment)", hitsPerPage: 30 }
+          itemsAt: hits
+      - id: github
+        type: http.fetch
+        forEach: "{{terms.items}}"
+        onError: continue
+        with:
+          url: https://api.github.com/search/issues
+          query: { q: '"{{item.name}}"', sort: created, order: desc, per_page: 30 }
+          itemsAt: items
+      - id: tagged
+        type: data.map
+        with:
+          from: "{{terms.items}}"
+          expression: '[$[$exists(tag) and $trim(tag) != ""]]'
+      - id: mastodon
+        type: http.fetch
+        forEach: "{{tagged.items}}"
+        onError: continue
+        with: { url: "https://mastodon.social/tags/{{item.tag}}.rss", maxItems: 30 }
+      # What each source gave, as mentions of the Term it was looked for: the last three days' (one without a date too),
+      # without the Term's Not-with words.
+      - id: candidates
+        type: data.map
+        with:
+          from:
+            terms: "{{terms.items}}"
+            tagged: "{{tagged.items}}"
+            news: "{{news}}"
+            reddit: "{{reddit}}"
+            hn: "{{hn}}"
+            github: "{{github}}"
+            mastodon: "{{mastodon}}"
+          expression: |-
+            (
+              $since := $toMillis($now()) - 3 * 24 * 60 * 60 * 1000;
+              $found := $now();
+              $terms := terms;
+              $plain := function($t) { $substring($trim($replace($replace($string($t), /<[^>]+>/, " "), /\s+/, " ")), 0, 500) };
+              $feed := function($outs, $list, $source) {
+                $map($outs, function($o, $i) {
+                  $o.items.{ "url": url, "title": $exists(title) ? title : url, "snippet": $plain(summary), "published": published,
+                             "source": $source, "term": $list[$i].name, "about": $list[$i].about, "exclude": $list[$i].exclude }
+                })
+              };
+              $hits := $map(hn, function($o, $i) {
+                $o.items.{
+                  "url": $exists(url) and url != null ? url : "https://news.ycombinator.com/item?id=" & objectID,
+                  "title": $exists(title) and title != null ? title : "Comment on: " & story_title,
+                  "snippet": $plain($exists(comment_text) and comment_text != null ? comment_text : story_text),
+                  "author": author, "published": created_at, "source": "hacker_news",
+                  "term": $terms[$i].name, "about": $terms[$i].about, "exclude": $terms[$i].exclude
+                }
+              });
+              $issues := $map(github, function($o, $i) {
+                $o.items.{ "url": html_url, "title": title, "snippet": $plain(body), "author": user.login, "published": created_at,
+                           "source": "github", "term": $terms[$i].name, "about": $terms[$i].about, "exclude": $terms[$i].exclude }
+              });
+              $all := [$feed(news, $terms, "news"), $feed(reddit, $terms, "reddit"), $hits, $issues, $feed(mastodon, tagged, "mastodon")];
+              [$all[
+                $exists(url) and ($not($exists(published)) or $toMillis(published) > $since)
+                and $count($filter([exclude], function($w) { $contains($lowercase(title & " " & snippet), $lowercase($w)) })) = 0
+              ].$merge([$, { "found": $found }])]
+            )
+      - id: fresh
+        type: data.dedupe
+        with: { from: "{{candidates.items}}", key: url, againstType: mention }
+      - id: capped
+        type: data.map
+        with:
+          from: "{{fresh.items}}"
+          expression: "[$[[0..79]]]"
+      - id: about
+        type: llm.classify
+        when: "{{capped.items}}"
+        with:
+          items: "{{capped.items}}"
+          instruction: >-
+            "about": the mention is about its term as the item's "about" describes it. "namesake": it is about something
+            else with the same name (another company, a place, a word in a sentence).
+          labels: [namesake, about]
+          keep: [about]
+      - id: tone
+        type: llm.classify
+        when: "{{about.kept}}"
+        with:
+          items: "{{about.kept}}"
+          instruction: The mention's tone towards its term. "negative" for a complaint, a bug, criticism or bad news.
+          labels: [positive, neutral, negative]
+          keep: [positive, neutral, negative]
+      - id: weigh
+        type: llm.score
+        when: "{{about.kept}}"
+        with:
+          items: "{{about.kept}}"
+          against: >-
+            How much this mention matters to the owner of the term: news about it, a question or a complaint that needs an
+            answer, a comparison with others, a large audience. A passing word in a long list matters little.
+      # The mentions about the Term, with their tone and weight (joined by their place and their url).
+      - id: shaped
+        type: data.map
+        when: "{{about.kept}}"
+        with:
+          from: { kept: "{{about.kept}}", tones: "{{tone.results}}", scored: "{{weigh.scored}}" }
+          expression: |-
+            (
+              $tones := tones; $scored := scored;
+              [$map(kept, function($m, $i) {
+                (
+                  $s := $scored[url = $m.url][0];
+                  { "url": $m.url, "title": $m.title, "term": $m.term, "source": $m.source, "snippet": $m.snippet, "author": $m.author,
+                    "published": $m.published, "found": $m.found, "tone": $tones[index = $i][0].label, "score": $s.score,
+                    "reason": $s.scoreReason, "namesake": false }
+                )
+              })]
+            )
+      - id: keep
+        type: data.save
+        with: { items: "{{shaped.items}}", type: mention }
+      - id: namesakes
+        type: data.map
+        with:
+          from: "{{about.dropped}}"
+          expression: |-
+            [$.{ "url": url, "title": title, "term": term, "source": source, "snippet": snippet, "author": author,
+                 "published": published, "found": found, "namesake": true }]
+      - id: setAside
+        type: data.save
+        with: { items: "{{namesakes.items}}", type: mention, stage: ignored }
+      - id: urgent
+        type: data.map
+        when: "{{keep.added}}"
+        with:
+          from: "{{keep.added}}"
+          expression: |-
+            $join($map($[tone = "negative" or score >= 80], function($m) {
+              ($m.tone = "negative" ? "⚠ " : "★ ") & $m.term & ": " & $m.title & " (" & $m.source & ")\n  " & $m.url
+            }), "\n")
+      - id: tell
+        type: notify.telegram
+        when: "{{urgent.value}}"
+        with: { text: "Mentions to look at now:\n{{urgent.value}}" }
+
+  mentions_today:
+    # Every evening at 18:00: the day's mentions about your Terms (namesakes left out), the 8 that matter most; each
+    # Term's count kept for its chart, and a spike told when a Term has over three times its usual.
+    title: Mentions today
+    description: Every evening, the day's mentions that matter most, and a spike when a term's count jumps.
+    trigger: { schedule: "0 18 * * *" }
+    steps:
+      - id: terms
+        type: data.read
+        with: { type: term, where: [{ field: paused, op: neq, value: true }], sort: name, limit: 20 }
+      - id: recent
+        type: data.read
+        with: { type: mention, where: [{ field: namesake, op: neq, value: true }], sort: -found, limit: 500 }
+      - id: today
+        type: data.map
+        with:
+          from: "{{recent.items}}"
+          expression: |-
+            (
+              $since := $toMillis($now()) - 24 * 60 * 60 * 1000;
+              [$[$exists(found) and $toMillis(found) > $since]]
+            )
+      - id: counts
+        type: data.map
+        with:
+          from: { terms: "{{terms.items}}", today: "{{today.items}}" }
+          expression: '[terms.(( $t := name; { "term": $t, "mentions": $count($$.today[term = $t]) } ))]'
+      - id: trend
+        type: data.history
+        with: { items: "{{counts.items}}", collection: mention_counts, key: term, value: mentions, keep: 90 }
+      - id: spike
+        type: data.alert
+        with: { items: "{{trend.items}}", key: term, value: history.vsMedian, above: 3, clearAt: 1.5 }
+      - id: best
+        type: data.map
+        with:
+          from: "{{today.items}}"
+          expression: |-
+            $join($map(($^(>score))[[0..7]], function($m) {
+              "• " & $m.term & ": " & $m.title & " (" & $m.source & ($exists($m.tone) ? ", " & $m.tone : "") & ")\n  " & $m.url
+            }), "\n")
+      - id: tell
+        type: notify.telegram
+        when: "{{best.value}}"
+        with: { text: "Today's mentions:\n{{best.value}}" }
+      - id: tellSpike
+        type: notify.telegram
+        when: "{{spike.crossed}}"
+        with: { text: "Mentions jumped:\n{{spike.text}}" }
