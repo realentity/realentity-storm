@@ -173,6 +173,16 @@ export function openApiDocument(version: string): Record<string, unknown> {
           responses: { "200": answer("The part", { type: "object", properties: { part: str, text: str } }), ...errors },
         },
       },
+      "/design/check": {
+        post: {
+          summary: "An App file checked as Import YAML would take it, nothing saved (needs Design)",
+          requestBody: {
+            required: true,
+            ...json({ type: "object", required: ["text"], properties: { text: str, mode: { type: "string", enum: ["update", "copy"] }, acronym: str } }),
+          },
+          responses: { "200": answer("What Import would do: ok, errors, items, broken, outside", { type: "object" }), ...errors },
+        },
+      },
       "/design/guide": { get: { summary: "Storm's rules for Apps and pipelines (needs Design)", responses: { "200": answer("The rules", text), ...errors } } },
       "/design/examples": { get: { summary: "The example Apps (needs Design)", responses: { "200": answer("The examples", text), ...errors } } },
       "/design/examples/{id}": {

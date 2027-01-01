@@ -73,7 +73,7 @@ describe("designing an App through a token", () => {
     expect(((await get(token, "/api/v1/design/formats/app_file").expect(200)).body as { text: string }).text).toContain("pipelines:");
     // The OpenAPI description has them.
     const openapi = (await get(token, "/api/v1/openapi.json").expect(200)).body as { paths: Record<string, unknown> };
-    expect(Object.keys(openapi.paths)).toEqual(expect.arrayContaining(["/design/steps", "/design/formats/{part}", "/design/guide", "/design/examples/{id}"]));
+    expect(Object.keys(openapi.paths)).toEqual(expect.arrayContaining(["/design/steps", "/design/formats/{part}", "/design/guide", "/design/examples/{id}", "/design/check"]));
   });
 
   it("refuses them without Design (404, as if not there), whatever the grants", async () => {

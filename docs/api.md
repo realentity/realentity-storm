@@ -1,7 +1,8 @@
 # The public API and MCP
 
-A program, a script or an AI client can work with your Storm: read and change your Apps' data items, and run their
-pipelines. Two ways in, behind the same guard and the same rules:
+A program, a script or an AI client can work with your Storm: read and change your Apps' data items, run their
+pipelines, and design new Apps with you ([below](#designing-an-app-with-an-ai-client)). Two ways in, behind the same
+guard and the same rules:
 
 - **The REST API** at `/api/v1`, described as OpenAPI 3.1 at `/api/v1/openapi.json`.
 - **MCP** at `/api/mcp`, for AI clients (Claude Code, Claude Desktop and others): the same things as tools.
@@ -23,6 +24,7 @@ A token reaches only what its grants name, App by App:
 | Write | a type | add items (where the type is added to by hand), change and delete them |
 | Change my fields | a type | write your own fields (`mine`), and anything of a type of mine |
 | Run its pipelines | the App | start its pipelines, and read the runs it started |
+| Design Apps | the token | read Storm's steps, formats, rules and example Apps, and check an App file as Import would |
 
 A grant names each type: none covers a type it doesn't name, so a type the App gets later is reached by no token until
 you grant it (the page's *All* row ticks every type there is now). A deleted App or type takes its grants with it.
@@ -134,6 +136,64 @@ Each tool carries MCP's hints, for the client to decide what to ask you first: t
 (`readOnlyHint`), `change_item` and `delete_item` are destructive, and only `run_pipeline` reaches outside Storm
 (`openWorldHint`), through its pipeline's steps. A client that sends `MCP-Protocol-Version` must send one Storm speaks
 (`2025-06-18`, `2025-03-26` or `2024-11-05`), else `400`.
+
+## Designing an App with an AI client
+
+An AI client (Claude Code, or any MCP client) can design an App with you, as a conversation: what it keeps, from
+where, what it does and what waits for you. The result is an **App file**, the one **Export YAML** writes and
+**Import YAML** reads, which you import yourself. A token never saves or installs an App: what an agent writes is
+trusted only once you have looked at it and imported it.
+
+Give the client a token with **Design Apps** (Settings → Access tokens → New token). Design reaches none of your data:
+it gives Storm's own steps, formats, rules and example Apps, and checks a file against your Apps, by their names and
+counts, never their values. It needs no grant on an App.
+
+### A new App
+
+1. In the client: "design a Storm App for …". You talk it through; it writes the App to a file of yours
+   (`my-app.yaml`; a folder in git keeps its history).
+2. It checks the file with `check` and fixes what it says, until the file holds.
+3. In Storm: **Apps → Import YAML**. The import check says what `check` said; import it, and try it with a dry run.
+
+### A change of an App
+
+1. **Export YAML** on the App's page, and give the file to the client.
+2. You talk the change through; it changes the file and checks it again.
+3. **Import YAML**, **Update what I have**: what changes, and what your data allows, as `check` said.
+
+What the client reads is your Storm's own, from the same code as Storm's builder: the steps and formats of the
+version you run, and the rules its builder follows.
+
+| MCP tool | `/api/v1` | What it gives |
+| --- | --- | --- |
+| `list_steps` | `GET /design/steps` | every step in one line, `[side effect]` where it sends or changes something outside |
+| `read_step` | `GET /design/steps/{type}` | steps whole: parameters with types, bounds and defaults, outputs, flags |
+| `read_format` | `GET /design/formats`, `GET /design/formats/{part}` | a part of the formats: `app_file`, `app`, `page`, `pipeline`, `trigger`, `needs` |
+| `read_guide` | `GET /design/guide` | the rules for a good App and pipeline: gates, targets, types, mappers |
+| `list_examples`, `read_example` | `GET /design/examples`, `GET /design/examples/{id}` | the example Apps, whole |
+| `check` | `POST /design/check` | the file checked as Import would take it (below) |
+
+**`check`** is the import check itself, without its save: what it answers is what Import will do with the file.
+
+- The file's problems, each with its line.
+- Each App and pipeline in it: new, an update of one you have (with what changes), or the same. A file some of which
+  you have already takes `mode`: `update`, or `copy` (and an `acronym` for the copy), as Import asks.
+- Your pipelines of the App that the file leaves out and would break.
+- What it names outside itself (another App's pipeline, a type a use reads), and what of yours each would bind to.
+- What your saved data doesn't allow of an update, in counts ("1 item is in it").
+
+`ok: true` means the file imports as it says. It saves nothing and runs nothing; a dry run, in Storm, shows it working
+on real data.
+
+With Claude Code, a token with Design only:
+
+```sh
+claude mcp add --transport http storm https://storm.example.com/api/mcp --header "Authorization: Bearer storm_..."
+```
+
+Then, in a new conversation: "Read Storm's guide and the Memos example, then design an App for my reading list with me.
+Write it to reading-list.yaml and check it." The design tools are listed only for a token with Design, so a client that
+only reads data isn't given them.
 
 ## The guard
 
