@@ -1,4 +1,5 @@
 export * from "./app";
+export * from "./app-category";
 export * from "./app-drafts";
 export * from "./app-restore";
 export * from "./app-designer";

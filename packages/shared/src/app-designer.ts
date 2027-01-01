@@ -283,11 +283,11 @@ function removeFromPage(page: YAMLMap, name: string): void {
   }
 }
 
-/** The App's name, description or icon; an empty description removes it. */
-export function setAppProperty(source: string, property: "title" | "acronym" | "description" | "icon", value: string): string {
+/** The App's name, description, category (row 54) or icon; an empty description or category removes it. */
+export function setAppProperty(source: string, property: "title" | "acronym" | "description" | "category" | "icon", value: string): string {
   return editAppSource(source, (document) => {
-    if (value === "" && property === "description") document.delete(property);
-    else setInOrder(document, document.contents, property, value, ["title", "acronym", "description", "icon"]);
+    if (value === "" && (property === "description" || property === "category")) document.delete(property);
+    else setInOrder(document, document.contents, property, value, ["title", "acronym", "description", "category", "icon"]);
   });
 }
 

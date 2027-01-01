@@ -1,6 +1,7 @@
 import { isMap, isScalar, isSeq, parse } from "yaml";
 import { z } from "zod";
 import { appAcronym, readPipelineRef } from "./app";
+import { APP_CATEGORY_MAX } from "./app-category";
 import { editAppSource } from "./app-source";
 import { acronymFromTitle, freeAcronym } from "./storm-signature";
 import { type BundleDocument } from "./bundle";
@@ -33,6 +34,8 @@ export const ExampleSchema = z
     id: z.string().regex(/^[a-z][a-z0-9-]{0,40}$/),
     name: z.string().min(1).max(60),
     description: z.string().min(1).max(300),
+    /** Row 54: its App's category, the group it is shown in; null: none. */
+    category: z.string().trim().min(1).max(APP_CATEGORY_MAX).nullable().default(null),
     /** First in the gallery: needs nothing set up. */
     starter: z.boolean().default(false),
     needs: z.array(ExampleNeedSchema).max(10),
@@ -84,12 +87,13 @@ export function needMet(need: ExampleNeed, setup: SetupView, entities = 0): bool
 /** One App's file as an example: `id` is the file's name. */
 function readExample(id: string, text: string): Example {
   const { app } = parse(text) as {
-    app: { title?: string; name?: string; description?: string; summary?: string; starter?: boolean; setup?: ExampleNeed[] };
+    app: { title?: string; name?: string; description?: string; category?: string; summary?: string; starter?: boolean; setup?: ExampleNeed[] };
   };
   return ExampleSchema.parse({
     id,
     name: app.title ?? app.name,
     description: app.summary ?? app.description,
+    category: app.category ?? null,
     starter: app.starter ?? false,
     needs: app.setup ?? [],
     text,

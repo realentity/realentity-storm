@@ -1,4 +1,5 @@
 import {
+  categoriesInUse,
   checkAppSource,
   setButtonRuns,
   tabOf,
@@ -84,6 +85,8 @@ export function AppEditorPage() {
   // id: it goes with each check and save while the YAML names the same.
   const [askedRefs, setAskedRefs] = useState<{ source: string; conflict: ReferenceConflictView; answers: SaveAnswers } | null>(null);
   const pipelines = useLoad(() => api.pipelines.list(), []);
+  // Row 54: the categories the user's Apps have, offered in the designer.
+  const allApps = useLoad(() => api.apps.list(), []);
 
   useEffect(() => {
     if (source !== null) return;
@@ -280,6 +283,8 @@ export function AppEditorPage() {
               app={app}
               icon={text(asObject(rootOf(source)).icon) || "list"}
               description={text(asObject(rootOf(source)).description)}
+              category={text(asObject(rootOf(source)).category)}
+              categories={categoriesInUse((allApps.data ?? []).map((a) => a.category))}
               onEdit={edit}
               editable={editable}
             />

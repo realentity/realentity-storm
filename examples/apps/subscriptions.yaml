@@ -6,6 +6,7 @@
 app:
   title: Subscriptions
   description: What you pay for every month or year, from email
+  category: Money
   icon: bell
   summary: >-
     What you pay for every month or year, from the services' emails, with what it costs a month and its

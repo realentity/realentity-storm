@@ -6,6 +6,7 @@
 app:
   title: Job Search
   description: Jobs you find, and where you are with each
+  category: Work
   icon: briefcase
   summary: >-
     New postings from a job board you choose, agencies set aside and the rest scored against what you

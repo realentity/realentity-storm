@@ -3,6 +3,7 @@
 app:
   title: Memos
   description: Notes to keep, with a photo if you like, newest first
+  category: "Home & life"
   icon: bookmark
   summary: >-
     Notes to keep, each with a photo and tags if you like, newest first and searchable, by tag or by the day on a

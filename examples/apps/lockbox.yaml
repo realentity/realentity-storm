@@ -8,6 +8,7 @@
 app:
   title: Lockbox
   description: GitHub variables and secrets, kept here and synced when you press Sync
+  category: DevOps
   icon: lock
   summary: >-
     Your projects' GitHub variables and secrets, kept here by path and environment (secrets encrypted);

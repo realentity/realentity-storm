@@ -4,6 +4,7 @@
 app:
   title: Tables
   description: A database's tables and how they grow
+  category: DevOps
   icon: chart
   # M50: chosen when you install it.
   needs:

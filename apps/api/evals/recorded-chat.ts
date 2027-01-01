@@ -1,6 +1,6 @@
 import { type ChatBlock, type ChatRequest, type ChatResponse, type LlmChat, type LlmUsage } from "@realentity/storm-llm";
 import { acronymFromTitle } from "@realentity/storm-shared";
-import { parse, stringify } from "yaml";
+import { isMap, parse, parseDocument, stringify } from "yaml";
 import { type SavedRun, type SavedTurn } from "./builder.eval";
 
 const USAGE: LlmUsage = { models: ["claude-opus-5-5"], calls: 1, inputTokens: 1000, outputTokens: 100, cacheReadTokens: 0, cacheWriteTokens: 0, costUsd: 0.01 };
@@ -72,7 +72,9 @@ export class RecordedChat implements LlmChat {
     };
     const parts: ChatBlock[] = [];
     if (turn.appProposal) {
-      const app = (part: string) => use("create_part", { summary: "As recorded.", kind: "app", changes: this.app, part });
+      const was = this.was;
+      // Row 54: recorded before Apps had a category: the one the App has now kept, as the model, shown it, keeps it.
+      const app = (part: string) => use("create_part", { summary: "As recorded.", kind: "app", changes: this.app, part: was === null ? part : keepingCategory(was, part) });
       // M74-T7d: an answer that removes a type or field its pipelines leave was three changes (the App with the old
       // ones kept, the pipelines, the App without them): a part at a time, as the builder writes them.
       const keeping = this.was === null ? null : keepingRemoved(this.was, turn.appProposal.source);
@@ -114,6 +116,19 @@ function keepingRemoved(was: string, next: string): string | null {
     return removed ? stringify({ ...after, types }) : null;
   } catch {
     return null;
+  }
+}
+
+/** Row 54: `next` with the category of `was` when it gives none (and `was` has one); as it is otherwise. */
+function keepingCategory(was: string, next: string): string {
+  try {
+    const category = (parse(was) as { category?: unknown } | null)?.category;
+    const document = parseDocument(next);
+    if (typeof category !== "string" || document.errors.length > 0 || !isMap(document.contents) || document.has("category")) return next;
+    document.set("category", category);
+    return document.toString();
+  } catch {
+    return next;
   }
 }
 

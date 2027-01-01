@@ -121,6 +121,37 @@ test("the designer shows an App by its tabs and a problem where it is", async ({
   await expect(page.getByTestId("app-source")).toBeFocused();
 });
 
+// Row 54: the Apps by their categories: one group for two spellings, named as the first (by title) writes it; none is
+// Other; Storm's own last; a group folded stays so; the designer offers the categories in use
+test("the Apps page groups the Apps by category, folds a group and remembers it; the designer offers the categories", async ({ page }) => {
+  const category = unique("Shelves");
+  const app = (title: string, line: string) => `title: ${title}\n${line}types:\n  book:\n    key: id\n    fields:\n      id: { type: text, required: true }\n`;
+  const [first, second, other] = [unique("Alpha books"), unique("Beta books"), unique("Gamma books")];
+  const ids: string[] = [];
+  for (const source of [app(first, `category: ${category}\n`), app(second, `category: "  ${category.toUpperCase()} "\n`), app(other, "")]) {
+    const created = await page.request.post("/api/apps", { data: { source } });
+    expect(created.ok()).toBeTruthy();
+    ids.push(((await created.json()) as { appId: string }).appId);
+  }
+  await page.goto("/apps");
+  const group = page.locator(`[data-testid="app-group"][data-category="${category}"]`);
+  await expect(group.getByTestId("app-card")).toHaveText([new RegExp(first), new RegExp(second)]);
+  await expect(page.locator('[data-testid="app-group"][data-category="Other"]').getByTestId("app-card").filter({ hasText: other })).toHaveCount(1);
+  await expect(page.getByTestId("app-group").last()).toHaveAttribute("data-category", "Storm's own");
+
+  await group.getByTestId("app-group-toggle").click();
+  await expect(group.getByTestId("app-card")).toHaveCount(0);
+  await page.reload();
+  await expect(group.getByTestId("app-group-toggle")).toHaveAttribute("aria-expanded", "false");
+  await group.getByTestId("app-group-toggle").click();
+  await expect(group.getByTestId("app-card")).toHaveCount(2);
+
+  await page.goto(`/apps/${ids[2]}/edit`);
+  await expect(page.getByTestId("app-category")).toHaveValue("");
+  await expect(page.locator(`#app-categories option[value="${category}"]`)).toHaveCount(1);
+  for (const id of ids) await page.request.post(`/api/apps/${id}/uninstall`);
+});
+
 // M73-T5: none of the user's Apps, only Storm's own (the api's answers narrowed: other tests' Apps are in the database)
 test("with only Storm's own Apps, the Apps page and Home say where to start", async ({ page }) => {
   await page.route("**/api/apps", async (route) => {

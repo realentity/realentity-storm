@@ -6,6 +6,7 @@
 app:
   title: Hiring
   description: Applicants scored against your roles, invited or declined in batches
+  category: Business
   icon: briefcase
   summary: >-
     People applying by email, their CVs kept and each scored against your open role; every working day you

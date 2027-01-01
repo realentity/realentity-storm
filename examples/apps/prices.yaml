@@ -4,6 +4,7 @@
 app:
   title: Prices
   description: Products you watch, and what each shop asks for them
+  category: Money
   icon: tag
   summary: >-
     The products you watch across shops, their price history, and a message when one drops below your

@@ -5,6 +5,7 @@
 app:
   title: Orders
   description: Online orders from email, and their return windows
+  category: Money
   icon: package
   summary: >-
     Online orders from the shops' emails, each email adding to its order as it ships and arrives; a

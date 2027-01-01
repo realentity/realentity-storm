@@ -376,9 +376,13 @@ function rejudged(c: Case, r: SavedRun): string[] {
   const lastApp = r.turns.findLast((t) => t.appProposal)?.appProposal ?? null;
   const lastPipeline = r.turns.findLast((t) => t.proposal)?.proposal ?? null;
   try {
-    const app = lastApp ? readAppSource(lastApp.source) : null;
     // A pipeline of an App I have compiles against it (M67-T2).
     const installed = installedOf(c);
+    const read = lastApp ? readAppSource(lastApp.source) : null;
+    // Row 54: an answer recorded before Apps had a category keeps the one of the App it changed, as the model, shown it,
+    // keeps it (recorded-chat.ts does the same). A live run is judged as it answers.
+    const had = (installed?.open?.app ?? installed?.app)?.category;
+    const app = read && read.category === undefined && had !== undefined ? { ...read, category: had } : read;
     return judge(c, {
       // The model's error, as the run said it (it isn't in the turns).
       error: r.problems.find((p) => p.startsWith("error: "))?.slice("error: ".length) ?? null,

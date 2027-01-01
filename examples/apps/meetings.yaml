@@ -5,6 +5,7 @@
 app:
   title: Meetings
   description: Meeting requests answered with your free times, booked when they choose
+  category: Work
   icon: calendar
   summary: >-
     Emails asking to meet answered with three times your calendar has free; their choice booked as an

@@ -6,6 +6,18 @@ test("the examples gallery: the starter first, an example installed twice under 
   const cards = page.getByTestId("example-card");
   await expect(cards.first()).toHaveAttribute("data-example", "releases-to-read");
   await expect(cards.first().getByTestId("example-needs")).toContainText("Nothing: it works as it is.");
+  // Row 54: the starter on its own, then the rest by their categories, by name.
+  await expect(page.getByTestId("example-group")).toHaveCount(6);
+  expect(await page.getByTestId("example-group").evaluateAll((els) => els.map((el) => el.getAttribute("data-category")))).toEqual([
+    "Business",
+    "DevOps",
+    "Home & life",
+    "Money",
+    "Publishing",
+    "Work",
+  ]);
+  await expect(page.locator('[data-testid="example-group"][data-category="Money"] [data-testid="example-card"][data-example="bills"]')).toHaveCount(1);
+  await expect(page.locator('[data-testid="example-group"] [data-example="releases-to-read"]')).toHaveCount(0);
   const tables = page.locator('[data-testid="example-card"][data-example="tables"]');
   // M50: chosen when it is installed, never "a credential named …".
   await expect(tables.getByTestId("example-slot")).toHaveText("You choose: The database whose tables it counts (a user that may only read)");

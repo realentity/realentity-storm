@@ -6,6 +6,7 @@
 app:
   title: Tenders
   description: Tenders and grants scored against your profile, the forms filled for you to submit
+  category: Business
   icon: news
   summary: >-
     Open tenders and grant calls from a portal and a feed, the new ones scored against your profile; you pick

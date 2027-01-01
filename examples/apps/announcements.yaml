@@ -5,6 +5,7 @@
 app:
   title: Announcements
   description: Your releases announced on Mastodon and Bluesky, each post approved first
+  category: Publishing
   icon: rss
   summary: >-
     Your repositories' new releases, a short post drafted for each and posted to your Mastodon and Bluesky

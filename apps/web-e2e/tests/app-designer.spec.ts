@@ -186,6 +186,8 @@ test("the Bills App made in the designer, as examples/apps/bills.yaml has it", a
   await page.getByTestId("app-icon").click();
   await page.locator('[data-testid="icon-option"][data-icon="receipt"]').click();
   await commit(page, "app-description", "Bills from email, by month, paid or not");
+  // Row 54: the group it is in on the Apps page.
+  await commit(page, "app-category", "Money");
   await commit(page, "type-name", "bill");
   await commit(page, "field-name", "bill_key");
 
@@ -266,6 +268,7 @@ test("the Bills App made in the designer, as examples/apps/bills.yaml has it", a
   expect(made.errors).toEqual([]);
   expect(made.definition!.types).toEqual(template.definition!.types);
   expect(made.definition!.icon).toBe("receipt");
+  expect(made.definition!.category).toBe(template.definition!.category ?? "a category in bills.yaml");
   expect(listPageOf(made.definition!, "bill")).toEqual(listPageOf(template.definition!, "bill"));
   expect(viewPageOf(made.definition!, "bill")).toEqual(viewPageOf(template.definition!, "bill"));
 

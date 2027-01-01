@@ -5,6 +5,7 @@
 app:
   title: Quotes
   description: Quotes asked from your suppliers, compared side by side, one accepted
+  category: Business
   icon: tag
   summary: >-
     A request sent to the suppliers you pick; their answers read into quotes (price, delivery, terms), side
