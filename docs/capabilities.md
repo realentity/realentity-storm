@@ -419,7 +419,7 @@ pages:
   heading (remembered in the browser). Apps without one, or with `Other`, are under Other, last; when none of your Apps
   has one, there are no headings. Storm's own Apps (Topics, Site recipes, Daily digest) are a group of their own after
   them. The designer offers the categories your Apps have as you type; changing one is like changing the title: never
-  a change of data. The examples use Money, Home & life, Work, Business, Publishing and DevOps (a convention, not a
+  a change of data. The examples use Money, Home & life, Work, Business, Publishing, DevOps and News & web (a convention, not a
   rule; the starter, Releases to read, is shown first on its own).
 - **Icons:** an App's `icon` and a menu's `icon` are one of `list` (the default), `package`, `news`, `rss`, `bell`,
   `tag`, `star`, `bookmark`, `calendar`, `chart`, `world`, `home`, `car`, `book`, `cpu`, `heart`, `briefcase`,

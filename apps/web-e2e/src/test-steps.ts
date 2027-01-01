@@ -105,6 +105,20 @@ export const TEST_EXECUTORS = [
       }
       await report(200, null);
       if (url.hostname === "grants.example") return { items: GRANTS.map((g) => ({ ...g, source: "feed" })), json: null, text: "", documents: [] };
+      // M83-T1: Feeds' news feed: twelve articles of the last hours, each scored by what its summary says (95 down to
+      // 40), and one of five days ago, too old to be read.
+      if (url.hostname === "news.example") {
+        const article = (n: number, hoursAgo: number, score: number) => ({
+          id: `https://news.example/articles/${n}`,
+          title: `Article ${n}`,
+          url: `https://news.example/articles/${n}`,
+          published: new Date(Date.now() - hoursAgo * 3_600_000).toISOString(),
+          summary: `What article ${n} says. score ${score}`,
+          source: "https://news.example",
+        });
+        const items = [...Array.from({ length: 12 }, (_, i) => article(i + 1, i + 1, 95 - i * 5)), article(13, 5 * 24, 99)];
+        return { items, json: null, text: "", documents: [] };
+      }
       // M73-T6: GitHub (Lockbox's Sync): a made-up public key to seal secrets to, and one variable there already.
       if (url.hostname === "api.github.com") {
         if (url.pathname.endsWith("/secrets/public-key")) return { items: [], json: GITHUB_PUBLIC_KEY, text: "", documents: [] };
