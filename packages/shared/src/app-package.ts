@@ -27,6 +27,8 @@ import { acronymFromTitle, freeAcronym } from "./storm-signature";
 
 /** What moves under `app:`; the rest of an App's YAML stays at the top of the file. */
 const APP_KEYS = new Set(["title", "acronym", "description", "icon", "needs"]);
+/** M82-T2: the App's keys under `app:`, for the App file's format as the Design right says it. */
+export const APP_FILE_APP_KEYS: readonly string[] = [...APP_KEYS];
 const PIPELINE_KEY = /^[a-z][A-Za-z0-9_-]{0,63}$/;
 const PIPELINE_TITLE = z.string({ error: "a pipeline has a title" }).trim().min(1, "a pipeline has a title").max(100);
 
@@ -34,7 +36,8 @@ const PackagePipelineSchema = z
   .looseObject({ title: PIPELINE_TITLE })
   .refine((p) => !("app" in p), "a pipeline here belongs to this App: leave out its app");
 
-const AppPackageSchema = z
+/** M82-T2: exported for the App file's format (read_format app_file). */
+export const AppPackageSchema = z
   .object({
     // The other fields are the App's own, checked as an App.
     app: z.looseObject({
