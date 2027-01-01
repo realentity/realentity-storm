@@ -75,6 +75,12 @@ export const PARTS = {
     pass1: [API_E2E("public-data", "public-runs")],
     pass2: [API_E2E("mcp", "public-fuzz")],
   },
+  // M82-T5: the Design right and its tools.
+  design: {
+    file: "apps/api/src/access/design.service.ts",
+    pass1: [API_UNIT("src/access/design.service.spec.ts")],
+    pass2: [API_E2E("design")],
+  },
   "public-data": {
     file: "apps/api/src/access/public-data.service.ts",
     pass1: [API_UNIT("src/access/public-data.service.spec.ts"), API_E2E("public-data")],

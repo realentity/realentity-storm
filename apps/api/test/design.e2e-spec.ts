@@ -1,5 +1,6 @@
 import { createPrismaConnection, type PrismaConnection } from "@realentity/storm-db";
 import { type AccessGrantRequest, type AccessTokenMadeView, type AppDetailView, type BundleCheckView } from "@realentity/storm-shared";
+import fc from "fast-check";
 import { authenticator } from "otplib";
 import request from "supertest";
 import { ACCESS_LIMITS } from "../src/auth/token-gate.service";
@@ -190,6 +191,30 @@ pipelines:
       expect(JSON.stringify(refused)).not.toContain("4711");
       expect(refused).toEqual((await imported({ text: FILE(false), mode: "update" })).body);
       await agent.post("/api/bundles").send({ text: FILE(false), mode: "update" }).expect(400);
+      expect(await counts()).toEqual(before);
+    });
+
+    // M82-S3: generated files: malformed, deeply nested, many documents, large; never a 500, always within the limits
+    it("never fails on what it is sent: generated files are a 200 or a 400, never a 500, and save nothing", async () => {
+      const before = await counts();
+      const line = fc.oneof(
+        fc.string({ maxLength: 60 }),
+        fc.constantFrom("app:", "types:", "pipelines:", "  - id: x", "    type: data.read", "---", "steps: [", "{{", "&a *a", "!!binary x", ": :"),
+      );
+      const file = fc.oneof(
+        fc.array(line, { maxLength: 40 }).map((lines) => lines.join("\n")),
+        fc.integer({ min: 1, max: 60 }).map((depth) => `${"a:\n".repeat(1)}${Array.from({ length: depth }, (_, i) => `${"  ".repeat(i + 1)}k${i}:`).join("\n")} x`),
+        fc.integer({ min: 1, max: 40 }).map((n) => Array.from({ length: n }, (_, i) => `title: P${i}\nsteps: []`).join("\n---\n")),
+        fc.constantFrom(FILE(true).replace("tidy:", "9bad:"), FILE(true).replace("key: title", "key: nothing"), `[${"[".repeat(500)}`),
+      );
+      await fc.assert(
+        fc.asyncProperty(file, fc.constantFrom(undefined, "update", "copy"), async (text, mode) => {
+          const answer = await check(token, { text: text || " ", ...(mode ? { mode } : {}) });
+          expect([200, 400]).toContain(answer.status);
+        }),
+        { numRuns: 120 },
+      );
+      await check(token, { text: "x".repeat(500_001) }).expect((r) => expect([400, 413]).toContain(r.status));
       expect(await counts()).toEqual(before);
     });
 
