@@ -15,6 +15,7 @@ const NOT_YET = [
   // M83 to M85: the new example Apps, recorded in the paid run before the next release (agreed then).
   "Feeds",
   "Mentions",
+  "Page watch",
 ];
 
 // M67-T6 (with M70-T8): the builder's good answers, recorded from paid runs (eval:builder --record), judged again on

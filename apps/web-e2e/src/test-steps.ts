@@ -51,6 +51,9 @@ export const TEST_STEPS: StepDefinition[] = [
   },
 ];
 
+/** M83-T3: how many times each of Page watch's pages has been read. */
+const watched = new Map<string, number>();
+
 /** M83-T2: what Mentions' sources give for Acme Storm; null: not one of them. */
 function MENTIONS(url: URL, query: string): Record<string, unknown>[] | null {
   const ago = (hours: number) => new Date(Date.now() - hours * 3_600_000).toISOString();
@@ -196,6 +199,20 @@ export const TEST_EXECUTORS = [
     execute: (input: Record<string, unknown>) => {
       const url = String(input.url);
       const page = { url, title: "A shop", data: [] as Record<string, unknown>[], meta: {}, text: "", source: "page" as "page" | null, problem: null as string | null };
+      // M83-T3: Page watch's pages, each read in turn: a shop whose price drops under 300 (its condition comes true), a
+      // job list that grows by one (a small change), a daily page read once.
+      if (url.startsWith("https://watch.example/")) {
+        const n = (watched.get(url) ?? 0) + 1;
+        watched.set(url, n);
+        const texts: Record<string, string[]> = {
+          "https://watch.example/shop": ["now: Price 320 EUR, in stock\nmet: no", "now: Price 280 EUR, in stock\nmet: yes"],
+          "https://watch.example/jobs": ["now: Backend developer\nmet:", "now: Backend developer and Office manager score 30\nmet:"],
+          "https://watch.example/daily": ["now: Open\nmet:"],
+        };
+        const list = texts[url] ?? ["now: nothing\nmet:"];
+        page.text = list[Math.min(n, list.length) - 1];
+        return Promise.resolve({ items: [page], problems: [] });
+      }
       if (url.includes("structured")) {
         page.data = [{ type: ["Product"], name: "Winter jacket", offers: { price: 89.9, priceCurrency: "EUR", availability: "https://schema.org/InStock" } }];
       } else if (url.includes("text-only")) {

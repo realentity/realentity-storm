@@ -1,0 +1,203 @@
+# M83-T3: the Page watch App. Your Pages, each with what to watch on it in words ("the price and whether it's in
+# stock"), a condition if you like ("under 300") and how often. Each hour the ones due are read (in the browser when
+# the page needs one), the LLM takes out only what you watch, so a menu or a date changing isn't a change; when it
+# changed, the LLM weighs it and says what changed, and each version is kept as a Snapshot: the page's timeline. You are
+# told when the condition comes true, or when a change weighs 70 or more; a small change is kept but not told. A
+# screenshot's change isn't read: only what the page's text says.
+app:
+  title: Page watch
+  description: Pages you watch for the changes that matter, and a timeline of each
+  category: News & web
+  icon: world
+  summary: >-
+    The pages you watch, read as often as you say: only what you said to watch on each is compared, a change is weighed
+    and explained, and you are told when your condition comes true or a change matters. Each version is kept.
+  setup:
+    - { kind: llm, label: "The LLM, to read what you watch and weigh each change" }
+    - { kind: telegram, label: "Telegram, to be told" }
+    - { kind: entities, type: web_page, label: "The pages to watch (Pages)" }
+types:
+  # A page to watch: written by you. Its site needs no allowedDomains: you typed it.
+  web_page:
+    title: Page
+    mine: true
+    key: url
+    titleField: name
+    fields:
+      url: { type: url, required: true }
+      name: { type: text, required: true }
+      watch: { type: longtext, required: true, label: What to watch, help: "In words: the price and whether it's in stock; the list of open positions" }
+      condition: { type: text, label: Tell me when, help: "Optional: the price is under 300; Sold out is gone; a new position is listed" }
+      every: { type: enum, values: [hourly, daily, weekly], required: true, label: How often }
+      paused: { type: yesno, help: "Not read until you untick it" }
+  # What a page showed the last time it was read: written by check_pages.
+  reading:
+    key: url
+    fields:
+      url: { type: url, required: true }
+      page: { type: ref, to: web_page }
+      value: { type: longtext, label: What it shows }
+      met: { type: yesno, label: Condition met }
+      checked: { type: datetime }
+  # A version of a page: the first reading and each change, with what changed and how much it matters. Written by
+  # check_pages.
+  snapshot:
+    key: id
+    titleField: change
+    fields:
+      id: { type: text, required: true }
+      page: { type: ref, to: web_page }
+      at: { type: datetime }
+      change: { type: text, label: What changed }
+      score: { type: number, label: Weight }
+      met: { type: yesno, label: Condition met }
+      told: { type: yesno }
+      value: { type: longtext, label: Now }
+      previous: { type: longtext, label: Before }
+pages:
+  - list: web_page
+    menu: { label: Pages, icon: world }
+    add: true
+    columns: [name, url, every, condition, paused]
+    sort: name
+    actions:
+      - { label: Check now, run: check_pages }
+  - view: web_page
+    fields: [url, watch, condition, every, paused]
+    related:
+      - { type: snapshot, by: page, label: Its timeline, columns: [at, change, score, met, told] }
+  - list: snapshot
+    menu: { label: Changes, icon: world }
+    columns: [at, page, change, score, met, told]
+    filters: [page, met, told]
+    sort: -at
+  - view: snapshot
+    fields: [page, at, change, score, met, told, value, previous]
+  - list: reading
+    menu: { label: Latest, icon: world }
+    columns: [page, value, met, checked]
+    filters: [met]
+    sort: -checked
+
+pipelines:
+  check_pages:
+    # Every hour, and from the Pages list's button: each Page not paused whose time has come is read (an hourly one each
+    # time; a daily or weekly one by its last reading); one that fails doesn't stop the others. What to watch is taken out of it, and whether
+    # its condition holds; compared with the last reading. A change (and the first reading) is kept as a Snapshot,
+    # weighed and explained; you are told when the condition comes true, or when a change weighs 70 or more.
+    title: Check pages
+    description: Every hour, the pages that are due read; a change kept and weighed, the ones that matter told.
+    trigger: { schedule: "5 * * * *" }
+    steps:
+      - id: pages
+        type: data.read
+        with: { type: web_page, where: [{ field: paused, op: neq, value: true }], sort: name, limit: 50 }
+      - id: readings
+        type: data.read
+        with: { type: reading, limit: 100 }
+      # Due: an hourly one on every run (the pipeline runs hourly; the button reads it again); a daily or weekly one when
+      # never read, or read longer ago than that (a little less, so one isn't a run late).
+      - id: due
+        type: data.map
+        forEach: "{{pages.items}}"
+        with:
+          from: { page: "{{item}}", readings: "{{readings.items}}" }
+          expression: |-
+            (
+              $last := readings[url = $$.page.url][0].checked;
+              $minutes := $lookup({ "daily": 23 * 60 + 50, "weekly": 7 * 24 * 60 - 10 }, page.every);
+              $not($exists($minutes)) or $not($exists($last)) or ($toMillis($now()) - $toMillis($last)) >= $minutes * 60 * 1000
+            )
+      - id: read
+        type: page.data
+        forEach: "{{pages.items}}"
+        when: "{{due.value}}"
+        onError: continue
+        with: { url: "{{item.url}}" }
+      - id: watched
+        type: llm.extract
+        forEach: "{{pages.items}}"
+        when: "{{due.value}}"
+        with:
+          content: "{{read.items}}"
+          instruction: Read only what the fields ask for, from the page's data and text; write it the same way each time, so two readings compare.
+          fields:
+            now: "What the page shows now of: {{item.watch}}. Only that, as short plain lines, no dates or menus around it."
+            met: 'yes when this holds on the page now: "{{item.condition}}"; no when it does not; empty when nothing is said there.'
+      # Compared with the last reading: changed, first, and whether the condition has just come true.
+      - id: compared
+        type: data.map
+        forEach: "{{pages.items}}"
+        when: "{{due.value}}"
+        with:
+          from: { page: "{{item}}", values: "{{watched.values}}", readings: "{{readings.items}}" }
+          expression: |-
+            (
+              $before := readings[url = $$.page.url][0];
+              $shown := $trim(values.now);
+              $met := $lowercase($trim(values.met)) = "yes";
+              {
+                "url": page.url, "page": page.url, "name": page.name, "watch": page.watch, "value": $shown, "met": $met,
+                "previous": $before.value, "first": $not($exists($before)),
+                "changed": $not($exists($before)) or $before.value != $shown,
+                "cameTrue": $met and $exists(page.condition) and $trim(page.condition) != "" and $not($before.met = true),
+                "checked": $now()
+              }
+            )
+      - id: checked
+        type: data.map
+        with:
+          from: "{{compared}}"
+          expression: '[$[$exists(value.url)].value]'
+      - id: changes
+        type: data.map
+        with:
+          from: "{{checked.items}}"
+          expression: '[$[changed and $not(first)]]'
+      # Run on none too (no call then): the Snapshots below need its answer, and a skipped step would skip them.
+      - id: weigh
+        type: llm.score
+        with:
+          items: "{{changes.items}}"
+          against: >-
+            How much the change from "previous" to "value" matters to someone watching the page for what "watch" says: a
+            price, a stock, a deadline or an item added matters; a rewording or an order changed matters little.
+          instruction: The score is how much it matters; the reason says what changed, in one short sentence.
+      - id: snapshots
+        type: data.map
+        with:
+          from: { checked: "{{checked.items}}", weighed: "{{weigh.scored}}" }
+          expression: |-
+            (
+              $weighed := weighed;
+              [checked[changed].(
+                $u := url;
+                $w := $weighed[url = $u][0];
+                $told := cameTrue or ($exists($w.score) and $w.score >= 70);
+                { "id": url & " @ " & checked, "page": page, "at": checked, "value": value, "previous": previous, "met": met,
+                  "change": first ? "First reading" : ($exists($w.scoreReason) ? $w.scoreReason : "Changed"),
+                  "score": $w.score, "told": $told and $not(first) }
+              )]
+            )
+      - id: keepReadings
+        type: data.save
+        with: { items: "{{checked.items}}", type: reading, fields: [value, met, checked] }
+      - id: keepSnapshots
+        type: data.save
+        with: { items: "{{snapshots.items}}", type: snapshot }
+      - id: lines
+        type: data.map
+        with:
+          from: { snapshots: "{{snapshots.items}}", checked: "{{checked.items}}" }
+          expression: |-
+            (
+              $checked := checked;
+              $join($map(snapshots[told], function($s) {
+                ( $c := $checked[url = $s.page][0];
+                  ($c.cameTrue ? "✔ " : "• ") & $c.name & ": " & $s.change & "\n  " & $c.url )
+              }), "\n")
+            )
+      - id: tell
+        type: notify.telegram
+        when: "{{lines.value}}"
+        with: { text: "Your pages:\n{{lines.value}}" }
