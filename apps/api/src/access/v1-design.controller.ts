@@ -1,5 +1,7 @@
-import { Controller, Get, NotFoundException, Param } from "@nestjs/common";
+import { DesignCheckSchema, type BundleCheckView, type DesignCheckRequest } from "@realentity/storm-shared";
+import { Body, Controller, Get, HttpCode, NotFoundException, Param, Post } from "@nestjs/common";
 import { CurrentAccess, TokenRoute, type AuthenticatedAccess } from "../auth/public.decorator";
+import { ZodBodyPipe } from "../common/zod-body.pipe";
 import { DesignService } from "./design.service";
 
 /**
@@ -41,6 +43,13 @@ export class V1DesignController {
   @Get("guide")
   guide(@CurrentAccess() access: AuthenticatedAccess): { text: string } {
     return this.design.guide(access);
+  }
+
+  /** M82-T3: an App file checked as Import would take it, nothing saved. */
+  @Post("check")
+  @HttpCode(200)
+  check(@CurrentAccess() access: AuthenticatedAccess, @Body(new ZodBodyPipe(DesignCheckSchema)) body: DesignCheckRequest): Promise<BundleCheckView> {
+    return this.design.check(access, body);
   }
 
   /** The example Apps. */

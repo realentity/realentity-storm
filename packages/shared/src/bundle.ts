@@ -98,6 +98,20 @@ export const BundleRequestSchema = z
   .refine((r) => r.acronym === undefined || r.mode === "copy", { path: ["acronym"], message: "an acronym is chosen for a copy" });
 export type BundleRequest = z.infer<typeof BundleRequestSchema>;
 
+/**
+ * M82-T3: a file checked as Import would take it, for the Design right: its text, and the choice Import asks for when
+ * some of it is there already (update, or a copy under an acronym). Nothing saved.
+ */
+export const DesignCheckSchema = z
+  .object({
+    text: z.string().min(1).max(500_000).describe("The App file (or pipelines), as Import YAML reads it"),
+    mode: z.enum(BUNDLE_MODES).optional().describe("When some of it is there already: update it, or install a copy"),
+    acronym: AcronymSchema.optional().describe("A copy's App under this acronym"),
+  })
+  .strict()
+  .refine((r) => r.acronym === undefined || r.mode === "copy", { path: ["acronym"], message: "an acronym is chosen for a copy" });
+export type DesignCheckRequest = z.infer<typeof DesignCheckSchema>;
+
 /** What an imported document would do: new, a next version (with what changes), nothing (the same), or its problems. */
 export interface BundleItemView {
   kind: "app" | "pipeline";

@@ -12,5 +12,7 @@ import { ExampleUpdatesService } from "./example-updates.service";
   imports: [AppsModule, PipelinesModule],
   controllers: [BundlesController, ExampleUpdatesController],
   providers: [BundlesService, ExampleUpdatesService, { provide: EXAMPLE_FILES, useValue: shippedExamples }],
+  // M82-T3: the import check, for the Design right's check.
+  exports: [BundlesService],
 })
 export class BundlesModule {}

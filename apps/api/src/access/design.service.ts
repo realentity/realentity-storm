@@ -1,4 +1,6 @@
 import {
+  type BundleCheckView,
+  type DesignCheckRequest,
   APP_FILE_APP_KEYS,
   AppDefinitionSchema,
   AppPackageSchema,
@@ -11,6 +13,7 @@ import { describeFormat, describeIndex, describeSteps, StepCatalog } from "@real
 import { Injectable, NotFoundException } from "@nestjs/common";
 import { type AuthenticatedAccess } from "../auth/public.decorator";
 import { APP_RULES, PIPELINE_RULES, STORM_PARTS } from "../builder/builder";
+import { BundlesService } from "../bundles/bundles.service";
 import { ExampleLookups } from "../builder/example-lookups";
 
 /**
@@ -74,7 +77,10 @@ function appFile(): string {
 export class DesignService {
   private readonly examples = new ExampleLookups();
 
-  constructor(private readonly catalog: StepCatalog) {}
+  constructor(
+    private readonly catalog: StepCatalog,
+    private readonly bundles: BundlesService,
+  ) {}
 
   /** The Design right, or 404. */
   assert(access: AuthenticatedAccess): void {
@@ -111,6 +117,17 @@ export class DesignService {
   guide(access: AuthenticatedAccess): { text: string } {
     this.assert(access);
     return { text: [GUIDE_NOTE, STORM_PARTS, PIPELINE_RULES, APP_RULES].join("\n").trimEnd() };
+  }
+
+  /**
+   * M82-T3: the file checked as Import would take it, the import check itself without its save: the file's problems with
+   * their lines; each App and pipeline new, an update (with what changes) or the same; the user's pipelines it would
+   * break; what it names outside itself and what of the user's each binds to; what their saved data doesn't allow. Of
+   * the user's: names, ids and counts, never a value. Nothing is saved, nothing runs.
+   */
+  check(access: AuthenticatedAccess, request: DesignCheckRequest): Promise<BundleCheckView> {
+    this.assert(access);
+    return this.bundles.check(access.userId, request.text, request.mode, request.acronym);
   }
 
   /** The example Apps: each one's id, what it is for, its types and pipelines. */

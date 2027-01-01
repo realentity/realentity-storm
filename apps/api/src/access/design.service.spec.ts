@@ -1,10 +1,11 @@
 import { defaultCatalog, PipelineCompiler } from "@realentity/storm-steps";
 import { type AuthenticatedAccess } from "../auth/public.decorator";
 import { APP_RULES, Builder, PIPELINE_RULES, STORM_PARTS } from "../builder/builder";
+import { type BundlesService } from "../bundles/bundles.service";
 import { DesignService, FORMAT_PARTS } from "./design.service";
 
 const catalog = defaultCatalog();
-const design = new DesignService(catalog);
+const design = new DesignService(catalog, {} as BundlesService);
 const token = (over: Partial<AuthenticatedAccess> = {}): AuthenticatedAccess => ({
   accessTokenId: "t",
   userId: "u",

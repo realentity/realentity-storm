@@ -1,5 +1,6 @@
 import { type AuthenticatedAccess } from "../auth/public.decorator";
 import { defaultCatalog } from "@realentity/storm-steps";
+import { type BundlesService } from "../bundles/bundles.service";
 import { DesignService } from "./design.service";
 import { McpService } from "./mcp.service";
 import { type PublicDataService } from "./public-data.service";
@@ -103,7 +104,7 @@ describe("McpService, its messages and tools", () => {
 
 // The audit and hints (after M81): what the access log says of a call, and the tools' annotations
 describe("McpService, the access log and the hints", () => {
-  const mcp = new McpService({} as PublicDataService, {} as PublicRunsService, new DesignService(defaultCatalog()));
+  const mcp = new McpService({} as PublicDataService, {} as PublicRunsService, new DesignService(defaultCatalog(), {} as BundlesService));
   const everything = { ...access, grants: [grant({ read: true, write: true, changeMine: true }), grant({ typeId: null, run: true })] };
 
   it("says a call's tool and the App and type it names, never a value", () => {
@@ -146,8 +147,8 @@ describe("McpService, the access log and the hints", () => {
 
 // M82-T2: the design tools, listed only with the Design right, beside what the grants give
 describe("McpService, the design tools", () => {
-  const mcp = new McpService({} as PublicDataService, {} as PublicRunsService, new DesignService(defaultCatalog()));
-  const DESIGN = ["list_examples", "list_steps", "read_example", "read_format", "read_guide", "read_step"];
+  const mcp = new McpService({} as PublicDataService, {} as PublicRunsService, new DesignService(defaultCatalog(), {} as BundlesService));
+  const DESIGN = ["check", "list_examples", "list_steps", "read_example", "read_format", "read_guide", "read_step"];
   const listed = async (over: Partial<AuthenticatedAccess>) =>
     ((await mcp.handle({ ...access, ...over }, { jsonrpc: "2.0", id: 1, method: "tools/list" })) as { result: { tools: { name: string; annotations: { readOnlyHint: boolean } }[] } }).result.tools;
 

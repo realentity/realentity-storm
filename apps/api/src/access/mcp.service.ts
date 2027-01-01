@@ -1,4 +1,4 @@
-import { grantAllows, maskSealed, PublicConditionSchema, PUBLIC_ITEMS_LIMIT_MAX, PUBLIC_WHERE_MAX, PublicItemValuesSchema } from "@realentity/storm-shared";
+import { DesignCheckSchema, grantAllows, maskSealed, PublicConditionSchema, PUBLIC_ITEMS_LIMIT_MAX, PUBLIC_WHERE_MAX, PublicItemValuesSchema } from "@realentity/storm-shared";
 import { isNotFound } from "@realentity/storm-db";
 import { HttpException, Injectable, Logger } from "@nestjs/common";
 import { z } from "zod";
@@ -191,6 +191,17 @@ export class McpService {
         needs: "design",
         input: z.object({}).strict(),
         call: (access) => Promise.resolve(design.guide(access)),
+      },
+      {
+        name: "check",
+        description:
+          "Checks an App file (or pipelines) as Import YAML would take it, saving nothing: its problems with their lines; each App and pipeline new, " +
+          "an update of one the user has (with what changes) or the same; the user's pipelines it would break; what it names outside itself and what " +
+          "it would bind to; what the user's saved data doesn't allow. ok: true means Import takes it as it says. Fix what it finds and check again.",
+        annotations: READS,
+        needs: "design",
+        input: DesignCheckSchema,
+        call: (access, args) => design.check(access, args as { text: string }),
       },
       {
         name: "list_examples",
