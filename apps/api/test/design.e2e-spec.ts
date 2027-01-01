@@ -141,8 +141,13 @@ pipelines:
     });
 
     afterAll(async () => {
+      // Its pipeline first: an App with pipelines isn't deleted (409), and left behind, a later file's cleanup of all Apps
+      // fails on them (Pipelines_appId_fkey).
       const app = await db.client.app.findFirst({ where: { acronym: "check_tasks" } });
-      if (app) await agent.delete(`/api/apps/${app.appId}`);
+      if (app) {
+        await db.client.pipeline.deleteMany({ where: { appId: app.appId } });
+        await agent.delete(`/api/apps/${app.appId}`).expect((res) => expect(res.status).toBeLessThan(300));
+      }
     });
 
     it("says what Import would, for a new file, a wrong one and one there already; saving nothing", async () => {
