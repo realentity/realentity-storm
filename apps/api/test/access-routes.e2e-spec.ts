@@ -87,6 +87,15 @@ const TOKEN_ROUTES = [
   "DELETE /api/v1/apps/:app/types/:type/items/:key",
   "POST /api/v1/apps/:app/pipelines/:pipeline/runs",
   "GET /api/v1/runs/:runId",
+  // M82: the design tools, with the Design right
+  "GET /api/v1/design/steps",
+  "GET /api/v1/design/steps/:type",
+  "GET /api/v1/design/formats",
+  "GET /api/v1/design/formats/:part",
+  "GET /api/v1/design/guide",
+  "GET /api/v1/design/examples",
+  "GET /api/v1/design/examples/:id",
+  "POST /api/v1/design/check",
   "POST /api/mcp",
   "GET /api/mcp",
 ];
