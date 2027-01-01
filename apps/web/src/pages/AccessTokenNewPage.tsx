@@ -7,7 +7,7 @@ import { CodeField } from "../components/CodeField";
 import { ErrorAlert, Loading, PageHeader } from "../components/ui";
 import { validCode } from "../lib/code";
 import { api } from "../lib/endpoints";
-import { allState, draftGrants, draftSummary, findApps, NONE, notReady, RIGHTS, setRight, setRun, type GrantDraft, type Right } from "../lib/token-grants";
+import { allState, DESIGN_LINE, draftGrants, draftSummary, findApps, NONE, notReady, RIGHTS, setRight, setRun, type GrantDraft, type Right } from "../lib/token-grants";
 import { useAction, useLoad } from "../lib/use-load";
 
 const RIGHT_LABEL: Record<Right, string> = { read: "Read", write: "Write", changeMine: "Change my fields" };
@@ -36,20 +36,22 @@ function TokenForm({ onMade }: { onMade: (token: AccessTokenMadeView) => void })
   const [draft, setDraft] = useState<GrantDraft>({});
   const [query, setQuery] = useState("");
   const [code, setCode] = useState("");
+  const [design, setDesign] = useState(false);
 
   const grants = draftGrants(draft);
   const taken = (tokens.data ?? []).some((token) => token.name === name.trim());
-  const why = notReady({ name, taken, grants: grants.length, code: validCode(code) });
+  // M82: Design is a right too: a token with it and no grant is a token.
+  const why = notReady({ name, taken, grants: grants.length + (design ? 1 : 0), code: validCode(code) });
   const all = choices.data ?? [];
   const shown = findApps(all, query);
   const granted = new Set(grants.map((grant) => grant.appId));
   const hidden = all.filter((choice) => granted.has(choice.appId) && !shown.includes(choice)).length;
-  const summary = draftSummary(draft, all);
+  const summary = [...(design ? [DESIGN_LINE] : []), ...draftSummary(draft, all)];
   const changesMine = grants.some((grant) => grant.changeMine);
 
   const save = async () => {
     const madeToken = await action.run(() =>
-      api.accessTokens.create({ name: name.trim(), expiresAt: expires ? new Date(`${expires}T23:59:59`).toISOString() : null, grants, code }),
+      api.accessTokens.create({ name: name.trim(), expiresAt: expires ? new Date(`${expires}T23:59:59`).toISOString() : null, design, grants, code }),
     );
     if (madeToken) onMade(madeToken);
   };
@@ -68,6 +70,19 @@ function TokenForm({ onMade }: { onMade: (token: AccessTokenMadeView) => void })
             Expires
             <input type="date" className="form-control" value={expires} onChange={(e) => setExpires(e.target.value)} data-testid="access-token-expires" />
             <span className="form-hint">Empty: it doesn't expire. You can revoke it any time.</span>
+          </label>
+        </div>
+      </div>
+
+      <div className="card">
+        <div className="card-body">
+          <label className="form-check mb-0">
+            <input type="checkbox" className="form-check-input" checked={design} onChange={(e) => setDesign(e.target.checked)} data-testid="access-token-design" />
+            <span className="form-check-label">
+              <strong>Design Apps</strong>: for an AI client designing Apps with you. It reads Storm's steps, formats and example Apps, and
+              checks an App file as Import would: against your Apps by their names and counts, never their data. It saves nothing; you
+              import the file.
+            </span>
           </label>
         </div>
       </div>

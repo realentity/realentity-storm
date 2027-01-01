@@ -128,6 +128,7 @@ export class TokenGate implements OnApplicationBootstrap, OnApplicationShutdown 
       name: found.name,
       prefix: found.prefix,
       expiresAt: found.expiresAt,
+      design: found.design,
       grants: found.grants,
     };
   }
