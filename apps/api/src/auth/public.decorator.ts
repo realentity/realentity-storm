@@ -21,6 +21,8 @@ export interface AuthenticatedAccess {
   name: string;
   prefix: string;
   expiresAt: Date | null;
+  /** M82: Storm's steps, formats and the App file check (the Design right). */
+  design: boolean;
   grants: AccessGrantRow[];
 }
 
@@ -31,7 +33,12 @@ export interface AuthenticatedUser {
   expiresAt: Date;
 }
 
-export type AuthenticatedRequest = Request & { user?: AuthenticatedUser; access?: AuthenticatedAccess };
+export type AuthenticatedRequest = Request & {
+  user?: AuthenticatedUser;
+  access?: AuthenticatedAccess;
+  /** M81: what a call to a token route did beyond its route's pattern (an MCP call's tool and App), for its access log; never a value. */
+  accessCall?: string;
+};
 
 /** M81: the access token of a token route, set by the guard. */
 export const CurrentAccess = createParamDecorator((_data: unknown, context: ExecutionContext): AuthenticatedAccess => {

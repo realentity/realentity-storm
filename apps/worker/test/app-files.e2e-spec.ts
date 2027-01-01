@@ -51,6 +51,8 @@ describe("an App's files in pipelines", () => {
   let db: PrismaConnection;
   let userId: string;
   let appId: string;
+  /** The Apps this file made: only those are deleted (other files' Apps, and their pipelines, aren't this file's). */
+  const made: string[] = [];
   let root: string;
   let artifactsDir: string;
   let store: AppFileStore;
@@ -77,11 +79,12 @@ describe("an App's files in pipelines", () => {
     await db.client.app.update({ where: { appId: app.appId }, data: { currentVersionId: version.appVersionId } });
     await keepTypes(db.client, app.appId);
     appId = app.appId;
+    made.push(appId);
   });
 
   afterEach(async () => {
-    await db.client.artifact.deleteMany();
-    await db.client.app.deleteMany();
+    await db.client.artifact.deleteMany({ where: { userId } });
+    await db.client.app.deleteMany({ where: { appId: { in: made.splice(0) } } });
   });
 
   afterAll(async () => {
@@ -200,6 +203,7 @@ describe("an App's files in pipelines", () => {
 
     // Another App's pipeline can't read them; nor can a made-up id.
     const other = await db.client.app.create({ data: { userId, name: "Other", acronym: acronymFromTitle("Other")! } });
+    made.push(other.appId);
     await expect(extract.execute({ files: [item.scan], fields: { merchant: "the shop" }, timeZone: "Europe/Sofia" }, { ...context(false, "Other"), appId: other.appId })).rejects.toThrow(
       /No file .* in this pipeline's App/,
     );

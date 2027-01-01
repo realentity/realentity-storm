@@ -15,6 +15,6 @@ export class V1TokenController {
   async self(@CurrentAccess() access: AuthenticatedAccess): Promise<AccessTokenSelfView> {
     const row = await accessTokens.tryGet(this.prisma.client, { userId: access.userId }, access.accessTokenId);
     if (!row) throw new UnauthorizedException();
-    return { name: row.name, prefix: row.prefix, expiresAt: row.expiresAt?.toISOString() ?? null, grants: grantViews(row) };
+    return { name: row.name, prefix: row.prefix, expiresAt: row.expiresAt?.toISOString() ?? null, design: row.design, grants: grantViews(row) };
   }
 }

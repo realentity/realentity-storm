@@ -85,11 +85,14 @@ export function draftSummary(draft: GrantDraft, choices: readonly AccessGrantCho
   });
 }
 
+/** M82: what the Design right does, as the summary and the token's list say it. */
+export const DESIGN_LINE = "Design Apps: read Storm's steps, formats and examples, and check App files";
+
 /** Why the token can't be created yet, the first thing missing; null when it can. */
 export function notReady(input: { name: string; taken: boolean; grants: number; code: boolean }): string | null {
   if (input.name.trim() === "") return "Give it a name.";
   if (input.taken) return "You have a token with this name.";
-  if (input.grants === 0) return "Tick at least one right.";
+  if (input.grants === 0) return "Tick at least one right, or Design Apps.";
   if (!input.code) return "Enter the 6-digit code from your authenticator app.";
   return null;
 }

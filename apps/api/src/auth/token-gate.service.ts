@@ -37,6 +37,8 @@ const ROUTE_MAX = 200;
 
 /** One answer for every token that doesn't let a call in: nothing says why. */
 const refused = () => new UnauthorizedException();
+/** RFC 6750: a 401 of a bearer-token route says the scheme it takes (and, when a token was sent, that it isn't one that works). */
+const challenge = (sent: boolean) => `Bearer realm="Storm"${sent ? ', error="invalid_token"' : ""}`;
 export const tooMany = () => new HttpException("Too many calls: wait a little", HttpStatus.TOO_MANY_REQUESTS);
 
 /**
@@ -97,6 +99,7 @@ export class TokenGate implements OnApplicationBootstrap, OnApplicationShutdown 
       else if (sent !== undefined) this.refusal({ method: request.method, route, status: 401, address });
       // Guessing a token means sending one: only a call with one counts towards blocking its address.
       if (sent !== undefined) this.failed(address, now);
+      response.setHeader("WWW-Authenticate", challenge(sent !== undefined));
       throw refused();
     }
 
@@ -108,8 +111,16 @@ export class TokenGate implements OnApplicationBootstrap, OnApplicationShutdown 
     if (usedLongAgo(found.lastUsedAt, now)) {
       void accessTokens.markUsed(this.prisma.client, found.accessTokenId, new Date(now)).catch((error: Error) => this.logger.warn(error.message));
     }
+    // What the call did, if its route said more than its pattern (an MCP call's tool and App), read once it is answered.
     response.on("finish", () =>
-      this.write({ userId: found.userId, accessTokenId: found.accessTokenId, method: request.method, route, status: response.statusCode, address }),
+      this.write({
+        userId: found.userId,
+        accessTokenId: found.accessTokenId,
+        method: request.method,
+        route: request.accessCall ? `${route} ${request.accessCall}`.slice(0, ROUTE_MAX) : route,
+        status: response.statusCode,
+        address,
+      }),
     );
     return {
       accessTokenId: found.accessTokenId,
@@ -117,6 +128,7 @@ export class TokenGate implements OnApplicationBootstrap, OnApplicationShutdown 
       name: found.name,
       prefix: found.prefix,
       expiresAt: found.expiresAt,
+      design: found.design,
       grants: found.grants,
     };
   }

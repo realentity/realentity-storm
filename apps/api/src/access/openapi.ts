@@ -1,3 +1,4 @@
+import { FORMAT_PARTS } from "./design.service";
 import { CONDITION_OPS, PUBLIC_ITEMS_LIMIT_MAX, PublicItemValuesSchema } from "@realentity/storm-shared";
 import { z } from "zod";
 
@@ -10,6 +11,8 @@ export function openApiDocument(version: string): Record<string, unknown> {
   const ref = (name: string) => ({ $ref: `#/components/schemas/${name}` });
   const json = (schema: object) => ({ content: { "application/json": { schema } } });
   const answer = (description: string, schema?: object) => (schema ? { description, ...json(schema) } : { description });
+  /** M82: an answer that is text. */
+  const text = { type: "object", properties: { text: { type: "string" } } };
   const errors = {
     "400": answer("What was sent isn't valid: the message says what"),
     "401": answer("No access token, or not one Storm takes (wrong, expired, revoked)"),
@@ -54,7 +57,7 @@ export function openApiDocument(version: string): Record<string, unknown> {
     components: {
       securitySchemes: { token: { type: "http", scheme: "bearer", description: "Authorization: Bearer storm_…" } },
       schemas: {
-        Token: { type: "object", properties: { name: str, prefix: str, expiresAt: nullable(str), grants: { type: "array", items: grant } } },
+        Token: { type: "object", properties: { name: str, prefix: str, expiresAt: nullable(str), design: { type: "boolean" }, grants: { type: "array", items: grant } } },
         App: {
           type: "object",
           properties: {
@@ -150,6 +153,43 @@ export function openApiDocument(version: string): Record<string, unknown> {
           summary: "A run this token started",
           parameters: [{ name: "runId", in: "path", required: true, schema: str }],
           responses: { "200": answer("The run", ref("Run")), ...errors },
+        },
+      },
+      // M82-T2: with the Design right (else 404): Storm's steps, formats, rules and examples, for designing an App file.
+      "/design/steps": { get: { summary: "Every step in one line (needs Design)", responses: { "200": answer("The steps", text), ...errors } } },
+      "/design/steps/{type}": {
+        get: { summary: "One step whole (needs Design)", parameters: [{ name: "type", in: "path", required: true, schema: str }], responses: { "200": answer("The step", text), ...errors } },
+      },
+      "/design/formats": {
+        get: {
+          summary: "The parts of Storm's formats (needs Design)",
+          responses: { "200": answer("The parts", { type: "object", properties: { parts: { type: "array", items: { type: "object", properties: { part: str, about: str } } } } }), ...errors },
+        },
+      },
+      "/design/formats/{part}": {
+        get: {
+          summary: "One part of the formats whole (needs Design)",
+          parameters: [{ name: "part", in: "path", required: true, schema: { type: "string", enum: [...FORMAT_PARTS] } }],
+          responses: { "200": answer("The part", { type: "object", properties: { part: str, text: str } }), ...errors },
+        },
+      },
+      "/design/check": {
+        post: {
+          summary: "An App file checked as Import YAML would take it, nothing saved (needs Design)",
+          requestBody: {
+            required: true,
+            ...json({ type: "object", required: ["text"], properties: { text: str, mode: { type: "string", enum: ["update", "copy"] }, acronym: str } }),
+          },
+          responses: { "200": answer("What Import would do: ok, errors, items, broken, outside", { type: "object" }), ...errors },
+        },
+      },
+      "/design/guide": { get: { summary: "Storm's rules for Apps and pipelines (needs Design)", responses: { "200": answer("The rules", text), ...errors } } },
+      "/design/examples": { get: { summary: "The example Apps (needs Design)", responses: { "200": answer("The examples", text), ...errors } } },
+      "/design/examples/{id}": {
+        get: {
+          summary: "One example App's file (needs Design)",
+          parameters: [{ name: "id", in: "path", required: true, schema: str }],
+          responses: { "200": answer("The file", { type: "object", properties: { id: str, text: str } }), ...errors },
         },
       },
       "/apps/{app}/types/{type}/items/{key}": {

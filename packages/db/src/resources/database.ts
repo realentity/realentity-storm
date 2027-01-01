@@ -4,7 +4,7 @@ import { type Db } from "./resolver";
  * M79-T1: the newest migration in prisma/migrations: the self-check tells a database that hasn't had it (migrate didn't
  * run) or has one newer (an older Storm on a newer database). A test fails when a new migration isn't named here.
  */
-export const NEWEST_MIGRATION = "20261230000000_m81_access_tokens";
+export const NEWEST_MIGRATION = "20270101000000_m82_design_right";
 
 /** A migration as the database recorded it (prisma's `_prisma_migrations`). */
 export interface AppliedMigration {

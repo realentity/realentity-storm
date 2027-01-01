@@ -53,6 +53,10 @@ its pipelines, as one change for you to review. It starts each type from the sch
 then dry-runs the source and fits the type to the data the source really returns. Later, "add a rating to jobs"
 shows what changes in the App and in each of its pipelines.
 
+You can also design an App with an AI client such as Claude Code, over MCP. It reads Storm's own steps, formats, rules
+and example Apps, writes the App file with you and checks it as Import would; you import it yourself
+([docs/api.md](docs/api.md#designing-an-app-with-an-ai-client)).
+
 Apps are typed and versioned, so they keep working as they grow:
 
 - A pipeline that writes a field its type doesn't have is refused when you save it, not discovered later on a page.
@@ -192,8 +196,9 @@ Storm doesn't fine-tune a model. It keeps what it learns from you as data you ca
 - **Programs get only what you grant.** Access tokens let a script or an AI client (over MCP) read your Apps' data or
   run their pipelines, App by App and type by type, read and write apart. What a program writes is data too: your
   own fields need a right of their own you give on purpose, so an AI that read a malicious page can't turn it into
-  something Storm trusts. A token is shown once and kept only as a hash; every call is logged
-  ([docs/api.md](docs/api.md)).
+  something Storm trusts. A token with only **Design Apps** reaches none of your data: it reads Storm's steps and
+  examples, and checks an App file it wrote, which you import yourself. A token is shown once and kept only as a hash;
+  every call is logged ([docs/api.md](docs/api.md)).
 - **Secrets never reach the LLM.** Credentials are encrypted in PostgreSQL (envelope encryption, the key in `.env`);
   the LLM sees only references like `{{cred:github}}`; the real value is opened only for the step that uses it, and
   only on the hosts it is for. Email passwords and Google tokens are sealed the same way. The web-facing api seals

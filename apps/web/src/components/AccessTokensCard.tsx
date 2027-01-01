@@ -4,6 +4,7 @@ import { useState } from "react";
 import { Link } from "react-router-dom";
 import { toast } from "react-toastify";
 import { api } from "../lib/endpoints";
+import { DESIGN_LINE } from "../lib/token-grants";
 import { useAction, useLoad } from "../lib/use-load";
 import { ErrorAlert, Loading, Modal } from "./ui";
 
@@ -84,7 +85,8 @@ export function AccessTokensCard() {
                       {line}
                     </div>
                   ))}
-                  {token.grants.length === 0 && <div className="text-secondary">No grants: it reaches nothing.</div>}
+                  {token.design && <div data-testid="access-token-design-line">{DESIGN_LINE}</div>}
+                  {token.grants.length === 0 && !token.design && <div className="text-secondary">No grants: it reaches nothing.</div>}
                   <div className="text-secondary">
                     {token.expiresAt ? `Expires ${when(token.expiresAt)}` : "Doesn't expire"}
                     {" · "}

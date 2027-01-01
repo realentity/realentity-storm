@@ -632,6 +632,8 @@ starts none until you choose one, and a save that would bind it to one that is t
 pipelines' steps need: an email account, Google Calendar, Telegram, the LLM, each recipe they read. The chat's proposal
 says it before the App is saved. Files with an App and its pipelines as documents with `---` between them still import.
 
+**Designed with an AI client (M82).** An AI client with an access token's **Design Apps** right writes this file with you and checks it as Import would (`check`, the import check without its save), from Storm's own steps, formats, rules and example Apps; you import it. See [api.md](api.md#designing-an-app-with-an-ai-client).
+
 Pipelines that depend on each other belong in the same App file, linked by their keys. A link to another App's pipeline
 is `app/pipeline`, and Storm holds it by id once both exist. A pipeline that connects to nothing is in a small App of
 its own (M77).

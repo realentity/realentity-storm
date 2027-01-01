@@ -287,6 +287,8 @@ describe("learning from the user's decisions (M6)", () => {
 
     let batches: FakeBatches;
     let polls: string[];
+    // A second on: the decisions counted are those before `now`, and one just made can be of the same millisecond.
+    const soon = () => new Date(Date.now() + 1000);
     const reflector = (budget?: number) =>
       new Reflector(
         db.client,
@@ -314,7 +316,7 @@ describe("learning from the user's decisions (M6)", () => {
       await decided("REJECTED", { reason: "Agency, not a direct client" });
       await decided("APPROVED");
 
-      const id = await reflector().submit(userId);
+      const id = await reflector().submit(userId, soon());
       expect(id).not.toBeNull();
       expect(polls).toEqual([id]);
       const reflection = await db.client.reflection.findUniqueOrThrow({ where: { reflectionId: id! } });
@@ -332,16 +334,16 @@ describe("learning from the user's decisions (M6)", () => {
       // The pipeline is one of several of that name in this file: " (n)" since M39-T1.
       expect(prompt).toMatch(/Approved without changes in this period: Recruiter and client replies( \(\d+\))?: 1\./);
       // One at a time: a second request while one is running starts nothing.
-      await expect(reflector().submit(userId)).resolves.toBeNull();
+      await expect(reflector().submit(userId, soon())).resolves.toBeNull();
     });
 
     it("nothing to learn from (no decisions, or only approvals as drafted), or over budget: no batch", async () => {
-      await expect(reflector().submit(userId)).resolves.toBeNull();
+      await expect(reflector().submit(userId, soon())).resolves.toBeNull();
       await decided("APPROVED");
-      await expect(reflector().submit(userId)).resolves.toBeNull();
+      await expect(reflector().submit(userId, soon())).resolves.toBeNull();
       await decided("EDITED", { approved: "Short." });
       await db.client.step.updateMany({ where: { type: "email.draftReply" }, data: { llmUsage: { costUsd: 6 }, startedAt: new Date() } });
-      await expect(reflector(5).submit(userId)).resolves.toBeNull();
+      await expect(reflector(5).submit(userId, soon())).resolves.toBeNull();
       expect(batches.submitted).toEqual([]);
     });
 
@@ -398,7 +400,7 @@ describe("learning from the user's decisions (M6)", () => {
           approved: "Hi Maria, per ADR-0012 we use PostgreSQL.",
         });
 
-        const id = (await reflector().submit(userId))!;
+        const id = (await reflector().submit(userId, soon()))!;
         const prompt = batches.submitted[0].request.prompt;
         expect(prompt).toContain('<decision index="0" kind="EDITED"');
         expect(prompt).toContain('<topics>\n<topic name="Orion">\n- Launch: March\n- Database: MySQL\n</topic>\n</topics>');
@@ -460,7 +462,7 @@ describe("learning from the user's decisions (M6)", () => {
       await db.client.unlinkedEmail.createMany({ data: unlinked.map((u, i) => ({ userId, messageId: `<u${i}@x.test>`, ...u })) });
       const existing = await db.client.topic.create({ data: { userId, name: "Orion", acronym: "orion" } });
       try {
-        const id = (await reflector().submit(userId))!;
+        const id = (await reflector().submit(userId, soon()))!;
         expect(id).not.toBeNull();
         const prompt = batches.submitted[0].request.prompt;
         expect(prompt).toContain("<topics_now>\n- Orion\n</topics_now>");
@@ -506,7 +508,7 @@ describe("learning from the user's decisions (M6)", () => {
     it("saves what it suggests as SUGGESTED only, after checking step types, pipelines and duplicates", async () => {
       const { pipelineId } = await decided("EDITED", { approved: "Thanks!" });
       await db.client.rule.create({ data: { userId, text: "Keep replies short.", status: "ACTIVE" } });
-      const id = (await reflector().submit(userId))!;
+      const id = (await reflector().submit(userId, soon()))!;
 
       await reflector().check(id);
       expect(polls).toEqual([id, id]); // not ended yet: checked again later
@@ -541,12 +543,12 @@ describe("learning from the user's decisions (M6)", () => {
 
       // The cost counts towards the budget, and the next reflection starts where this one ended.
       expect(await new RunControls(db.client).monthlySpendUsd(userId)).toBeCloseTo(0.05, 6);
-      await expect(reflector().submit(userId)).resolves.toBeNull();
+      await expect(reflector().submit(userId, soon())).resolves.toBeNull();
     });
 
     it("a failed or invalid answer marks the reflection FAILED and saves nothing", async () => {
       await decided("EDITED", { approved: "Thanks!" });
-      const id = (await reflector().submit(userId))!;
+      const id = (await reflector().submit(userId, soon()))!;
       batches.done = true;
       batches.answer = { customId: id, ok: false, error: "The model's answer did not match the expected format", usage: emptyUsage() };
       await reflector().check(id);

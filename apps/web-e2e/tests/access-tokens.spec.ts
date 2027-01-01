@@ -24,7 +24,7 @@ test("Settings → Access tokens: make one with grants, see it once, use it, rev
   await expect(save).toBeDisabled();
   await expect(why).toHaveText("Give it a name.");
   await page.getByTestId("access-token-name").fill(name);
-  await expect(why).toHaveText("Tick at least one right.");
+  await expect(why).toHaveText("Tick at least one right, or Design Apps.");
 
   // The search finds the App by a type's title.
   await page.getByTestId("access-grant-search").fill("label");
@@ -96,4 +96,26 @@ test("Settings → Access tokens: make one with grants, see it once, use it, rev
   const left = (await (await page.request.get("/api/access-tokens")).json()) as AccessTokenView[];
   expect(left.some((t) => t.name === name)).toBe(false);
   await page.request.delete(`/api/apps/${app.appId}`);
+});
+
+// M82-E1: a token with Design only: no grant, made and listed with what it does
+test("Settings → Access tokens: a token with Design only", async ({ page }) => {
+  const name = unique("Designer");
+  await page.goto("/settings/access/new");
+  await page.getByTestId("access-token-name").fill(name);
+  await expect(page.getByTestId("access-token-why")).toHaveText("Tick at least one right, or Design Apps.");
+  await page.getByTestId("access-token-design").check();
+  await expect(page.getByTestId("access-token-summary")).toContainText("Design Apps");
+  await page.getByTestId("access-token-code").fill(await authenticatorCode());
+  await page.getByTestId("access-token-save").click();
+  const value = await page.getByTestId("access-token-value").inputValue();
+  await page.getByTestId("access-token-done").click();
+
+  const row = page.getByTestId("access-token").filter({ hasText: name });
+  await expect(row.getByTestId("access-token-design-line")).toContainText("Design Apps");
+  await expect(row).not.toContainText("No grants");
+  const self = await page.request.get("/api/v1/token", { headers: { Authorization: `Bearer ${value}` } });
+  expect(((await self.json()) as { design: boolean }).design).toBe(true);
+  const made = ((await (await page.request.get("/api/access-tokens")).json()) as AccessTokenView[]).find((t) => t.name === name)!;
+  await page.request.delete(`/api/access-tokens/${made.accessTokenId}`);
 });
