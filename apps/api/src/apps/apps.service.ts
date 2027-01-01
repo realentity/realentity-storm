@@ -508,6 +508,8 @@ export class AppsService {
         name: app.name,
         acronym: app.acronym,
         icon: system ? SYSTEM_APPS[system].icon : (definition?.icon ?? "list"),
+        // Row 54: Storm's own are a group of their own, not the user's categories.
+        category: system ? null : (definition?.category ?? null),
         version: version?.version ?? null,
         types: Object.keys(definition?.types ?? {}).map((name) => ({
           name,

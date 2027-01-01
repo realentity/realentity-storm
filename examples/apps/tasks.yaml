@@ -4,6 +4,7 @@
 app:
   title: Tasks
   description: What you have to do, by due date, open until done
+  category: "Home & life"
   icon: list
   summary: >-
     What you have to do, added on its list or with /task on Telegram, with a due date and tags (#words on Telegram), in groups by tag, open

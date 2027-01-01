@@ -11,6 +11,8 @@ describe("the examples (M40-T1)", () => {
   it("lists each example, the starter first, each App a valid App", () => {
     expect(examples[0]).toMatchObject({ id: "releases-to-read", starter: true, needs: [] });
     expect(new Set(examples.map((e) => e.id)).size).toBe(examples.length);
+    // Row 54: each in one of the examples' categories.
+    for (const example of examples) expect([example.id, ["Money", "Home & life", "Work", "Business", "Publishing", "DevOps"]]).toEqual([example.id, expect.arrayContaining([example.category])]);
     for (const example of examples) {
       const { documents, errors } = readAppPackage(example.text);
       expect(errors).toEqual([]);

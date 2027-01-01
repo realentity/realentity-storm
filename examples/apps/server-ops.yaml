@@ -9,6 +9,7 @@
 app:
   title: Server ops
   description: Your monitors, and incidents on what you run
+  category: DevOps
   icon: cpu
   # M50: chosen when you install it; two installs can watch two databases. Repositories and their tokens are rows.
   needs:

@@ -6,6 +6,7 @@ const FILE = `# Books I keep
 app:
   title: Shelf
   description: What I read
+  category: Reading
   icon: book
   setup:
     - { kind: telegram, label: "Telegram, for the news" }
@@ -95,7 +96,7 @@ describe("an App with its pipelines in one file", () => {
 
   it("says what is wrong, on its line", () => {
     const { errors } = readAppPackage(FILE.replace("  fetch:\n", "  Fetch:\n"));
-    expect(errors[0]).toMatchObject({ path: "pipelines.Fetch", line: 20 });
+    expect(errors[0]).toMatchObject({ path: "pipelines.Fetch", line: 21 });
     expect(readAppPackage(FILE.replace("    title: Books in\n", "    title: Books in\n    app: other\n")).errors[0].message).toContain("leave out its app");
     expect(readAppPackage(FILE.replace("pipelines:\n", "extra: 1\npipelines:\n")).errors[0].path).toBe("");
   });
@@ -105,7 +106,8 @@ describe("an App with its pipelines in one file", () => {
     const written = toAppPackage(documents[0].source, documents.slice(1).map((d) => d.source), setup);
     expect(written).toContain("# Books I keep");
     expect(parse(written)).toMatchObject({
-      app: { title: "Shelf", acronym: "shelf", icon: "book", setup: [{ kind: "telegram" }] },
+      // Row 54: the category under app:, as the App's own.
+      app: { title: "Shelf", acronym: "shelf", category: "Reading", icon: "book", setup: [{ kind: "telegram" }] },
       // M74-T2c2: keyed by their acronyms, which the keys say.
       pages: [{ actions: [{ run: "fetch" }, { run: "other_app/another" }] }],
       pipelines: { fetch: { title: "Books in", steps: [{ with: { pipeline: "tell_me" } }] }, tell_me: { title: "Tell me", trigger: { pipeline: "fetch" } } },

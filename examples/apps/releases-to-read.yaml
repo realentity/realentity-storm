@@ -3,6 +3,7 @@
 app:
   title: Releases to read
   description: New releases of a few open-source projects, kept until you have read them
+  category: DevOps
   icon: package
   summary: >-
     New releases of a few open-source projects, each kept until you mark it read. Needs nothing set up.

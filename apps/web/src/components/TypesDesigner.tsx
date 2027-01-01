@@ -13,6 +13,7 @@ import {
   renameType,
   setField,
   setAppProperty,
+  APP_CATEGORY_MAX,
   setTypeProperty,
   titleFromAcronym,
   TYPE_NAME,
@@ -777,9 +778,20 @@ export function AppProperties({
   app,
   icon,
   description,
+  category,
+  categories,
   onEdit,
   editable,
-}: Readonly<{ app: LooseApp; icon: string; description: string; onEdit: (edit: DesignerEdit) => void; editable: boolean }>) {
+}: Readonly<{
+  app: LooseApp;
+  icon: string;
+  description: string;
+  /** Row 54: its category, and those the user's Apps have, offered as they type. */
+  category: string;
+  categories: string[];
+  onEdit: (edit: DesignerEdit) => void;
+  editable: boolean;
+}>) {
   return (
     <div className="card-body border-bottom" data-testid="app-properties">
       <div className="row g-2 align-items-end">
@@ -818,9 +830,32 @@ export function AppProperties({
             testId="app-description"
           />
         </div>
+        {/* Row 54: a word or a few: narrow, so the description keeps the room. */}
+        <div className="col-auto" style={{ width: "11rem" }}>
+          <label className="form-label small text-secondary mb-1">
+            Category <Help text={HELP.appCategory} />
+          </label>
+          <CommitInput
+            value={category}
+            placeholder="Other"
+            valid={(v) => v.length <= APP_CATEGORY_MAX}
+            onCommit={(v) => onEdit((s) => setAppProperty(s, "category", v))}
+            disabled={!editable}
+            ariaLabel="The App's category"
+            help={HELP.appCategory}
+            list="app-categories"
+            testId="app-category"
+          />
+          <datalist id="app-categories">
+            {categories.map((c) => (
+              <option key={c} value={c} />
+            ))}
+          </datalist>
+        </div>
       </div>
       <div className="small text-secondary mt-1">
-        The description is shown on the App&apos;s page, and the builder reads it when it proposes changes.
+        The description is shown on the App&apos;s page, and the builder reads it when it proposes changes. The category is the group it is
+        shown in on the Apps page.
       </div>
     </div>
   );
@@ -898,6 +933,7 @@ export function CommitInput({
   ariaLabel,
   testId,
   help,
+  list,
 }: Readonly<{
   value: string;
   onCommit: (value: string) => void;
@@ -909,6 +945,8 @@ export function CommitInput({
   testId?: string;
   /** M38-T3: what it is for, as its tooltip. */
   help?: string;
+  /** Row 54: the id of a datalist of values it offers. */
+  list?: string;
 }>) {
   const [draft, setDraft] = useState(value);
   const cancelled = useRef(false);
@@ -946,6 +984,7 @@ export function CommitInput({
       onKeyDown={keys}
       aria-label={ariaLabel}
       title={help}
+      list={list}
       data-testid={testId}
     />
   );

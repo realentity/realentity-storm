@@ -168,6 +168,11 @@ describe("the App designer's edits (M35-T2)", () => {
       SOURCE.replace("title: Bills\n", "title: Invoices\nacronym: bills\nicon: receipt\n"),
     );
     valid(edited);
+    // Row 54: the category after the description, before the icon; empty, taken out.
+    const categorised = setAppProperty(edited, "category", "Money");
+    expect(categorised).toBe(SOURCE.replace("title: Bills\n", "title: Invoices\nacronym: bills\ndescription: What I pay\ncategory: Money\nicon: receipt\n"));
+    valid(categorised);
+    expect(setAppProperty(categorised, "category", "")).toBe(edited);
   });
 });
 

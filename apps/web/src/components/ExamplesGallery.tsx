@@ -1,4 +1,4 @@
-import { appAcronym, appMap, needMet, type AppSummaryView, type SetupView } from "@realentity/storm-shared";
+import { appAcronym, appMap, groupByCategory, needMet, type AppSummaryView, type SetupView } from "@realentity/storm-shared";
 import { IconCheck, IconDownload, IconKey, IconMap, IconSparkles, IconX } from "@tabler/icons-react";
 import { useEffect, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
@@ -7,12 +7,13 @@ import { api } from "../lib/endpoints";
 import { EXAMPLES, type ExampleEntry } from "../lib/examples";
 import { useAction, useLoad } from "../lib/use-load";
 import { AppMap } from "./AppMap";
+import { CategoryGroups } from "./CategoryGroups";
 import { ErrorAlert, Modal } from "./ui";
 
 /**
  * M40-T2: examples to start from: an App with the pipelines that fill it, what each needs set up (ticked when it is),
  * its map, and Install: imported as one file, its pipelines off; installed again, under names of its own. Install asks
- * first, saying what it adds.
+ * first, saying what it adds. Row 54: the starter first, then the rest by their categories.
  */
 export function ExamplesGallery({ apps, onInstalled }: Readonly<{ apps: AppSummaryView[]; onInstalled?: () => void }>) {
   const setup = useLoad(() => api.examples.setup(), []);
@@ -56,18 +57,37 @@ export function ExamplesGallery({ apps, onInstalled }: Readonly<{ apps: AppSumma
         An App with the pipelines that fill it, ready to install. Its pipelines start off: try them, then switch them on. Installed twice,
         it is two.
       </p>
-      <div className="row row-cards">
-        {EXAMPLES.map((example) => (
-          <ExampleCard
-            key={example.id}
-            example={example}
-            setup={setup.data ?? null}
-            installed={installedAs(example, apps)}
-            busy={action.busy}
-            onInstall={() => setConfirming(example)}
-          />
-        ))}
-      </div>
+      {(() => {
+        const cards = (examples: ExampleEntry[]) => (
+          <div className="row row-cards mb-3">
+            {examples.map((example) => (
+              <ExampleCard
+                key={example.id}
+                example={example}
+                setup={setup.data ?? null}
+                installed={installedAs(example, apps)}
+                busy={action.busy}
+                onInstall={() => setConfirming(example)}
+              />
+            ))}
+          </div>
+        );
+        const starters = EXAMPLES.filter((e) => e.starter);
+        return (
+          <>
+            {starters.length > 0 && cards(starters)}
+            <CategoryGroups
+              groups={groupByCategory(
+                EXAMPLES.filter((e) => !e.starter),
+                (e) => e.category,
+              )}
+              page="examples"
+              testId="example-group"
+              render={cards}
+            />
+          </>
+        );
+      })()}
       {confirming && (
         <Modal
           title={`Install ${confirming.name}?`}

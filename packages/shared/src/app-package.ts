@@ -7,7 +7,7 @@ import { ExampleNeedSchema, type ExampleNeed } from "./examples";
 import { acronymFromTitle, freeAcronym } from "./storm-signature";
 
 /**
- * An App and its pipelines as one YAML file: `app:` (its title, acronym, description, icon, slots and what to set up
+ * An App and its pipelines as one YAML file: `app:` (its title, acronym, description, category, icon, slots and what to set up
  * first), its `types:` and `pages:`, and its `pipelines:` by their acronyms. It is a file format only: an import
  * reads it as the App and the pipelines Storm keeps apart, and an export writes it back.
  *
@@ -26,7 +26,7 @@ import { acronymFromTitle, freeAcronym } from "./storm-signature";
  */
 
 /** What moves under `app:`; the rest of an App's YAML stays at the top of the file. */
-const APP_KEYS = new Set(["title", "acronym", "description", "icon", "needs"]);
+const APP_KEYS = new Set(["title", "acronym", "description", "category", "icon", "needs"]);
 /** M82-T2: the App's keys under `app:`, for the App file's format as the Design right says it. */
 export const APP_FILE_APP_KEYS: readonly string[] = [...APP_KEYS];
 const PIPELINE_KEY = /^[a-z][A-Za-z0-9_-]{0,63}$/;

@@ -5,6 +5,7 @@
 app:
   title: Follow-ups
   description: Emails waiting on an answer, a nudge for each, approved together
+  category: Work
   icon: bell
   summary: >-
     Your sent emails nobody answered in 5 days, listed; every Monday a short nudge in the same thread is

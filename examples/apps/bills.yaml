@@ -4,6 +4,7 @@
 app:
   title: Bills
   description: Bills from email, by month, paid or not
+  category: Money
   icon: receipt
   summary: >-
     Bills read from your email, by month, due until you mark them paid, with a reminder in your

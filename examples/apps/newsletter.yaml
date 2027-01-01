@@ -6,6 +6,7 @@
 app:
   title: Newsletter
   description: The week's links you pick, written up and emailed to your subscribers
+  category: Publishing
   icon: news
   summary: >-
     Links you forward to yourself and a few feeds, collected over the week; on Friday you pick the ones for

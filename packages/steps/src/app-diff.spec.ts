@@ -47,6 +47,15 @@ describe("what changed between two versions of an App", () => {
     expect(diffApps(unstaged, app())).toEqual(["task stages added (new, doing, done)"]);
   });
 
+  // Row 54: a category set, changed or taken out is a change of the App, as its title is.
+  it("the App's category", () => {
+    const base = app();
+    const inMoney = { ...base, category: "Money" };
+    expect(diffApps(base, inMoney)).toEqual(["category: none → Money"]);
+    expect(diffApps(inMoney, { ...base, category: "Bills" })).toEqual(["category: Money → Bills"]);
+    expect(diffApps(inMoney, base)).toEqual(["category: Money → none"]);
+  });
+
   it("a type that becomes mine, or whose description changes", () => {
     expect(diffApps(app(), app({ mine: true }))).toEqual(["task mine: false → true"]);
     expect(diffApps(app(), app({ description: "Something to do" }))).toEqual(["task description: none → Something to do"]);

@@ -4,6 +4,7 @@
 app:
   title: Releases
   description: Releases of what runs on your server
+  category: DevOps
   icon: package
   summary: >-
     The releases of what runs on your server, summarized for upgrading, with upgrade notes on a button and

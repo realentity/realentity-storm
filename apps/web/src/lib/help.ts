@@ -8,6 +8,7 @@ export const HELP = {
     "The App's title: what you read, changed freely. Its acronym (`acronym:`, made from the title when it is first saved, never changed) is how its pipelines belong to it (`app:`).",
   appIcon: "The App's icon: on its tile on Home, at the top of its pages, and on the Apps page.",
   appDescription: "What the App keeps, in a sentence. Shown on the App's page, and read by the builder when it proposes changes to it.",
+  appCategory: "The group it is shown in on the Apps page: a word or a few, yours (Money, Home & life, DevOps). Apps with the same one, whatever its case, are together; left empty, under Other.",
 
   // Types and fields.
   typeName: "The type's acronym: snake_case (job_offer). Pipelines save and read it by this name (data.save, data.read).",

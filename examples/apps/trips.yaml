@@ -6,6 +6,7 @@
 app:
   title: Trips
   description: Your trips, with the bookings from your email
+  category: "Home & life"
   icon: world
   summary: >-
     Bookings read from your email and matched to the trips you add, each in your calendar with a

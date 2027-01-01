@@ -5,6 +5,7 @@
 app:
   title: Car
   description: Your car's papers and services, and when they run out
+  category: "Home & life"
   icon: car
   summary: >-
     Your car's insurance, inspection, vignette, tax and services, added by you, with what runs out soon

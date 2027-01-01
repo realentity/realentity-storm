@@ -6,6 +6,7 @@
 app:
   title: Clients
   description: Leads from email, proposals and invoices
+  category: Business
   icon: briefcase
   summary: >-
     For freelance work: inquiries from email become scored leads, a proposal and a payment reminder on a

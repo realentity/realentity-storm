@@ -1,5 +1,6 @@
 import { parse as parseYaml } from "yaml";
 import { NeedsSchema } from "./needs";
+import { APP_CATEGORY_MAX } from "./app-category";
 import { z } from "zod";
 import { HOST_PATTERN } from "./credentials";
 import { CONDITION_OPS } from "./conditions";
@@ -1082,6 +1083,14 @@ const AppObjectSchema = z
     title: titleSchema(60).describe("what people read; changed freely"),
     acronym: AcronymSchema.optional().describe("its key: how pipelines name it (app: <acronym>); never changed; proposed from the title when left out"),
     description: z.string().max(2000).optional(),
+    // Row 54: one free text, so each App is in one group.
+    category: z
+      .string()
+      .trim()
+      .min(1, "a category is a word or a few; leave it out for none")
+      .max(APP_CATEGORY_MAX)
+      .optional()
+      .describe("the group it is shown in on the Apps page, free text (Money, Home & life, DevOps); left out: under Other"),
     icon: z.enum(VIEW_ICONS).default("list"),
     types: z
       .record(z.string().regex(TYPE_NAME, 'a type name, e.g. "job" or "job_offer": snake_case').describe("Type"), DataTypeSchema)
@@ -1817,6 +1826,8 @@ export interface AppSummaryView {
   /** M74-T2c1: how its pipelines name it (`app:`); never changes. */
   acronym: string;
   icon: (typeof VIEW_ICONS)[number];
+  /** Row 54: the group it is shown in on the Apps page, as its App has it; null: none (and Storm's own). */
+  category: string | null;
   version: number | null;
   types: { name: string; entities: number }[];
   pipelines: AppPipelineView[];

@@ -199,6 +199,7 @@ none is refused ("say which App it is in"), unless it is saved into a new App of
 ```yaml
 title: Job Search
 acronym: job_search              # its key, as for a pipeline (§2): unique among your Apps, never changed
+category: Work                   # the group it is shown in on the Apps page (optional)
 icon: briefcase
 types:
   job:
@@ -411,6 +412,15 @@ pages:
   fit across as the screen allows, one on a phone. Search, filters, sort, groups (a heading across the cards), the
   stage buttons and paging are the table's. An item without the image is a card of its text. The App designer's
   Pages tab sets it (*Shown as*).
+- **Categories (row 54):** an App's `category` is the group it is shown in on the Apps page, and an example's among
+  **Apps → Examples**: free text, a word or a few (at most 40 characters), yours. Apps whose categories differ only in
+  case or spaces around them ("Money", "money ") are one group, named as the first of them (by title) writes it; the
+  groups are by name, each App in one (a list of tags would put one in several), and a group folds and unfolds by its
+  heading (remembered in the browser). Apps without one, or with `Other`, are under Other, last; when none of your Apps
+  has one, there are no headings. Storm's own Apps (Topics, Site recipes, Daily digest) are a group of their own after
+  them. The designer offers the categories your Apps have as you type; changing one is like changing the title: never
+  a change of data. The examples use Money, Home & life, Work, Business, Publishing and DevOps (a convention, not a
+  rule; the starter, Releases to read, is shown first on its own).
 - **Icons:** an App's `icon` and a menu's `icon` are one of `list` (the default), `package`, `news`, `rss`, `bell`,
   `tag`, `star`, `bookmark`, `calendar`, `chart`, `world`, `home`, `car`, `book`, `cpu`, `heart`, `briefcase`,
   `receipt`, `cloud`, `lock`.

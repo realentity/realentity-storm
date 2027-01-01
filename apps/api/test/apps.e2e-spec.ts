@@ -115,6 +115,21 @@ describe("apps", () => {
     expect((invalid.body as AppSaveRefusal).errors).toEqual([{ path: "types.job.key", message: '"id" is not one of the fields', line: 3 }]);
   });
 
+  // Row 54: the category, the group it is shown in: in the list as the App has it (trimmed), a change of it a version
+  // of its own, said as one, changing no data; Storm's own have none
+  it("lists an App's category, and a change of it is a version that says so", async () => {
+    const app = await createApp();
+    expect(app.category).toBeNull();
+    const source = app.source.replace("icon: briefcase\n", 'category: " Work "\nicon: briefcase\n');
+    const next = (await agent.put(`/api/apps/${app.appId}`).send({ source }).expect(200)).body as AppDetailView;
+    expect([next.version, next.category, next.versions[0].changeSummary]).toEqual([2, "Work", "category: none → Work"]);
+    const listed = (await agent.get("/api/apps").expect(200)).body as AppSummaryView[];
+    expect(listed.find((a) => a.appId === app.appId)?.category).toBe("Work");
+    expect(listed.filter((a) => a.system !== null).map((a) => a.category)).toEqual(listed.filter((a) => a.system !== null).map(() => null));
+    const refused = (await agent.put(`/api/apps/${app.appId}`).send({ source: source.replace('" Work "', "x".repeat(41)) }).expect(400)).body as AppSaveRefusal;
+    expect(refused.errors[0]).toMatchObject({ path: "category" });
+  });
+
   // M74-T4b2: a type's, a field's and a state's keys are acronyms (snake_case); the editor says so, at the line.
   it("refuses a type, a field or a state not in snake_case, saying so where it is; a new version too", async () => {
     const refused = async (source: string) => ((await agent.post("/api/apps").send({ source }).expect(400)).body as AppSaveRefusal).errors;

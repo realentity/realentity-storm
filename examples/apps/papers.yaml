@@ -11,6 +11,7 @@
 app:
   title: Papers
   description: Receipts, invoices, warranties and contracts, read for you, with their dates
+  category: Money
   icon: receipt
   summary: >-
     Receipts, invoices, warranties and contracts with their photo or PDF, read for you and grouped by your tags. A
