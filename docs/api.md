@@ -154,12 +154,14 @@ counts, never their values. It needs no grant on an App.
    (`my-app.yaml`; a folder in git keeps its history).
 2. It checks the file with `check` and fixes what it says, until the file holds.
 3. In Storm: **Apps → Import YAML**. The import check says what `check` said; import it, and try it with a dry run.
+   An App file goes into Import YAML on the Apps list, not into an App's own YAML tab: that tab takes the App alone, with no
+   `app:` or `pipelines:` around it.
 
 ### A change of an App
 
 1. **Export YAML** on the App's page, and give the file to the client.
 2. You talk the change through; it changes the file and checks it again.
-3. **Import YAML**, **Update what I have**: what changes, and what your data allows, as `check` said.
+3. **Apps → Import YAML**, **Update what I have**: what changes, and what your data allows, as `check` said.
 
 What the client reads is your Storm's own, from the same code as Storm's builder: the steps and formats of the
 version you run, and the rules its builder follows.
