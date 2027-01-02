@@ -55,6 +55,15 @@ function api(): Server {
       case "/500":
         // An API that says the key back in its error, in its own words.
         return res.writeHead(500, { "content-type": "text/plain" }).end(`boom: Authorization: Bearer ${KEY} at https://api.test/x?apikey=${KEY}`);
+      // M84-T2 (G11): a registry's "not found" for a free domain, in JSON, and a page's, with a cache header each.
+      case "/free":
+        return res.writeHead(404, { "content-type": "application/rdap+json", etag: '"free-1"' }).end(JSON.stringify({ errorCode: 404, title: "Not Found" }));
+      case "/free-plain":
+        return res.writeHead(404, { "content-type": "text/plain" }).end(JSON.stringify({ errorCode: 404 }));
+      case "/free-big":
+        return res.writeHead(404, { "content-type": "application/json" }).end(`{"errorCode":404}${" ".repeat(3000)}`); // its first kB alone reads as JSON
+      case "/gone":
+        return res.writeHead(410, { "content-type": "text/html", etag: '"gone-1"' }).end("<html><body>Gone</body></html>");
       case "/html":
         return res.writeHead(200, { "content-type": "text/html" }).end("<html><body>Sign in</body></html>");
       case "/bad-json":
@@ -218,6 +227,29 @@ describe("read failures by kind (M75-T3)", () => {
     expect(boom.message).not.toContain(KEY);
     const plain = await failure(fetch({ url: at("/500") }));
     expect(plain.message).toBe(`${at("/500")} answered 500: boom: Authorization: Bearer ••• at https://api.test/x?apikey=•••`);
+  });
+
+  // M84-T2 (G11): a status named in answerStatuses is an answer, not cached; any other still fails as its kind
+  it("http.fetch reads a status it names as an answer: its status, no items, JSON as json; never cached; another still fails", async () => {
+    await db.client.httpCache.deleteMany({ where: { userId } });
+    const free = (await fetch({ url: at("/free"), answerStatuses: [404], itemsAt: "data" })) as { items: unknown[]; json: unknown; text: string; documents: { status: number }[] };
+    expect(free).toMatchObject({ items: [], json: { errorCode: 404, title: "Not Found" }, text: "", documents: [{ status: 404, notModified: false }] });
+    const gone = await fetch({ url: at("/gone"), answerStatuses: [404, 410] });
+    expect(gone).toMatchObject({ items: [], json: null, text: "", documents: [{ status: 410 }] });
+    expect(await db.client.httpCache.count({ where: { userId } })).toBe(0);
+    // JSON without its content type is still JSON; JSON cut off at maxKb is none (never a failure).
+    expect(await fetch({ url: at("/free-plain"), answerStatuses: [404] })).toMatchObject({ json: { errorCode: 404 }, documents: [{ status: 404 }] });
+    expect(await fetch({ url: at("/free-big"), answerStatuses: [404], maxKb: 1 })).toMatchObject({ json: null, documents: [{ status: 404, truncated: true }] });
+    // Several addresses: each as it answered, the free one among them.
+    const both = (await fetch({ urls: [at("/free"), at("/not-a-list")], answerStatuses: [404] })) as { documents: { status: number }[] };
+    expect(both.documents.map((d) => d.status)).toEqual([404, 200]);
+    // Not named, or a server's error: a failure, as before.
+    expect((await failure(fetch({ url: at("/free") }))).kind).toBe("answer");
+    expect((await failure(fetch({ url: at("/gone"), answerStatuses: [404] }))).kind).toBe("answer");
+    expect((await failure(fetch({ url: at("/500"), answerStatuses: [404] }))).kind).toBe("answer");
+    // The credential's and the rate limit's can't be named at all.
+    expect(() => catalog.get("http.fetch")!.input.parse({ url: at("/401"), answerStatuses: [401] })).toThrow(/401, 403, 407 and 429/);
+    expect((await failure(fetch({ url: at("/401"), answerStatuses: [404] }))).kind).toBe("auth");
   });
 
   it("an API's answer that can't be read is its shape's: not JSON, not where itemsAt says, not a list", async () => {

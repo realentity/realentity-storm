@@ -134,6 +134,23 @@ steps:
       ]);
     });
 
+    // M84-T2 (G11): a 4xx read as an answer; never a 5xx, nor the credential's or the rate limit's statuses
+    it("takes http.fetch's answerStatuses of 4xx only, never 401, 403, 407 or 429", () => {
+      const fetch = (answerStatuses: unknown) =>
+        compiler.compile(
+          pipeline([{ id: "free", type: "http.fetch", with: { url: "https://rdap.example.com/domain/x.example", answerStatuses } }], {
+            policy: { allowedDomains: ["rdap.example.com"] },
+          }),
+        );
+      ok(fetch([404]));
+      ok(fetch([404, 410]));
+      for (const refused of [[500], [401], [403], [407], [429], [399], [], [404.5]]) {
+        expect([refused, errorsOf(fetch(refused))]).toEqual([refused, [expect.stringMatching(/^steps\[0\]\.with\.answerStatuses/)]]);
+      }
+      expect(errorsOf(fetch([429])).join()).toContain("401, 403, 407 and 429 say the credential or the rate limit");
+      expect(errorsOf(fetch([503])).join()).toContain("only a 4xx can be an answer");
+    });
+
     it("compiles the walkthrough's pipeline (docs/recipes.md)", () => {
       const guide = readFileSync(join(__dirname, "../../../docs/recipes.md"), "utf8");
       const pipelines = [...guide.matchAll(/```yaml\r?\n(title:[\s\S]*?)```/g)].map((match) => match[1]);
