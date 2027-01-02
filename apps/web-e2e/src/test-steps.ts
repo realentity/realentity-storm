@@ -218,6 +218,18 @@ export const TEST_EXECUTORS = [
             : [];
         return { items, json: items, text: "", documents: [] };
       }
+      // M84-T5: a failed workflow run's jobs (one failed in its tests, one fine) and the failed job's annotations.
+      if (url.hostname === "api.github.com" && /^\/repos\/[^/]+\/[^/]+\/actions\/runs\/\d+\/jobs$/.test(url.pathname)) {
+        const jobs = [
+          { id: 901, name: "test", conclusion: "failure", html_url: "https://code.example/acme/shop/actions/runs/77/job/901", steps: [{ name: "Install", conclusion: "success" }, { name: "Run the tests", conclusion: "failure" }] },
+          { id: 902, name: "lint", conclusion: "success", html_url: "https://code.example/acme/shop/actions/runs/77/job/902", steps: [] },
+        ];
+        return { items: jobs, json: { total_count: 2, jobs }, text: "", documents: [] };
+      }
+      if (url.hostname === "api.github.com" && /\/check-runs\/901\/annotations$/.test(url.pathname)) {
+        const notes = [{ path: "src/cart.test.ts", start_line: 42, annotation_level: "failure", message: "Expected 3 items, received 2" }];
+        return { items: notes, json: notes, text: "", documents: [] };
+      }
       // M73-T6: GitHub (Lockbox's Sync): a made-up public key to seal secrets to, and one variable there already.
       if (url.hostname === "api.github.com") {
         if (url.pathname.endsWith("/secrets/public-key")) return { items: [], json: GITHUB_PUBLIC_KEY, text: "", documents: [] };
