@@ -54,6 +54,9 @@ export const TEST_STEPS: StepDefinition[] = [
 /** M83-T3: how many times each of Page watch's pages has been read. */
 const watched = new Map<string, number>();
 
+/** M84-T6: how many times each Sentry project's issues have been read. */
+const sentryReads = new Map<string, number>();
+
 /** M84-T3: how many times each registry address has been read. */
 const looked = new Map<string, number>();
 
@@ -216,6 +219,19 @@ export const TEST_EXECUTORS = [
                 advisory("GHSA-e2e1-0002", "A slow regular expression in acme-parser's CLI. score 30", "medium", "< 1.2.5", "1.2.5"),
               ]
             : [];
+        return { items, json: items, text: "", documents: [] };
+      }
+      // M84-T6: a Sentry project's unresolved issues, each read in turn: TypeError's events 5, 6, 7 then 30 (growing
+      // far faster than usual), and a second issue from the second read on (new).
+      if (url.hostname === "sentry.io" && url.pathname === "/api/0/projects/acme/shop/issues/") {
+        const n = (sentryReads.get(url.pathname) ?? 0) + 1;
+        sentryReads.set(url.pathname, n);
+        const issue = (id: string, title: string, count: number) => ({
+          id, title, culprit: "cart/checkout", level: "error", count: String(count), userCount: 2,
+          firstSeen: new Date(Date.now() - 86_400_000).toISOString(), lastSeen: new Date().toISOString(),
+          permalink: `https://errors.example/acme/shop/issues/${id}/`,
+        });
+        const items = [issue("101", "TypeError: cart is undefined", [5, 6, 7, 30][Math.min(n, 4) - 1]), ...(n >= 2 ? [issue("102", "RangeError: quantity out of range", 1)] : [])];
         return { items, json: items, text: "", documents: [] };
       }
       // M84-T5: a failed workflow run's jobs (one failed in its tests, one fine) and the failed job's annotations.
