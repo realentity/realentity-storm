@@ -16,6 +16,8 @@ const date = testDay;
 /** M73-T6: the files the tests send the bot, by their file_id. */
 export const TELEGRAM_FILES: Record<string, () => Buffer> = {
   "memo-photo": () => PHOTO,
+  // M85-T2: Spending: a café's receipt, its amount read from it.
+  "spending-receipt": () => pdfWithText("merchant: Corner Cafe; amount: 23.40; currency: EUR"),
   // Papers: a gym's contract, ending in 40 days with a month's notice.
   "gym-contract": () =>
     pdfWithText(
