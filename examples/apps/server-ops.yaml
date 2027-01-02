@@ -15,9 +15,8 @@ app:
   needs:
     database: { kind: credential, type: database, label: "The database to check (a user that may only read)" }
   summary: >-
-    Your monitors checked every five minutes, and your cron jobs and backups too: one that stops
-    reporting is down (a push monitor); incidents on what you run (a monitor down, a database check
-    above 0), resolved when the cause is gone; certificates told before they expire; a fix or a
+    Your monitors checked every five minutes, and cron jobs and backups that stop reporting; incidents
+    on what you run, resolved when the cause is gone; certificates told before they expire; a fix or a
     GitHub issue after you approve it; the week in numbers. No LLM.
   setup:
     - { kind: telegram, label: "Telegram, for the incidents" }
