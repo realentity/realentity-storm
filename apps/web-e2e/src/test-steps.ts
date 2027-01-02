@@ -54,6 +54,9 @@ export const TEST_STEPS: StepDefinition[] = [
 /** M83-T3: how many times each of Page watch's pages has been read. */
 const watched = new Map<string, number>();
 
+/** M84-T7: how many times DigitalOcean's balance has been read. */
+const balanceReads = new Map<string, number>();
+
 /** M84-T6: how many times each Sentry project's issues have been read. */
 const sentryReads = new Map<string, number>();
 
@@ -220,6 +223,13 @@ export const TEST_EXECUTORS = [
               ]
             : [];
         return { items, json: items, text: "", documents: [] };
+      }
+      // M84-T7: DigitalOcean's balance: 40 spent this month at the first read, 48 after.
+      if (url.hostname === "api.digitalocean.com" && url.pathname === "/v2/customers/my/balance") {
+        const n = (balanceReads.get(url.pathname) ?? 0) + 1;
+        balanceReads.set(url.pathname, n);
+        const json = { month_to_date_balance: "0.00", account_balance: "0.00", month_to_date_usage: n === 1 ? "40.00" : "48.00", generated_at: new Date().toISOString() };
+        return { items: [], json, text: "", documents: [] };
       }
       // M84-T6: a Sentry project's unresolved issues, each read in turn: TypeError's events 5, 6, 7 then 30 (growing
       // far faster than usual), and a second issue from the second read on (new).
