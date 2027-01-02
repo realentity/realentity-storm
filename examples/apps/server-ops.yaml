@@ -8,16 +8,16 @@
 # monitor's Repository, or the default one, with its GitHub owner's token (as in Lockbox). No LLM.
 app:
   title: Server ops
-  description: Your monitors, and incidents on what you run
+  description: Your monitors, the cron jobs and backups that report in, and incidents on what you run
   category: DevOps
   icon: cpu
   # M50: chosen when you install it; two installs can watch two databases. Repositories and their tokens are rows.
   needs:
     database: { kind: credential, type: database, label: "The database to check (a user that may only read)" }
   summary: >-
-    Your monitors and jobs' reports checked every five minutes; incidents on what you run (a
-    monitor down, a database check above 0), resolved when the cause is gone; certificates told
-    before they expire; a fix or a GitHub issue after you approve it; the week in numbers. No LLM.
+    Your monitors checked every five minutes, and cron jobs and backups that stop reporting; incidents
+    on what you run, resolved when the cause is gone; certificates told before they expire; a fix or a
+    GitHub issue after you approve it; the week in numbers. No LLM.
   setup:
     - { kind: telegram, label: "Telegram, for the incidents" }
 types:

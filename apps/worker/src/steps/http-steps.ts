@@ -15,6 +15,7 @@ import {
 } from "@realentity/storm-shared";
 import { applyTransforms, transformsReady } from "../secrets/transforms";
 import { reported, requestTo, usingSlots } from "../runner/outside-requests";
+import { NEVER_AN_ANSWER } from "@realentity/storm-steps";
 import { XMLParser } from "fast-xml-parser";
 import { lookup as dnsLookup } from "node:dns/promises";
 import { request as httpRequest, type IncomingMessage } from "node:http";
@@ -80,6 +81,8 @@ interface FetchInput {
   maxItems: number;
   maxKb: number;
   timeoutSeconds: number;
+  /** M84-T2 (G11): 4xx statuses that are an answer, not a failure. */
+  answerStatuses?: number[];
 }
 
 interface Document {
@@ -130,7 +133,7 @@ export class HttpFetchStep implements StepExecutor {
   }
 
   async execute(input: Record<string, unknown>, context: StepContext): Promise<unknown> {
-    const { url, urls, headers = {}, query = {}, itemsAt, maxItems, maxKb, timeoutSeconds } = input as unknown as FetchInput;
+    const { url, urls, headers = {}, query = {}, itemsAt, maxItems, maxKb, timeoutSeconds, answerStatuses = [] } = input as unknown as FetchInput;
     if (!url === !urls) throw new Error("http.fetch reads `url` or `urls`: give one of them");
     // M59-T6: a url the user typed (a field of mine: policy.ownHosts) is read on its own host too, public addresses only.
     const own = context.ownHost === true && url ? [new URL(url).hostname.toLowerCase()] : [];
@@ -148,7 +151,7 @@ export class HttpFetchStep implements StepExecutor {
       const keyed = withOpened(await withCredentials(this.vault, this.type, address, sentHeaders, sentQuery, context), opened);
       try {
         // M75-T4: each address read is one outside request in the log (its redirects with it).
-        const read = () => this.read(address, keyed, context, allowed, { itemsAt, maxBytes: maxKb * 1024, timeout: timeoutSeconds * 1000 });
+        const read = () => this.read(address, keyed, context, allowed, { itemsAt, maxBytes: maxKb * 1024, timeout: timeoutSeconds * 1000, answerStatuses });
         const to = { ...requestTo(address), method: "GET", using: usingSlots(context, keyed.names, keyed.ids) };
         documents.push(await reported(context, to, read, (d) => d.status));
       } catch (error) {
@@ -164,7 +167,13 @@ export class HttpFetchStep implements StepExecutor {
     };
   }
 
-  private async read(url: string, keyed: Keyed, asker: CredentialAsker, allowed: readonly string[], options: { itemsAt?: string; maxBytes: number; timeout: number }): Promise<Document> {
+  private async read(
+    url: string,
+    keyed: Keyed,
+    asker: CredentialAsker,
+    allowed: readonly string[],
+    options: { itemsAt?: string; maxBytes: number; timeout: number; answerStatuses: readonly number[] },
+  ): Promise<Document> {
     const userId = asker.userId;
     const keys = keyed.secrets.length > 0 || keyed.ids.length > 0;
     // A read with a key isn't cached: what it got belongs to that key.
@@ -191,6 +200,10 @@ export class HttpFetchStep implements StepExecutor {
     if (notModified) {
       body = Buffer.from(cached.body);
       contentType = cached.contentType;
+    } else if (options.answerStatuses.includes(response.status) && !NEVER_AN_ANSWER.includes(response.status)) {
+      // M84-T2 (G11): a status the pipeline reads as an answer (a registry's 404: the domain is free). No items, its body
+      // as JSON when it is, never cached: the next read asks again.
+      return { url, status: response.status, notModified: false, contentType, truncated: response.truncated, items: [], json: answeredJson(body, contentType, response.truncated), text: "", title: null };
     } else if (response.status < 200 || response.status > 299) {
       // M75-T3: 401 and 403 are the credential's; any other the request's, with a short excerpt of what it said.
       const said = excerptOf(/html/.test(contentType) ? pageText(body.toString("utf8")) : body.toString("utf8"));
@@ -634,6 +647,17 @@ async function readBody(response: IncomingMessage, maxBytes: number): Promise<{ 
 }
 
 const xml = new XMLParser({ ignoreAttributes: false, attributeNamePrefix: "@", textNodeName: "#text", processEntities: true });
+
+/** M84-T2 (G11): an answered status's body as JSON, when it is JSON and whole; null otherwise (never a failure). */
+function answeredJson(body: Buffer, contentType: string, truncated: boolean): unknown {
+  const raw = body.toString("utf8");
+  if (truncated || !(/json/.test(contentType) || /^[[{]/.test(raw.trimStart()))) return null;
+  try {
+    return JSON.parse(raw) as unknown;
+  } catch {
+    return null;
+  }
+}
 
 /** A body as items, JSON and text. Feeds and JSON cut off at maxKb can't be read. */
 function parse(url: string, body: Buffer, contentType: string, truncated: boolean, itemsAt?: string): Pick<Document, "items" | "json" | "text" | "title"> {

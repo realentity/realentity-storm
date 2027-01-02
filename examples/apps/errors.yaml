@@ -1,0 +1,170 @@
+# M84-T6: the Errors App. Your Projects in Sentry (sentry.io) or GlitchTip (app.glitchtip.com, which answers the same
+# API), read every hour: each unresolved issue kept with its count; a new one told at once, and one whose events jump
+# to over three times its usual count told once. Every morning, the day's errors summed up: the new ones, the growing ones, what to look at first.
+app:
+  title: Errors
+  description: Your Sentry or GlitchTip errors, the new and the growing ones told, a digest each morning
+  category: DevOps
+  icon: cpu
+  summary: >-
+    Your projects' errors in Sentry or GlitchTip, read every hour: a new one told at once, one growing far faster than
+    usual told once, and every morning a digest of what to look at first.
+  needs:
+    tracker:
+      kind: credential
+      type: api_key
+      label: "Sentry or GlitchTip, to read your projects' issues"
+      help: "An auth token with the project:read and event:read scopes (Sentry: Settings → Auth Tokens; GlitchTip: Profile → Auth Tokens). Its allowed host: sentry.io (or your region's, de.sentry.io), or app.glitchtip.com."
+    base:
+      kind: text
+      label: "The tracker's address"
+      example: https://sentry.io
+      help: "https://sentry.io, https://de.sentry.io for Sentry's EU region, or https://app.glitchtip.com"
+  setup:
+    - { kind: llm, label: "The LLM, for the morning's digest" }
+    - { kind: telegram, label: "Telegram, to be told" }
+    - { kind: entities, type: project, label: "Your projects (Projects)" }
+types:
+  # A project in the tracker: written by you.
+  project:
+    mine: true
+    key: slug
+    titleField: name
+    fields:
+      slug: { type: text, required: true, help: "As in its address: sentry.io/organizations/acme/projects/shop → shop" }
+      org: { type: text, required: true, label: Organization, help: "Its organization's slug: acme" }
+      name: { type: text, required: true }
+      paused: { type: yesno }
+  # An unresolved issue of a project: written by check_errors.
+  app_error:
+    title: Error
+    key: id
+    titleField: title
+    stages:
+      field: status
+      initial: new
+      states: [new, seen, fixed, ignored]
+      moves:
+        - { from: new, to: [seen, fixed, ignored], by: [me] }
+        - { from: seen, to: [fixed, ignored], by: [me] }
+        - { from: [fixed, ignored], to: [new], by: [me, pipeline] }
+    fields:
+      id: { type: text, required: true }
+      project: { type: ref, to: project }
+      title: { type: text, required: true }
+      culprit: { type: text, label: Where }
+      level: { type: enum, values: [fatal, error, warning, info, debug] }
+      count: { type: number, label: Events }
+      users: { type: number }
+      first_seen: { type: datetime }
+      last_seen: { type: datetime }
+      url: { type: url }
+pages:
+  - list: app_error
+    menu: { label: Errors, icon: cpu }
+    columns: [title, project, level, count, users, last_seen, status]
+    filters: [status, project, level]
+    search: [title, culprit]
+    sort: -last_seen
+    moves: true
+    actions:
+      - { label: Check now, run: check_errors }
+  - view: app_error
+    fields: [project, culprit, level, count, users, first_seen, last_seen, url]
+    history: { collection: error_counts, label: Events }
+  - list: project
+    menu: { label: Projects, icon: cpu }
+    add: true
+    columns: [name, org, slug, paused]
+
+pipelines:
+  check_errors:
+    # Every hour, and from the Errors list's button: each Project not paused, its unresolved issues seen in the last
+    # day (at most 50 a project); each kept with its count (kept over time, for its chart); a new one told at once, one
+    # whose count is over 3 times its usual (the median of its earlier counts) told once.
+    title: Check errors
+    description: Every hour, your projects' unresolved errors; a new one or one growing fast told.
+    trigger: { schedule: "10 * * * *" }
+    policy:
+      allowedDomains: [sentry.io, "*.sentry.io", app.glitchtip.com]
+    steps:
+      - id: projects
+        type: data.read
+        with: { type: project, where: [{ field: paused, op: neq, value: true }], limit: 30 }
+      - id: issues
+        type: http.fetch
+        forEach: "{{projects.items}}"
+        onError: continue
+        with:
+          url: "{{setting.base}}/api/0/projects/{{item.org}}/{{item.slug}}/issues/"
+          query: { query: "is:unresolved", statsPeriod: 24h, limit: 50 }
+          headers: { Authorization: "Bearer {{cred:tracker}}" }
+      - id: found
+        type: data.map
+        with:
+          from: { projects: "{{projects.items}}", issues: "{{issues}}" }
+          expression: |-
+            (
+              $projects := projects;
+              [$map(issues, function($o, $i) {
+                $o.items.{ "id": $projects[$i].slug & ":" & id, "project": $projects[$i].slug, "title": title, "culprit": culprit,
+                           "level": level, "count": $number(count), "users": userCount, "first_seen": firstSeen,
+                           "last_seen": lastSeen, "url": permalink }
+              })]
+            )
+      - id: trend
+        type: data.history
+        with: { items: "{{found.items}}", collection: error_counts, key: id, value: count, keep: 72 }
+      - id: keep
+        type: data.save
+        with: { items: "{{found.items}}", type: app_error, fields: [count, last_seen] }
+      - id: growing
+        type: data.alert
+        with: { items: "{{trend.items}}", key: id, value: history.vsMedian, above: 3, clearAt: 1.5, label: title }
+      - id: lines
+        type: data.map
+        with:
+          from: { added: "{{keep.added}}", growing: "{{growing.crossed}}" }
+          expression: |-
+            $join([
+              added.("🆕 " & project & ": " & title & " (" & level & ")\n  " & url),
+              growing.("📈 " & project & ": " & title & ", " & $string(count) & " events\n  " & url)
+            ], "\n")
+      - id: tell
+        type: notify.telegram
+        when: "{{lines.value}}"
+        with: { text: "Errors:\n{{lines.value}}" }
+
+  errors_today:
+    # Every morning at 8:00: the errors not fixed or ignored that were seen in the last day, summed up: the new ones, the
+    # ones with the most events or users, what to look at first.
+    title: Errors today
+    description: Every morning, what your errors were in the last day, and what to look at first.
+    trigger: { schedule: "0 8 * * *" }
+    steps:
+      - id: open
+        type: data.read
+        with: { type: app_error, where: [{ field: status, op: in, value: [new, seen] }], sort: -count, limit: 100 }
+      - id: day
+        type: data.map
+        with:
+          from: "{{open.items}}"
+          expression: |-
+            (
+              $since := $toMillis($now()) - 24 * 60 * 60 * 1000;
+              [$[$exists(last_seen) and $toMillis(last_seen) > $since].{ "title": title, "project": project, "where": culprit,
+                "level": level, "events": count, "users": users, "new": status = "new", "url": url }]
+            )
+      - id: digest
+        type: llm.summarize
+        when: "{{day.items}}"
+        with:
+          content: "{{day.items}}"
+          instruction: >-
+            The last day's errors, for the one who fixes them: the new ones first, then the ones with the most events or
+            users, each with its link; end with the one to look at first and why. Plain text.
+          maxWords: 250
+      - id: tell
+        type: notify.telegram
+        when: "{{digest.summary}}"
+        with: { text: "Errors in the last day:\n\n{{digest.summary}}" }

@@ -1,0 +1,156 @@
+# M84-T7: the Cloud cost App. Your cloud Accounts (DigitalOcean, Linode or Vultr: their APIs say the month's spending
+# so far, with a read-only token), read every morning: each month's spending kept, its forecast for the month worked
+# out, a chart of it. Told once when the forecast goes over your budget, and when a day cost over three times a usual
+# day. AWS and others whose APIs sign each request aren't here; nor Hetzner, whose API has no billing.
+app:
+  title: Cloud cost
+  description: What your cloud accounts cost this month, its forecast against your budget
+  category: DevOps
+  icon: cloud
+  summary: >-
+    Your DigitalOcean, Linode and Vultr accounts' spending this month, read every morning: its forecast against your
+    budget, told once when it goes over, and when a day costs far more than usual. A chart of each month.
+  setup:
+    - { kind: telegram, label: "Telegram, to be told" }
+    - { kind: entities, type: account, label: "Your cloud accounts (Accounts)" }
+types:
+  # A cloud account and its budget: written by you. Its token is read-only and sent only to its provider's API.
+  account:
+    mine: true
+    key: name
+    titleField: name
+    fields:
+      name: { type: text, required: true }
+      provider: { type: enum, values: [digitalocean, linode, vultr], required: true }
+      budget: { type: money, currency: currency, label: Monthly budget }
+      currency: { type: text, help: "The provider's: USD" }
+      do_token: { type: credential, for: api.digitalocean.com, label: Token, when: { provider: digitalocean }, help: "A read-only token: API → Tokens" }
+      linode_token: { type: credential, for: api.linode.com, label: Token, when: { provider: linode }, help: "A personal access token, Account: read only" }
+      vultr_token: { type: credential, for: api.vultr.com, label: Token, when: { provider: vultr }, help: "An API key: Account → API" }
+      paused: { type: yesno }
+  # An account's month: written by check_costs.
+  spend_month:
+    title: Month
+    key: id
+    titleField: id
+    fields:
+      id: { type: text, required: true, label: Account and month }
+      account: { type: ref, to: account }
+      month: { type: text }
+      spent: { type: money, currency: currency, label: So far }
+      forecast: { type: money, currency: currency }
+      budget: { type: money, currency: currency }
+      currency: { type: text }
+      checked: { type: datetime }
+pages:
+  - list: spend_month
+    menu: { label: Months, icon: cloud }
+    columns: [account, month, spent, forecast, budget, checked]
+    filters: [account]
+    sort: -month
+    chart: { history: cloud_spend, label: Spent this month }
+    actions:
+      - { label: Check now, run: check_costs }
+  - list: account
+    menu: { label: Accounts, icon: cloud }
+    add: true
+    columns: [name, provider, budget, paused]
+  - view: account
+    fields: [provider, budget, paused]
+    history: { collection: cloud_spend, label: Spent this month }
+    related:
+      - { type: spend_month, by: account, label: Its months, columns: [month, spent, forecast, budget] }
+
+pipelines:
+  check_costs:
+    # Every morning at 9:00, and from the Months list's button: each Account not paused, its spending this month so far
+    # from its provider; the month's forecast at that pace; kept (the month's item, and the number over time). Told once
+    # when the forecast goes over the budget (and once when it is back under), and when a day cost over 3 times a usual
+    # day.
+    title: Check costs
+    description: Every morning, each account's spending this month and its forecast; over the budget, or a costly day, told.
+    trigger: { schedule: "0 9 * * *" }
+    policy:
+      allowedDomains: [api.digitalocean.com, api.linode.com, api.vultr.com]
+    steps:
+      - id: accounts
+        type: data.read
+        with: { type: account, where: [{ field: paused, op: neq, value: true }], limit: 30 }
+      - id: digitalocean
+        type: http.fetch
+        forEach: "{{accounts.items}}"
+        when: "{{item.do_token}}"
+        onError: continue
+        with: { url: https://api.digitalocean.com/v2/customers/my/balance, headers: { Authorization: "Bearer {{item.do_token}}" } }
+      - id: linode
+        type: http.fetch
+        forEach: "{{accounts.items}}"
+        when: "{{item.linode_token}}"
+        onError: continue
+        with: { url: https://api.linode.com/v4/account, headers: { Authorization: "Bearer {{item.linode_token}}" } }
+      - id: vultr
+        type: http.fetch
+        forEach: "{{accounts.items}}"
+        when: "{{item.vultr_token}}"
+        onError: continue
+        with: { url: https://api.vultr.com/v2/account, headers: { Authorization: "Bearer {{item.vultr_token}}" } }
+      # Each account's month so far, and its forecast at this pace (so far ÷ the days gone × the days of the month).
+      - id: months
+        type: data.map
+        with:
+          from: { accounts: "{{accounts.items}}", digitalocean: "{{digitalocean}}", linode: "{{linode}}", vultr: "{{vultr}}" }
+          expression: |-
+            (
+              $today := $now();
+              $month := $substring($today, 0, 7);
+              $day := $number($substring($today, 8, 2));
+              $y := $number($substring($today, 0, 4)); $m := $number($substring($today, 5, 2));
+              $next := $m = 12 ? ($y + 1) & "-01-01" : $y & "-" & ($m < 9 ? "0" : "") & ($m + 1) & "-01";
+              $days := $round(($toMillis($next) - $toMillis($month & "-01")) / 86400000);
+              $do := digitalocean; $li := linode; $vu := vultr;
+              [$map(accounts, function($a, $i) {
+                (
+                  $spent := $a.provider = "digitalocean" ? $number($do[$i].json.month_to_date_usage)
+                    : $a.provider = "linode" ? $number($li[$i].json.balance_uninvoiced)
+                    : $a.provider = "vultr" ? $number($vu[$i].json.account.pending_charges)
+                    : undefined;
+                  $exists($spent) ? {
+                    "id": $a.name & " · " & $month, "account": $a.name, "name": $a.name, "month": $month, "spent": $spent,
+                    "forecast": $round($spent / $day * $days, 2), "budget": $a.budget,
+                    "currency": $exists($a.currency) ? $a.currency : "USD", "checked": $today
+                  }
+                )
+              })]
+            )
+      - id: trend
+        type: data.history
+        with: { items: "{{months.items}}", collection: cloud_spend, key: account, value: spent, keep: 365 }
+      - id: keep
+        type: data.save
+        with: { items: "{{months.items}}", type: spend_month, fields: [spent, forecast] }
+      # Over the budget: the forecast against it, as a share (1 is the budget); none when there is no budget.
+      - id: shares
+        type: data.map
+        with:
+          from: "{{months.items}}"
+          expression: '[$[$exists(budget) and budget > 0].$merge([$, { "share": forecast / budget }])]'
+      - id: over
+        type: data.alert
+        with: { items: "{{shares.items}}", key: account, value: share, above: 1, clearAt: 0.95, label: name }
+      - id: costly
+        type: data.alert
+        with: { items: "{{trend.items}}", key: account, value: history.vsUsual, above: 3, clearAt: 1.5, label: name }
+      - id: lines
+        type: data.map
+        with:
+          from: { over: "{{over.crossed}}", back: "{{over.cleared}}", costly: "{{costly.crossed}}" }
+          expression: |-
+            $join([
+              over.("💸 " & name & ": " & $string(forecast) & " " & currency & " forecast this month, over its budget of " & $string(budget)),
+              back.("✔ " & name & ": back under its budget, " & $string(forecast) & " " & currency & " forecast"),
+              costly.("📈 " & name & ": yesterday cost " & $string($round(history.change, 2)) & " " & currency & ", over 3 times a usual day")
+            ], "\n")
+      - id: tell
+        type: notify.telegram
+        when: "{{lines.value}}"
+        with: { text: "Cloud cost:\n{{lines.value}}" }

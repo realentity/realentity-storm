@@ -3,6 +3,9 @@ import jsonata from "jsonata";
 import { z } from "zod";
 import { RecipeAcronymSchema } from "./recipe";
 
+/** M84-T2 (G11): statuses that always fail an http.fetch: the credential's (401, 403, 407) and the rate limit's (429). */
+export const NEVER_AN_ANSWER: readonly number[] = [401, 403, 407, 429];
+
 /** data.map's expression parses (M29): a mistake shows when the pipeline is saved, not on its first run. */
 export function isJsonata(expression: string): boolean {
   try {
@@ -709,7 +712,9 @@ export const CORE_STEPS: StepDefinition[] = [
       "(a stored credential): it is sent only to the hosts the credential allows, also after a redirect. An App's " +
       "credential field (or encrypted one) from data.read goes there too, as {{owner.value.token}}, opened only as it is sent. " +
       "A `url` that is a field of mine of an App's data item (a Feed's url the user typed: {{item.url}} over data.read's " +
-      "items) is read though its host isn't in allowedDomains, still never at a private address.",
+      "items) is read though its host isn't in allowedDomains, still never at a private address. An answer other than 2xx " +
+      "fails the step, unless its status is in `answerStatuses` (a 4xx that is an answer: a registry's 404 for a free " +
+      "domain): then its document has the status, no items, the body as `json` when it is JSON, and it isn't cached.",
     sideEffect: false,
     saasSafe: true,
     reads: ["url", "urls"],
@@ -727,6 +732,20 @@ export const CORE_STEPS: StepDefinition[] = [
       maxItems: z.number().int().min(1).max(500).default(100),
       maxKb: z.number().int().min(1).max(5120).default(1024),
       timeoutSeconds: z.number().int().min(2).max(60).default(20),
+      // M84-T2 (G11): the 4xx statuses that are an answer, not a failure; never the credential's or the rate limit's.
+      answerStatuses: z
+        .array(
+          z
+            .number()
+            .int()
+            .min(400, "only a 4xx can be an answer: a 5xx is the server's failure")
+            .max(499, "only a 4xx can be an answer: a 5xx is the server's failure")
+            .refine((status) => !NEVER_AN_ANSWER.includes(status), "401, 403, 407 and 429 say the credential or the rate limit: they always fail"),
+        )
+        .min(1)
+        .max(10)
+        .optional()
+        .describe("4xx statuses read as an answer, not a failure: [404] for an address that may not be there"),
     }),
     output: z.object({
       items: Items,

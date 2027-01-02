@@ -1,0 +1,324 @@
+# M84-T3: the Domains App. Your Domains, each yours or one you wait for. Every morning each is looked up at its
+# registry (RDAP: .com and .net at Verisign, .org at the Public Interest Registry): when it expires, its registrar, and
+# the phase it is in; yours also have their site's certificate checked. You are told 30, 7 and 1 days before yours
+# expire (the registration or the certificate), and at each step of the fall of one you wait for: expired, grace,
+# redemption (about 30 days in which the owner can still recover it), pending delete (it drops in about 5 days),
+# available. A Wish finds names: you describe what you want, the LLM proposes names, each checked in the extensions you
+# choose, the free ones kept and told. Storm never registers or pays: buying one is yours, at a registrar.
+app:
+  title: Domains
+  description: Your domains and their certificates, the ones you wait for to drop, and free names to find
+  category: DevOps
+  icon: world
+  summary: >-
+    Your domains' expiry and certificates, told 30, 7 and 1 days ahead; a taken domain you want, followed through each
+    step of its fall until it is free; names you describe, proposed and checked for you. .com, .net and .org.
+  setup:
+    - { kind: llm, label: "The LLM, to propose names for a Wish" }
+    - { kind: telegram, label: "Telegram, for the warnings and each step" }
+    - { kind: entities, type: domain, label: "Your domains and the ones you wait for (Domains)" }
+types:
+  # A domain to follow: written by you. Only .com, .net and .org are looked up.
+  domain:
+    mine: true
+    key: name
+    titleField: name
+    fields:
+      name: { type: text, required: true, help: "As it is registered, lowercase: example.com" }
+      kind: { type: enum, values: [mine, wanted], required: true, help: "mine: one you own; wanted: a taken one you wait for" }
+      site: { type: url, help: "Yours: the address whose certificate is checked, e.g. https://example.com; empty: none" }
+      note: { type: longtext }
+      paused: { type: yesno, help: "Not looked up until you untick it" }
+  # What the registry said the last time: written by check_domains.
+  lookup:
+    key: name
+    titleField: name
+    fields:
+      name: { type: text, required: true }
+      domain: { type: ref, to: domain }
+      phase: { type: enum, values: [registered, expired, grace, redemption, pending_delete, available, unknown] }
+      since: { type: datetime, label: In this phase since }
+      expires: { type: datetime }
+      drops: { type: date, label: Drops around }
+      registrar: { type: text }
+      statuses: { type: list, of: text, label: Registry statuses }
+      days_left: { type: number, label: Days to expiry }
+      cert_days: { type: number, label: Certificate days left }
+      cert_expires: { type: date, label: Certificate expires }
+      checked: { type: datetime }
+  # A domain's step from one phase to another: its timeline. Written by check_domains.
+  step:
+    key: id
+    titleField: id
+    fields:
+      id: { type: text, required: true }
+      domain: { type: ref, to: domain }
+      from: { type: text }
+      phase: { type: text }
+      at: { type: datetime }
+      drops: { type: date, label: Drops around }
+  # What you want a name for: written by you; its button finds names.
+  wish:
+    mine: true
+    key: title
+    titleField: title
+    fields:
+      title: { type: text, required: true }
+      describe: { type: longtext, required: true, label: What it is for, help: "A cooking blog for busy parents; short, easy to say" }
+      extensions: { type: list, of: text, values: [com, net, org], label: Extensions }
+      count: { type: number, label: How many names, help: "Empty: 10" }
+  # A name a Wish proposed, and whether it is free: written by find_names.
+  idea:
+    key: name
+    titleField: name
+    fields:
+      name: { type: text, required: true }
+      wish: { type: ref, to: wish }
+      free: { type: yesno }
+      checked: { type: datetime }
+      picked: { type: yesno, mine: true, label: I like it }
+pages:
+  - list: domain
+    menu: { label: Domains, icon: world }
+    add: true
+    columns: [name, kind, site, paused]
+    filters: [kind]
+    sort: name
+    actions:
+      - { label: Look up now, run: check_domains }
+  - view: domain
+    fields: [kind, site, note, paused]
+    related:
+      - { type: lookup, by: domain, label: At its registry, columns: [phase, since, expires, drops, registrar, cert_days, checked] }
+      - { type: step, by: domain, label: Its steps, columns: [from, phase, at, drops] }
+  - list: lookup
+    menu: { label: Registry, icon: world }
+    columns: [name, phase, since, expires, drops, days_left, cert_days, checked]
+    filters: [phase]
+    sort: days_left
+  - list: wish
+    menu: { label: Wishes, icon: world }
+    add: true
+    columns: [title, extensions, count]
+  - view: wish
+    fields: [describe, extensions, count]
+    actions:
+      - { label: Find names, run: find_names }
+    related:
+      - { type: idea, by: wish, label: Its names, columns: [name, free, checked, picked], filters: [free] }
+  - list: idea
+    menu: { label: Names, icon: world }
+    columns: [name, wish, free, checked, picked]
+    filters: [wish, free, picked]
+    sort: name
+
+pipelines:
+  check_domains:
+    # Every morning at 6:30, and from the Domains list's button: each Domain not paused looked up at its registry (one
+    # of another extension is kept as unknown); yours with a site have its certificate checked. Its phase worked out
+    # from the registry's statuses and dates; a change of phase kept as a Step and told for one you wait for; yours told
+    # 30, 7 and 1 days before the registration or the certificate runs out, once each.
+    title: Check domains
+    description: Every morning, your domains at their registries and their certificates; each step of a wanted one told.
+    trigger: { schedule: "30 6 * * *" }
+    policy:
+      allowedDomains: [rdap.verisign.com, rdap.publicinterestregistry.org]
+    steps:
+      - id: domains
+        type: data.read
+        with: { type: domain, where: [{ field: paused, op: neq, value: true }], sort: name, limit: 100 }
+      - id: before
+        type: data.read
+        with: { type: lookup, limit: 200 }
+      # Each domain's registry address (RDAP); another extension has none.
+      - id: targets
+        type: data.map
+        with:
+          from: "{{domains.items}}"
+          expression: |-
+            [$.(
+              $name := $lowercase($trim(name));
+              $tld := $split($name, ".")[-1];
+              $base := { "com": "https://rdap.verisign.com/com/v1/domain/", "net": "https://rdap.verisign.com/net/v1/domain/",
+                         "org": "https://rdap.publicinterestregistry.org/rdap/domain/" };
+              { "name": $name, "kind": kind, "url": $lookup($base, $tld) ? $lookup($base, $tld) & $name : null }
+            )]
+      - id: known
+        type: data.map
+        with:
+          from: "{{targets.items}}"
+          expression: '[$[$exists(url) and url != null]]'
+      - id: registry
+        type: http.fetch
+        forEach: "{{known.items}}"
+        onError: continue
+        with: { url: "{{item.url}}", answerStatuses: [404] }
+      - id: cert
+        type: http.check
+        forEach: "{{domains.items}}"
+        when: "{{item.site}}"
+        with: { url: "{{item.site}}" }
+      # What each registry said, as the domain's phase: 404 is free; a redemption or pending-delete status is that
+      # phase; past its expiry it is expired, then in its grace (the registrar's renewal period); else registered.
+      - id: lookups
+        type: data.map
+        with:
+          from: { targets: "{{targets.items}}", known: "{{known.items}}", registry: "{{registry}}", domains: "{{domains.items}}", cert: "{{cert}}", before: "{{before.items}}" }
+          expression: |-
+            (
+              $ms := $toMillis($now());
+              $day := 24 * 60 * 60 * 1000;
+              $before := before;
+              $answers := $map(known, function($k, $i) { { "name": $k.name, "r": $$.registry[$i] } });
+              $certs := $map(domains, function($d, $i) { { "name": $lowercase($trim($d.name)), "d": $d, "c": $$.cert[$i] } });
+              [targets.(
+                $t := $;
+                $r := $answers[name = $t.name][0].r;
+                $status := $r.documents[0].status;
+                $json := $r.json;
+                $flags := $json.status.$lowercase($);
+                $expires := $json.events[eventAction = "expiration"][0].eventDate;
+                $changed := $json.events[eventAction = "last changed"][0].eventDate;
+                $past := $exists($expires) and $toMillis($expires) < $ms;
+                $phase := $not($exists($t.url)) or $t.url = null ? "unknown"
+                  : $status = 404 ? "available"
+                  : $not($exists($r)) ? "unknown"
+                  : "pending delete" in $flags ? "pending_delete"
+                  : "redemption period" in $flags ? "redemption"
+                  : "auto renew period" in $flags or "renew period" in $flags ? "grace"
+                  : $past ? "expired"
+                  : "registered";
+                $dropsAt := $phase = "pending_delete" ? ($exists($changed) ? $toMillis($changed) : $ms) + 5 * $day
+                  : $phase = "redemption" ? ($exists($changed) ? $toMillis($changed) : $ms) + 35 * $day
+                  : undefined;
+                $d := $certs[name = $t.name][0].d;
+                $c := $certs[name = $t.name][0].c;
+                $was := $before[name = $t.name][0];
+                {
+                  "name": $t.name, "domain": $d.name, "kind": $t.kind, "phase": $phase,
+                  "previous": $was.phase,
+                  "since": $was.phase = $phase and $exists($was.since) ? $was.since : $now(),
+                  "expires": $expires,
+                  "drops": $exists($dropsAt) ? $substring($fromMillis($dropsAt), 0, 10) : null,
+                  "registrar": $filter(($json.entities["registrar" in roles])[0].vcardArray[1], function($v) { $v[0] = "fn" })[0][3],
+                  "statuses": $json.status,
+                  "days_left": $exists($expires) ? $floor(($toMillis($expires) - $ms) / $day) : null,
+                  "cert_days": $c.certDays, "cert_expires": $c.certExpires,
+                  "checked": $now()
+                }
+              )]
+            )
+      - id: keep
+        type: data.save
+        with: { items: "{{lookups.items}}", type: lookup, fields: [phase, since, expires, drops, days_left, cert_days] }
+      # A change of phase (not a first look): a Step, its timeline.
+      - id: changes
+        type: data.map
+        with:
+          from: "{{lookups.items}}"
+          expression: |-
+            [$[$exists(previous) and previous != phase].{ "id": name & ": " & previous & " → " & phase, "domain": domain, "from": previous,
+              "phase": phase, "at": checked, "drops": drops, "kind": kind, "name": name }]
+      - id: keepSteps
+        type: data.save
+        with: { items: "{{changes.items}}", type: step }
+      # Yours: the registration's and the certificate's days left, each told once below 31, 8 and 2 days.
+      - id: deadlines
+        type: data.map
+        with:
+          from: "{{lookups.items}}"
+          expression: |-
+            [$[kind = "mine"].(
+              $n := name;
+              [$exists(days_left) ? { "key": $n & " (registration)", "days": days_left },
+               $exists(cert_days) ? { "key": $n & " (certificate)", "days": cert_days }]
+            )]
+      - id: month
+        type: data.alert
+        with: { items: "{{deadlines.items}}", key: key, value: days, below: 31, clearAt: 60 }
+      - id: week
+        type: data.alert
+        with: { items: "{{deadlines.items}}", key: key, value: days, below: 8, clearAt: 60 }
+      - id: tomorrow
+        type: data.alert
+        with: { items: "{{deadlines.items}}", key: key, value: days, below: 2, clearAt: 60 }
+      - id: lines
+        type: data.map
+        with:
+          from: { changes: "{{changes.items}}", month: "{{month.crossed}}", week: "{{week.crossed}}", tomorrow: "{{tomorrow.crossed}}" }
+          expression: |-
+            (
+              $said := { "expired": "expired", "grace": "is in its grace period: the owner can still renew it",
+                         "redemption": "is in redemption: the owner can still recover it for about 30 days",
+                         "pending_delete": "is pending delete", "available": "is available: register it at a registrar now",
+                         "registered": "is registered" };
+              $steps := changes[kind = "wanted"].(
+                "• " & name & " " & $lookup($said, phase) & ($exists(drops) and drops != null ? ", drops around " & drops : "") );
+              $crossed := [tomorrow, week, month];
+              $soon := $distinct($crossed.key).( $k := $; $a := $crossed[key = $k][0]; "⏳ " & $k & ": " & $string($a.alert.value) & " days left" );
+              $join([$steps, $soon], "\n")
+            )
+      - id: tell
+        type: notify.telegram
+        when: "{{lines.value}}"
+        with: { text: "Your domains:\n{{lines.value}}" }
+
+  find_names:
+    # From a Wish's Find names button: the LLM proposes names for what it is for, each checked in the extensions the
+    # Wish chose (at most 30 checks); the free ones are told. Storm never registers one.
+    title: Find names
+    description: Names for what a Wish is for, proposed and checked at the registries; the free ones told.
+    trigger: { on: entity.action, type: wish }
+    policy:
+      allowedDomains: [rdap.verisign.com, rdap.publicinterestregistry.org]
+    steps:
+      - id: propose
+        type: llm.generate
+        with:
+          instruction: >-
+            Propose short domain names for what this is for: {{trigger.item.describe}}. As many as "count" says (10 when it
+            says none). Only the name, lowercase letters, digits and hyphens, without an extension, one a line, nothing
+            else.
+          context: "{{trigger.item}}"
+      - id: candidates
+        type: data.map
+        with:
+          from: { text: "{{propose.text}}", wish: "{{trigger.item}}" }
+          expression: |-
+            (
+              $base := { "com": "https://rdap.verisign.com/com/v1/domain/", "net": "https://rdap.verisign.com/net/v1/domain/",
+                         "org": "https://rdap.publicinterestregistry.org/rdap/domain/" };
+              $exts := $count(wish.extensions) > 0 ? wish.extensions : ["com"];
+              $wish := wish.title;
+              $names := $distinct($split(text, "\n").$lowercase($trim($)).$replace($, /[^a-z0-9-]/, ""))[$ != ""];
+              $all := $names.($n := $; $exts.($e := $; $lookup($base, $e) ? { "name": $n & "." & $e, "wish": $wish, "url": $lookup($base, $e) & $n & "." & $e }));
+              [$all[[0..29]]]
+            )
+      - id: registry
+        type: http.fetch
+        forEach: "{{candidates.items}}"
+        onError: continue
+        with: { url: "{{item.url}}", answerStatuses: [404] }
+      - id: ideas
+        type: data.map
+        with:
+          from: { candidates: "{{candidates.items}}", registry: "{{registry}}" }
+          expression: |-
+            (
+              $registry := registry;
+              [$map(candidates, function($c, $i) {
+                { "name": $c.name, "wish": $c.wish, "free": $registry[$i].documents[0].status = 404, "checked": $now() }
+              })]
+            )
+      - id: keep
+        type: data.save
+        with: { items: "{{ideas.items}}", type: idea, fields: [free] }
+      - id: lines
+        type: data.map
+        with:
+          from: "{{ideas.items}}"
+          expression: '$join($[free].name, ", ")'
+      - id: tell
+        type: notify.telegram
+        when: "{{lines.value}}"
+        with: { text: "Free names for {{trigger.item.title}}: {{lines.value}}" }

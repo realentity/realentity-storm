@@ -17,6 +17,11 @@ const NOT_YET = [
   "Mentions",
   "Page watch",
   "Newsletter digest",
+  "Domains",
+  "Vulnerabilities",
+  "CI failures",
+  "Errors",
+  "Cloud cost",
 ];
 
 // M67-T6 (with M70-T8): the builder's good answers, recorded from paid runs (eval:builder --record), judged again on

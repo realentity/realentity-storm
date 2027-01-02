@@ -54,6 +54,48 @@ export const TEST_STEPS: StepDefinition[] = [
 /** M83-T3: how many times each of Page watch's pages has been read. */
 const watched = new Map<string, number>();
 
+/** M84-T7: how many times each pipeline has read DigitalOcean's balance. */
+const balanceReads = new Map<string, number>();
+
+/** M84-T6: how many times each pipeline has read its Sentry project's issues. */
+const sentryReads = new Map<string, number>();
+
+/** M84-T3: how many times each pipeline has read each registry address. */
+const looked = new Map<string, number>();
+
+/**
+ * M84-T3: what the registries say of the reserved names, each read in turn: example.com registered (yours, 25 days to
+ * its expiry); example.net in redemption, then pending delete; example.org pending delete, then free (404, read as an
+ * answer); any other name free. Null: not a registry's address.
+ */
+function DOMAINS(url: URL, pipelineId: string): Record<string, unknown> | null {
+  if (!["rdap.verisign.com", "rdap.publicinterestregistry.org"].includes(url.hostname)) return null;
+  const name = url.pathname.split("/").pop() ?? "";
+  const n = (looked.get(`${pipelineId} ${name}`) ?? 0) + 1;
+  looked.set(`${pipelineId} ${name}`, n);
+  const at = (days: number) => new Date(Date.now() + days * 86_400_000).toISOString();
+  const found = (status: string[], expires: number, changed: number) => ({
+    items: [],
+    text: "",
+    documents: [{ url: url.href, status: 200, notModified: false, contentType: "application/rdap+json", title: null, truncated: false }],
+    json: {
+      ldhName: name.toUpperCase(),
+      status,
+      events: [
+        { eventAction: "registration", eventDate: at(-3000) },
+        { eventAction: "expiration", eventDate: at(expires) },
+        { eventAction: "last changed", eventDate: at(changed) },
+      ],
+      entities: [{ roles: ["registrar"], vcardArray: ["vcard", [["version", {}, "text", "4.0"], ["fn", {}, "text", "Example Registrar"]]] }],
+    },
+  });
+  const free = { items: [], json: null, text: "", documents: [{ url: url.href, status: 404, notModified: false, contentType: "application/rdap+json", title: null, truncated: false }] };
+  if (name === "example.com") return found(["client transfer prohibited"], 25, -30);
+  if (name === "example.net") return n === 1 ? found(["redemption period"], -40, -10) : found(["pending delete"], -45, -1);
+  if (name === "example.org") return n === 1 ? found(["pending delete"], -50, -2) : free;
+  return free;
+}
+
 /** M83-T2: what Mentions' sources give for Acme Storm; null: not one of them. */
 function MENTIONS(url: URL, query: string): Record<string, unknown>[] | null {
   const ago = (hours: number) => new Date(Date.now() - hours * 3_600_000).toISOString();
@@ -118,7 +160,7 @@ export const TEST_EXECUTORS = [
   // M40-E1: the starter example reads public release feeds; here, two releases of the first feed, whatever it asks.
   {
     type: "http.fetch",
-    execute: async (input: Record<string, unknown>, context?: { requested?: (report: Record<string, unknown>) => Promise<void> }) => {
+    execute: async (input: Record<string, unknown>, context?: { pipelineId?: string; requested?: (report: Record<string, unknown>) => Promise<void> }) => {
       const source = String((input.urls as string[] | undefined)?.[0] ?? input.url);
       // M75-T4: reported for the outside requests' log, as the real step reports it.
       const url = new URL(source);
@@ -154,9 +196,66 @@ export const TEST_EXECUTORS = [
       // it names, "score NN"): an important release, one ruled out by its Not-with word (weather), one too old, a
       // complaint, a comment, an issue, and a namesake on Mastodon.
       const asked = (input.query ?? {}) as Record<string, unknown>;
+      // M84-T3: the registries (RDAP) for Domains, each name answering in turn (DOMAINS below).
+      const registered = DOMAINS(url, context?.pipelineId ?? "");
+      if (registered) return registered;
       const searched = typeof asked.q === "string" ? asked.q : typeof asked.query === "string" ? asked.query : "";
       const mentioned = MENTIONS(url, searched);
       if (mentioned) return { items: mentioned, json: null, text: "", documents: [] };
+      // M84-T4: GitHub's advisories for acme-parser@1.2.0: one that reaches its use (score 85), one that doesn't (30);
+      // any other package none.
+      if (url.hostname === "api.github.com" && url.pathname === "/advisories") {
+        const affects = typeof asked.affects === "string" ? asked.affects : "";
+        const advisory = (id: string, summary: string, severity: string, range: string, fixed: string) => ({
+          ghsa_id: id,
+          cve_id: `CVE-2026-${id.slice(-4)}`,
+          summary,
+          severity,
+          html_url: `https://advisories.example/${id}`,
+          published_at: new Date(Date.now() - 86_400_000).toISOString(),
+          vulnerabilities: [{ package: { ecosystem: "npm", name: "acme-parser" }, vulnerable_version_range: range, first_patched_version: fixed }],
+        });
+        const items =
+          affects === "acme-parser@1.2.0"
+            ? [
+                advisory("GHSA-e2e1-0001", "Code injection in acme-parser's templates. score 85", "high", "< 1.3.0", "1.3.0"),
+                advisory("GHSA-e2e1-0002", "A slow regular expression in acme-parser's CLI. score 30", "medium", "< 1.2.5", "1.2.5"),
+              ]
+            : [];
+        return { items, json: items, text: "", documents: [] };
+      }
+      // M84-T7: DigitalOcean's balance: 40 spent this month at the first read, 48 after.
+      if (url.hostname === "api.digitalocean.com" && url.pathname === "/v2/customers/my/balance") {
+        const n = (balanceReads.get(context?.pipelineId ?? "") ?? 0) + 1;
+        balanceReads.set(context?.pipelineId ?? "", n);
+        const json = { month_to_date_balance: "0.00", account_balance: "0.00", month_to_date_usage: n === 1 ? "40.00" : "48.00", generated_at: new Date().toISOString() };
+        return { items: [], json, text: "", documents: [] };
+      }
+      // M84-T6: a Sentry project's unresolved issues, each read in turn: TypeError's events 5, 6, 7 then 30 (growing
+      // far faster than usual), and a second issue from the second read on (new).
+      if (url.hostname === "sentry.io" && url.pathname === "/api/0/projects/acme/shop/issues/") {
+        const n = (sentryReads.get(context?.pipelineId ?? "") ?? 0) + 1;
+        sentryReads.set(context?.pipelineId ?? "", n);
+        const issue = (id: string, title: string, count: number) => ({
+          id, title, culprit: "cart/checkout", level: "error", count: String(count), userCount: 2,
+          firstSeen: new Date(Date.now() - 86_400_000).toISOString(), lastSeen: new Date().toISOString(),
+          permalink: `https://errors.example/acme/shop/issues/${id}/`,
+        });
+        const items = [issue("101", "TypeError: cart is undefined", [5, 6, 7, 30][Math.min(n, 4) - 1]), ...(n >= 2 ? [issue("102", "RangeError: quantity out of range", 1)] : [])];
+        return { items, json: items, text: "", documents: [] };
+      }
+      // M84-T5: a failed workflow run's jobs (one failed in its tests, one fine) and the failed job's annotations.
+      if (url.hostname === "api.github.com" && /^\/repos\/[^/]+\/[^/]+\/actions\/runs\/\d+\/jobs$/.test(url.pathname)) {
+        const jobs = [
+          { id: 901, name: "test", conclusion: "failure", html_url: "https://code.example/acme/shop/actions/runs/77/job/901", steps: [{ name: "Install", conclusion: "success" }, { name: "Run the tests", conclusion: "failure" }] },
+          { id: 902, name: "lint", conclusion: "success", html_url: "https://code.example/acme/shop/actions/runs/77/job/902", steps: [] },
+        ];
+        return { items: jobs, json: { total_count: 2, jobs }, text: "", documents: [] };
+      }
+      if (url.hostname === "api.github.com" && /\/check-runs\/901\/annotations$/.test(url.pathname)) {
+        const notes = [{ path: "src/cart.test.ts", start_line: 42, annotation_level: "failure", message: "Expected 3 items, received 2" }];
+        return { items: notes, json: notes, text: "", documents: [] };
+      }
       // M73-T6: GitHub (Lockbox's Sync): a made-up public key to seal secrets to, and one variable there already.
       if (url.hostname === "api.github.com") {
         if (url.pathname.endsWith("/secrets/public-key")) return { items: [], json: GITHUB_PUBLIC_KEY, text: "", documents: [] };
@@ -231,7 +330,16 @@ export const TEST_EXECUTORS = [
   // M47-E1: checks that reach nothing: an address with "down" in it is down, any other up in 42 ms.
   {
     type: "http.check",
-    execute: (input: Record<string, unknown>) => Promise.resolve(check(String(input.url), { status: String(input.url).includes("down") ? 503 : 200, certExpires: "2027-01-31", certDays: 78, matched: null })),
+    // M84-T3: a site with "soon" in its address has a certificate 6 days from its end.
+    execute: (input: Record<string, unknown>) =>
+      Promise.resolve(
+        check(String(input.url), {
+          status: String(input.url).includes("down") ? 503 : 200,
+          certExpires: String(input.url).includes("soon") ? "2027-01-08" : "2027-01-31",
+          certDays: String(input.url).includes("soon") ? 6 : 78,
+          matched: null,
+        }),
+      ),
   },
   {
     type: "net.check",

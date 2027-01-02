@@ -1,0 +1,172 @@
+# M84-T5: the CI failures App. GitHub tells it when a workflow run fails (a webhook of the repository or organization,
+# signed with the secret on its pipeline's page: the workflow runs event). Storm reads the run's failed jobs and their
+# annotations (the errors and warnings the checks left on lines of code), the LLM says the likely cause, and you are
+# told; each failure is kept. From a failure's page, a GitHub issue, created only when you press Act at its gate. The
+# full job logs aren't read: GitHub sends them from another host, which a read with a key doesn't follow.
+app:
+  title: CI failures
+  description: Failed GitHub workflow runs, with their likely cause
+  category: DevOps
+  icon: cpu
+  summary: >-
+    When a GitHub workflow run fails, its failed jobs and their annotations are read and the likely cause is said, on
+    Telegram and kept; an issue for it is opened when you approve it.
+  needs:
+    github:
+      kind: credential
+      type: api_key
+      for: api.github.com
+      label: "GitHub, to read the runs and open issues"
+      help: "A fine-grained token on the repositories: Actions and Checks read, Issues read and write."
+  setup:
+    - { kind: llm, label: "The LLM, to say the likely cause" }
+    - { kind: telegram, label: "Telegram, to be told" }
+types:
+  # A failed workflow run: written by ci_failure.
+  failure:
+    key: id
+    titleField: title
+    stages:
+      field: status
+      initial: new
+      states: [new, issue, fixed, ignored]
+      titles: { issue: Issue opened }
+      moves:
+        - { from: new, to: [issue, fixed, ignored], by: [me, pipeline] }
+        - { from: issue, to: [fixed, ignored], by: [me] }
+        - { from: [fixed, ignored], to: [new], by: [me] }
+    fields:
+      id: { type: text, required: true, label: Run }
+      title: { type: text, required: true }
+      repo: { type: text, label: Repository }
+      workflow: { type: text }
+      branch: { type: text }
+      commit: { type: text, label: Commit message }
+      url: { type: url }
+      at: { type: datetime }
+      jobs: { type: longtext, label: Failed jobs }
+      annotations: { type: longtext }
+      cause: { type: longtext, label: Likely cause }
+      issue_url: { type: url, label: Issue }
+pages:
+  - list: failure
+    menu: { label: Failures, icon: cpu }
+    columns: [title, branch, at, status]
+    filters: [status]
+    search: [title, cause, jobs]
+    sort: -at
+    moves: true
+  - view: failure
+    fields: [repo, workflow, branch, commit, url, at, cause, jobs, annotations, issue_url]
+    actions:
+      - { label: Open an issue, run: failure_issue, when: { status: new }, confirm: "Open a GitHub issue for this failure? You approve the request first." }
+
+pipelines:
+  ci_failure:
+    # A workflow run that completed with a failure (GitHub's workflow_run event; any other event or outcome does
+    # nothing): its jobs read, the failed ones' annotations, the likely cause said, kept and told. The body is only read,
+    # never used as an address: the reads go to api.github.com.
+    title: CI failure
+    description: A failed GitHub workflow run, its likely cause said and told.
+    trigger: { webhook: hmac-sha256 }
+    policy:
+      allowedDomains: [api.github.com]
+    steps:
+      - id: run
+        type: data.map
+        with:
+          from: { body: "{{trigger.body}}", event: "{{trigger.event}}" }
+          expression: |-
+            event = "workflow_run" and body.action = "completed" and body.workflow_run.conclusion = "failure" ? (
+              $r := body.workflow_run;
+              { "id": $string($r.id), "repo": body.repository.full_name, "workflow": $r.name, "branch": $r.head_branch,
+                "commit": $r.head_commit.message, "url": $r.html_url, "at": $r.updated_at }
+            )
+      - id: jobs
+        type: http.fetch
+        when: "{{run.value.repo}}"
+        with:
+          url: "https://api.github.com/repos/{{run.value.repo}}/actions/runs/{{run.value.id}}/jobs"
+          query: { filter: latest, per_page: 50 }
+          headers: { Authorization: "Bearer {{cred:github}}", Accept: application/vnd.github+json }
+          itemsAt: jobs
+      - id: failed
+        type: data.map
+        with:
+          from: "{{jobs.items}}"
+          expression: |-
+            [$[conclusion = "failure"].{ "id": $string(id), "name": name, "url": html_url,
+              "steps": $join(steps[conclusion = "failure"].name, ", ") }]
+      - id: notes
+        type: http.fetch
+        forEach: "{{failed.items}}"
+        onError: continue
+        with:
+          url: "https://api.github.com/repos/{{run.value.repo}}/check-runs/{{item.id}}/annotations"
+          headers: { Authorization: "Bearer {{cred:github}}", Accept: application/vnd.github+json }
+      - id: read
+        type: data.map
+        with:
+          from: { failed: "{{failed.items}}", notes: "{{notes}}" }
+          expression: |-
+            (
+              $notes := notes;
+              {
+                "jobs": $join(failed.(name & ($exists(steps) and steps != "" ? ": " & steps : "")), "\n"),
+                "annotations": $join($map(failed, function($j, $i) {
+                  $notes[$i].items.($j.name & " · " & path & ($exists(start_line) ? ":" & $string(start_line) : "") & ": " & message)
+                }), "\n")
+              }
+            )
+      - id: cause
+        type: llm.summarize
+        when: "{{run.value.repo}}"
+        with:
+          content: { run: "{{run.value}}", failed: "{{read.value}}" }
+          instruction: >-
+            The likely cause of this failed CI run, in two or three sentences, from its failed jobs and steps and their
+            annotations. Say plainly when they don't tell, and what to look at first.
+          maxWords: 80
+      - id: failure
+        type: data.map
+        when: "{{run.value.repo}}"
+        with:
+          from: { run: "{{run.value}}", read: "{{read.value}}", cause: "{{cause.summary}}" }
+          expression: |-
+            $merge([run, {
+              "title": run.repo & " · " & run.workflow & " on " & run.branch,
+              "jobs": read.jobs, "annotations": read.annotations, "cause": cause
+            }])
+      - id: keep
+        type: data.save
+        with: { items: "{{failure.items}}", type: failure, fields: [title] }
+      - id: tell
+        type: notify.telegram
+        when: "{{keep.added}}"
+        with: { text: "✖ {{failure.value.title}} failed\n{{failure.value.cause}}\n{{failure.value.url}}" }
+
+  failure_issue:
+    # From a failure's Open an issue button: a GitHub issue in its repository, created only when you press Act at its
+    # gate (which shows the request); then the failure is marked with its issue.
+    title: Failure issue
+    description: A GitHub issue for a failed run, after you approve it.
+    trigger: { on: entity.action, type: failure }
+    steps:
+      - id: issue
+        type: http.request
+        with:
+          method: POST
+          url: "https://api.github.com/repos/{{trigger.item.repo}}/issues"
+          headers: { Authorization: "Bearer {{cred:github}}", Accept: application/vnd.github+json }
+          body:
+            title: "CI: {{trigger.item.workflow}} failed on {{trigger.item.branch}}"
+            body: "{{trigger.item.cause}}\n\nFailed jobs:\n{{trigger.item.jobs}}\n\n{{trigger.item.url}}"
+            labels: [ci]
+      - id: opened
+        type: data.map
+        with:
+          from: { failure: "{{trigger.item}}", issue: "{{issue.json}}" }
+          expression: '{ "id": failure.id, "title": failure.title, "issue_url": issue.html_url }'
+      - id: save
+        type: data.save
+        with: { items: "{{opened.items}}", type: failure, fields: [issue_url], stage: issue }
