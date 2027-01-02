@@ -1,0 +1,312 @@
+# The Health App (M85-T3): your Medicines (their dose, the times to take them, the count at the last refill), each dose
+# logged with /med on Telegram; reminded at the times, and once a refill when a medicine runs low (the pills left
+# worked out from the refill and the doses since, never a counter written over). Your Checkups (a visit, a vaccination,
+# a test) in your calendar once you approve them, a reminder the evening before; /weight 82.3 kept as a chart. No LLM.
+app:
+  title: Health
+  description: Your medicines reminded and counted, checkups in your calendar, your weight over time
+  category: "Home & life"
+  icon: heart
+  summary: >-
+    Your medicines reminded at their times, each dose logged with /med, a warning when one runs low (worked out from
+    the refill and the doses since); checkups in your calendar once you approve them, reminded the day before; /weight
+    kept as a chart. No LLM.
+  setup:
+    - { kind: telegram, label: "Telegram, for /med, /weight and the reminders" }
+    - { kind: google-calendar, label: "Google Calendar, for the checkups" }
+    - { kind: entities, type: medicine, label: "Your medicines (Medicines)" }
+types:
+  # A medicine you take: written by you. Its count is the pills at the last refill: change both when you refill.
+  medicine:
+    mine: true
+    key: id
+    titleField: name
+    fields:
+      id: { type: text, auto: true }
+      name: { type: text, required: true }
+      dose: { type: text, help: "What to take: 1 tablet, 100 mg" }
+      times: { type: list, of: text, control: chips, help: "When to take it, as 08:00 (Storm's time zone)" }
+      per_dose: { type: number, label: Pills a dose, help: "Empty: 1" }
+      refilled_on: { type: date, label: Refilled on }
+      count: { type: number, label: Pills then }
+      paused: { type: yesno }
+  # A dose taken: written by med_from_telegram.
+  dose:
+    key: id
+    titleField: name
+    fields:
+      id: { type: text, required: true }
+      medicine: { type: ref, to: medicine }
+      name: { type: text, label: Medicine }
+      pills: { type: number }
+      taken_at: { type: datetime, label: Taken }
+  # A medicine's supply, worked out every 15 minutes: written by med_reminders.
+  supply:
+    key: id
+    titleField: name
+    fields:
+      id: { type: text, required: true, label: Medicine's id }
+      medicine: { type: ref, to: medicine }
+      name: { type: text, label: Medicine }
+      left: { type: number, label: Pills left }
+      days_left: { type: number, label: Days left }
+      taken: { type: number, label: Taken since the refill }
+      checked: { type: datetime }
+  # A visit, a vaccination or a test: written by you.
+  checkup:
+    mine: true
+    key: id
+    titleField: title
+    fields:
+      id: { type: text, auto: true }
+      title: { type: text, required: true }
+      kind: { type: enum, values: [visit, vaccination, test, other] }
+      date: { type: date, required: true }
+      time: { type: text, help: "As 10:30; empty: 09:00" }
+      place: { type: text }
+      note: { type: longtext }
+  # What you measure over time (your weight): its latest value; the chart is its history. Written by weight_from_telegram.
+  measure:
+    key: name
+    titleField: name
+    fields:
+      name: { type: text, required: true }
+      value: { type: number }
+      change: { type: number, label: Since the last }
+      at: { type: datetime, label: Measured }
+pages:
+  - list: medicine
+    menu: { label: Medicines, icon: heart }
+    add: true
+    columns: [name, dose, times, refilled_on, count, paused]
+  - view: medicine
+    fields: [dose, times, per_dose, refilled_on, count, paused]
+    related:
+      - { type: supply, by: medicine, label: Supply, columns: [left, days_left, taken, checked] }
+      - { type: dose, by: medicine, label: Doses, columns: [taken_at, pills] }
+  - list: supply
+    menu: { label: Supply, icon: heart }
+    columns: [name, left, days_left, taken, checked]
+    actions:
+      - { label: Check now, run: med_reminders }
+  - list: dose
+    menu: { label: Doses, icon: heart }
+    columns: [taken_at, name, pills]
+    filters: [medicine]
+    sort: -taken_at
+  - list: checkup
+    menu: { label: Checkups, icon: calendar }
+    add: true
+    columns: [date, time, title, kind, place]
+    filters: [kind]
+    sort: date
+  - list: measure
+    menu: { label: Weight, icon: chart }
+    columns: [name, value, change, at]
+    chart: { history: body_measures, label: Weight }
+
+pipelines:
+  med_from_telegram:
+    # /med on the Storm bot logs a dose of a Medicine: "/med aspirin" (its name, or the start of it; a number after it:
+    # the pills, else its pills a dose). With one medicine, /med alone is enough; with more, it asks which.
+    title: Dose from Telegram
+    description: /med aspirin on Telegram logs a dose.
+    trigger: { on: telegram.command, command: med, description: "Log a dose: /med aspirin, or /med aspirin 2" }
+    steps:
+      - id: meds
+        type: data.read
+        with: { type: medicine, sort: name, limit: 50 }
+      - id: dose
+        type: data.map
+        with:
+          from: { text: "{{trigger.text}}", sentAt: "{{trigger.sentAt}}", messageId: "{{trigger.messageId}}", meds: "{{meds.items}}" }
+          expression: |-
+            (
+              $text := $lowercase($trim(text ? text : ""));
+              $n := $match($text, /\b([0-9]+(?:[.,][0-9]+)?)\s*$/)[0];
+              $name := $trim($n ? $substring($text, 0, $n.index) : $text);
+              $meds := meds;
+              $named := [$meds[$name and $contains($lowercase(name), $name)]];
+              $med := $count($named) = 1 ? $named[0] : ($name = "" and $count($meds) = 1 ? $meds[0] : undefined);
+              $pills := $n ? $number($replace($n.groups[0], ",", ".")) : ($med.per_dose ? $med.per_dose : 1);
+              $med ? {
+                "items": [{
+                  "id": "telegram-" & $string(messageId), "medicine": $med.id, "name": $med.name, "pills": $pills,
+                  "taken_at": sentAt
+                }],
+                "said": "Logged: " & $med.name & ", " & $string($pills) & ($pills = 1 ? " pill." : " pills.")
+              } : {
+                "items": [],
+                "said": $count($meds) = 0
+                  ? "No medicines yet: add them on the Health App's Medicines page."
+                  : "Which one? /med with its name: " & $join($meds.name, ", ")
+              }
+            )
+      - id: save
+        type: data.save
+        with: { type: dose, items: "{{dose.value.items}}" }
+      - id: tell
+        type: notify.telegram
+        with: { text: "{{dose.value.said}}" }
+
+  med_reminders:
+    # Every 15 minutes, and from the Supply list's button: each Medicine not paused whose time came in the last 15
+    # minutes, reminded. Its pills left: the count at its refill, less the doses logged since; told once a refill when
+    # they last 7 days or less.
+    title: Medicine reminders
+    description: Every 15 minutes, the medicines due reminded; one running low told once a refill.
+    trigger: { schedule: "*/15 * * * *" }
+    steps:
+      - id: meds
+        type: data.read
+        with: { type: medicine, where: [{ field: paused, op: neq, value: true }], limit: 50 }
+      - id: doses
+        type: data.read
+        with: { type: dose, sort: -taken_at, limit: 1000 }
+      - id: supply
+        type: data.map
+        with:
+          from: { meds: "{{meds.items}}", doses: "{{doses.items}}" }
+          expression: |-
+            (
+              $doses := doses;
+              $at := $now();
+              [meds[$exists(refilled_on) and $exists(count)].(
+                $m := $;
+                $taken := $sum($doses[medicine = $m.id and taken_at >= $m.refilled_on].pills);
+                $left := count - $taken;
+                $perDay := $count(times) * (per_dose ? per_dose : 1);
+                {
+                  "id": id, "medicine": id, "name": name, "left": $left, "taken": $taken, "checked": $at,
+                  "days_left": $perDay > 0 ? $floor($left / $perDay) : undefined,
+                  "refill": id & " · " & refilled_on
+                }
+              )]
+            )
+      - id: keep
+        type: data.save
+        with: { type: supply, items: "{{supply.items}}", fields: [left, days_left, taken] }
+      # Once a refill: by the medicine and the day it was refilled on.
+      - id: low
+        type: data.alert
+        with: { items: "{{supply.items}}", key: refill, value: days_left, below: 8, label: name }
+      - id: lines
+        type: data.map
+        with:
+          from: { meds: "{{meds.items}}", low: "{{low.crossed}}" }
+          expression: |-
+            (
+              $mins := function($t) { $number($substring($t, 0, 2)) * 60 + $number($substring($t, 3, 2)) };
+              $to := $mins($time);
+              $from := $to - 15;
+              $due := function($t) { $contains($t, /^[0-9]{2}:[0-9]{2}$/) and (
+                $from >= 0 ? ($mins($t) > $from and $mins($t) <= $to) : ($mins($t) > $from + 1440 or $mins($t) <= $to)
+              ) };
+              $join([
+                meds.(
+                  $m := $;
+                  $m.times[$due($)].("💊 " & $ & " " & $m.name & ($m.dose ? ", " & $m.dose : ""))
+                ),
+                low.("📦 " & name & ": " & $string(left) & " left, about " & $string(days_left) & " days: time to refill.")
+              ], "\n")
+            )
+      - id: tell
+        type: notify.telegram
+        when: "{{lines.value}}"
+        with: { text: "{{lines.value}}" }
+
+  checkup_in_calendar:
+    # A Checkup added or moved: that day in your calendar (at its time, else 09:00), after you approve it at its gate.
+    # A day already past does nothing; the same title at the same time isn't created twice.
+    title: Checkup in calendar
+    description: A checkup goes into your calendar once you approve it.
+    trigger: { on: entity.changed, type: checkup, field: date }
+    needs:
+      calendar:
+        kind: text
+        label: "The calendar, by its id"
+        help: "Google Calendar, the calendar's settings, Calendar ID; primary is your main calendar"
+        default: primary
+    steps:
+      - id: ahead
+        type: data.map
+        with:
+          from: "{{trigger.item}}"
+          expression: |-
+            date and date >= $today ? {
+              "start": date & "T" & ($contains($string(time), /^[0-9]{2}:[0-9]{2}$/) ? time : "09:00")
+            }
+      - id: event
+        type: calendar.create
+        forEach: "{{ahead.items}}"
+        with:
+          calendar: "{{setting.calendar}}"
+          title: "{{trigger.item.title}}"
+          start: "{{item.start}}"
+          durationMinutes: 60
+          location: "{{trigger.item.place}}"
+          description: "{{trigger.item.note}}"
+
+  checkup_reminders:
+    # Every evening at 18:00: tomorrow's Checkups, told.
+    title: Checkup reminders
+    description: Every evening, tomorrow's checkups told.
+    trigger: { schedule: "0 18 * * *" }
+    steps:
+      - id: checkups
+        type: data.read
+        with: { type: checkup, sort: date, limit: 200 }
+      - id: lines
+        type: data.map
+        with:
+          from: "{{checkups.items}}"
+          expression: |-
+            (
+              $tomorrow := $substring($fromMillis($toMillis($today) + 86400000), 0, 10);
+              $join([$[date = $tomorrow]].(
+                "🩺 Tomorrow" & (time ? " at " & time : "") & ": " & title & (place ? ", " & place : "")
+              ), "\n")
+            )
+      - id: tell
+        type: notify.telegram
+        when: "{{lines.value}}"
+        with: { text: "{{lines.value}}" }
+
+  weight_from_telegram:
+    # /weight 82.3 on the Storm bot: kept as your weight's latest value and its history (the chart on the Weight page),
+    # told with the change since the last one.
+    title: Weight from Telegram
+    description: /weight 82.3 on Telegram keeps your weight, as a chart over time.
+    trigger: { on: telegram.command, command: weight, description: "Keep your weight: /weight 82.3" }
+    steps:
+      - id: weight
+        type: data.map
+        with:
+          from: { text: "{{trigger.text}}", sentAt: "{{trigger.sentAt}}" }
+          expression: |-
+            (
+              $n := $match($string(text), /[0-9]+(?:[.,][0-9]+)?/)[0].match;
+              $n ? [{ "name": "weight", "value": $number($replace($n, ",", ".")), "at": sentAt }] : []
+            )
+      - id: trend
+        type: data.history
+        with: { items: "{{weight.items}}", collection: body_measures, key: name, value: value, keep: 365 }
+      - id: kept
+        type: data.map
+        with:
+          from: "{{trend.items}}"
+          expression: '[$.$merge([$sift($, function($v, $k) { $k != "history" }), { "change": history.direction != "new" and $type(history.change) = "number" ? $round(history.change, 1) : undefined }])]'
+      - id: save
+        type: data.save
+        with: { type: measure, items: "{{kept.items}}" }
+      - id: said
+        type: data.map
+        with:
+          from: "{{kept.items}}"
+          expression: |-
+            $count($) > 0
+              ? "Weight kept: " & $string($[0].value) & ($exists($[0].change) ? " (" & ($[0].change > 0 ? "+" : "") & $string($[0].change) & " since the last)" : "")
+              : "Send /weight with a number: /weight 82.3"
+      - id: tell
+        type: notify.telegram
+        with: { text: "{{said.value}}" }
