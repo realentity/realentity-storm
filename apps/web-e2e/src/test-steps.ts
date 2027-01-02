@@ -54,13 +54,13 @@ export const TEST_STEPS: StepDefinition[] = [
 /** M83-T3: how many times each of Page watch's pages has been read. */
 const watched = new Map<string, number>();
 
-/** M84-T7: how many times DigitalOcean's balance has been read. */
+/** M84-T7: how many times each pipeline has read DigitalOcean's balance. */
 const balanceReads = new Map<string, number>();
 
-/** M84-T6: how many times each Sentry project's issues have been read. */
+/** M84-T6: how many times each pipeline has read its Sentry project's issues. */
 const sentryReads = new Map<string, number>();
 
-/** M84-T3: how many times each registry address has been read. */
+/** M84-T3: how many times each pipeline has read each registry address. */
 const looked = new Map<string, number>();
 
 /**
@@ -68,11 +68,11 @@ const looked = new Map<string, number>();
  * its expiry); example.net in redemption, then pending delete; example.org pending delete, then free (404, read as an
  * answer); any other name free. Null: not a registry's address.
  */
-function DOMAINS(url: URL): Record<string, unknown> | null {
+function DOMAINS(url: URL, pipelineId: string): Record<string, unknown> | null {
   if (!["rdap.verisign.com", "rdap.publicinterestregistry.org"].includes(url.hostname)) return null;
   const name = url.pathname.split("/").pop() ?? "";
-  const n = (looked.get(name) ?? 0) + 1;
-  looked.set(name, n);
+  const n = (looked.get(`${pipelineId} ${name}`) ?? 0) + 1;
+  looked.set(`${pipelineId} ${name}`, n);
   const at = (days: number) => new Date(Date.now() + days * 86_400_000).toISOString();
   const found = (status: string[], expires: number, changed: number) => ({
     items: [],
@@ -160,7 +160,7 @@ export const TEST_EXECUTORS = [
   // M40-E1: the starter example reads public release feeds; here, two releases of the first feed, whatever it asks.
   {
     type: "http.fetch",
-    execute: async (input: Record<string, unknown>, context?: { requested?: (report: Record<string, unknown>) => Promise<void> }) => {
+    execute: async (input: Record<string, unknown>, context?: { pipelineId?: string; requested?: (report: Record<string, unknown>) => Promise<void> }) => {
       const source = String((input.urls as string[] | undefined)?.[0] ?? input.url);
       // M75-T4: reported for the outside requests' log, as the real step reports it.
       const url = new URL(source);
@@ -197,7 +197,7 @@ export const TEST_EXECUTORS = [
       // complaint, a comment, an issue, and a namesake on Mastodon.
       const asked = (input.query ?? {}) as Record<string, unknown>;
       // M84-T3: the registries (RDAP) for Domains, each name answering in turn (DOMAINS below).
-      const registered = DOMAINS(url);
+      const registered = DOMAINS(url, context?.pipelineId ?? "");
       if (registered) return registered;
       const searched = typeof asked.q === "string" ? asked.q : typeof asked.query === "string" ? asked.query : "";
       const mentioned = MENTIONS(url, searched);
@@ -226,16 +226,16 @@ export const TEST_EXECUTORS = [
       }
       // M84-T7: DigitalOcean's balance: 40 spent this month at the first read, 48 after.
       if (url.hostname === "api.digitalocean.com" && url.pathname === "/v2/customers/my/balance") {
-        const n = (balanceReads.get(url.pathname) ?? 0) + 1;
-        balanceReads.set(url.pathname, n);
+        const n = (balanceReads.get(context?.pipelineId ?? "") ?? 0) + 1;
+        balanceReads.set(context?.pipelineId ?? "", n);
         const json = { month_to_date_balance: "0.00", account_balance: "0.00", month_to_date_usage: n === 1 ? "40.00" : "48.00", generated_at: new Date().toISOString() };
         return { items: [], json, text: "", documents: [] };
       }
       // M84-T6: a Sentry project's unresolved issues, each read in turn: TypeError's events 5, 6, 7 then 30 (growing
       // far faster than usual), and a second issue from the second read on (new).
       if (url.hostname === "sentry.io" && url.pathname === "/api/0/projects/acme/shop/issues/") {
-        const n = (sentryReads.get(url.pathname) ?? 0) + 1;
-        sentryReads.set(url.pathname, n);
+        const n = (sentryReads.get(context?.pipelineId ?? "") ?? 0) + 1;
+        sentryReads.set(context?.pipelineId ?? "", n);
         const issue = (id: string, title: string, count: number) => ({
           id, title, culprit: "cart/checkout", level: "error", count: String(count), userCount: 2,
           firstSeen: new Date(Date.now() - 86_400_000).toISOString(), lastSeen: new Date().toISOString(),
