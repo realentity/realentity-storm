@@ -1,11 +1,11 @@
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test } from "@playwright/test";
 import {
   enablePipeline,
   installExample,
   pipelineIdOf,
   runNow,
-  runOf,
   sendToBot,
+  toldBy,
   waitForRun,
   withMailbox,
   withTelegramBot,
@@ -78,18 +78,3 @@ test("Spending: /spent and a receipt kept, the bank's payment merged into yours;
     await expect(months.filter({ hasText: "groceries" })).toContainText("0.5");
   });
 });
-
-/** The text the n-th run of the pipeline told, once it is done. */
-async function toldBy(page: Page, pipelineId: string, n: number): Promise<string> {
-  const runs = async () => ((await (await page.request.get(`/api/runs?pipelineId=${pipelineId}`)).json()) as { runId: string }[]).map((r) => r.runId);
-  await expect.poll(async () => (await runs()).length, { timeout: 20_000 }).toBe(n);
-  const newest = async () => {
-    const all = await Promise.all((await runs()).map((id) => runOf(page, id)));
-    return all.sort((a, b) => String(b.startedAt).localeCompare(String(a.startedAt)))[0];
-  };
-  await expect.poll(async () => ["DONE", "FAILED"].includes((await newest()).status), { timeout: 30_000 }).toBe(true);
-  const run = await newest();
-  // A failed run says which step failed, and why.
-  expect(run.steps.filter((s) => s.status === "FAILED").map((s) => `${s.stepKey}: ${JSON.stringify(s.error)}`)).toEqual([]);
-  return (run.steps.find((s) => s.stepKey === "tell")!.input as { text: string }).text;
-}

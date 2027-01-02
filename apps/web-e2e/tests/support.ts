@@ -196,6 +196,23 @@ export async function sendToBot(
   expect(posted.status(), await posted.text()).toBe(200);
 }
 
+/**
+ * M85: the text the n-th run of a Telegram command's pipeline told (its `tell` step), once the run is done; a failed
+ * run says which step failed and why.
+ */
+export async function toldBy(page: Page, pipelineId: string, n: number): Promise<string> {
+  const runs = async () => ((await (await page.request.get(`/api/runs?pipelineId=${pipelineId}`)).json()) as { runId: string }[]).map((r) => r.runId);
+  await expect.poll(async () => (await runs()).length, { timeout: 20_000 }).toBe(n);
+  const newest = async () => {
+    const all = await Promise.all((await runs()).map((id) => runOf(page, id)));
+    return all.sort((a, b) => String(b.startedAt).localeCompare(String(a.startedAt)))[0];
+  };
+  await expect.poll(async () => ["DONE", "FAILED"].includes((await newest()).status), { timeout: 30_000 }).toBe(true);
+  const run = await newest();
+  expect(run.steps.filter((s) => s.status === "FAILED").map((s) => `${s.stepKey}: ${JSON.stringify(s.error)}`)).toEqual([]);
+  return (run.steps.find((s) => s.stepKey === "tell")!.input as { text: string }).text;
+}
+
 /** M73-T6: on an App's (or a pipeline's) page, a credential added from a need's slot and chosen for it. */
 export async function addCredentialForNeed(page: Page, slot: string, secret: string): Promise<void> {
   const needs = page.getByTestId("needs-card");
