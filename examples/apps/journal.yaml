@@ -1,0 +1,222 @@
+# The Journal App (M85-T4): a line or more a day, written with /journal on Telegram (a photo with it as its caption
+# too) or on its page: each Entry with its day, your #tags, and a mood and a topic the LLM reads in it. Every Sunday
+# evening your week in a few lines, on the 1st your month; every morning the entry you wrote on this day a year ago.
+# The LLM reads your entries: for their mood and topic, and the summaries.
+app:
+  title: Journal
+  description: A line a day from Telegram, your week and month read back to you
+  category: "Home & life"
+  icon: book
+  summary: >-
+    A line a day with /journal on Telegram (a photo too), its mood and topic read by the LLM, your #words its tags;
+    your week every Sunday and your month on the 1st, in a few lines; on this day a year ago, each morning. Cards by
+    day, searched and filtered by tag and mood.
+  setup:
+    - { kind: telegram, label: "Telegram, for /journal and to be told" }
+    - { kind: llm, label: "The LLM, to read the mood and the topic, and to sum up your week and month" }
+types:
+  # A day's entry: written by journal_from_telegram, or by you on its list.
+  entry:
+    key: id
+    titleField: title
+    fields:
+      id: { type: text, auto: true }
+      title: { type: text, required: true }
+      text: { type: longtext }
+      day: { type: date }
+      photo: { type: image }
+      tags: { type: list, of: text, control: chips }
+      mood: { type: enum, values: [great, good, okay, low, bad] }
+      topic: { type: enum, values: [work, family, friends, health, travel, home, learning, other] }
+pages:
+  - list: entry
+    menu: { label: Journal, icon: book }
+    add: true
+    layout: { cards: { size: large } }
+    columns: [photo, title, day, mood, tags]
+    filters: [tags, mood, { "@firstSeen": calendar }]
+    search: [title, text, tags]
+    sort: -day
+  - view: entry
+    fields: [day, text, photo, mood, topic, tags]
+  - form: entry
+    fields: [title, text, day, photo, mood, tags]
+
+pipelines:
+  journal_from_telegram:
+    # /journal on the Storm bot keeps an Entry for today: the text after it (its first line the title, without its
+    # #tags), a photo sent with /journal as its caption. The LLM reads its mood and its topic (the topic one of its
+    # tags, unless other). Told what was kept.
+    title: From Telegram
+    description: /journal on Telegram keeps today's entry, with a photo sent with it.
+    trigger: { on: telegram.command, command: journal, description: "Write in your journal: /journal text #tag, or a photo with /journal as its caption" }
+    steps:
+      - id: photo
+        type: file.keep
+        with: { type: entry, field: photo, telegram: "{{trigger.file}}" }
+      - id: entry
+        type: data.map
+        with:
+          from: { text: "{{trigger.text}}", messageId: "{{trigger.messageId}}", photo: "{{photo.first}}" }
+          expression: |-
+            (
+              $text := $trim(text ? text : "");
+              $tags := [$match($text, /#([^\s#.,;:!?()]+)/).groups[0]];
+              $line := $trim($split($text, "\n")[0]);
+              $bare := $trim($replace($replace($line, /#[^\s#.,;:!?()]+[.,;:!?]*/, ""), /\s+/, " "));
+              $text or photo ? [{
+                "id": "telegram-" & $string(messageId),
+                "title": $bare ? $substring($bare, 0, 80) : (photo ? "Photo of " : "Entry of ") & $today,
+                "text": $text ? $text : undefined,
+                "day": $today,
+                "photo": photo,
+                "tags": $count($tags) > 0 ? $tags : undefined
+              }] : []
+            )
+      - id: mood
+        type: llm.classify
+        with:
+          items: "{{entry.items}}"
+          labels: [great, good, okay, low, bad]
+          keep: [great, good, okay, low, bad]
+          instruction: The mood of this journal entry, as its writer felt the day.
+      - id: topic
+        type: llm.classify
+        with:
+          items: "{{entry.items}}"
+          labels: [work, family, friends, health, travel, home, learning, other]
+          keep: [work, family, friends, health, travel, home, learning, other]
+          instruction: What this journal entry is mostly about.
+      - id: kept
+        type: data.map
+        with:
+          from: { entry: "{{entry.items}}", mood: "{{mood.results}}", topic: "{{topic.results}}" }
+          expression: |-
+            (
+              $mood := mood[index = 0][0].label;
+              $topic := topic[index = 0][0].label;
+              [entry.$merge([$, {
+                "mood": $mood,
+                "topic": $topic,
+                "tags": $topic and $topic != "other" ? [$distinct($append(tags, $topic))] : tags
+              }])]
+            )
+      - id: save
+        type: data.save
+        with: { type: entry, items: "{{kept.items}}" }
+      - id: said
+        type: data.map
+        with:
+          from: "{{kept.items}}"
+          expression: |-
+            $count($) > 0
+              ? "Kept: " & $[0].title & " (" & $[0].mood & ($count($[0].tags) > 0 ? "; " & $join($[0].tags, ", ") : "") & ")"
+              : "Nothing kept: write something after /journal, or send a photo with /journal as its caption."
+      - id: tell
+        type: notify.telegram
+        with: { text: "{{said.value}}" }
+
+  journal_week:
+    # Every Sunday at 20:00: the last 7 days' entries, summed up in a few lines, with how the days felt.
+    title: Your week
+    description: Every Sunday, your week's entries in a few lines.
+    trigger: { schedule: "0 20 * * 0" }
+    steps:
+      - id: entries
+        type: data.read
+        with: { type: entry, sort: -day, limit: 200 }
+      - id: week
+        type: data.map
+        with:
+          from: "{{entries.items}}"
+          expression: |-
+            (
+              $since := $substring($fromMillis($toMillis($today) - 6 * 86400000), 0, 10);
+              [$sort($[day >= $since and day <= $today], function($a, $b) { $a.day > $b.day }).{ "day": day, "title": title, "text": text, "mood": mood }]
+            )
+      - id: summary
+        type: llm.summarize
+        when: "{{week.items}}"
+        with:
+          content: "{{week.items}}"
+          instruction: >-
+            My journal's entries of this week. Say what my week was, in a few short lines written to me (you): what
+            happened, what went well and what was hard. Plain text, no headings.
+          maxWords: 120
+      - id: moods
+        type: data.map
+        with:
+          from: "{{week.items}}"
+          expression: |-
+            (
+              $e := [$];
+              $count($e) & ($count($e) = 1 ? " entry" : " entries") & " (" &
+                $join($filter(["great", "good", "okay", "low", "bad"], function($m) { $m in $e.mood }).($m := $; $ & " " & $string($count($e[mood = $m]))), ", ") & ")"
+            )
+      - id: tell
+        type: notify.telegram
+        with: { text: "📔 Your week: {{moods.value}}\n{{summary.summary}}" }
+
+  journal_month:
+    # On the 1st at 9:00: last month's entries, summed up in a few lines, with how the days felt.
+    title: Your month
+    description: On the 1st, last month's entries in a few lines.
+    trigger: { schedule: "0 9 1 * *" }
+    steps:
+      - id: entries
+        type: data.read
+        with: { type: entry, sort: -day, limit: 500 }
+      - id: month
+        type: data.map
+        with:
+          from: "{{entries.items}}"
+          expression: |-
+            (
+              $last := $substring($fromMillis($toMillis($substring($today, 0, 7) & "-01") - 86400000), 0, 7);
+              [$sort($[$substring(day, 0, 7) = $last], function($a, $b) { $a.day > $b.day }).{ "day": day, "title": title, "text": text, "mood": mood }]
+            )
+      - id: summary
+        type: llm.summarize
+        when: "{{month.items}}"
+        with:
+          content: "{{month.items}}"
+          instruction: >-
+            My journal's entries of last month. Say what my month was, in a few short lines written to me (you): what
+            happened, what went well and what was hard, and what came back often. Plain text, no headings.
+          maxWords: 180
+      - id: moods
+        type: data.map
+        with:
+          from: "{{month.items}}"
+          expression: |-
+            (
+              $e := [$];
+              $count($e) & ($count($e) = 1 ? " entry" : " entries") & " (" &
+                $join($filter(["great", "good", "okay", "low", "bad"], function($m) { $m in $e.mood }).($m := $; $ & " " & $string($count($e[mood = $m]))), ", ") & ")"
+            )
+      - id: tell
+        type: notify.telegram
+        with: { text: "📔 Your month: {{moods.value}}\n{{summary.summary}}" }
+
+  on_this_day:
+    # Every morning at 8:00: what you wrote on this day a year ago, if you did.
+    title: On this day
+    description: Every morning, your entry of this day a year ago.
+    trigger: { schedule: "0 8 * * *" }
+    steps:
+      - id: entries
+        type: data.read
+        with: { type: entry, sort: -day, limit: 1000 }
+      - id: then
+        type: data.map
+        with:
+          from: "{{entries.items}}"
+          expression: |-
+            (
+              $ago := $string($number($substring($today, 0, 4)) - 1) & $substring($today, 4);
+              $join([$[day = $ago]].("📖 A year ago today: " & title & (text and text != title ? "\n" & $substring(text, 0, 400) : "")), "\n\n")
+            )
+      - id: tell
+        type: notify.telegram
+        when: "{{then.value}}"
+        with: { text: "{{then.value}}" }
