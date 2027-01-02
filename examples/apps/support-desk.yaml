@@ -1,0 +1,244 @@
+# The Support desk App (M85-T1): your support address's emails, each customer's request a Ticket by its thread. A reply
+# is drafted for each from what Storm knows (the topics you approved), waiting for your approval; sent, the ticket waits
+# on the customer, and their answer in the thread opens it again. A ticket they haven't answered in 3 days gets one
+# check-in, approved with the day's others. You solve a ticket yourself, or reopen it.
+app:
+  title: Support desk
+  description: Your support email answered from what Storm knows, each request a ticket
+  category: Business
+  icon: list
+  summary: >-
+    Your support address's emails: each customer's request a ticket, a reply drafted from what Storm knows and
+    sent once you approve it; their answer opens the ticket again; one check-in when they don't answer in 3 days.
+    The open tickets by age.
+  setup:
+    - { kind: email, label: "An email account, your support address (chosen on the App's page; else the default)" }
+    - { kind: llm, label: "The LLM, to sort the emails and write the replies" }
+types:
+  # A customer's request, by its email thread: written by support (new, then waiting once answered; new again when the
+  # customer answers) and check_in; solved by you.
+  ticket:
+    key: thread_id
+    titleField: subject
+    stages:
+      field: status
+      initial: new
+      states: [new, waiting, solved]
+      moves:
+        - { from: new, to: [waiting], by: [me, pipeline] }
+        - { from: [waiting, solved], to: [new], by: [me, pipeline] }
+        - { from: [new, waiting], to: [solved], by: [me] }
+    fields:
+      thread_id: { type: text, required: true }
+      subject: { type: text }
+      name: { type: text, label: Customer }
+      customer: { type: text, label: Email }
+      kind: { type: enum, values: [problem, billing, question, feedback] }
+      received: { type: datetime, label: Opened }
+      last_message: { type: longtext, label: Their last message }
+      last_at: { type: datetime, label: Last heard }
+      replied_at: { type: datetime, label: Answered }
+      replies: { type: number, label: Replies }
+      checked_in_at: { type: datetime, label: Checked in }
+      notes: { type: longtext, mine: true }
+pages:
+  - list: ticket
+    menu: { label: Tickets, icon: list }
+    columns: [subject, name, kind, received, last_at, replied_at, status]
+    filters: [status, kind]
+    search: [subject, name, customer]
+    sort: received
+    group: { by: status }
+    moves: true
+    actions:
+      - { label: Check now, run: support }
+  - view: ticket
+    fields: [name, customer, kind, received, last_at, last_message, replied_at, replies, checked_in_at, notes]
+  - form: ticket
+    fields: [notes]
+
+pipelines:
+  support:
+    # Every 10 minutes, the support address's new emails. A customer's request (not a newsletter, a notification or an
+    # automatic message) and any answer in a ticket's thread: its kind said, a reply drafted from the email, its thread
+    # and what your topics say is true now, waiting for your approval. Approved and sent, the ticket waits on the
+    # customer; one you untick stays new, to answer yourself.
+    title: Support
+    description: Drafts a reply to each support request from what Storm knows, sent once you approve it.
+    trigger: { schedule: "*/10 * * * *" }
+    limits:
+      email.send: 50/day
+    steps:
+      - id: fetch
+        type: email.fetch
+        with: { account: support, limit: 50, sinceDays: 2 }
+      - id: known
+        type: data.read
+        with: { type: ticket, sort: -received, limit: 1000 }
+      # Answers in a ticket's thread, and emails of threads it doesn't know yet.
+      - id: split
+        type: data.map
+        with:
+          from: { messages: "{{fetch.messages}}", known: "{{known.items}}" }
+          expression: |-
+            (
+              $messages := messages;
+              $threads := known.thread_id;
+              {
+                "answers": [$messages[threadId in $threads]],
+                "fresh": [$messages[$not(threadId in $threads)]]
+              }
+            )
+      - id: triage
+        type: email.classify
+        with:
+          messages: "{{split.value.fresh}}"
+          labels: [support, skip]
+          keep: [support]
+          answerable: true
+          instruction: >-
+            "support": a customer or user writing for help: a question, a problem, something about a payment, an
+            order or their account, or feedback on the product. "skip": newsletters, notifications, marketing,
+            invoices sent to me, and other automatic emails.
+      - id: asks
+        type: data.map
+        with:
+          from: { kept: "{{triage.kept}}", answers: "{{split.value.answers}}" }
+          expression: "[$append(kept, answers)]"
+      - id: kind
+        type: llm.classify
+        with:
+          items: "{{asks.items}}"
+          labels: [problem, billing, question, feedback]
+          keep: [problem, billing, question, feedback]
+          instruction: >-
+            What the customer's email is about. "problem": something doesn't work or went wrong. "billing": a payment,
+            an invoice, a refund or a price. "question": how to do something, or what is offered. "feedback": praise,
+            a complaint or a wish, with nothing to fix.
+      - id: draft
+        type: email.draftReply
+        forEach: "{{asks.items}}"
+        with:
+          message: "{{item}}"
+          instruction: >-
+            Answer the customer's support email: help with their question or problem using only what is known to be
+            true. When it isn't known, say we'll look into it and come back to them. Friendly, clear and short.
+      - id: send                 # one batch at the gate: untick the ones you'd rather answer yourself, then Approve
+        type: email.send
+        forEach: "{{asks.items}}"
+        with:
+          to: "{{item.from}}"
+          subject: "{{draft.subject}}"
+          body: "{{draft.body}}"
+          inReplyTo: "{{item.messageId}}"
+          references: "{{item.references}}"
+          account: "{{item.account}}"
+      # Each ask as its ticket: answered (waiting on the customer) or not (new). A known ticket keeps what it had.
+      - id: tickets
+        type: data.map
+        with:
+          from: { asks: "{{asks.items}}", sent: "{{send}}", kinds: "{{kind.results}}", known: "{{known.items}}" }
+          expression: |-
+            (
+              $asks := asks;
+              $sent := sent;
+              $kinds := kinds;
+              $known := known;
+              $at := $now();
+              $rows := $map($asks, function($m, $i) {(
+                $row := $known[thread_id = $m.threadId][0];
+                $answered := $exists($sent[$i].messageId);
+                $merge([
+                  {
+                    "thread_id": $m.threadId,
+                    "subject": $row ? $row.subject : $m.subject,
+                    "name": $m.fromName ? $m.fromName : $m.from,
+                    "customer": $m.from,
+                    "kind": $kinds[index = $i][0].label,
+                    "received": $row ? $row.received : $m.date,
+                    "last_message": $substring($m.text, 0, 2000),
+                    "last_at": $m.date
+                  },
+                  $answered ? { "replied_at": $at, "replies": ($row.replies ? $row.replies : 0) + 1 } : {},
+                  { "answered": $answered }
+                ])
+              )});
+              {
+                "answered": [$rows[answered].$sift($, function($v, $k) { $k != "answered" })],
+                "open": [$rows[$not(answered)].$sift($, function($v, $k) { $k != "answered" })]
+              }
+            )
+      - id: answered
+        type: data.save
+        with: { items: "{{tickets.value.answered}}", type: ticket, stage: waiting }
+      - id: open
+        type: data.save
+        with: { items: "{{tickets.value.open}}", type: ticket, stage: new }
+
+  check_in:
+    # Every morning at 09:00, the support address's answers that got no reply from the customer in 3 days: one short
+    # check-in each (is it solved? they can simply reply), approved together, in the thread. Not for a solved ticket,
+    # and once per answer: an unticked one isn't asked again until you answer the ticket again.
+    title: Check in
+    description: One check-in on each answer a customer hasn't replied to in 3 days, approved together.
+    trigger: { schedule: "0 9 * * *" }
+    limits:
+      email.send: 20/day
+    steps:
+      - id: waiting
+        type: email.awaiting
+        with: { account: support, afterDays: 3, lookbackDays: 30, maxFollowUps: 1, limit: 20 }
+      - id: known
+        type: data.read
+        with: { type: ticket, sort: -received, limit: 1000 }
+      # A thread no ticket has (an answer sent from the support address by hand) is checked in on too; a solved one,
+      # or one checked in on since its last answer, isn't.
+      - id: due
+        type: data.map
+        with:
+          from: { threads: "{{waiting.threads}}", known: "{{known.items}}" }
+          expression: |-
+            (
+              $known := known;
+              [threads[(
+                $id := threadId;
+                $row := $known[thread_id = $id][0];
+                $not($exists($row)) or (
+                  $row.status = "waiting" and
+                  ($not($exists($row.checked_in_at)) or ($exists($row.replied_at) and $row.replied_at > $row.checked_in_at))
+                )
+              )]]
+            )
+      - id: draft
+        type: email.draftReply
+        forEach: "{{due.items}}"
+        with:
+          message: "{{item.message}}"
+          context: "No reply from the customer for {{item.daysWaiting}} days."
+          instruction: >-
+            A short check-in on my answer to the customer's support request, which got no reply: ask whether it solved
+            their problem, and say they can simply reply if they still need help. Two or three sentences.
+      - id: send
+        type: email.send
+        forEach: "{{due.items}}"
+        with:
+          to: "{{item.to}}"
+          subject: "{{draft.subject}}"
+          body: "{{draft.body}}"
+          inReplyTo: "{{item.message.messageId}}"
+          references: "{{item.references}}"
+          account: "{{item.message.account}}"
+      # Every thread asked about is checked in on, sent or unticked (so not asked again until it is answered again); one
+      # without a ticket becomes one, waiting.
+      - id: checked
+        type: data.map
+        with:
+          from: "{{due.items}}"
+          expression: |-
+            (
+              $at := $now();
+              [$.{ "thread_id": threadId, "subject": subject, "customer": to, "checked_in_at": $at }]
+            )
+      - id: save
+        type: data.save
+        with: { items: "{{checked.items}}", type: ticket, stage: waiting }

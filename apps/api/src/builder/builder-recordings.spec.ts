@@ -22,6 +22,7 @@ const NOT_YET = [
   "CI failures",
   "Errors",
   "Cloud cost",
+  "Support desk",
 ];
 
 // M67-T6 (with M70-T8): the builder's good answers, recorded from paid runs (eval:builder --record), judged again on
