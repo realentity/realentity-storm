@@ -1,0 +1,182 @@
+# M83-T1: the Feeds App, a feed reader that reads for you. Your Feeds (RSS or Atom, each read on its own site), every
+# morning their new articles scored against what you care about; the day's best are kept to read and sent to Telegram,
+# the rest kept as skipped (so none is scored twice). Star the ones worth keeping; on Sunday, a few lines on what you
+# starred that week.
+app:
+  title: Feeds
+  description: Your feeds' new articles, scored against what you care about, the best each morning
+  category: News & web
+  icon: rss
+  summary: >-
+    The new articles of your feeds, scored every morning against what you care about: the day's best are kept to read
+    and sent to you, the rest set aside. On Sunday, what you starred that week.
+  setup:
+    - { kind: llm, label: "The LLM, to score the articles" }
+    - { kind: telegram, label: "Telegram, for the morning's best" }
+    - { kind: entities, type: feed, label: "The feeds you read (Feeds)" }
+types:
+  # A feed (RSS or Atom): written by you. Its site needs no allowedDomains: you typed it.
+  feed:
+    mine: true
+    key: url
+    titleField: name
+    fields:
+      url: { type: url, required: true, help: "The feed's address, e.g. https://blog.example/feed.xml" }
+      name: { type: text, required: true }
+      paused: { type: yesno, help: "Not read until you untick it" }
+  # An article a feed gave, with its score: written by read_feeds. The best are new (to read), the rest skipped.
+  article:
+    key: url
+    titleField: title
+    stages:
+      field: status
+      initial: new
+      states: [new, read, skipped]
+      titles: { new: To read }
+      moves:
+        - { from: new, to: [read, skipped], by: [me, pipeline] }
+        - { from: [read, skipped], to: [new], by: [me] }
+        - { from: skipped, to: [read], by: [me] }
+    fields:
+      url: { type: url, required: true }
+      title: { type: text, required: true }
+      feed: { type: ref, to: feed }
+      published: { type: datetime }
+      summary: { type: longtext }
+      score: { type: number }
+      reason: { type: text, label: Why }
+      favorite: { type: yesno, mine: true, label: Starred }
+pages:
+  - list: article
+    menu: { label: Articles, icon: rss }
+    columns: [title, feed, score, published, favorite, status]
+    filters: [status, feed, favorite]
+    search: [title, summary]
+    sort: -score
+    moves: true
+    actions:
+      - { label: Read my feeds now, run: read_feeds }
+  - view: article
+    fields: [url, feed, published, score, reason, summary, favorite]
+  - list: feed
+    menu: { label: Feeds, icon: rss }
+    add: true
+    columns: [name, url, paused]
+    sort: name
+
+pipelines:
+  read_feeds:
+    # Every morning at 7:00, and from the Articles list's button: each Feed not paused is read on its own (one that
+    # fails doesn't stop the others); the articles of the last two days not kept before are scored against what you
+    # care about (at most 60 a morning, so the LLM's cost stays small); the 10 best are kept to read and sent to you, the
+    # rest kept as skipped, so no article is scored twice.
+    title: Read my feeds
+    description: Every morning, your feeds' new articles scored; the best kept to read and sent to you.
+    trigger: { schedule: "0 7 * * *" }
+    needs:
+      interests:
+        kind: text
+        label: "What you care about, in a few lines"
+        example: "Self-hosting and home servers, PostgreSQL, TypeScript; not crypto, not gadget reviews"
+    steps:
+      - id: feedList
+        type: data.read
+        with: { type: feed, where: [{ field: paused, op: neq, value: true }], sort: name, limit: 50 }
+      - id: feeds
+        type: http.fetch
+        forEach: "{{feedList.items}}"
+        onError: continue
+        with: { url: "{{item.url}}", maxItems: 50 }
+      # Each feed's articles of the last two days (an article without a date too), with the Feed it came from.
+      - id: candidates
+        type: data.map
+        with:
+          from: { feeds: "{{feeds}}", list: "{{feedList.items}}" }
+          expression: |-
+            (
+              $since := $toMillis($now()) - 2 * 24 * 60 * 60 * 1000;
+              $list := list;
+              $all := $map(feeds, function($f, $i) {
+                $f.items[$exists(url) and ($not($exists(published)) or $toMillis(published) > $since)].{
+                  "url": url, "title": $exists(title) and title != "" ? title : url, "feed": $list[$i].url,
+                  "published": published, "summary": $substring($trim($string(summary)), 0, 600)
+                }
+              });
+              [$all]
+            )
+      - id: fresh
+        type: data.dedupe
+        with: { from: "{{candidates.items}}", key: url, againstType: article }
+      - id: capped
+        type: data.map
+        with:
+          from: "{{fresh.items}}"
+          expression: "[$[[0..59]]]"
+      - id: score
+        type: llm.score
+        when: "{{capped.items}}"
+        with:
+          items: "{{capped.items}}"
+          against: "{{setting.interests}}"
+          instruction: How much this article is worth my time, from its title and summary alone. A namesake or a topic I said no to scores low.
+          top: 10
+      - id: best
+        type: data.map
+        with:
+          from: "{{score.top}}"
+          expression: '[$.{ "url": url, "title": title, "feed": feed, "published": published, "summary": summary, "score": score, "reason": scoreReason }]'
+      - id: rest
+        type: data.map
+        with:
+          from: { scored: "{{score.scored}}", top: "{{score.top}}" }
+          expression: |-
+            (
+              $kept := top.url;
+              [scored[$not(url in $kept)].{ "url": url, "title": title, "feed": feed, "published": published, "summary": summary, "score": score, "reason": scoreReason }]
+            )
+      - id: keep
+        type: data.save
+        with: { items: "{{best.items}}", type: article }
+      - id: setAside
+        type: data.save
+        with: { items: "{{rest.items}}", type: article, stage: skipped }
+      - id: lines
+        type: data.map
+        when: "{{keep.added}}"
+        with:
+          from: "{{keep.added}}"
+          expression: '$join($map($, function($a) { "• " & $a.title & " (" & $string($a.score) & ")\n  " & $a.url }), "\n")'
+      - id: tell
+        type: notify.telegram
+        when: "{{lines.value}}"
+        with: { text: "This morning's best from your feeds:\n{{lines.value}}" }
+
+  starred_this_week:
+    # On Sunday at 18:00: the articles you starred that were published that week, told in a few lines.
+    title: Starred this week
+    description: On Sunday, a few lines on the articles you starred that week.
+    trigger: { schedule: "0 18 * * 0" }
+    steps:
+      - id: starred
+        type: data.read
+        with: { type: article, where: [{ field: favorite, op: eq, value: true }], sort: -published, limit: 100 }
+      - id: week
+        type: data.map
+        with:
+          from: "{{starred.items}}"
+          expression: |-
+            (
+              $since := $toMillis($now()) - 7 * 24 * 60 * 60 * 1000;
+              [$[$exists(published) and $toMillis(published) > $since].{ "title": title, "url": url, "summary": summary }]
+            )
+      - id: digest
+        type: llm.summarize
+        when: "{{week.items}}"
+        with:
+          content: "{{week.items}}"
+          instruction: What the articles I starred this week were about, the threads that run through them, each with its link.
+          maxWords: 200
+      - id: tell
+        type: notify.telegram
+        when: "{{digest.summary}}"
+        with: { text: "What you starred this week:\n\n{{digest.summary}}" }

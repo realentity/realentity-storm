@@ -1,0 +1,156 @@
+# M83-T4: the Newsletter digest App: the newsletters that come to you, read for you. Every three hours the new emails
+# are sorted, and each newsletter is kept as a Letter under its sender (a Newsletter, the sender you can mute). On
+# Sunday morning one digest: what this week's letters said, by newsletter, and the links worth opening, on Telegram.
+# Nothing is sent to anyone, nothing in your mailbox is moved or marked read. Not the Newsletter App, which sends your
+# own to your subscribers: this one reads other people's.
+app:
+  title: Newsletter digest
+  description: The newsletters that come to you, read as one digest on Sunday
+  category: News & web
+  icon: news
+  summary: >-
+    The newsletters in your inbox, kept by sender and read for you: on Sunday one digest of what they said, the links
+    worth opening with it. Mute a sender to leave it out. Nothing in your mailbox is moved.
+  setup:
+    - { kind: email, label: "An email account, whose newsletters are read" }
+    - { kind: llm, label: "The LLM, to tell a newsletter from other mail and to write the digest" }
+    - { kind: telegram, label: "Telegram, for the digest" }
+types:
+  # A sender of newsletters: written by collect_letters; muting it is yours.
+  newsletter:
+    key: email
+    titleField: name
+    fields:
+      email: { type: email, required: true }
+      name: { type: text }
+      last: { type: datetime, label: Last letter }
+      muted: { type: yesno, mine: true, help: "Left out of the digest, still kept" }
+  # A letter a newsletter sent: written by collect_letters, then moved to digested once a digest used it.
+  letter:
+    key: id
+    titleField: subject
+    stages:
+      field: status
+      initial: new
+      states: [new, digested]
+      moves:
+        - { from: new, to: [digested], by: [pipeline] }
+        - { from: digested, to: [new], by: [me] }
+    fields:
+      id: { type: text, required: true }
+      newsletter: { type: ref, to: newsletter }
+      subject: { type: text, required: true }
+      received: { type: datetime }
+      text: { type: longtext }
+pages:
+  - list: letter
+    menu: { label: Letters, icon: news }
+    columns: [subject, newsletter, received, status]
+    filters: [newsletter, status]
+    search: [subject, text]
+    sort: -received
+    actions:
+      - { label: Collect now, run: collect_letters }
+      - { label: Write the digest now, run: weekly_digest }
+  - view: letter
+    fields: [newsletter, received, text]
+  - list: newsletter
+    menu: { label: Newsletters, icon: news }
+    columns: [name, email, last, muted]
+    filters: [muted]
+    sort: -last
+  - view: newsletter
+    fields: [email, last, muted]
+    related:
+      - { type: letter, by: newsletter, label: Its letters, columns: [subject, received, status] }
+
+pipelines:
+  collect_letters:
+    # Every three hours: the new emails, the newsletters among them (a mailing a sender sends to many, not a person
+    # writing to you, nor an order or a bill) kept as Letters, each under its sender.
+    title: Collect letters
+    description: Every three hours, the newsletters among the new emails, kept by sender.
+    trigger: { schedule: "20 */3 * * *" }
+    steps:
+      - id: fetch
+        type: email.fetch
+        with: { limit: 100, sinceDays: 2 }
+      - id: sort
+        type: email.classify
+        with:
+          messages: "{{fetch.messages}}"
+          instruction: >-
+            "newsletter": a mailing sent to many subscribers: a newsletter, a digest, a blog's new posts. "other":
+            everything else, also a person writing to me, an order, a bill, a sign-in code or an offer.
+          labels: [newsletter, other]
+          keep: [newsletter]
+          answerable: false
+      - id: senders
+        type: data.map
+        with:
+          from: "{{sort.kept}}"
+          expression: |-
+            [$distinct($.$lowercase(from)).(
+              $address := $;
+              $mine := $$[$lowercase(from) = $address];
+              { "email": $address, "name": $mine[0].fromName ? $mine[0].fromName : $address, "last": $max($mine.$toMillis(date)) ~> $fromMillis() }
+            )]
+      - id: keepSenders
+        type: data.save
+        with: { items: "{{senders.items}}", type: newsletter, fields: [name, last] }
+      - id: letters
+        type: data.map
+        with:
+          from: "{{sort.kept}}"
+          expression: |-
+            [$.{ "id": messageId, "newsletter": $lowercase(from), "subject": subject, "received": date,
+                 "text": $substring($trim($string(text)), 0, 4000) }]
+      - id: keepLetters
+        type: data.save
+        with: { items: "{{letters.items}}", type: letter, fields: [subject] }
+
+  weekly_digest:
+    # On Sunday at 9:00, and from the Letters list's button: the letters not in a digest yet, of the newsletters you
+    # haven't muted, written up as one digest (by newsletter, what each said and the links worth opening), sent to you
+    # on Telegram; those letters are then digested.
+    title: Weekly digest
+    description: On Sunday, what this week's newsletters said, as one digest on Telegram.
+    trigger: { schedule: "0 9 * * 0" }
+    steps:
+      - id: fresh
+        type: data.read
+        with: { type: letter, where: [{ field: status, op: eq, value: new }], sort: received, limit: 60 }
+      - id: muted
+        type: data.read
+        with: { type: newsletter, where: [{ field: muted, op: eq, value: true }], limit: 200 }
+      - id: wanted
+        type: data.map
+        with:
+          from: { letters: "{{fresh.items}}", muted: "{{muted.items}}" }
+          expression: |-
+            (
+              $off := muted.email;
+              [letters[$not(newsletter in $off)].{ "newsletter": newsletter, "title": subject, "received": received, "text": $substring(text, 0, 2500) }]
+            )
+      - id: digest
+        type: llm.summarize
+        when: "{{wanted.items}}"
+        with:
+          content: "{{wanted.items}}"
+          instruction: >-
+            One digest of this week's newsletters, grouped by newsletter: for each, what it said in two or three lines and
+            the one or two links worth opening (their full address), nothing else. Plain text.
+          maxWords: 450
+      - id: tell
+        type: notify.telegram
+        when: "{{digest.summary}}"
+        with: { text: "This week's newsletters:\n\n{{digest.summary}}" }
+      - id: used
+        type: data.map
+        with:
+          from: "{{fresh.items}}"
+          expression: '[$.{ "id": id, "subject": subject }]'
+      - id: digested
+        type: data.save
+        when: "{{tell.sent}}"
+        with: { items: "{{used.items}}", type: letter, fields: [subject], stage: digested }

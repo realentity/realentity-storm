@@ -33,6 +33,13 @@ const date = testDay;
 
 /** Each App's inbox, by the start of the account's address. */
 const INBOXES: Record<string, () => Letter[]> = {
+  // M83-T4: Newsletter digest: two letters of DB Weekly, one of Frontend Focus, and a friend's email (not a newsletter).
+  letters: () => [
+    { from: "weekly@dbweekly.example", fromName: "DB Weekly", subject: "DB Weekly #200", text: "This week's newsletter: a new release. https://db.example/release", hoursAgo: 30 },
+    { from: "hello@frontend.example", fromName: "Frontend Focus", subject: "Frontend Focus 12", text: "The newsletter for the web: CSS news. https://fe.example/css", hoursAgo: 10 },
+    { from: "ana@friends.example", fromName: "Ana", subject: "Lunch on Friday?", text: "Are you free on Friday?", hoursAgo: 8 },
+    { from: "Weekly@DBWeekly.example", fromName: "DB Weekly", subject: "DB Weekly #201", text: "This week's newsletter: indexes explained. https://db.example/indexes", hoursAgo: 5 },
+  ],
   // Bills: the water company's bill a read (the third 50% above the two before, and due in ten days); with the third,
   // a bill with its amount and due date in a PDF, an offer and a receipt.
   bills: () => [
