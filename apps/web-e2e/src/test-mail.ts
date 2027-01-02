@@ -219,6 +219,26 @@ const INBOXES: Record<string, () => Letter[]> = {
       },
     ];
   },
+  // M85-T1: Support desk: a question and a problem from customers, a newsletter, and a no-reply notice (it can't be
+  // answered, so it is never kept).
+  support: () => [
+    {
+      from: "hana@customer.example",
+      fromName: "Hana Berg",
+      subject: "Exporting my data",
+      text: "Hi support,\nhow do I export my data? A quick question about the settings.",
+      hoursAgo: 5,
+    },
+    {
+      from: "ivan@customer.example",
+      fromName: "Ivan Kos",
+      subject: "Upload fails",
+      text: "Hello support,\nthe upload fails every time since yesterday. A real problem for us.",
+      hoursAgo: 4,
+    },
+    { from: "news@tools.example", subject: "This month's tools", text: "New tools for your team.", hoursAgo: 3 },
+    { from: "noreply@billing.example", subject: "Your support plan renews", text: "Your support plan renews next week.", hoursAgo: 2 },
+  ],
   // Meetings: two people asking to meet, and a newsletter.
   meetings: () => [
     {
@@ -328,6 +348,16 @@ const SENT_FOLDERS: Record<string, () => { to: string; subject: string; body: st
     },
     { to: "noreply@service.example", subject: "Re: Your ticket", body: "Thanks, any news?", messageId: "<ticket@me.example>", daysAgo: 9 },
   ],
+  // M85-T1: Support desk: an answer sent four days ago that its customer never replied to.
+  support: () => [
+    {
+      to: "jon@customer.example",
+      subject: "Re: Password reset",
+      body: "Hi Jon,\nthe reset link is on the sign-in page.",
+      messageId: "<reset-answer@support.example>",
+      daysAgo: 4,
+    },
+  ],
 };
 
 /** A reply's subject, as mail clients write it: "Re: " once. */
@@ -346,6 +376,14 @@ const REPLIES: Record<string, Record<string, (mail: { subject: string }) => Omit
       fromName: "Finn Gray",
       subject: re(mail.subject),
       text: "Thanks! Let me check my calendar and come back to you.",
+    }),
+  },
+  // M85-T1: Support desk: Hana answers the reply with one more question.
+  support: {
+    "hana@customer.example": (mail) => ({
+      fromName: "Hana Berg",
+      subject: re(mail.subject),
+      text: "Thanks! One more question: can it be a spreadsheet?",
     }),
   },
   // Quotes: two of the three suppliers answer a request for a quote.
