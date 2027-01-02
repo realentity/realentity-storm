@@ -335,7 +335,7 @@ pipelines:
           from: { spent: "{{spent.items}}", budgets: "{{budgets.items}}", currency: "{{setting.currency}}" }
           expression: |-
             (
-              $month := $substring($now(), 0, 7);
+              $month := $substring($today, 0, 7);
               $cur := currency;
               $e := spent[month = $month and currency = $cur];
               $b := budgets;
