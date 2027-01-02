@@ -1,0 +1,224 @@
+# M84-T4: the Vulnerabilities App. Your Dependencies (a package, its ecosystem, the version you run, how you use it),
+# checked every morning against GitHub's advisory database (its public API, no key needed to read); each new advisory
+# for a version you run is weighed by the LLM against how you use it, kept, and told when it matters. From an
+# advisory's page, a GitHub issue in the dependency's repository, created only when you press Act at its gate.
+app:
+  title: Vulnerabilities
+  description: Security advisories for the versions you run, weighed against how you use them
+  category: DevOps
+  icon: lock
+  summary: >-
+    Your dependencies checked every morning against GitHub's advisory database: each advisory for a version you run
+    weighed against how you use it, the ones that matter told, and a GitHub issue opened when you approve it.
+  setup:
+    - { kind: llm, label: "The LLM, to weigh each advisory against how you use the package" }
+    - { kind: telegram, label: "Telegram, for the advisories that matter" }
+    - { kind: entities, type: dependency, label: "What you run (Dependencies)" }
+types:
+  # A package you run: written by you.
+  dependency:
+    mine: true
+    key: package
+    titleField: package
+    fields:
+      package: { type: text, required: true, help: "As its registry names it: lodash, django, github.com/gin-gonic/gin" }
+      ecosystem: { type: enum, values: [npm, pip, go, maven, nuget, rubygems, composer, rust], required: true }
+      version: { type: text, help: "The version you run, e.g. 4.17.20; empty: every advisory of the package" }
+      how: { type: longtext, label: How you use it, help: "What for, and what of it: only its date parser, server-side; never user input" }
+      repository: { type: text, help: "Where an issue goes, owner/name: acme/shop; empty: none" }
+      paused: { type: yesno, help: "Not checked until you untick it" }
+  # An advisory for a dependency: written by watch_advisories.
+  advisory:
+    key: id
+    titleField: summary
+    stages:
+      field: status
+      initial: new
+      states: [new, issue, fixed, ignored]
+      titles: { issue: Issue opened }
+      moves:
+        - { from: new, to: [issue, fixed, ignored], by: [me, pipeline] }
+        - { from: issue, to: [fixed, ignored], by: [me] }
+        - { from: [fixed, ignored], to: [new], by: [me] }
+    fields:
+      id: { type: text, required: true }
+      dependency: { type: ref, to: dependency }
+      ghsa: { type: text, label: Advisory }
+      cve: { type: text, label: CVE }
+      summary: { type: text, required: true }
+      severity: { type: enum, values: [low, medium, high, critical] }
+      affected: { type: text, label: Versions affected }
+      patched: { type: text, label: Fixed in }
+      url: { type: url }
+      published: { type: datetime }
+      score: { type: number, label: Weight }
+      reason: { type: text, label: Why }
+      issue_url: { type: url, label: Issue }
+pages:
+  - list: advisory
+    menu: { label: Advisories, icon: lock }
+    columns: [summary, dependency, severity, score, patched, published, status]
+    filters: [status, severity, dependency]
+    sort: -score
+    moves: true
+    actions:
+      - { label: Check now, run: watch_advisories }
+  - view: advisory
+    fields: [dependency, ghsa, cve, severity, affected, patched, score, reason, url, published, issue_url]
+    actions:
+      - { label: Open an issue, run: advisory_issue, when: { status: new }, confirm: "Open a GitHub issue for this advisory? You approve the request first." }
+  - list: dependency
+    menu: { label: Dependencies, icon: lock }
+    add: true
+    columns: [package, ecosystem, version, repository, paused]
+    filters: [ecosystem]
+    sort: package
+  - view: dependency
+    fields: [ecosystem, version, how, repository, paused]
+    related:
+      - { type: advisory, by: dependency, label: Its advisories, columns: [summary, severity, score, status] }
+
+pipelines:
+  watch_advisories:
+    # Every morning at 7:15, and from the Advisories list's button: each Dependency not paused looked up in GitHub's
+    # advisory database (for the version you run, when you gave one); the advisories not kept before weighed against
+    # how you use it; the ones of weight 60 or more, or critical, told.
+    title: Watch advisories
+    description: Every morning, new advisories for what you run, weighed against how you use it; the ones that matter told.
+    trigger: { schedule: "15 7 * * *" }
+    policy:
+      allowedDomains: [api.github.com]
+    steps:
+      - id: dependencies
+        type: data.read
+        with: { type: dependency, where: [{ field: paused, op: neq, value: true }], sort: package, limit: 100 }
+      - id: lookups
+        type: data.map
+        with:
+          from: "{{dependencies.items}}"
+          expression: |-
+            [$.{ "package": package, "ecosystem": ecosystem,
+                 "affects": $exists(version) and $trim(version) != "" ? package & "@" & $trim(version) : package }]
+      - id: advisories
+        type: http.fetch
+        forEach: "{{lookups.items}}"
+        onError: continue
+        with:
+          url: https://api.github.com/advisories
+          query: { affects: "{{item.affects}}", ecosystem: "{{item.ecosystem}}", per_page: 20 }
+          headers: { Accept: application/vnd.github+json }
+      # Each advisory as the dependency's: the range and fix of its own package.
+      - id: found
+        type: data.map
+        with:
+          from: { lookups: "{{lookups.items}}", advisories: "{{advisories}}", dependencies: "{{dependencies.items}}" }
+          expression: |-
+            (
+              $deps := dependencies;
+              [$map(lookups, function($l, $i) {
+                $$.advisories[$i].items.(
+                  $a := $;
+                  $v := $a.vulnerabilities[package.name = $l.package][0];
+                  $d := $deps[package = $l.package][0];
+                  { "id": $a.ghsa_id & " " & $l.package, "dependency": $l.package, "ghsa": $a.ghsa_id, "cve": $a.cve_id,
+                    "summary": $a.summary, "severity": $a.severity, "affected": $v.vulnerable_version_range,
+                    "patched": $v.first_patched_version, "url": $a.html_url, "published": $a.published_at,
+                    "version": $d.version, "how": $d.how }
+                )
+              })]
+            )
+      - id: fresh
+        type: data.dedupe
+        with: { from: "{{found.items}}", key: id, againstType: advisory }
+      - id: weigh
+        type: llm.score
+        when: "{{fresh.items}}"
+        with:
+          items: "{{fresh.items}}"
+          against: >-
+            How much the advisory matters to me: whether the version I run ("version") is in the range affected, and
+            whether how I use the package ("how") reaches what the advisory is about. A critical one I reach is 90 or more.
+          instruction: The reason says in one sentence whether it reaches me, and why.
+      - id: shaped
+        type: data.map
+        when: "{{fresh.items}}"
+        with:
+          from: "{{weigh.scored}}"
+          expression: |-
+            [$.{ "id": id, "dependency": dependency, "ghsa": ghsa, "cve": cve, "summary": summary, "severity": severity,
+                 "affected": affected, "patched": patched, "url": url, "published": published, "score": score, "reason": scoreReason }]
+      - id: keep
+        type: data.save
+        with: { items: "{{shaped.items}}", type: advisory }
+      - id: lines
+        type: data.map
+        when: "{{keep.added}}"
+        with:
+          from: "{{keep.added}}"
+          expression: |-
+            $join($map($[score >= 60 or severity = "critical"], function($a) {
+              "• " & $a.dependency & ": " & $a.summary & " (" & $a.severity & ", " & $string($a.score) & ")"
+                & ($exists($a.patched) and $a.patched != null ? ", fixed in " & $a.patched : "") & "\n  " & $a.url
+            }), "\n")
+      - id: tell
+        type: notify.telegram
+        when: "{{lines.value}}"
+        with: { text: "Advisories for what you run:\n{{lines.value}}" }
+
+  advisory_issue:
+    # From an advisory's Open an issue button: a GitHub issue in its dependency's repository, created only when you press
+    # Act at its gate (which shows the request); then the advisory is marked with its issue. Its GitHub credential: a
+    # fine-grained token with Issues: read and write on the repository (kind API key, allowed host api.github.com).
+    title: Advisory issue
+    description: A GitHub issue for an advisory, after you approve it.
+    needs:
+      github: { kind: credential, type: api_key, for: api.github.com, label: "GitHub, to open issues" }
+    trigger: { on: entity.action, type: advisory }
+    steps:
+      - id: dependency
+        type: data.read
+        with: { type: dependency, where: [{ field: package, op: eq, value: "{{trigger.item.dependency}}" }], limit: 1 }
+      - id: target
+        type: data.map
+        with:
+          from: "{{dependency.items}}"
+          expression: |-
+            (
+              $d := $[0];
+              $exists($d.repository) and $trim($d.repository) != "" ? { "repository": $trim($d.repository) }
+                : { "missing": "No repository for " & $d.package & ": add it on its page, and press Open an issue again." }
+            )
+      - id: issue
+        type: http.request
+        when: "{{target.value.repository}}"
+        with:
+          method: POST
+          url: "https://api.github.com/repos/{{target.value.repository}}/issues"
+          headers:
+            Authorization: "Bearer {{cred:github}}"
+            Accept: application/vnd.github+json
+          body:
+            title: "Security: {{trigger.item.summary}}"
+            body: >-
+              {{trigger.item.dependency}}: {{trigger.item.ghsa}} ({{trigger.item.severity}}). Versions affected:
+              {{trigger.item.affected}}; fixed in {{trigger.item.patched}}.
+
+
+              {{trigger.item.reason}}
+
+
+              {{trigger.item.url}}
+            labels: [security]
+      - id: opened
+        type: data.map
+        when: "{{issue.json}}"
+        with:
+          from: { advisory: "{{trigger.item}}", issue: "{{issue.json}}" }
+          expression: '{ "id": advisory.id, "summary": advisory.summary, "issue_url": issue.html_url }'
+      - id: save
+        type: data.save
+        with: { items: "{{opened.items}}", type: advisory, fields: [issue_url], stage: issue }
+      - id: nothing
+        type: notify.telegram
+        when: "{{target.value.missing}}"
+        with: { text: "{{target.value.missing}}" }

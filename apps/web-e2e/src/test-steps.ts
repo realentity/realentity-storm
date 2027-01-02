@@ -189,13 +189,35 @@ export const TEST_EXECUTORS = [
       // M83-T2: Mentions' sources, for the term Acme Storm (what each says decides the scripted model's answers: a label
       // it names, "score NN"): an important release, one ruled out by its Not-with word (weather), one too old, a
       // complaint, a comment, an issue, and a namesake on Mastodon.
+      const asked = (input.query ?? {}) as Record<string, unknown>;
       // M84-T3: the registries (RDAP) for Domains, each name answering in turn (DOMAINS below).
       const registered = DOMAINS(url);
       if (registered) return registered;
-      const asked = (input.query ?? {}) as Record<string, unknown>;
       const searched = typeof asked.q === "string" ? asked.q : typeof asked.query === "string" ? asked.query : "";
       const mentioned = MENTIONS(url, searched);
       if (mentioned) return { items: mentioned, json: null, text: "", documents: [] };
+      // M84-T4: GitHub's advisories for acme-parser@1.2.0: one that reaches its use (score 85), one that doesn't (30);
+      // any other package none.
+      if (url.hostname === "api.github.com" && url.pathname === "/advisories") {
+        const affects = typeof asked.affects === "string" ? asked.affects : "";
+        const advisory = (id: string, summary: string, severity: string, range: string, fixed: string) => ({
+          ghsa_id: id,
+          cve_id: `CVE-2026-${id.slice(-4)}`,
+          summary,
+          severity,
+          html_url: `https://advisories.example/${id}`,
+          published_at: new Date(Date.now() - 86_400_000).toISOString(),
+          vulnerabilities: [{ package: { ecosystem: "npm", name: "acme-parser" }, vulnerable_version_range: range, first_patched_version: fixed }],
+        });
+        const items =
+          affects === "acme-parser@1.2.0"
+            ? [
+                advisory("GHSA-e2e1-0001", "Code injection in acme-parser's templates. score 85", "high", "< 1.3.0", "1.3.0"),
+                advisory("GHSA-e2e1-0002", "A slow regular expression in acme-parser's CLI. score 30", "medium", "< 1.2.5", "1.2.5"),
+              ]
+            : [];
+        return { items, json: items, text: "", documents: [] };
+      }
       // M73-T6: GitHub (Lockbox's Sync): a made-up public key to seal secrets to, and one variable there already.
       if (url.hostname === "api.github.com") {
         if (url.pathname.endsWith("/secrets/public-key")) return { items: [], json: GITHUB_PUBLIC_KEY, text: "", documents: [] };
