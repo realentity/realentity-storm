@@ -239,6 +239,22 @@ const INBOXES: Record<string, () => Letter[]> = {
     { from: "news@tools.example", subject: "This month's tools", text: "New tools for your team.", hoursAgo: 3 },
     { from: "noreply@billing.example", subject: "Your support plan renews", text: "Your support plan renews next week.", hoursAgo: 2 },
   ],
+  // M85-T2: Spending: the bank's card payments (one the same as the test's /spent 12.50 groceries), and an offer.
+  spending: () => {
+    const at = (hours: number) => new Date(Date.now() - hours * 3_600_000).toISOString().slice(0, 16);
+    const paid = (amount: string, merchant: string, hours: number) => ({
+      from: "cards@bank.example",
+      fromName: "Example Bank",
+      subject: "Card payment",
+      text: `A card payment was made.\namount: ${amount}\ncurrency: EUR\nmerchant: ${merchant}\npaid_at: ${at(hours)}`,
+      hoursAgo: hours,
+    });
+    return [
+      paid("12.50", "Fresh Market", 1),
+      paid("60.00", "Metro transport card", 2),
+      { from: "offers@bank.example", subject: "A new credit card", text: "A card with cashback, just for you.", hoursAgo: 3 },
+    ];
+  },
   // Meetings: two people asking to meet, and a newsletter.
   meetings: () => [
     {

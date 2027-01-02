@@ -1,0 +1,375 @@
+# The Spending App (M85-T2): what you spend, from three places: /spent 12.50 lunch on Telegram (a receipt's photo or
+# PDF with it as its caption, kept as its proof; its amount read from it when the text has none), and your bank's
+# card-payment emails. A bank payment of the same amount within a day of one of yours is the same purchase: merged
+# into yours, counted once. Each expense's category said by the LLM; every evening the month's total per category
+# against your Budgets, told once a month when one goes over. Receipts to keep as documents are the Papers App's.
+app:
+  title: Spending
+  description: What you spend, from Telegram and your bank's emails, against your budgets
+  category: Money
+  icon: receipt
+  summary: >-
+    What you spend: /spent 12.50 lunch on Telegram (a receipt with it, kept), and your bank's card-payment emails,
+    the same purchase counted once. Each one's category said; the month's totals against your budgets, told once
+    when one goes over. A report by month and category.
+  needs:
+    currency:
+      kind: text
+      label: "Your currency, as its code"
+      help: "The one /spent means when it names none, and the budgets' and totals': EUR, USD, BGN"
+      default: EUR
+  setup:
+    - { kind: telegram, label: "Telegram, for /spent and to be told" }
+    - { kind: email, label: "An email account, where your bank's card-payment emails arrive (chosen on the App's page; else the default)" }
+    - { kind: llm, label: "The LLM, to read the payments and say each one's category" }
+    - { kind: entities, type: budget, label: "Your monthly budgets (Budgets)" }
+types:
+  # A purchase: written by spent_from_telegram and bank_payments (one of yours and the bank's merged: both).
+  expense:
+    key: id
+    titleField: what
+    fields:
+      id: { type: text, required: true }
+      what: { type: text }
+      amount: { type: money, currency: currency }
+      currency: { type: text }
+      category: { type: enum, values: [food, groceries, transport, home, bills, health, fun, shopping, travel, other] }
+      date: { type: date }
+      month: { type: text }
+      merchant: { type: text }
+      paid_at: { type: datetime, label: Paid (the bank) }
+      source: { type: enum, values: [telegram, bank, both] }
+      note: { type: text, label: What you wrote }
+      receipt: { type: file }
+  # What you mean to spend in a month on a category: written by you.
+  budget:
+    mine: true
+    key: id
+    titleField: category
+    fields:
+      id: { type: text, auto: true }
+      category: { type: enum, values: [food, groceries, transport, home, bills, health, fun, shopping, travel, other], required: true }
+      amount: { type: number, required: true, label: Each month }
+  # A category's month: its total against its budget. Written by month_totals.
+  month_total:
+    title: Month
+    key: id
+    titleField: id
+    fields:
+      id: { type: text, required: true, label: Category and month }
+      month: { type: text }
+      category: { type: enum, values: [food, groceries, transport, home, bills, health, fun, shopping, travel, other] }
+      spent: { type: money, currency: currency }
+      budget: { type: money, currency: currency }
+      share: { type: number, label: Of the budget }
+      count: { type: number, label: Expenses }
+      currency: { type: text }
+pages:
+  - list: expense
+    menu: { label: Expenses, icon: receipt }
+    columns: [date, what, category, amount, merchant, source]
+    filters: [category, source]
+    search: [what, merchant, note]
+    sort: -date
+    group: { by: month }
+  - view: expense
+    fields: [amount, category, date, merchant, paid_at, source, note, receipt]
+  - list: month_total
+    menu: { label: Months, icon: chart }
+    columns: [month, category, spent, budget, share, count]
+    filters: [category]
+    sort: -month
+    actions:
+      - { label: Sum up now, run: month_totals }
+  - list: budget
+    menu: { label: Budgets, icon: tag }
+    add: true
+    columns: [category, amount]
+  - report: expense
+    menu: { label: Report, icon: chart }
+    date: date
+    periods: [30, 90, 365]
+    tiles:
+      - { label: Spent, sum: amount }
+      - { label: Expenses, count: true }
+    trends:
+      - { label: Spent, sum: amount, every: month }
+    tables:
+      - { by: category, label: By category, columns: [Spent, Expenses] }
+
+pipelines:
+  spent_from_telegram:
+    # /spent on the Storm bot: "/spent 12.50 lunch" (a currency's code after the amount, else yours), kept as an
+    # Expense with its category. A receipt (a photo or a PDF) sent with /spent as its caption is kept with it; when the
+    # text has no amount, it is read from the receipt (kept first: a file is read once a data item has it). Told what
+    # was kept, or that no amount was found.
+    title: From Telegram
+    description: /spent 12.50 lunch on Telegram keeps an expense, with a receipt sent with it.
+    trigger: { on: telegram.command, command: spent, description: "Keep an expense: /spent 12.50 lunch, or a receipt with /spent as its caption" }
+    steps:
+      - id: receipt
+        type: file.keep
+        with: { type: expense, field: receipt, telegram: "{{trigger.file}}" }
+      # The amount (a comma or a point), a currency's code if one follows, and what it was for.
+      - id: parsed
+        type: data.map
+        with:
+          from:
+            text: "{{trigger.text}}"
+            sentAt: "{{trigger.sentAt}}"
+            messageId: "{{trigger.messageId}}"
+            receipt: "{{receipt.first}}"
+            currency: "{{setting.currency}}"
+          expression: |-
+            (
+              $text := $trim(text ? text : "");
+              $m := $match($text, /^([0-9]+(?:[.,][0-9]{1,2})?)\s*([A-Z]{3}\b)?\s*(.*)$/)[0];
+              $amount := $m ? $number($replace($m.groups[0], ",", ".")) : undefined;
+              $what := $trim($m ? $m.groups[2] : $text);
+              {
+                "expense": {
+                  "id": "telegram-" & $string(messageId),
+                  "what": $what ? $what : undefined,
+                  "amount": $amount,
+                  "currency": $m and $m.groups[1] ? $m.groups[1] : currency,
+                  "date": $substring(sentAt, 0, 10),
+                  "month": $substring(sentAt, 0, 7),
+                  "note": $text ? $text : undefined,
+                  "source": "telegram",
+                  "receipt": receipt
+                },
+                "keep": $exists($amount) or receipt ? [{
+                  "id": "telegram-" & $string(messageId), "date": $substring(sentAt, 0, 10), "month": $substring(sentAt, 0, 7),
+                  "note": $text ? $text : undefined, "source": "telegram", "receipt": receipt
+                }] : [],
+                "unread": $exists($amount) or $not(receipt) ? [] : [receipt]
+              }
+            )
+      # Kept with its receipt first: a file is read once a data item has it.
+      - id: first
+        type: data.save
+        with: { type: expense, items: "{{parsed.value.keep}}" }
+      # No amount in the text: the receipt's, read by the LLM.
+      - id: read
+        type: llm.extract
+        forEach: "{{parsed.value.unread}}"
+        with:
+          files: ["{{item}}"]
+          instruction: A receipt.
+          fields:
+            amount: the total paid, as a number
+            currency: the currency, as its code (EUR, BGN, USD)
+            merchant: the shop or company that issued it
+      - id: expense
+        type: data.map
+        with:
+          from: { parsed: "{{parsed.value.expense}}", read: "{{read}}" }
+          expression: |-
+            (
+              $e := parsed;
+              $r := read[0].values;
+              $n := $match($string($r.amount), /[0-9]+(?:[.,][0-9]+)?/)[0].match;
+              $amount := $exists($e.amount) ? $e.amount : ($n ? $number($replace($n, ",", ".")) : undefined);
+              $exists($amount) and $amount > 0 ? [$merge([$e, {
+                "amount": $amount,
+                "currency": $exists($e.amount) or $not($r.currency) ? $e.currency : $uppercase($r.currency),
+                "what": $e.what ? $e.what : ($r.merchant ? $r.merchant : "Expense"),
+                "merchant": $r.merchant ? $r.merchant : undefined
+              }])] : []
+            )
+      - id: kind
+        type: llm.classify
+        with:
+          items: "{{expense.items}}"
+          labels: [food, groceries, transport, home, bills, health, fun, shopping, travel, other]
+          keep: [food, groceries, transport, home, bills, health, fun, shopping, travel, other]
+          instruction: >-
+            What the money was spent on. "food": eating out, a lunch, a coffee, a takeaway. "groceries": the
+            supermarket, the market. "transport": fuel, parking, a taxi, a ticket. "home": rent, repairs, furniture.
+            "bills": electricity, water, the phone, internet, insurance. "health": the pharmacy, a doctor. "fun": going
+            out, games, a film. "shopping": clothes, electronics, gifts. "travel": hotels, flights, holidays.
+      - id: kept
+        type: data.map
+        with:
+          from: { expense: "{{expense.items}}", kind: "{{kind.results}}" }
+          expression: '[expense.$merge([$, { "category": $$.kind[index = 0][0].label }])]'
+      - id: save
+        type: data.save
+        with: { type: expense, items: "{{kept.items}}" }
+      - id: said
+        type: data.map
+        with:
+          from: { kept: "{{kept.items}}", unread: "{{parsed.value.unread}}" }
+          expression: |-
+            $count(kept) > 0
+              ? "Kept: " & $string(kept[0].amount) & " " & kept[0].currency & ", " & kept[0].what & " (" & kept[0].category & ")"
+              : $count(unread) > 0
+                ? "I kept the receipt but found no amount on it: add it on its page."
+                : "I found no amount. Send /spent 12.50 lunch, or a receipt with /spent as its caption."
+      - id: tell
+        type: notify.telegram
+        with: { text: "{{said.value}}" }
+
+  bank_payments:
+    # Every hour, the bank's emails: a card payment's amount, currency, merchant and time read by the LLM. One of the
+    # same amount and currency within a day of an expense of yours from Telegram is that purchase: merged into it (the
+    # bank's merchant and time, counted once). Any other is an Expense of its own, its category said.
+    title: Bank payments
+    description: Every hour, your bank's card-payment emails kept as expenses, merged into yours when the same.
+    trigger: { schedule: "15 * * * *" }
+    steps:
+      - id: fetch
+        type: email.fetch
+        with: { account: bank, limit: 50, sinceDays: 3 }
+      - id: triage
+        type: email.classify
+        with:
+          messages: "{{fetch.messages}}"
+          labels: [payment, skip]
+          keep: [payment]
+          instruction: >-
+            "payment": my bank's or card's notice of a card payment or a purchase I made, with its amount. "skip":
+            everything else: statements, offers, security notices, transfers to me, newsletters.
+      - id: read
+        type: llm.extract
+        forEach: "{{triage.kept}}"
+        with:
+          content: "{{item}}"
+          instruction: My bank's notice of a card payment.
+          fields:
+            amount: the amount paid, as a number
+            currency: the currency, as its code (EUR, BGN, USD)
+            merchant: where it was paid
+            paid_at: when it was paid, as an ISO 8601 date and time like 2027-01-05T10:00
+      - id: mine
+        type: data.read
+        with: { type: expense, where: [{ field: source, op: eq, value: telegram }], sort: -date, limit: 300 }
+      # Each payment: merged into an expense of yours (same amount and currency, a day apart at most, each of yours
+      # taken once), or one of its own.
+      - id: payments
+        type: data.map
+        with:
+          from: { kept: "{{triage.kept}}", read: "{{read}}", mine: "{{mine.items}}", currency: "{{setting.currency}}" }
+          expression: |-
+            (
+              $kept := kept;
+              $read := read;
+              $mine := mine;
+              $cur := currency;
+              $day := function($s) { $toMillis($substring($s, 0, 10)) };
+              $pays := [$map($kept, function($m, $i) {(
+                $v := $read[$i].values;
+                $n := $match($string($v.amount), /[0-9]+(?:[.,][0-9]+)?/)[0].match;
+                $at := $contains($string($v.paid_at), /^[0-9]{4}-[0-9]{2}-[0-9]{2}/) ? $v.paid_at : $m.date;
+                $n ? {
+                  "email": $m.messageId,
+                  "amount": $number($replace($n, ",", ".")),
+                  "currency": $v.currency ? $uppercase($v.currency) : $cur,
+                  "merchant": $v.merchant ? $v.merchant : undefined,
+                  "at": $at
+                }
+              )})];
+              $done := $reduce($pays, function($acc, $p) {(
+                $hit := $mine[$not(id in $acc.used) and currency = $p.currency and $abs(amount - $p.amount) < 0.005
+                  and $abs($day(date) - $day($p.at)) <= 86400000][0];
+                $hit
+                  ? {
+                      "used": [$acc.used, $hit.id],
+                      "merged": [$acc.merged, { "id": $hit.id, "merchant": $p.merchant, "paid_at": $p.at, "source": "both" }],
+                      "fresh": $acc.fresh
+                    }
+                  : {
+                      "used": $acc.used,
+                      "merged": $acc.merged,
+                      "fresh": [$acc.fresh, {
+                        "id": "bank-" & $p.email, "what": $p.merchant ? $p.merchant : "Card payment", "amount": $p.amount,
+                        "currency": $p.currency, "merchant": $p.merchant, "paid_at": $p.at,
+                        "date": $substring($p.at, 0, 10), "month": $substring($p.at, 0, 7), "source": "bank"
+                      }]
+                    }
+              )}, { "used": [], "merged": [], "fresh": [] });
+              { "merged": [$done.merged], "fresh": [$done.fresh] }
+            )
+      - id: kind
+        type: llm.classify
+        with:
+          items: "{{payments.value.fresh}}"
+          labels: [food, groceries, transport, home, bills, health, fun, shopping, travel, other]
+          keep: [food, groceries, transport, home, bills, health, fun, shopping, travel, other]
+          instruction: >-
+            What the money was spent on, by the merchant. "food": eating out, a lunch, a coffee, a takeaway.
+            "groceries": the supermarket, the market. "transport": fuel, parking, a taxi, a ticket. "home": rent,
+            repairs, furniture. "bills": electricity, water, the phone, internet, insurance. "health": the pharmacy, a
+            doctor. "fun": going out, games, a film. "shopping": clothes, electronics, gifts. "travel": hotels,
+            flights, holidays.
+      - id: rows
+        type: data.map
+        with:
+          from: { payments: "{{payments.value}}", kind: "{{kind.results}}" }
+          expression: |-
+            (
+              $kind := kind;
+              [$append(payments.merged, $map(payments.fresh, function($e, $i) { $merge([$e, { "category": $kind[index = $i][0].label }]) }))]
+            )
+      - id: save
+        type: data.save
+        with: { type: expense, items: "{{rows.items}}" }
+
+  month_totals:
+    # Every evening at 20:00, and from the Months list's button: this month's expenses in your currency, summed per
+    # category, against each Budget (a share: 1 is the budget), kept as Months. Told once a month when a category goes
+    # over its budget.
+    title: Month totals
+    description: Every evening, the month's total per category against your budgets; over one, told once.
+    trigger: { schedule: "0 20 * * *" }
+    steps:
+      - id: spent
+        type: data.read
+        with: { type: expense, sort: -date, limit: 1000 }
+      - id: budgets
+        type: data.read
+        with: { type: budget, limit: 50 }
+      - id: totals
+        type: data.map
+        with:
+          from: { spent: "{{spent.items}}", budgets: "{{budgets.items}}", currency: "{{setting.currency}}" }
+          expression: |-
+            (
+              $month := $substring($now(), 0, 7);
+              $cur := currency;
+              $e := spent[month = $month and currency = $cur];
+              $b := budgets;
+              $cats := $distinct($append($e.category, $b.category));
+              [$cats.(
+                $c := $;
+                $sum := $round($sum($e[category = $c].amount), 2);
+                $budget := $b[category = $c][0].amount;
+                {
+                  "id": $c & " · " & $month, "month": $month, "category": $c, "spent": $sum,
+                  "count": $count($e[category = $c]), "budget": $budget,
+                  "share": $budget ? $round($sum / $budget, 2) : undefined, "currency": $cur
+                }
+              )]
+            )
+      - id: keep
+        type: data.save
+        with: { type: month_total, items: "{{totals.items}}" }
+      # Only the categories with a budget; by category and month, so each month is told again.
+      - id: budgeted
+        type: data.map
+        with:
+          from: "{{totals.items}}"
+          expression: "[$[$exists(share)]]"
+      - id: over
+        type: data.alert
+        with: { items: "{{budgeted.items}}", key: id, value: share, above: 1, clearAt: 0.9, label: category }
+      - id: lines
+        type: data.map
+        with:
+          from: "{{over.crossed}}"
+          expression: |-
+            $join($.("💸 " & category & ": " & $string(spent) & " " & currency & " this month, over its budget of " & $string(budget)), "\n")
+      - id: tell
+        type: notify.telegram
+        when: "{{lines.value}}"
+        with: { text: "Spending:\n{{lines.value}}" }
