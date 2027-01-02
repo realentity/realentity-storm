@@ -38,6 +38,18 @@ export const PARTS = {
     // After pass 2, the built code is the source's again.
     after: STEPS_BUILD,
   },
+  // M84-T2 (G11): http.fetch's answerStatuses, the schema and the worker's read (mutated by --lines, the new ones).
+  catalog: {
+    file: "packages/steps/src/catalog.ts",
+    pass1: [STEPS_UNIT],
+    pass2: [STEPS_BUILD, WORKER_E2E("read-failures")],
+    after: STEPS_BUILD,
+  },
+  "http-fetch": {
+    file: "apps/worker/src/steps/http-steps.ts",
+    pass1: [WORKER_E2E("read-failures")],
+    pass2: [WORKER_E2E("api-keys", "newsletter", "releases")],
+  },
   "policy-guard": {
     file: "apps/worker/src/runner/policy-guard.ts",
     pass1: ["pnpm --filter @realentity/storm-worker exec jest --bail --silent src/runner/policy-guard.spec.ts"],

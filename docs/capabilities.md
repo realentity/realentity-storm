@@ -992,7 +992,7 @@ that hasn't changed since the last read (ETag / Last-Modified) is not downloaded
 `itemsAt` names, where it isn't a list, or that isn't JSON fails the step (M75-T3: *the answer can't be read*): most
 likely it has changed.
 - In: `url` or `urls` (up to 25), `headers`, `query`, `itemsAt`, `maxItems` [100], `maxKb` [1024],
-  `timeoutSeconds` [20].
+  `timeoutSeconds` [20], `answerStatuses`.
 - Out: `items`, `json`, `text`, `documents` (status, title, … per address).
 - The host must be in `policy.allowedDomains`. On the step cards, a host that isn't has an **Allow** button, and the
   sites a pipeline may read are listed above its steps.
@@ -1000,6 +1000,13 @@ likely it has changed.
   `data.read` and given as `{{item.url}}` in a `forEach` over its items, is read on its own host without listing it in
   `allowedDomains`. It is still never a private, local or tailnet address, and a redirect to another site still needs
   `allowedDomains`. A url built from such a field, or from anything a pipeline wrote, isn't widened.
+- **A status that is an answer (M84-T2):** an answer other than 2xx fails the step (*the request failed*, or *the
+  credential doesn't work* for 401 and 403), unless its status is in `answerStatuses`: a 4xx that means something, such
+  as a registry's 404 for a domain that is free (`answerStatuses: [404]`). Then its document has that `status`, no
+  items, empty `text`, and the body as `json` when it is JSON (and whole); it is never cached, so the next read asks
+  again. Only 4xx statuses, never 401, 403, 407 or 429 (the credential's and the rate limit's always fail), and a 5xx
+  never: the compiler refuses them when the pipeline is saved. With `urls`, each address's document says how it
+  answered.
 - **API keys**: put `{{cred:name}}` in `headers` or `query` (never in the url). Add the key on the Credentials page as
   kind *API key*, with the API's host as its allowed host. It is sent only there (a redirect to another host fails the
   step), the read isn't cached, and if the API echoes the key back it shows as `•••`.
