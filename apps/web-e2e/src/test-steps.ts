@@ -54,6 +54,42 @@ export const TEST_STEPS: StepDefinition[] = [
 /** M83-T3: how many times each of Page watch's pages has been read. */
 const watched = new Map<string, number>();
 
+/** M84-T3: how many times each registry address has been read. */
+const looked = new Map<string, number>();
+
+/**
+ * M84-T3: what the registries say of the reserved names, each read in turn: example.com registered (yours, 25 days to
+ * its expiry); example.net in redemption, then pending delete; example.org pending delete, then free (404, read as an
+ * answer); any other name free. Null: not a registry's address.
+ */
+function DOMAINS(url: URL): Record<string, unknown> | null {
+  if (!["rdap.verisign.com", "rdap.publicinterestregistry.org"].includes(url.hostname)) return null;
+  const name = url.pathname.split("/").pop() ?? "";
+  const n = (looked.get(name) ?? 0) + 1;
+  looked.set(name, n);
+  const at = (days: number) => new Date(Date.now() + days * 86_400_000).toISOString();
+  const found = (status: string[], expires: number, changed: number) => ({
+    items: [],
+    text: "",
+    documents: [{ url: url.href, status: 200, notModified: false, contentType: "application/rdap+json", title: null, truncated: false }],
+    json: {
+      ldhName: name.toUpperCase(),
+      status,
+      events: [
+        { eventAction: "registration", eventDate: at(-3000) },
+        { eventAction: "expiration", eventDate: at(expires) },
+        { eventAction: "last changed", eventDate: at(changed) },
+      ],
+      entities: [{ roles: ["registrar"], vcardArray: ["vcard", [["version", {}, "text", "4.0"], ["fn", {}, "text", "Example Registrar"]]] }],
+    },
+  });
+  const free = { items: [], json: null, text: "", documents: [{ url: url.href, status: 404, notModified: false, contentType: "application/rdap+json", title: null, truncated: false }] };
+  if (name === "example.com") return found(["client transfer prohibited"], 25, -30);
+  if (name === "example.net") return n === 1 ? found(["redemption period"], -40, -10) : found(["pending delete"], -45, -1);
+  if (name === "example.org") return n === 1 ? found(["pending delete"], -50, -2) : free;
+  return free;
+}
+
 /** M83-T2: what Mentions' sources give for Acme Storm; null: not one of them. */
 function MENTIONS(url: URL, query: string): Record<string, unknown>[] | null {
   const ago = (hours: number) => new Date(Date.now() - hours * 3_600_000).toISOString();
@@ -153,6 +189,9 @@ export const TEST_EXECUTORS = [
       // M83-T2: Mentions' sources, for the term Acme Storm (what each says decides the scripted model's answers: a label
       // it names, "score NN"): an important release, one ruled out by its Not-with word (weather), one too old, a
       // complaint, a comment, an issue, and a namesake on Mastodon.
+      // M84-T3: the registries (RDAP) for Domains, each name answering in turn (DOMAINS below).
+      const registered = DOMAINS(url);
+      if (registered) return registered;
       const asked = (input.query ?? {}) as Record<string, unknown>;
       const searched = typeof asked.q === "string" ? asked.q : typeof asked.query === "string" ? asked.query : "";
       const mentioned = MENTIONS(url, searched);
@@ -231,7 +270,16 @@ export const TEST_EXECUTORS = [
   // M47-E1: checks that reach nothing: an address with "down" in it is down, any other up in 42 ms.
   {
     type: "http.check",
-    execute: (input: Record<string, unknown>) => Promise.resolve(check(String(input.url), { status: String(input.url).includes("down") ? 503 : 200, certExpires: "2027-01-31", certDays: 78, matched: null })),
+    // M84-T3: a site with "soon" in its address has a certificate 6 days from its end.
+    execute: (input: Record<string, unknown>) =>
+      Promise.resolve(
+        check(String(input.url), {
+          status: String(input.url).includes("down") ? 503 : 200,
+          certExpires: String(input.url).includes("soon") ? "2027-01-08" : "2027-01-31",
+          certDays: String(input.url).includes("soon") ? 6 : 78,
+          matched: null,
+        }),
+      ),
   },
   {
     type: "net.check",
